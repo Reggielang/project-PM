@@ -1,0 +1,56 @@
+# -*- coding: utf-8 -*-
+"""从 all_schema_summary.json 生成 yida/forms_def.py（表单字段映射纯数据）
+用法: python scripts/gen_forms_def.py   （在 _work/pm 目录下）
+重新生成时机: 宜搭表单增删字段后，重拉 schema 更新 all_schema_summary.json 再执行
+"""
+import json, io, sys
+from pathlib import Path
+
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+
+ROOT = Path(__file__).resolve().parents[1]      # _work/pm
+SCHEMA = ROOT.parent / "all_schema_summary.json"
+OUT = ROOT / "yida" / "forms_def.py"
+
+UUID = {
+    "F1": "FORM-9K966171B3B8UVTKJRDRE54YJ2WR39GYG8RSM1",
+    "F2": "FORM-V3H66B811198NU8XJ6OPXA9SLPUT32YM4COSM1",
+    "F3": "FORM-855D895EB08F426AA57736A0C3FD3B77Z1KB",
+    "F4": "FORM-AQ966U8100B8AIIUFOKIWABQ9EMM2IM4T3RSM1",
+    "F5": "FORM-AD41BE80270147A5AA41CE9C03D57AC55C3J",
+    "F6": "FORM-BQH66ZB181B80WKZH7XUZAYKRRUA2047J5RSM1",
+}
+
+
+def zh(label):
+    try:
+        d = json.loads(label) if isinstance(label, str) else label
+        return (d.get("zh_CN") or "").strip()
+    except Exception:
+        return str(label).strip()
+
+
+def main():
+    S = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    lines = ["# -*- coding: utf-8 -*-",
+             '"""表单定义（由 scripts/gen_forms_def.py 从 all_schema_summary.json 生成，勿手改）"""',
+             "FORMS = {"]
+    for k in ("F1", "F2", "F3", "F4", "F5", "F6"):
+        d = S[k]
+        lines.append(f'    "{k}": {{')
+        lines.append(f'        "uuid": "{UUID[k]}",')
+        lines.append('        "fields": [')
+        for f in d["fields"]:
+            lines.append(f'            {{"id": {json.dumps(f["fieldId"])}, '
+                         f'"type": {json.dumps(f["type"])}, '
+                         f'"label": {json.dumps(zh(f.get("label")))} }},')
+        lines.append("        ],")
+        lines.append("    },")
+    lines.append("}")
+    OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    for k in ("F1", "F2", "F3", "F4", "F5", "F6"):
+        print(f"{k}: {len(S[k]['fields'])} 字段")
+
+
+if __name__ == "__main__":
+    main()

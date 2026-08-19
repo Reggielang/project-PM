@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PM看板 - 表单表格拆解与自动化规划</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --primary: #1a56db;
+    --primary-light: #e8f0fe;
+    --text: #1f2937;
+    --text-secondary: #6b7280;
+    --border: #e5e7eb;
+    --bg: #ffffff;
+    --bg-alt: #f9fafb;
+    --success: #059669;
+    --warning: #d97706;
+    --danger: #dc2626;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    color: var(--text);
+    background: var(--bg-alt);
+    line-height: 1.7;
+    font-size: 15px;
+  }
+  .page { max-width: 1000px; margin: 0 auto; padding: 40px 24px 80px; }
+
+  .header {
+    text-align: center;
+    margin-bottom: 40px;
+    padding-bottom: 28px;
+    border-bottom: 2px solid var(--primary);
+  }
+  .header h1 { font-size: 26px; font-weight: 700; margin-bottom: 12px; }
+  .header .meta {
+    font-size: 14px; color: var(--text-secondary);
+    display: flex; justify-content: center; gap: 24px; flex-wrap: wrap;
+  }
+  .header .meta span {
+    background: var(--primary-light); color: var(--primary);
+    padding: 4px 12px; border-radius: 4px; font-weight: 500;
+  }
+  .version-tag {
+    display: inline-block; background: #fee2e2; color: #991b1b;
+    font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 10px;
+  }
+
+  h2 {
+    font-size: 20px; font-weight: 700;
+    margin: 40px 0 16px; padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 10px;
+  }
+  h2 .num {
+    background: var(--primary); color: white;
+    width: 28px; height: 28px; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 14px; flex-shrink: 0;
+  }
+  h3 { font-size: 16px; font-weight: 600; margin: 28px 0 12px; }
+
+  table {
+    width: 100%; border-collapse: collapse; margin: 12px 0 24px;
+    font-size: 14px; background: white; border-radius: 8px; overflow: hidden;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+  }
+  thead th {
+    background: var(--primary); color: white; font-weight: 600;
+    text-align: left; padding: 10px 14px; font-size: 13px; white-space: nowrap;
+  }
+  tbody td { padding: 10px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: var(--bg-alt); }
+  td strong { color: var(--primary); }
+
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 4px;
+    font-size: 12px; font-weight: 600; white-space: nowrap;
+  }
+  .badge-green { background: #d1fae5; color: #065f46; }
+  .badge-yellow { background: #fef3c7; color: #92400e; }
+  .badge-red { background: #fee2e2; color: #991b1b; }
+  .badge-blue { background: var(--primary-light); color: var(--primary); }
+  .badge-gray { background: #f3f4f6; color: #4b5563; }
+  .badge-purple { background: #ede9fe; color: #5b21b6; }
+  .badge-orange { background: #ffedd5; color: #9a3412; }
+
+  .note {
+    background: var(--primary-light); border-left: 4px solid var(--primary);
+    border-radius: 0 6px 6px 0; padding: 10px 16px;
+    margin: 12px 0 24px; font-size: 13.5px; color: #1e40af;
+  }
+  .note-warn {
+    background: #fffbeb; border-left: 4px solid #f59e0b;
+    border-radius: 0 6px 6px 0; padding: 10px 16px;
+    margin: 12px 0 24px; font-size: 13.5px; color: #92400e;
+  }
+
+  .mermaid {
+    background: white; border-radius: 8px; padding: 24px;
+    margin: 16px 0; box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+    text-align: center; overflow-x: auto;
+  }
+
+  .card {
+    background: white; border-radius: 8px; padding: 20px 24px;
+    margin: 16px 0; box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+  }
+  .card-title { font-weight: 700; font-size: 15px; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .card-sub { font-size: 13px; color: var(--text-secondary); margin-bottom: 12px; }
+
+  .summary-box {
+    background: var(--primary-light); border: 2px solid var(--primary);
+    border-radius: 10px; padding: 16px 24px; margin: 20px 0;
+    text-align: center; font-size: 16px; font-weight: 600; color: var(--primary);
+  }
+
+  .flow-steps {
+    display: flex; align-items: center; gap: 0; margin: 16px 0; flex-wrap: wrap;
+  }
+  .flow-step {
+    background: var(--primary-light); color: var(--primary);
+    padding: 8px 16px; border-radius: 6px; font-weight: 600; font-size: 14px; white-space: nowrap;
+  }
+  .flow-arrow { color: var(--text-secondary); font-size: 18px; padding: 0 8px; }
+
+  .pending-box {
+    background: #fffbeb; border: 2px solid #f59e0b; border-radius: 10px;
+    padding: 20px 24px; margin: 16px 0;
+  }
+  .pending-box .title {
+    color: #92400e; font-weight: 700; font-size: 15px; margin-bottom: 6px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .pending-box .desc { color: #78350f; font-size: 14px; margin-bottom: 12px; }
+  .option-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin: 12px 0; }
+  .option {
+    background: white; border: 1px solid var(--border); border-radius: 8px;
+    padding: 12px 16px; font-size: 13.5px;
+  }
+  .option.recommended { border: 2px solid var(--success); }
+  .option .opt-name { font-weight: 700; margin-bottom: 4px; }
+  .option .opt-name .rec {
+    background: #d1fae5; color: #065f46; font-size: 11px;
+    padding: 1px 8px; border-radius: 10px; margin-left: 6px;
+  }
+  .option .opt-body { color: var(--text-secondary); }
+  .one-liner {
+    background: white; border-radius: 6px; padding: 8px 12px;
+    border-left: 4px solid #f59e0b; font-size: 13.5px; color: #78350f;
+  }
+
+  @media print {
+    body { background: white; }
+    .page { padding: 20px; }
+    table, .card, .mermaid, .pending-box { box-shadow: none; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="header">
+    <h1>PM看板 - 表单/表格拆解与自动化规划 <span class="version-tag">v2.2</span></h1>
+    <div class="meta">
+      <span>依据：PM看板底单信息.xlsx（12个Sheet）</span>
+      <span>钉钉宜搭</span>
+      <span>2026-08-12</span>
+    </div>
+  </div>
+
+  <!-- 1. 现状盘点 -->
+  <h2><span class="num">1</span>现状盘点：12 个 Sheet 分类</h2>
+  <table>
+    <thead><tr><th style="width:120px">分类</th><th>Sheet</th><th style="width:150px">数据量</th><th>处理方式</th></tr></thead>
+    <tbody>
+      <tr><td><span class="badge badge-purple">核心填报</span></td><td>进度跟踪表（24列）</td><td>0 行（空白模板）</td><td>→ 周报/月报填写表单（F2）</td></tr>
+      <tr><td><span class="badge badge-blue">主数据</span></td><td>目标与预算（38列）</td><td>3 行</td><td>→ 项目主数据表（F1，含预算）</td></tr>
+      <tr><td><span class="badge badge-gray">配置字典</span></td><td>各阶段配置及风险状态（7列）</td><td>9 行</td><td>→ 配置表（阶段字典 + 风险阈值）</td></tr>
+      <tr><td rowspan="2"><span class="badge badge-orange">管线填报</span><br>（负责人/项目管理部）</td><td>制剂已获批 / 制剂（待）已申报 / 制剂研发阶段</td><td>1 / 2 / 25 行</td><td>→ 制剂管线维护表单（F4），周期 1~3 个月</td></tr>
+      <tr><td>原料药已获批 / 原料药（待）已申报 / 原料药研发阶段 / 历史终止项目</td><td>1 / 2 / 1 / 34 行</td><td>→ 原料药管线维护表单（F5），周期 1~3 个月</td></tr>
+      <tr><td><span class="badge badge-green">低频维护</span></td><td>制剂技术转移计划表 / 原料药技术转移表</td><td>0 / 1 行</td><td>→ 技术转移维护表单（F6），半年/一年 + 临时修改</td></tr>
+    </tbody>
+  </table>
+
+  <div class="summary-box">填写表单 6 张 + 展示表格 7 个 + 自动化任务 15 条</div>
+  <div class="note">管线表现有 68 条历史数据：首次上线作为<strong>基线导入</strong>（一次性），此后由项目负责人 / 项目管理部在系统内定期维护更新。未按期更新自动触发催促。</div>
+
+  <!-- 2. 填写表单设计 -->
+  <h2><span class="num">2</span>填写表单设计（6 张）</h2>
+
+  <!-- F1 -->
+  <div class="card">
+    <div class="card-title">F1 项目主数据表单 → 「项目主数据表」 <span class="badge badge-blue">写入：管理员/管理人</span> <span class="badge badge-gray">负责人只读</span></div>
+    <div class="card-sub">来源：Excel「目标与预算」 + 进度跟踪表基础字段</div>
+    <table>
+      <thead><tr><th style="width:280px">字段</th><th style="width:120px">类型</th><th>来源（Excel）</th></tr></thead>
+      <tbody>
+        <tr><td>项目代码</td><td>文本（唯一）</td><td>目标与预算 C1</td></tr>
+        <tr><td>产品名称</td><td>文本</td><td>C2</td></tr>
+        <tr><td>项目类型（普通/复杂/改良新）</td><td>单选</td><td>C3</td></tr>
+        <tr><td>类别（制剂/原料药/辅料）</td><td>单选</td><td>进度跟踪表 F列</td></tr>
+        <tr><td>剂型 / 规格 / 适应症 / 批量 / 注册分类 / 包材 / 专利</td><td>文本</td><td>C4~C10</td></tr>
+        <tr><td>原料药外购货源情况 / 技术要点 / 成功标准 / 关注要点及风险点</td><td>长文本</td><td>C11~C14</td></tr>
+        <tr><td>项目优先顺序</td><td>数字</td><td>C15</td></tr>
+        <tr><td>项目负责科室 / 项目负责人 / 团队成员</td><td>成员选择</td><td>进度跟踪表 A/B/C列</td></tr>
+        <tr><td>立项通过时间</td><td>日期</td><td>C16</td></tr>
+        <tr><td>总体进度目标（处方工艺/非临床/临床/工艺验证/申报/发补/获批）</td><td>日期 ×7</td><td>C17~C23</td></tr>
+        <tr><td>立项总预算</td><td>数字</td><td>C26</td></tr>
+        <tr><td>年度预算（2025~2028）</td><td>数字 ×4</td><td>C33~C36</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- F2 -->
+  <div class="card">
+    <div class="card-title">F2 项目情况填报表（周期类型区分 周/月）→ 「进度跟踪数据表」 <span class="badge badge-blue">写入：负责人（仅自己的项目）</span></div>
+    <div class="card-sub">来源：Excel「进度跟踪表」</div>
+    <table>
+      <thead><tr><th style="width:80px">分组</th><th>字段</th><th style="width:130px">类型</th><th>来源（进度跟踪表）</th></tr></thead>
+      <tbody>
+        <tr><td>关联</td><td>关联项目 / 周期类型（周/月） / 填报周期</td><td>关联 / 单选 / 文本</td><td>—</td></tr>
+        <tr><td rowspan="4">月报</td><td>月度计划</td><td>富文本</td><td>N列</td></tr>
+        <tr><td>月度计划完成情况</td><td>富文本</td><td>O列</td></tr>
+        <tr><td>下一里程碑</td><td>富文本</td><td>M列</td></tr>
+        <tr><td>阶段进度</td><td>富文本</td><td>L列</td></tr>
+        <tr><td rowspan="2">周报</td><td>周任务计划</td><td>富文本</td><td>P列</td></tr>
+        <tr><td>周计划完成情况</td><td>富文本</td><td>Q列</td></tr>
+        <tr><td rowspan="3">公共</td><td>计划日期</td><td>日期</td><td>R列</td></tr>
+        <tr><td>实际或预计日期</td><td>日期</td><td>S列</td></tr>
+        <tr><td>纠偏措施</td><td>富文本</td><td>V列</td></tr>
+        <tr><td rowspan="3"><span class="badge badge-green">自动</span></td><td>偏差天数</td><td>数字</td><td>实际 − 计划（规则计算）</td></tr>
+        <tr><td>风险等级（无/低/中/高/阻塞）</td><td>单选</td><td>偏差 → 阈值映射</td></tr>
+        <tr><td>RAG状态（绿/黄/红）</td><td>单选</td><td>风险 → RAG映射</td></tr>
+        <tr><td>自动</td><td>提交人 / 提交时间</td><td>成员 / 日期</td><td>系统</td></tr>
+      </tbody>
+    </table>
+    <div class="note">
+      ⚠️ <strong>唯一性校验</strong>：同项目 + 同周期类型 + 同周期值 不可重复提交。<br>
+      ℹ️ 当前阶段字段（进度跟踪表 K列）：项目可能跨阶段，由负责人随月报更新，表内保留历史版本。
+    </div>
+  </div>
+
+  <!-- F3 -->
+  <div class="card">
+    <div class="card-title">F3 预算使用表单 → 「预算执行数据表」 <span class="badge badge-blue">写入：负责人/管理人</span></div>
+    <table>
+      <thead><tr><th style="width:280px">字段</th><th style="width:120px">类型</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>关联项目</td><td>关联</td><td>→ 项目主数据表</td></tr>
+        <tr><td>使用月份</td><td>日期</td><td>填报粒度待确认（月/季度，见 7.2）</td></tr>
+        <tr><td>实际使用金额</td><td>数字</td><td>—</td></tr>
+        <tr><td><span class="badge badge-green">自动</span> 累计实际使用</td><td>数字</td><td>按项目汇总</td></tr>
+        <tr><td><span class="badge badge-green">自动</span> 预算使用率</td><td>百分数</td><td>累计实际 / 立项总预算</td></tr>
+        <tr><td><span class="badge badge-green">自动</span> 成本风险等级（无/低/高）</td><td>单选</td><td>使用率 120%内=无 / 120~150%=低 / 150%以上=高</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- F4 -->
+  <div class="card" style="border-left: 4px solid #f59e0b;">
+    <div class="card-title">F4 制剂管线维护表单 → 「制剂管线数据表」 <span class="badge badge-orange">写入：项目负责人/项目管理部</span> <span class="badge badge-yellow">周期 1~3 个月</span></div>
+    <div class="card-sub">来源：Excel「制剂已获批」「制剂（待）已申报」「制剂研发阶段」。管线类型单选控制字段显示条件（各类型只显示所需字段）。</div>
+        <table>
+      <thead><tr><th style="width:200px">字段组</th><th style="width:70px">字段数</th><th style="width:180px">显示条件</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>基础</td><td>6</td><td>始终</td><td>管线类型、排序、项目代码、产品类别、立项通过时间、备注</td></tr>
+        <tr><td>已获批</td><td>4</td><td>已获批</td><td>产品名称、仿制药新注册分类、一致性评价、阶段（中美欧各市场）</td></tr>
+        <tr><td>申报/研发共享</td><td>40</td><td>待已申报 / 研发阶段</td><td>中文/英文名称、在研/立项规格、项目关键节点时间；立项评估（综合排序、理由备注、中国区/欧洲/北美理由备注）；市场与销售（米内网销售额、基药、医保、制剂/API技术难度、小适应症）；利润与投入（5年利润×4、研发投入、投入产出比）；注册与竞争（国外市场、PIV、获批家数、汇宇排位、原研国内上市/申报情况（三类型合并）、仿制分类、一致性、原料药登记、参比制剂、集采×2）；国外客户×4</td></tr>
+        <tr><td>待已申报特有</td><td>6</td><td>待已申报</td><td>欧洲/美国注册（节点子列）、中国区重点产品筛选及理由、三终端产品、项目最高阶段、排位第5差距</td></tr>
+        <tr><td>研发阶段特有</td><td>6</td><td>研发阶段</td><td>研发阶段、PV状态、项目负责人、科室、状态（一所补充）、药物研究一所反馈</td></tr>
+        <tr><td><span class="badge badge-green">自动</span></td><td>1</td><td>始终</td><td>更新人 / 更新时间</td></tr>
+        <tr><td colspan="4">完整字段清单（63 项）见《表单字段设计-F1至F6.xlsx》sheet「F4-制剂管线维护表单」</td></tr>
+      </tbody>
+    </table>
+  </div>    </table>
+  </div>
+
+  <!-- F5 -->
+  <div class="card" style="border-left: 4px solid #f59e0b;">
+    <div class="card-title">F5 原料药管线维护表单 → 「原料药管线数据表」 <span class="badge badge-orange">写入：项目负责人/项目管理部</span> <span class="badge badge-yellow">周期 1~3 个月</span></div>
+    <div class="card-sub">来源：Excel「原料药已获批」「原料药、辅料（待）已申报」「原料药、辅料研发阶段」「历史终止、暂停或暂缓项目」。</div>
+            <table>
+      <thead><tr><th style="width:200px">字段组</th><th style="width:70px">字段数</th><th style="width:180px">显示条件</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>基础</td><td>8</td><td>始终</td><td>管线类型、排序、产品代码、产品名称、外购API质量、厂家资料及配合度、API厂家情况、备注</td></tr>
+        <tr><td>共享·关键节点</td><td>3</td><td>待已申报 / 研发阶段</td><td>项目关键节点时间、美国注册、欧洲注册</td></tr>
+        <tr><td>共享·PV与技术</td><td>2</td><td>待已申报 / 研发阶段 / 历史终止</td><td>PV情况、技术难度</td></tr>
+        <tr><td>共享·负责人与科室</td><td>2</td><td>待已申报 / 研发阶段</td><td>项目负责人、科室</td></tr>
+        <tr><td>共享·原料药阶段</td><td>1</td><td>已获批 / 研发阶段</td><td>原料药研发阶段（如"已转A"）</td></tr>
+        <tr><td>待已申报</td><td>2</td><td>待已申报</td><td>制剂项目阶段、原料药项目阶段</td></tr>
+        <tr><td>共享·制剂进度</td><td>2</td><td>制剂研发阶段：研发阶段/历史终止；制剂研发顺序：三类型共享</td><td>制剂研发阶段、制剂研发顺序</td></tr>
+        <tr><td>研发阶段</td><td>1</td><td>研发阶段</td><td>状态（一所补充）</td></tr>
+        <tr><td>历史终止</td><td>2</td><td>历史终止暂停</td><td>API研发阶段、状态（暂缓/暂停/终止）</td></tr>
+        <tr><td><span class="badge badge-green">自动</span></td><td>1</td><td>始终</td><td>更新人 / 更新时间</td></tr>
+        <tr><td colspan="4">完整字段清单（24 项）见《表单字段设计-F1至F6.xlsx》sheet「F5-原料药管线维护表单」（同名跨分支字段已合并共享）</td></tr>
+      </tbody>
+    </table>  <!-- F6 -->
+  <div class="card" style="border-left: 4px solid #059669;">
+    <div class="card-title">F6 技术转移维护表单 → 「技术转移数据表」 <span class="badge badge-green">写入：项目管理部</span> <span class="badge badge-gray">半年/一年更新 + 临时修改</span></div>
+    <div class="card-sub">来源：Excel「制剂技术转移计划表」「原料药技术转移表」。不做周期催收，中途临时修改随时可改。</div>
+        <table>
+      <thead><tr><th style="width:200px">字段组</th><th style="width:70px">字段数</th><th style="width:180px">显示条件</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>公共</td><td>14</td><td>始终</td><td>类别、研发产品优先顺序、项目代码、项目名称、产品分类、OEL值/PDE、科室、项目负责人、车间、6个月稳定性考察预计完成时间、CDE/US计划递交时间、US注册预计批准时间、备注</td></tr>
+        <tr><td>制剂</td><td>24</td><td>类别=制剂</td><td>剂型；工艺/分析方法/测试/预试/PV起止/生产批次/周期；欧洲UK、CDE 注册计划；原料药供应商、原料/辅料方法清单、药典方法；产品规格/模具/储存/瓶胶塞/特殊要求</td></tr>
+        <tr><td>原料药</td><td>15</td><td>类别=原料药</td><td>研究院、工艺报告开发、需研究中间体数量、分析方法验证/确认完成时间、预计需验证方法数量；产线需求（特殊设备/改造）；排产（单批占用、临床批/预试/PV起止）；物料（关键物料、新增供应商）；注册计划（CDE/UK/US 递交与批准）</td></tr>
+        <tr><td><span class="badge badge-green">自动</span></td><td>1</td><td>始终</td><td>更新人 / 更新时间</td></tr>
+        <tr><td colspan="4">完整字段清单（54 项）见《表单字段设计-F1至F6.xlsx》sheet「F6-技术转移维护表单」</td></tr>
+      </tbody>
+    </table>
+  </div>    </table>
+  </div>
+
+  <!-- 3. 展示表格设计 -->
+  <h2><span class="num">3</span>展示表格设计（7 个视图）</h2>
+  <table>
+    <thead><tr><th style="width:60px">#</th><th style="width:280px">视图</th><th>数据源</th><th>用途</th></tr></thead>
+    <tbody>
+      <tr><td><span class="badge badge-blue">T1</span></td><td><strong>项目总览看板</strong>：代码/名称/负责人/科室/类别/当前阶段/最新RAG/最新风险/预警标记/更新时间<br><strong>四维度</strong>：<span class="badge badge-purple">在研</span>（研发中）/ <span class="badge badge-green">已完成</span>（研发注册结束）/ <span class="badge badge-red">预警</span>（进度成本触发偏差）/ <span class="badge badge-blue">人员分配</span>（负责人+团队，负载评估）</td><td>F1 + F2 + B5预警</td><td>管理人/领导首屏</td></tr>
+      <tr><td><span class="badge badge-blue">T2</span></td><td><strong>进度跟踪明细表</strong>：全部填报记录，筛选（项目/负责人/周期类型/RAG/风险等级）</td><td>F2</td><td>下钻查看</td></tr>
+      <tr><td><span class="badge badge-blue">T3</span></td><td><strong>预算执行报表</strong>：立项预算/年度预算/累计实际/使用率/成本风险</td><td>F1 + F3</td><td>成本监控</td></tr>
+      <tr><td><span class="badge badge-orange">T4</span></td><td><strong>制剂管线表</strong>：已获批 / 待已申报 / 研发阶段，按管线类型筛选，显示更新时间</td><td>F4（实时）</td><td>管线总览</td></tr>
+      <tr><td><span class="badge badge-orange">T5</span></td><td><strong>原料药管线表</strong>：已获批 / 待已申报 / 研发阶段 / 历史终止，显示更新时间</td><td>F5（实时）</td><td>管线总览</td></tr>
+      <tr><td><span class="badge badge-green">T6</span></td><td><strong>技术转移计划表</strong>：制剂 + 原料药</td><td>F6（实时）</td><td>转移计划查看</td></tr>
+      <tr><td><span class="badge badge-red">T7</span></td><td><strong>风险状态看板</strong>：按风险等级/RAG 分组 + 阶段字典对照</td><td>F2 自动字段 + 各阶段配置表</td><td>管理人聚焦异常</td></tr>
+    </tbody>
+  </table>
+  <div class="note">各阶段配置及风险状态 → 导入为「阶段与风险规则表」，作为 T7 的字典数据，不开放填写。</div>
+
+  <!-- 4. 自动化任务清单 -->
+  <h2><span class="num">4</span>自动化任务清单（15 条）</h2>
+
+  <h3>A. 催收提醒（8 条）</h3>
+  <table>
+    <thead><tr><th style="width:60px">#</th><th style="width:200px">触发时间</th><th>条件</th><th>动作</th></tr></thead>
+    <tbody>
+      <tr><td><span class="badge badge-gray">A1</span></td><td>每周一 09:00（触发=当日18:00截止）</td><td>F2 周报 当前周期未提交</td><td>工作通知给负责人（含填报链接）</td></tr>
+      <tr><td><span class="badge badge-gray">A2</span></td><td>每周二 09:00</td><td>F2 周报 当前周期未提交</td><td>DING 给负责人</td></tr>
+      <tr><td><span class="badge badge-red">A3</span></td><td>每周四 09:00</td><td>F2 周报 当前周期未提交</td><td>DING + 通知上级</td></tr>
+      <tr><td><span class="badge badge-gray">A4</span></td><td>每月25号 09:00（下月1号18:00截止）</td><td>F2 月报 当前周期未提交</td><td>工作通知给负责人</td></tr>
+      <tr><td><span class="badge badge-gray">A5</span></td><td>下月2号 09:00</td><td>F2 月报 当前周期未提交</td><td>DING 给负责人</td></tr>
+      <tr><td><span class="badge badge-red">A6</span></td><td>下月4号 09:00</td><td>F2 月报 当前周期未提交</td><td>DING + 通知上级</td></tr>
+      <tr><td><span class="badge badge-orange">A7</span></td><td>每月1号 09:00</td><td><strong>F4/F5 管线类型=研发阶段/待已申报 且 更新时间 &gt; 1个月</strong></td><td>工作通知给管线维护人（项目负责人/项目管理部）</td></tr>
+      <tr><td><span class="badge badge-orange">A8</span></td><td>每季度首月1号 09:00</td><td><strong>F4/F5 管线类型=已获批/历史终止 且 更新时间 &gt; 3个月</strong></td><td>工作通知给管线维护人</td></tr>
+    </tbody>
+  </table>
+  <div class="note-warn">管线催收按"最近更新时间"判定，与填报周期解耦（研发/申报=月度，获批/历史=季度）。技术转移表（F6）不做周期催收。</div>
+
+  <h3>B. 自动计算（5 条）— 表单提交事件触发</h3>
+  <table>
+    <thead><tr><th style="width:60px">#</th><th style="width:160px">触发事件</th><th>计算逻辑</th><th>写入字段</th></tr></thead>
+    <tbody>
+      <tr><td><span class="badge badge-purple">B1</span></td><td>F2 提交/更新</td><td>实际或预计日期 − 计划日期</td><td>偏差天数</td></tr>
+      <tr><td><span class="badge badge-purple">B2</span></td><td>B1 之后</td><td>偏差阈值映射：≤1月=低 / 1~3月=中 / 3~6月=高 / &gt;6月=阻塞（阈值可配）</td><td>风险等级</td></tr>
+      <tr><td><span class="badge badge-purple">B3</span></td><td>B2 之后</td><td>无/低→🟢绿；中→🟡黄；高/阻塞→🔴红</td><td>RAG 状态</td></tr>
+      <tr><td><span class="badge badge-purple">B4</span></td><td>F3 提交/更新</td><td>累计实际使用 / 立项总预算 → 使用率；120%内=无 / 120~150%=低 / &gt;150%=高</td><td>使用率 + 成本风险</td></tr>
+      <tr style="border-top: 2px solid var(--danger);"><td><span class="badge badge-red">B5</span></td><td>B2 / B4 之后</td><td><strong>进度风险 ≥ 中 或 成本风险 ≥ 低 → 标记"预警"</strong>；预警文案（如"进度偏差 3 周，建议关注"）写入总看板</td><td>预警标记 + 预警文案</td></tr>
+    </tbody>
+  </table>
+
+  <h3>C. 定制化推送（2 条）</h3>
+  <table>
+    <thead><tr><th style="width:60px">#</th><th style="width:200px">触发时间</th><th>推送内容</th><th>接收人</th></tr></thead>
+    <tbody>
+      <tr><td><span class="badge badge-green">C1</span></td><td>每周一 19:00（截止后1小时）</td><td>本周汇总：填报率 + 风险项（RAG=黄/红）+ 未填报清单</td><td>领导 + 管理人</td></tr>
+      <tr><td><span class="badge badge-green">C2</span></td><td>每月1号 19:00（截止后1小时）</td><td>本月汇总：填报率 + 风险项 + 预算使用情况 + 环比</td><td>领导 + 管理人</td></tr>
+    </tbody>
+  </table>
+  <div class="note">C1/C2 通过 连接器 → FaaS 云函数 → Webhook 实现。</div>
+
+  <h3>D. 数据初始化（2 条）— 一次性实施任务</h3>
+  <table>
+    <thead><tr><th style="width:60px">#</th><th style="width:220px">任务</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td><span class="badge badge-gray">D1</span></td><td>Excel 管线基线数据导入</td><td>F4/F5/F6 共 68 行现有数据导入作为基线，此后转为系统内维护</td></tr>
+      <tr><td><span class="badge badge-gray">D2</span></td><td>阶段与风险规则表初始化</td><td>各阶段配置及风险状态 9 行 → 配置表</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 5. 依赖关系 -->
+  <h2><span class="num">5</span>依赖关系</h2>
+  <div class="mermaid">
+graph LR
+    D1[管线基线导入] --> F4[制剂管线表]
+    D1 --> F5[原料药管线表]
+    D1 --> F6[技术转移表]
+    F4 --> T4[制剂管线视图]
+    F5 --> T5[原料药管线视图]
+    F6 --> T6[技术转移视图]
+    D2[阶段规则表] --> B2[风险等级计算]
+    D2 --> B3[RAG映射]
+    D2 --> T7[风险状态看板]
+
+    F1[项目主数据表单] --> M[项目主数据表]
+    M --> F2[项目情况填报表]
+    F2 -->|提交| B1[偏差计算] --> B2 --> B3
+    B2 & B4 --> B5[预警标记]
+    B5 --> T1[项目总览]
+    F2 --> T1 --> T2[进度明细]
+    M --> F3[预算使用表单]
+    F3 -->|提交| B4[使用率计算]
+    F3 --> T3[预算报表]
+
+    A1-A6[周/月报催收] --> F2
+    A7-A8[管线催收] --> F4
+    A7-A8[管线催收] --> F5
+    F2 --> C1[C1周汇总] --> C2[C2月汇总]
+  </div>
+  <div class="card">
+    <strong>实施顺序：</strong>
+    <div class="flow-steps">
+      <span class="flow-step">D1/D2 数据初始化</span><span class="flow-arrow">→</span>
+      <span class="flow-step">F1 主数据</span><span class="flow-arrow">→</span>
+      <span class="flow-step">F2~F6 表单</span><span class="flow-arrow">→</span>
+      <span class="flow-step">B 类计算规则</span><span class="flow-arrow">→</span>
+      <span class="flow-step">T 类报表</span><span class="flow-arrow">→</span>
+      <span class="flow-step">A 类催收</span><span class="flow-arrow">→</span>
+      <span class="flow-step">C 类推送</span>
+    </div>
+  </div>
+
+  <!-- 6. 风险与对策 -->
+  <h2><span class="num">6</span>风险与对策</h2>
+  <table>
+    <thead><tr><th style="width:50px">#</th><th>风险</th><th>对策</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><strong>双写不一致</strong>：阶段进度/里程碑在 F2 维护，目标与预算表也有"总体进度目标"，若两处可改会打架</td><td>单一数据源：总体进度目标只在主数据表维护（只读展示），F2 仅维护"阶段进度"与"下一里程碑"</td></tr>
+      <tr><td>2</td><td><strong>重复提交</strong>：同一项目同一周期提交多次，导致报表数据失真</td><td>F2 唯一性校验（项目+周期类型+周期值），周报默认只允许一条记录，编辑覆盖</td></tr>
+      <tr><td>3</td><td><strong>偏差粒度错配</strong>：风险阈值以"月"为单位，但周报以"周"为单位填报，周报偏差可能永远触发不了"高"级风险</td><td>待确认：周报按周粒度映射，或统一按自然日折算（见 7.1）</td></tr>
+      <tr><td>4</td><td><strong>管线表字段口径与进度表不一致</strong>：F4/F5 的"阶段"与 F2 的"当前阶段"含义不同，可能误读</td><td>两表解耦：管线表按 Excel 原口径维护（获批/申报状态），进度表按周/月报口径维护，并列展示不合并</td></tr>
+      <tr><td>5</td><td><strong>管线表字段多（F4 制剂 60+ 字段，含利润/市场/注册/客户组），移动端填写负担重</strong></td><td>字段显示条件按管线类型精简（只显示本类型所需字段），优先 PC 端填报</td></tr>
+      <tr><td>6</td><td><strong>管线催收周期不固定（1个月/3个月不等）</strong></td><td>催收按"最近更新时间"判定而非固定周期，阈值可配置</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 7. 待确认事项 -->
+  <h2><span class="num">7</span>待确认事项</h2>
+  <div class="note">⚠️ 前 3 项为<b>关键业务规则</b>，需领导拍板；4~5 项为技术实现细节，默认按建议执行。</div>
+
+  <!-- 7.1 -->
+  <div class="pending-box">
+    <div class="title">🔴 7.1 偏差阈值粒度（风险如何判定"严重"）</div>
+    <div class="desc">
+      <strong>背景</strong>：「各阶段配置及风险状态」已定义进度风险规则 —— 项目比计划晚多久对应什么风险等级。<br><br>
+      <table>
+        <thead><tr><th>晚于计划</th><th>风险等级</th></tr></thead>
+        <tbody>
+          <tr><td>1 个月内</td><td><span class="badge badge-green">低风险</span></td></tr>
+          <tr><td>1~3 个月</td><td><span class="badge badge-yellow">中风险</span></td></tr>
+          <tr><td>3~6 个月</td><td><span class="badge badge-red">高风险</span></td></tr>
+          <tr><td>6 个月以上</td><td><span class="badge badge-red">阻塞</span></td></tr>
+        </tbody>
+      </table>
+      <strong>问题</strong>：这套规则按"月"设定，但周报是<strong>每周</strong>填写一次。项目晚 2 周按此规则仍属"低风险"（未满 1 个月）——周报的价值在于尽早预警，若用月度标准，预警会迟钝。
+    </div>
+    <div class="option-grid">
+      <div class="option recommended"><div class="opt-name">方案 A（推荐）<span class="rec">推荐</span></div><div class="opt-body">周报按周粒度：晚 ≤1周=低 / 1~2周=中 / &gt;2周=高；月报沿用原月度规则。预警及时，符合周报定位。</div></div>
+      <div class="option"><div class="opt-name">方案 B</div><div class="opt-body">周报月报统一用原表月度规则。实现简单，但周报预警迟钝。</div></div>
+    </div>
+    <div class="one-liner"><strong>一句话：</strong>周报的逾期风险按周算（晚 2 周就算高），还是按月算（晚 1 个月才算高）？建议按周。</div>
+  </div>
+
+  <!-- 7.2 -->
+  <div class="pending-box">
+    <div class="title">🔴 7.2 预算使用填报粒度（实际花费多久报一次）</div>
+    <div class="desc">
+      <strong>背景</strong>：系统需记录每个项目"实际使用金额"，用于计算<strong>预算使用率</strong>（实际/总预算）和<strong>成本风险</strong>（使用率超 120% = 高成本风险）。"实际使用金额"需要有人定期填报。
+    </div>
+    <div class="option-grid">
+      <div class="option recommended"><div class="opt-name">方案 A（推荐）<span class="rec">推荐</span></div><div class="opt-body">按月填报，负责人随月报一起提交当月花费。数据准、预警及时、不增加额外负担。</div></div>
+      <div class="option"><div class="opt-name">方案 B</div><div class="opt-body">按季度填报。更省事，但超预算要 3 个月后才暴露。</div></div>
+      <div class="option"><div class="opt-name">方案 C</div><div class="opt-body">按关键节点填报（每个研发阶段结束时）。与项目节奏对齐，但时间不固定易漏。</div></div>
+    </div>
+    <div class="one-liner"><strong>一句话：</strong>实际花费每月报一次（随月报），还是每季度报一次？建议每月。</div>
+  </div>
+
+  <!-- 7.3 -->
+  <div class="pending-box">
+    <div class="title">🔴 7.3 管线表更新周期确认</div>
+    <div class="desc">
+      <strong>背景</strong>：制剂/原料药管线表（F4/F5）由项目负责人、项目管理部维护，更新频率不固定（约 1 个月或 3 个月不等），未更新需触发催促。以下是系统自动催收的建议配置：
+    </div>
+    <table>
+      <thead><tr><th>管线类型</th><th>建议更新周期</th><th>催收节点</th></tr></thead>
+      <tbody>
+        <tr><td>制剂/原料药 - 研发阶段、待已申报</td><td><strong>1 个月</strong></td><td>每月1号检查，超 1 个月未更新 → 提醒维护人</td></tr>
+        <tr><td>制剂/原料药 - 已获批、历史终止暂停</td><td><strong>3 个月</strong></td><td>每季度首月1号检查，超 3 个月未更新 → 提醒维护人</td></tr>
+        <tr><td>技术转移表（F6）</td><td>半年/一年</td><td>不做周期催收，仅半年/一年更新 + 临时修改</td></tr>
+      </tbody>
+    </table>
+    <div class="one-liner"><strong>一句话：</strong>管线表更新周期按"研发/申报 = 每月，获批/历史 = 每季度"执行是否可行？</div>
+  </div>
+
+  <!-- 7.4 / 7.5 -->
+  <div class="card">
+    <div class="card-title">7.4 风险等级 → RAG 映射 <span class="badge badge-gray">默认执行</span></div>
+    <table>
+      <thead><tr><th>风险等级</th><th>RAG</th></tr></thead>
+      <tbody>
+        <tr><td>无 / 低</td><td><span class="badge badge-green">🟢 绿</span></td></tr>
+        <tr><td>中</td><td><span class="badge badge-yellow">🟡 黄</span></td></tr>
+        <tr><td>高 / 阻塞</td><td><span class="badge badge-red">🔴 红</span></td></tr>
+      </tbody>
+    </table>
+    <div class="card-title" style="margin-top:20px">7.5 阶段进度是否保留历史版本 <span class="badge badge-gray">默认执行</span></div>
+    <p style="font-size:14px">建议保留（可回溯项目进展轨迹）。</p>
+  </div>
+
+</div>
+
+<script>
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'default',
+    flowchart: { curve: 'basis', padding: 16 }
+  });
+</script>
+</body>
+</html>

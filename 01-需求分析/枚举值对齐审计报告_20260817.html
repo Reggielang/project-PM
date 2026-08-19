@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>枚举值对齐审计报告</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#ffffff; --ink:#1f2430; --muted:#66707e;
+    --line:#e3e7ee; --brand:#2f54eb; --brand-soft:#eef1fd;
+    --high:#d4380d; --high-bg:#fff1e8; --mid:#d48806; --mid-bg:#fffbe6;
+    --low:#389e0d; --low-bg:#f6ffed; --note:#722ed1; --note-bg:#f9f0ff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;}
+  .wrap{max-width:1080px;margin:0 auto;padding:32px 24px 80px;}
+  header.hero{background:var(--card);border:1px solid var(--line);border-radius:12px;
+              padding:28px 32px;margin-bottom:20px;}
+  h1{margin:0 0 6px;font-size:24px;}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:14px;}
+  .badges{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;}
+  .badge{font-size:12px;padding:3px 10px;border-radius:999px;background:var(--brand-soft);color:var(--brand);}
+  .scope{background:#fafbfc;border:1px dashed var(--line);border-radius:8px;
+         padding:12px 16px;font-size:13px;color:var(--muted);margin-top:4px;}
+  .scope b{color:var(--ink);}
+  .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px;}
+  .toolbar input{flex:0 0 160px;border:1px solid var(--line);border-radius:6px;padding:6px 10px;font-size:13px;}
+  .btn{border:1px solid var(--brand);background:var(--brand);color:#fff;border-radius:6px;
+       padding:6px 14px;font-size:13px;cursor:pointer;}
+  .btn.ghost{background:#fff;color:var(--brand);}
+  .overview{background:var(--card);border:1px solid var(--line);border-radius:12px;
+            padding:20px 24px;margin-bottom:20px;}
+  table{width:100%;border-collapse:collapse;font-size:13px;}
+  th,td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top;}
+  th{background:#fafbfc;font-weight:600;white-space:nowrap;}
+  .ov td:first-child{font-weight:600;white-space:nowrap;}
+  .lvl{font-size:12px;padding:2px 8px;border-radius:999px;white-space:nowrap;}
+  .lvl.high{background:var(--high-bg);color:var(--high);}
+  .lvl.mid{background:var(--mid-bg);color:var(--mid);}
+  .lvl.low{background:var(--low-bg);color:var(--low);}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;
+        padding:22px 26px;margin-bottom:20px;}
+  .card h2{margin:0 0 4px;font-size:17px;}
+  .card .tag{font-size:12px;color:var(--muted);margin-bottom:12px;}
+  .field-info{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 12px;}
+  .fi{font-size:12px;background:#fafbfc;border:1px solid var(--line);border-radius:6px;padding:3px 8px;color:var(--muted);}
+  .fi code{background:transparent;color:var(--brand);}
+  .box{border-left:4px solid var(--brand);background:var(--brand-soft);border-radius:0 8px 8px 0;
+       padding:10px 14px;font-size:13px;margin:10px 0;}
+  .box.high{border-color:var(--high);background:var(--high-bg);}
+  .box.mid{border-color:var(--mid);background:var(--mid-bg);}
+  .box.low{border-color:var(--low);background:var(--low-bg);}
+  .box.note{border-color:var(--note);background:var(--note-bg);}
+  .box b{display:block;margin-bottom:2px;}
+  .dtable{margin:10px 0;overflow-x:auto;}
+  .dtable td{max-width:480px;}
+  .v{font-size:12px;color:var(--muted);word-break:break-all;}
+  details{margin:10px 0 4px;font-size:13px;}
+  summary{cursor:pointer;color:var(--brand);font-size:13px;}
+  .suggest{background:#fafbfc;border:1px solid var(--line);border-radius:8px;padding:10px 14px;
+           font-size:13px;margin:10px 0;}
+  .suggest b{color:var(--ink);}
+  /* 批注 */
+  .notes{margin-top:14px;border-top:1px dashed var(--line);padding-top:12px;}
+  .notes .nh{font-size:13px;font-weight:600;color:var(--ink);margin-bottom:8px;}
+  .note-item{background:#fafbfc;border:1px solid var(--line);border-left:3px solid var(--note);
+             border-radius:6px;padding:8px 12px;margin-bottom:8px;font-size:13px;position:relative;}
+  .note-item .meta{color:var(--muted);font-size:12px;margin-bottom:2px;}
+  .note-item .del{position:absolute;top:6px;right:8px;border:none;background:transparent;
+                  color:#c4cbd6;cursor:pointer;font-size:14px;line-height:1;}
+  .note-item .del:hover{color:var(--high);}
+  .n-editor{border:1px dashed var(--note);border-radius:6px;padding:8px 12px;
+            font-size:13px;color:var(--muted);cursor:text;margin-bottom:6px;min-height:34px;}
+  .n-editor:focus{outline:none;border-color:var(--note);background:#fff;}
+  .n-editor:empty::before{content:attr(data-ph);color:#c4cbd6;}
+  .n-actions{display:none;gap:8px;}
+  .n-actions.show{display:flex;}
+  .n-actions button{font-size:12px;border-radius:6px;padding:3px 12px;cursor:pointer;}
+  .n-save{border:1px solid var(--brand);background:var(--brand);color:#fff;}
+  .n-cancel{border:1px solid var(--line);background:#fff;color:var(--muted);}
+  .addnote{font-size:12px;color:var(--brand);border:1px dashed var(--brand);background:#fff;
+           border-radius:6px;padding:4px 12px;cursor:pointer;}
+  /* 导出弹层 */
+  .mask{display:none;position:fixed;inset:0;background:rgba(20,24,35,.45);z-index:50;}
+  .mask.show{display:block;}
+  .modal{display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
+         background:#fff;border-radius:10px;padding:20px 24px;width:min(680px,92vw);z-index:51;
+         box-shadow:0 12px 40px rgba(0,0,0,.2);max-height:80vh;display:none;}
+  .modal.show{display:block;}
+  .modal h3{margin:0 0 10px;font-size:16px;}
+  .modal textarea{width:100%;height:280px;border:1px solid var(--line);border-radius:6px;
+                  padding:10px;font-size:12px;font-family:Consolas,monospace;resize:vertical;}
+  .modal .mrow{margin-top:10px;display:flex;gap:8px;justify-content:flex-end;}
+  @media print{
+    body{background:#fff;}
+    .wrap{max-width:none;padding:0;}
+    .toolbar,.n-actions,.addnote,.del,.btn,.mask,.modal{display:none!important;}
+    .card,.overview,header.hero{break-inside:avoid;border-color:#ccc;box-shadow:none;}
+    a{color:inherit;text-decoration:none;}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <h1>枚举值对齐审计报告</h1>
+  <div class="sub">制剂（F4）/ 原料药（F5）管线 + 项目主数据（F1）—— 下拉/单选字段实例值与枚举定义对照 &nbsp;|&nbsp; 供领导确认 &nbsp;|&nbsp; 2026-08-17</div>
+  <div class="badges">
+    <span class="badge">审计范围：F1（139 条）/ F4（97 条）/ F5（50 条）共 286 条实例</span>
+    <span class="badge">方法：宜搭 OpenAPI 只读拉取，未修改任何数据</span>
+  </div>
+  <div class="scope">
+    <b>审计方法说明：</b>宜搭开放 API 不返回表单下拉/单选的选项定义，本报告采用「实例存储值分布 + 设计文档 + 人工确认」三方对照。
+    已确认事项：① F4「项目最高阶段」选项<u>包含</u>「递交申报」（实例值合规）；② F4「中国/美国/欧洲市场阶段」选项为<u>纯状态词</u>（实例中的长文本均不合规）。
+    「待确认」标记项需在宜搭后台核对选项清单后拍板。本报告仅审计，<b>未对系统内任何数据做修改</b>；
+    每项问题均给出<b>建议与参考方案</b>（参考选项集 / 回填映射 / 执行步骤），供领导确认后执行。
+  </div>
+  <div class="toolbar">
+    <input id="author" placeholder="批注署名（默认：待填）" maxlength="12">
+    <button class="btn ghost" onclick="exportNotes()">导出全部批注</button>
+    <span style="font-size:12px;color:var(--muted)">批注保存在本机浏览器（不影响系统数据），打印时批注会一并输出。</span>
+  </div>
+</header>
+
+<div class="overview">
+  <table>
+    <tr><th style="width:36px">#</th><th style="width:90px">优先级</th><th style="width:70px">表单</th><th>字段</th><th>问题</th><th style="width:90px">涉及条数</th></tr>
+    <tr><td>1</td><td><span class="lvl high">高</span></td><td>F4</td><td>中国/美国/欧洲市场阶段</td><td>下拉字段被写入长文本注册描述（非选项值），且中/美/欧三列内容相同</td><td>19 条实例</td></tr>
+    <tr><td>2</td><td><span class="lvl mid">中</span></td><td>F4</td><td>是否集采</td><td>值「（此项目不考虑中国市场）」非「是/否」</td><td>1 条</td></tr>
+    <tr><td>3</td><td><span class="lvl mid">中</span></td><td>F4</td><td>是否重点考虑国外市场</td><td>值混入备注文本（是＋换行＋说明）</td><td>3 条</td></tr>
+    <tr><td>4</td><td><span class="lvl mid">中</span></td><td>F4</td><td>产品类别</td><td>7 个值命名与 F1 主数据不一致（含"用药"后缀/缩写变体）</td><td>22 条</td></tr>
+    <tr><td>5</td><td><span class="lvl mid">中</span></td><td>F4</td><td>项目最高阶段</td><td>22 条（待）已申报中仅 2 条有值，20 条为空（值本身合规）</td><td>20 条缺失</td></tr>
+    <tr><td>6</td><td><span class="lvl low">低</span></td><td>F1</td><td>项目阶段</td><td>同义变体 5 组（如「完成PV/已完成PV」「小试处方工艺开发(研究)(研究)」）</td><td>24 条</td></tr>
+    <tr><td>7</td><td><span class="lvl low">低</span></td><td>F5</td><td>制剂项目阶段</td><td>同义变体 2 组（「完成PV/PV完成」「暂停/制剂项目已暂停」）</td><td>7 条</td></tr>
+    <tr><td>8</td><td><span class="lvl low">低</span></td><td>F1/F4</td><td>管线类型 / 项目类型</td><td>实际选项与设计文档用词不符（（待）已申报；API/普通制剂）</td><td>文档更新</td></tr>
+  </table>
+</div>
+
+<!-- 卡 1 -->
+<div class="card" id="card-1">
+  <h2>1. F4 中国/美国/欧洲市场阶段 —— 下拉字段被写入长文本</h2>
+  <div class="tag">优先级：<span class="lvl high">高</span> —— 字段语义被破坏，值无法参与筛选统计</div>
+  <div class="field-info">
+    <span class="fi">中国市场阶段 <code>selectField_mssdigav</code></span>
+    <span class="fi">美国市场阶段 <code>selectField_mssdigaw</code></span>
+    <span class="fi">欧洲市场阶段 <code>selectField_mssdigax</code></span>
+    <span class="fi">控件：下拉选择</span>
+  </div>
+  <div class="box high">
+    <b>现状</b>
+    19 条实例在这三个下拉字段中存的是<b>长文本注册进度描述</b>（如「CDE 2024.10.29已获批 / UK 2024-02-12已获批」），而非状态词选项。
+    其中 17 条的中/美/欧<b>三列写入同一段文本</b>（各国应各自独立状态，现为合并描述）；另有 ET142、CA214 的欧洲列为「暂缓」（疑似合规状态词，待后台核对）。
+  </div>
+  <div class="dtable">
+    <table>
+      <tr><th style="width:110px">项目代码</th><th style="width:80px">管线类型</th><th>当前值（完整内容见悬浮提示）</th></tr>
+      <tr><td>CA218</td><td>已获批</td><td class="v" title="2025.05.13已获批">2025.05.13已获批</td></tr>
+      <tr><td>PB154</td><td>已获批</td><td class="v" title="2025.06.04已获批">2025.06.04已获批</td></tr>
+      <tr><td>ME220</td><td>已获批</td><td class="v" title="CDE  2025-03-14已获批">CDE  2025-03-14已获批</td></tr>
+      <tr><td>TE069</td><td>已获批</td><td class="v" title="CDE 2024.10.29已获批 / UK 2024-02-12已获批">CDE 2024.10.29已获批 / UK 2024-02-12已获批</td></tr>
+      <tr><td>MO156</td><td>已获批</td><td class="v" title="CDE 2024.11.22已获批">CDE 2024.11.22已获批</td></tr>
+      <tr><td>AM059</td><td>已获批</td><td class="v" title="CDE 2024.11.22已获批 / 欧洲：取消 / 美国：审评中">CDE 2024.11.22已获批 / 欧洲：取消 / 美国：审评中</td></tr>
+      <tr><td>CY062-1</td><td>已获批</td><td class="v" title="CDE 2024.10.16已获批">CDE 2024.10.16已获批</td></tr>
+      <tr><td>ME187</td><td>已获批</td><td class="v" title="CDE 2024.09.26已获批">CDE 2024.09.26已获批</td></tr>
+      <tr><td>AC051</td><td>已获批</td><td class="v" title="6g/30ml CDE已获批 / DCP程序：于2024-12-18收到EOP，目前DCP程序4个国家，全部都已获得批件 / 美国：审评中">6g/30ml CDE已获批 / DCP程序4国已获批件 / 美国：审评中</td></tr>
+      <tr><td>CY018</td><td>已获批</td><td class="v" title="CDE 2024.08.20已获批 / US：2024.12.19获批 / CA（1g,2g）：2024.03.28 获批 / EU：2024.10.23 EOP / 爱尔兰（200mg,500mg,1g,2g）：2024.12.06 获批 / 葡萄牙（500mg,1g）：2024.12.10 获批 / 法国：2024.12.17 获批 / BG（500mg,1g,2g）：2024.12.03 获批">CDE 2024.08.20已获批 / US：2024.12.19获批 / 多国获批…</td></tr>
+      <tr><td>MT002</td><td>已获批</td><td class="v" title="2ml:50mg 2024.04.11 CDE已获批 / 10ml:1g 2024.09.10 CDE已获批">2ml:50mg 2024.04.11 CDE已获批 / 10ml:1g 2024.09.10 CDE已获批</td></tr>
+      <tr><td>CA060</td><td>已获批</td><td class="v" title="CDE已获批">CDE已获批</td></tr>
+      <tr><td>MT002-2</td><td>已获批</td><td class="v" title="CDE已获批">CDE已获批</td></tr>
+      <tr><td>VO052</td><td>已获批</td><td class="v" title="IE已获批">IE已获批</td></tr>
+      <tr><td>DE097</td><td>已获批</td><td class="v" title="CDE已获批">CDE已获批</td></tr>
+      <tr><td>DI217</td><td>已获批</td><td class="v" title="CDE已获批">CDE已获批</td></tr>
+      <tr><td>FL058</td><td>已获批</td><td class="v" title="中国：已获批 / 欧洲：取消 / 美国：2026.02.20获批 / ；FL058-1 / 增补100ml/2.5g规格 / 100ml-PAS已于2026.07.06获批；">中国：已获批 / 欧洲：取消 / 美国：2026.02.20获批 / FL058-1 增补规格…</td></tr>
+      <tr><td>ET142</td><td>已获批</td><td class="v">仅欧洲列＝「暂缓」（疑似合规，待核对）</td></tr>
+      <tr><td>CA214</td><td>已获批</td><td class="v">仅欧洲列＝「暂缓」（疑似合规，待核对）</td></tr>
+    </table>
+  </div>
+  <div class="suggest"><b>建议（参考）：</b>① 在宜搭后台核对三字段标准状态词选项，参考选项集：<u>已获批 / 审评中 / 申报中 / 暂缓 / 取消</u>；② 按下表参考值逐条回填（基于文本关键词推断，需负责人复核）；③ 注册进度描述内容如需保留，移入「中国/美国/欧洲注册」长文本字段，下拉只留状态词。</div>
+  <div class="dtable">
+    <table>
+      <tr><th style="width:80px">项目代码</th><th>文本关键词</th><th style="width:70px">中国</th><th style="width:70px">美国</th><th style="width:70px">欧洲</th></tr>
+      <tr><td>CA218</td><td class="v">2025.05.13已获批（未指明国家）</td><td>待确认</td><td>待确认</td><td>待确认</td></tr>
+      <tr><td>PB154</td><td class="v">2025.06.04已获批（未指明国家）</td><td>待确认</td><td>待确认</td><td>待确认</td></tr>
+      <tr><td>ME220</td><td class="v">CDE 2025-03-14已获批</td><td>已获批</td><td>待确认</td><td>待确认</td></tr>
+      <tr><td>TE069</td><td class="v">CDE 2024.10.29已获批 / UK 2024-02-12已获批</td><td>已获批</td><td>待确认</td><td>已获批</td></tr>
+      <tr><td>MO156</td><td class="v">CDE 2024.11.22已获批</td><td>已获批</td><td>待确认</td><td>待确认</td></tr>
+      <tr><td>AM059</td><td class="v">CDE已获批 / 欧洲：取消 / 美国：审评中</td><td>已获批</td><td>审评中</td><td>取消</td></tr>
+      <tr><td>CY062-1</td><td class="v">CDE 2024.10.16已获批</td><td>已获批</td><td>待确认</td><td>待确认</td></tr>
+      <tr><td>ME187</td><td class="v">CDE 2024.09.26已获批</td><td>已获批</td><td>待确认</td><td>待确认</td></tr>
+      <tr><td>AC051</td><td class="v">6g/30ml CDE已获批 / DCP 4国已获批件 / 美国：审评中</td><td>已获批</td><td>审评中</td><td>已获批</td></tr>
+      <tr><td>CY018</td><td class="v">CDE已获批 / US：2024.12.19获批 / EU：EOP / 多国获批</td><td>已获批</td><td>已获批</td><td>已获批</td></tr>
+      <tr><td>MT002</td><td class="v">2ml:50mg CDE已获批 / 10ml:1g CDE已获批</td><td>已获批</td><td>待确认</td><td>待确认</td></tr>
+      <tr><td>CA060</td><td class="v">CDE已获批</td><td>已获批</td><td>待确认</td><td>待确认</td></tr>
+      <tr><td>MT002-2</td><td class="v">CDE已获批</td><td>已获批</td><td>待确认</td><td>待确认</td></tr>
+      <tr><td>VO052</td><td class="v">IE（爱尔兰）已获批</td><td>待确认</td><td>待确认</td><td>已获批</td></tr>
+      <tr><td>DE097</td><td class="v">CDE已获批</td><td>已获批</td><td>待确认</td><td>待确认</td></tr>
+      <tr><td>DI217</td><td class="v">CDE已获批</td><td>已获批</td><td>待确认</td><td>待确认</td></tr>
+      <tr><td>FL058</td><td class="v">中国：已获批 / 欧洲：取消 / 美国：2026.02.20获批</td><td>已获批</td><td>已获批</td><td>取消</td></tr>
+      <tr><td>ET142</td><td class="v">仅欧洲列＝「暂缓」</td><td>—</td><td>—</td><td>暂缓*</td></tr>
+      <tr><td>CA214</td><td class="v">仅欧洲列＝「暂缓」</td><td>—</td><td>—</td><td>暂缓*</td></tr>
+    </table>
+    <div class="v" style="padding:4px 2px">* 「暂缓」如属合法选项则无需改动；「待确认」= 文本未指明该国状态，需负责人核对。</div>
+  </div>
+</div>
+
+<!-- 卡 2 -->
+<div class="card" id="card-2">
+  <h2>2. F4 是否集采 —— 1 条值非「是/否」</h2>
+  <div class="tag">优先级：<span class="lvl mid">中</span></div>
+  <div class="field-info">
+    <span class="fi">是否集采 <code>radioField_msr8w7ma</code></span>
+    <span class="fi">控件：单选（选项：是 / 否）</span>
+  </div>
+  <div class="box mid">
+    <b>现状</b>
+    LA231（管线类型：（待）已申报）的值为「（此项目不考虑中国市场）」——该内容实际是<b>市场策略说明</b>，不是「是/否」。
+  </div>
+  <div class="dtable">
+    <table>
+      <tr><th style="width:110px">项目代码</th><th style="width:80px">管线类型</th><th>当前值</th></tr>
+      <tr><td>LA231</td><td>（待）已申报</td><td class="v">（此项目不考虑中国市场）</td></tr>
+    </table>
+  </div>
+  <div class="suggest"><b>建议（参考）：</b>值改为「否」，「此项目不考虑中国市场」的市场策略说明移入备注字段（LA231 为（待）已申报，可放「（待）已申报-备注」）。参考处理方式：
+  <br>　· 若该产品后续可能进入集采评估 → 填「否」+ 备注说明，保持口径干净；
+  <br>　· 若「是否集采」对不考虑中国市场的项目无意义 → 维持选项口径「是/否」不变，仅在备注说明市场策略，不扩充选项。</div>
+</div>
+
+<!-- 卡 3 -->
+<div class="card" id="card-3">
+  <h2>3. F4 是否重点考虑国外市场 —— 3 条值混入备注文本</h2>
+  <div class="tag">优先级：<span class="lvl mid">中</span></div>
+  <div class="field-info">
+    <span class="fi">是否重点考虑国外市场 <code>radioField_msr8w7lu</code></span>
+    <span class="fi">控件：单选（选项：是 / 否）</span>
+  </div>
+  <div class="box mid">
+    <b>现状</b>
+    3 条实例的值为「是」＋换行＋备注说明（源文件该列自带备注文本，导入时一并写入单选字段）。
+  </div>
+  <div class="dtable">
+    <table>
+      <tr><th style="width:110px">项目代码</th><th style="width:80px">管线类型</th><th>当前值</th></tr>
+      <tr><td>SZ273</td><td>（待）已申报</td><td class="v">是（欧洲1.8分，仅跟随。注意欧洲共2种包装形式：3袋/盒、30袋/盒）</td></tr>
+      <tr><td>MT002-2</td><td>（待）已申报</td><td class="v">是（外包给合作方，合作商谈中）</td></tr>
+      <tr><td>MT002-3</td><td>（待）已申报</td><td class="v">是（外包给合作方，合作商谈中）</td></tr>
+    </table>
+  </div>
+  <div class="suggest"><b>建议（参考）：</b>三值改为「是」，备注内容移入备注字段：
+  <br>　· SZ273：「欧洲1.8分，仅跟随。注意欧洲共2种包装形式：3袋/盒、30袋/盒」→「（待）已申报-备注」；
+  <br>　· MT002-2 / MT002-3：「外包给合作方，合作商谈中」→「（待）已申报-备注」。
+  <br>　<b>预防措施（参考）：</b>在填报端对单选字段增加校验（不允许含换行/仅允许选项值），从源头杜绝此类值混入。</div>
+</div>
+
+<!-- 卡 4 -->
+<div class="card" id="card-4">
+  <h2>4. F4 产品类别 —— 7 个值与 F1 主数据命名不一致（22 条）</h2>
+  <div class="tag">优先级：<span class="lvl mid">中</span></div>
+  <div class="field-info">
+    <span class="fi">F4 产品类别 <code>selectField_msr8w7la</code>（23 个不同值）</span>
+    <span class="fi">F1 产品类别 <code>selectField_mssa90q3</code>（17 个不同值）</span>
+    <span class="fi">控件：下拉（疑似开放自定义新增）</span>
+  </div>
+  <div class="box mid">
+    <b>现状</b>
+    F4 的 23 个类别值中，7 个在 F1 主数据中从未出现（命名变体：带「用药」后缀、缩写、单字），涉及 22 条实例。
+    同类项目在两表中被统计为不同类别，将影响按类别筛选/汇总。
+  </div>
+  <div class="dtable">
+    <table>
+      <tr><th style="width:230px">F4 当前值（非标准）</th><th style="width:150px">条数</th><th style="width:150px">F1 标准写法</th><th>项目代码</th></tr>
+      <tr><td>抗肿瘤及肿瘤相关用药</td><td>12</td><td>抗肿瘤及肿瘤相关</td><td class="v">FU021、ZO014-1、ZO014-2、FL058、EP036、PL019、BO008、PA020、IR012、BE006、PA015、OX013</td></tr>
+      <tr><td>心脑血管</td><td>3</td><td>心血管系统</td><td class="v">LA231、NI225、NI215</td></tr>
+      <tr><td>抗肿瘤</td><td>2</td><td>抗肿瘤及肿瘤相关</td><td class="v">HY-1030-TA、HY-1029-TA</td></tr>
+      <tr><td>神经系统用药</td><td>2</td><td>神经系统</td><td class="v">SO048、LE049</td></tr>
+      <tr><td>心血管系统用药</td><td>1</td><td>心血管系统</td><td class="v">MI067</td></tr>
+      <tr><td>骨骼与肌肉用药</td><td>1</td><td>骨骼与肌肉</td><td class="v">CI042</td></tr>
+      <tr><td>神经</td><td>1</td><td>神经系统</td><td class="v">BU094-1</td></tr>
+    </table>
+  </div>
+  <details>
+    <summary>两表「产品类别」全量值分布对照（F1 17 值 / F4 23 值）</summary>
+    <div class="dtable">
+      <table>
+        <tr><th style="width:230px">F1 主数据值</th><th style="width:70px">条数</th><th style="width:230px">F4 值</th><th style="width:70px">条数</th><th>备注</th></tr>
+        <tr><td>抗肿瘤及肿瘤相关</td><td>48</td><td>抗肿瘤及肿瘤相关</td><td>38</td><td class="v">—</td></tr>
+        <tr><td>消化系统及代谢</td><td>8</td><td>消化系统及代谢</td><td>9</td><td class="v">—</td></tr>
+        <tr><td>心血管系统</td><td>6</td><td>心血管系统</td><td>2</td><td class="v">—</td></tr>
+        <tr><td>抗感染</td><td>7</td><td>抗感染</td><td>7</td><td class="v">—</td></tr>
+        <tr><td>血液</td><td>4</td><td>血液</td><td>4</td><td class="v">—</td></tr>
+        <tr><td>神经系统</td><td>3</td><td>神经系统</td><td>—</td><td class="v">F4 用「神经」1、「神经系统用药」2</td></tr>
+        <tr><td>其他</td><td>3</td><td>其他</td><td>3</td><td class="v">—</td></tr>
+        <tr><td>精神神经</td><td>2</td><td>精神神经</td><td>2</td><td class="v">—</td></tr>
+        <tr><td>骨骼与肌肉</td><td>2</td><td>骨骼与肌肉</td><td>1</td><td class="v">F4 另有「骨骼与肌肉用药」1</td></tr>
+        <tr><td>内分泌</td><td>1</td><td>内分泌</td><td>1</td><td class="v">—</td></tr>
+        <tr><td>子宫内膜异位症</td><td>1</td><td>子宫内膜异位症</td><td>1</td><td class="v">—</td></tr>
+        <tr><td>妇科</td><td>1</td><td>妇科</td><td>1</td><td class="v">—</td></tr>
+        <tr><td>眼科</td><td>1</td><td>眼科</td><td>1</td><td class="v">—</td></tr>
+        <tr><td>自免</td><td>1</td><td>自免</td><td>2</td><td class="v">疑似同一语义两处缩写，建议统一</td></tr>
+        <tr><td>肌肉与骨骼</td><td>1</td><td>—</td><td>—</td><td class="v">与「骨骼与肌肉」疑似同义，建议统一</td></tr>
+        <tr><td>呼吸系统</td><td>1</td><td>呼吸系统</td><td>1</td><td class="v">—</td></tr>
+        <tr><td>解毒剂</td><td>1</td><td>解毒剂</td><td>1</td><td class="v">—</td></tr>
+        <tr><td>—</td><td>—</td><td>抗肿瘤及肿瘤相关用药</td><td>12</td><td class="v">非标准，见上表</td></tr>
+        <tr><td>—</td><td>—</td><td>心脑血管</td><td>3</td><td class="v">非标准，见上表</td></tr>
+        <tr><td>—</td><td>—</td><td>抗肿瘤</td><td>2</td><td class="v">非标准，见上表</td></tr>
+        <tr><td>—</td><td>—</td><td>神经系统用药</td><td>2</td><td class="v">非标准，见上表</td></tr>
+        <tr><td>—</td><td>—</td><td>心血管系统用药</td><td>1</td><td class="v">非标准，见上表</td></tr>
+        <tr><td>—</td><td>—</td><td>骨骼与肌肉用药</td><td>1</td><td class="v">非标准，见上表</td></tr>
+        <tr><td>—</td><td>—</td><td>神经</td><td>1</td><td class="v">非标准，见上表</td></tr>
+      </table>
+    </div>
+  </details>
+  <div class="suggest"><b>建议（参考）：</b>以 F1 主数据选项为准统一，推荐按上表映射（12 条「…用药」去后缀、3 条「心脑血管」改「心血管系统」等）。执行顺序：
+  <br>　① 先关闭 F4「产品类别」下拉的自定义新增功能，防止选项继续膨胀；
+  <br>　② 在宜搭后台删除/停用 7 个冗余选项（或重命名为标准写法）；
+  <br>　③ 22 条实例值统一为 F1 标准写法；
+  <br>　④ 同步核对 F1 侧 17 个选项本身是否为最终口径（如「自免」vs「骨骼与肌肉/肌肉与骨骼」等是否需要合并，见上表）。
+  <br><u>参考映射</u>：抗肿瘤及肿瘤相关用药→抗肿瘤及肿瘤相关｜心脑血管→心血管系统｜抗肿瘤→抗肿瘤及肿瘤相关｜神经系统用药→神经系统｜心血管系统用药→心血管系统｜骨骼与肌肉用药→骨骼与肌肉｜神经→神经系统</div>
+</div>
+
+<!-- 卡 5 -->
+<div class="card" id="card-5">
+  <h2>5. F4 项目最高阶段 —— 覆盖缺失（20/22 为空）</h2>
+  <div class="tag">优先级：<span class="lvl mid">中</span></div>
+  <div class="field-info">
+    <span class="fi">项目最高阶段 <code>selectField_msscc3bg</code></span>
+    <span class="fi">控件：下拉（选项已确认含「递交申报」）</span>
+    <span class="fi">适用：管线类型＝（待）已申报</span>
+  </div>
+  <div class="box mid">
+    <b>现状</b>
+    22 条（待）已申报实例中仅 2 条有值（NU243、LA114＝「递交申报」，值合规），其余 20 条为空。
+    若该字段用于展示管线所处申报阶段，缺失将导致视图无法按阶段归类。
+  </div>
+  <div class="dtable">
+    <table>
+      <tr><th style="width:110px">项目代码</th><th style="width:80px">管线类型</th><th>当前值</th></tr>
+      <tr><td>NU243</td><td>（待）已申报</td><td>递交申报 ✓ 合规</td></tr>
+      <tr><td>LA114</td><td>（待）已申报</td><td>递交申报 ✓ 合规</td></tr>
+      <tr><td colspan="2">其余 20 条（待）已申报</td><td>（空）待补</td></tr>
+    </table>
+  </div>
+  <div class="suggest"><b>建议（参考）：</b>若该字段用于视图按申报阶段归类，建议全量补填。参考候选选项集：<u>待申报 / 递交申报 / 审评中 / 已获批</u>（最终以宜搭后台现有选项为准，请提供选项全集）。
+  <br>　· 若 20 条项目当前均处于递交申报前后，可批量填「递交申报」并逐一复核；
+  <br>　· 若阶段参差不齐（如有部分已获批/审评中），则按实际状态逐条选择；
+  <br>　· 若领导认为该字段仅对部分项目有意义（如仅关注递交后的项目），可维持现状并说明原因。</div>
+</div>
+
+<!-- 卡 6 -->
+<div class="card" id="card-6">
+  <h2>6. F1 项目阶段 —— 同义变体 5 组（24 条）</h2>
+  <div class="tag">优先级：<span class="lvl low">低</span></div>
+  <div class="field-info">
+    <span class="fi">项目阶段 <code>selectField_mssc233l</code></span>
+    <span class="fi">控件：下拉</span>
+  </div>
+  <div class="box low">
+    <b>现状</b>
+    共 13 个不同值（57 条为空）。同一语义存在多种写法，下拉选项疑似包含冗余项，需确认标准选项集。
+  </div>
+  <details>
+    <summary>全部值分布（13 值 / 82 条有值）</summary>
+    <div class="dtable">
+      <table>
+        <tr><th>值</th><th>条数</th><th>备注</th></tr>
+        <tr><td>已获批</td><td>46</td><td class="v">—</td></tr>
+        <tr><td>完成PV</td><td>8</td><td class="v">变体：与「已完成PV」同义</td></tr>
+        <tr><td>处方工艺开发中</td><td>4</td><td class="v">—</td></tr>
+        <tr><td>研发中</td><td>4</td><td class="v">—</td></tr>
+        <tr><td>待启动</td><td>3</td><td class="v">变体：与「待有客户后启动」语义接近</td></tr>
+        <tr><td>技术转移进行中</td><td>3</td><td class="v">变体：与「技术转移阶段」同义</td></tr>
+        <tr><td>专业审评中</td><td>3</td><td class="v">—</td></tr>
+        <tr><td>已完成PV</td><td>3</td><td class="v">变体：与「完成PV」同义</td></tr>
+        <tr><td>小试处方工艺开发研究</td><td>2</td><td class="v">变体：与「小试处方工艺开发/小试处方工艺研究」同义</td></tr>
+        <tr><td>小试处方工艺研究</td><td>2</td><td class="v">变体：同上</td></tr>
+        <tr><td>小试处方工艺开发</td><td>1</td><td class="v">变体：同上</td></tr>
+        <tr><td>原料药审计</td><td>1</td><td class="v">是否选项待确认</td></tr>
+        <tr><td>待有客户后启动</td><td>1</td><td class="v">变体：与「待启动」语义接近</td></tr>
+        <tr><td>技术转移阶段</td><td>1</td><td class="v">变体：与「技术转移进行中」同义</td></tr>
+      </table>
+    </div>
+  </details>
+  <div class="dtable">
+    <table>
+      <tr><th style="width:200px">变体组</th><th style="width:110px">条数</th><th>项目代码</th></tr>
+      <tr><td>完成PV / 已完成PV</td><td>8 + 3</td><td class="v">IF145、OL311、SZ273、LO141、BU094-1、NE284、TR144、LU172 / MT002-3、AM161、SU083</td></tr>
+      <tr><td>小试处方工艺开发 / 开发研究 / 研究</td><td>1 + 2 + 2</td><td class="v">SE322 / BL302、OL293 / TR285、BU275</td></tr>
+      <tr><td>技术转移进行中 / 技术转移阶段</td><td>3 + 1</td><td class="v">PA280、OZ278、MI283 / HY-1016</td></tr>
+      <tr><td>待启动 / 待有客户后启动</td><td>3 + 1</td><td class="v">GL299-1、AV319、CR287 / HY-1030-TA</td></tr>
+    </table>
+  </div>
+  <div class="suggest"><b>建议（参考）：</b>提供 F1 项目阶段标准选项全集；若以现值为基础收敛，参考选项集（9 项）：<u>已获批 / 完成PV / 专业审评中 / 处方工艺开发中 / 小试处方工艺研究 / 技术转移进行中 / 待启动 / 研发中 / 原料药审计</u>。
+  <br>　· 完成PV、已完成PV → 统一「完成PV」；
+  <br>　· 小试处方工艺开发、小试处方工艺开发研究、小试处方工艺研究 → 统一「小试处方工艺研究」；
+  <br>　· 技术转移进行中、技术转移阶段 → 统一「技术转移进行中」；
+  <br>　· 待启动、待有客户后启动 → 建议统一「待启动」（如需保留"等客户"语义，在备注说明）；
+  <br>　· 原料药审计（1 条）语义独立，确认是否为正式选项，若否归入「研发中」或备注。</div>
+</div>
+
+<!-- 卡 7 -->
+<div class="card" id="card-7">
+  <h2>7. F5 制剂项目阶段 —— 同义变体 2 组（7 条）</h2>
+  <div class="tag">优先级：<span class="lvl low">低</span></div>
+  <div class="field-info">
+    <span class="fi">制剂项目阶段 <code>selectField_mssc4xk1</code></span>
+    <span class="fi">控件：下拉</span>
+  </div>
+  <div class="box low">
+    <b>现状</b>
+    共 10 个不同值（32 条为空）。2 组同义变体；且与 F1「项目阶段」为两套独立枚举（语义重叠），建议统一口径。
+  </div>
+  <details>
+    <summary>全部值分布（10 值 / 18 条有值）</summary>
+    <div class="dtable">
+      <table>
+        <tr><th>值</th><th>条数</th><th>备注</th></tr>
+        <tr><td>专业审评中</td><td>4</td><td class="v">—</td></tr>
+        <tr><td>完成PV</td><td>3</td><td class="v">变体：与「PV完成」同义</td></tr>
+        <tr><td>研发中</td><td>2</td><td class="v">—</td></tr>
+        <tr><td>暂停</td><td>2</td><td class="v">变体：与「制剂项目已暂停」同义</td></tr>
+        <tr><td>非临床研究</td><td>2</td><td class="v">—</td></tr>
+        <tr><td>制剂项目已暂停</td><td>1</td><td class="v">变体：与「暂停」同义</td></tr>
+        <tr><td>已申报IND</td><td>1</td><td class="v">—</td></tr>
+        <tr><td>PV完成</td><td>1</td><td class="v">变体：与「完成PV」同义</td></tr>
+        <tr><td>已获批</td><td>1</td><td class="v">—</td></tr>
+        <tr><td>待启动</td><td>1</td><td class="v">—</td></tr>
+      </table>
+    </div>
+  </details>
+  <div class="dtable">
+    <table>
+      <tr><th style="width:200px">变体组</th><th style="width:110px">条数</th><th>产品代码</th></tr>
+      <tr><td>完成PV / PV完成</td><td>3 + 1</td><td class="v">LO141-A、NU243-A、SU083-A / SZ273-A</td></tr>
+      <tr><td>暂停 / 制剂项目已暂停</td><td>2 + 1</td><td class="v">ME093-A、IX239-A / OR200-A</td></tr>
+    </table>
+  </div>
+  <div class="suggest"><b>建议（参考）：</b>确认标准选项集；若以现值为基础收敛，参考选项集（8 项）：<u>已获批 / 已申报IND / 专业审评中 / 完成PV / 非临床研究 / 研发中 / 待启动 / 暂停</u>。
+  <br>　· 完成PV、PV完成 → 统一「完成PV」；
+  <br>　· 暂停、制剂项目已暂停 → 统一「暂停」；
+  <br>　· <b>口径建议：</b>与 F1「项目阶段」为两套独立枚举（语义重叠），建议两表单统一为同一套阶段口径，避免跨表统计时对不上（如 F1 用「完成PV」、F5 曾有「PV完成」）。</div>
+</div>
+
+<!-- 卡 8 -->
+<div class="card" id="card-8">
+  <h2>8. F1/F4 命名与设计文档不符 —— 文档口径更新</h2>
+  <div class="tag">优先级：<span class="lvl low">低</span></div>
+  <div class="box low">
+    <b>现状</b>
+    ① F4「管线类型」实际选项为「已获批 / <b>（待）已申报</b> / 研发阶段」（括号为选项一部分），而《表单表格拆解与自动化规划》及任务清单中写作「待已申报」；
+    ② F1「项目类型」实际选项为「API / 普通制剂」，设计文档写作「普通 / 复杂 / 改良新」。两者均为<b>文档口径</b>问题，数据本身自洽。
+  </div>
+  <div class="dtable">
+    <table>
+      <tr><th>表单</th><th>字段</th><th>实际选项（实例值）</th><th>设计文档写法</th></tr>
+      <tr><td>F4</td><td>管线类型</td><td>已获批（50）/ （待）已申报（22）/ 研发阶段（25）</td><td>已获批 / 待已申报 / 研发阶段</td></tr>
+      <tr><td>F1</td><td>项目类型</td><td>API（48）/ 普通制剂（91）</td><td>普通 / 复杂 / 改良新</td></tr>
+    </table>
+  </div>
+  <div class="suggest"><b>建议（参考）：</b>两处均为文档口径问题，数据自洽，无需改数据，只需二选一：
+  <br>　① <b>推荐：文档按实际选项更新</b>——《表单表格拆解与自动化规划》及任务清单中「待已申报」改为「（待）已申报」，「普通/复杂/改良新」改为「API/普通制剂」（零风险，不触碰系统数据）；
+  <br>　② 若「（待）已申报」「API/普通制剂」的命名本身需要调整（如去括号、改为「复杂/改良新」体系），则需改表单选项并同步更新相关实例值（涉及数据变更，需另行审批执行）。</div>
+</div>
+
+<div class="notes" id="notes-foot" style="margin-top:24px">
+  <div class="nh">报告说明</div>
+  <div class="scope" style="margin:0">
+    本报告由宜搭开放 API 只读读取生成（2026-08-17），共核验 286 条实例的全部下拉/单选字段，<b>未对系统数据做任何修改</b>。
+    请在每张卡片下方「领导批注」处填写意见（署名见页首输入框），批注保存在本机浏览器；点击「导出全部批注」可复制批注文本存档或回传。
+    涉及字段修改的执行需在本报告确认后另行操作。
+  </div>
+</div>
+
+<div class="mask" id="mask" onclick="closeModal()"></div>
+<div class="modal" id="modal">
+  <h3>批注导出</h3>
+  <textarea id="modalText" readonly></textarea>
+  <div class="mrow">
+    <button class="btn ghost" onclick="copyModal()">复制</button>
+    <button class="btn" onclick="closeModal()">关闭</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  var LS_NS = 'enum-audit-2026-08-17';
+  var authorEl = document.getElementById('author');
+  var savedAuthor = localStorage.getItem(LS_NS + ':author');
+  if (savedAuthor) authorEl.value = savedAuthor;
+  authorEl.addEventListener('input', function(){
+    localStorage.setItem(LS_NS + ':author', authorEl.value.trim());
+  });
+
+  function getAuthor(){
+    return (authorEl.value.trim()) || '待填';
+  }
+  function keyOf(cardId){ return LS_NS + ':' + cardId; }
+  function load(cardId){
+    try{ return JSON.parse(localStorage.getItem(keyOf(cardId)) || '[]'); }
+    catch(e){ return []; }
+  }
+  function save(cardId, list){
+    localStorage.setItem(keyOf(cardId), JSON.stringify(list));
+  }
+  function esc(s){
+    return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+  function fmtTime(iso){
+    var d = new Date(iso);
+    function p(n){ return (n<10?'0':'')+n; }
+    return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());
+  }
+  function render(card){
+    var cardId = card.id;
+    var box = card.querySelector('.notes');
+    var list = load(cardId);
+    box.querySelectorAll('.note-item').forEach(function(el){ el.remove(); });
+    list.forEach(function(n, i){
+      var item = document.createElement('div');
+      item.className = 'note-item';
+      item.innerHTML = '<div class="meta">' + esc(n.author) + ' · ' + fmtTime(n.t) + '</div>' +
+        '<div>' + esc(n.text).replace(/\n/g,'<br>') + '</div>' +
+        '<button class="del" title="删除" onclick="delNote(\'' + cardId + '\',' + i + ')">×</button>';
+      var actions = box.querySelector('.n-actions');
+      box.insertBefore(item, actions);
+    });
+  }
+  function addEditor(card){
+    var box = card.querySelector('.notes');
+    var editor = box.querySelector('.n-editor');
+    var actions = box.querySelector('.n-actions');
+    if (editor) return; // 已存在编辑区
+    var div = document.createElement('div');
+    div.className = 'n-editor';
+    div.setAttribute('contenteditable','true');
+    div.setAttribute('data-ph','输入批注内容，Enter 保存，Esc 取消…');
+    div.textContent = '';
+    box.insertBefore(div, actions);
+    actions.classList.add('show');
+    actions.querySelector('.n-save').setAttribute('data-card', card.id);
+    div.focus();
+    div.addEventListener('keydown', function(e){
+      if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); saveNote(card.id, div, actions); }
+      else if (e.key === 'Escape'){ cancelEditor(card); }
+    });
+    if (div.getAttribute('data-ph')){
+      // 用 ::before 展示 placeholder，避免把占位符写进正文
+      div.dataset.ph = div.getAttribute('data-ph');
+    }
+  }
+  function saveNote(cardId, editor, actions){
+    var text = (editor.textContent || '').trim();
+    if (!text){ cancelEditor(document.getElementById(cardId)); return; }
+    var list = load(cardId);
+    list.push({ t: new Date().toISOString(), author: getAuthor(), text: text });
+    save(cardId, list);
+    render(document.getElementById(cardId));
+  }
+  function cancelEditor(card){
+    var box = card.querySelector('.notes');
+    var editor = box.querySelector('.n-editor');
+    if (editor) editor.remove();
+    box.querySelector('.n-actions').classList.remove('show');
+  }
+  function initCard(card){
+    if (!card.querySelector('.notes')){
+      var ns = document.createElement('div');
+      ns.className = 'notes';
+      ns.innerHTML = '<div class="nh">领导批注</div>' +
+        '<div class="n-actions"><button class="n-save">保存</button><button class="n-cancel">取消</button></div>' +
+        '<button class="addnote">＋ 添加批注</button>';
+      card.appendChild(ns);
+      var addBtn = ns.querySelector('.addnote');
+      addBtn.addEventListener('click', function(){ addEditor(card); });
+      ns.querySelector('.n-save').addEventListener('click', function(){
+        var editor = card.querySelector('.n-editor');
+        if (editor) saveNote(card.id, editor, ns.querySelector('.n-actions'));
+      });
+      ns.querySelector('.n-cancel').addEventListener('click', function(){ cancelEditor(card); });
+    }
+    render(card);
+  }
+  document.querySelectorAll('.card').forEach(initCard);
+  window.delNote = function(cardId, i){
+    var list = load(cardId);
+    list.splice(i, 1);
+    save(cardId, list);
+    render(document.getElementById(cardId));
+  };
+  window.exportNotes = function(){
+    var lines = ['枚举值对齐审计报告 · 批注导出 · ' + new Date().toLocaleString('zh-CN'), '===================='];
+    document.querySelectorAll('.card').forEach(function(card){
+      var title = card.querySelector('h2').textContent;
+      var list = load(card.id);
+      lines.push(''); lines.push('【' + title + '】');
+      if (!list.length){ lines.push('（无批注）'); }
+      list.forEach(function(n){
+        lines.push('  [' + n.author + ' ' + fmtTime(n.t) + '] ' + n.text);
+      });
+    });
+    document.getElementById('modalText').value = lines.join('\n');
+    document.getElementById('mask').classList.add('show');
+    document.getElementById('modal').classList.add('show');
+  };
+  window.closeModal = function(){
+    document.getElementById('mask').classList.remove('show');
+    document.getElementById('modal').classList.remove('show');
+  };
+  window.copyModal = function(){
+    var ta = document.getElementById('modalText');
+    ta.select();
+    try{ document.execCommand('copy'); }catch(e){}
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(ta.value).catch(function(){});
+    }
+  };
+})();
+</script>
+</body>
+</html>

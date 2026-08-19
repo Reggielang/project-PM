@@ -1,0 +1,28 @@
+[
+ {
+  "pipe": "研发阶段",
+  "code": "CA288",
+  "instId": "FINST-B5G66KD1KWE8440KIIUK0BH8FEBF2YDHBXWSMP01",
+  "note": "制剂研发费用 （不含建线成本约550万元，但可以和CR287共用）",
+  "num": 9083.12,
+  "rows": [
+   {
+    "textField_mssjr33l": "制剂研发费用 __P",
+    "numberField_mssjr33k": 0.0
+   }
+  ]
+ },
+ {
+  "pipe": "研发阶段",
+  "code": "CR287",
+  "instId": "FINST-2MA66S7154F80U6BJRMQN5A4SZ3X2SCGBXWSMI8",
+  "note": "制剂研发费用 （不含建线成本约550万元，但可以和CA288共用）",
+  "num": 13065.42,
+  "rows": [
+   {
+    "textField_mssjr33l": "制剂研发费用 __P",
+    "numberField_mssjr33k": 0.0
+   }
+  ]
+ }
+]

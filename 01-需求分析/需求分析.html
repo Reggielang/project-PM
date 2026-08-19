@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>项目情况管理系统 - 需求分析</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --primary: #1a56db;
+    --primary-light: #e8f0fe;
+    --text: #1f2937;
+    --text-secondary: #6b7280;
+    --border: #e5e7eb;
+    --bg: #ffffff;
+    --bg-alt: #f9fafb;
+    --success: #059669;
+    --warning: #d97706;
+    --danger: #dc2626;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    color: var(--text);
+    background: var(--bg-alt);
+    line-height: 1.7;
+    font-size: 15px;
+  }
+  .page {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 40px 24px 80px;
+  }
+  .header {
+    text-align: center;
+    margin-bottom: 48px;
+    padding-bottom: 32px;
+    border-bottom: 2px solid var(--primary);
+  }
+  .header h1 {
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--text);
+    margin-bottom: 12px;
+  }
+  .header .meta {
+    font-size: 14px;
+    color: var(--text-secondary);
+    display: flex;
+    justify-content: center;
+    gap: 24px;
+    flex-wrap: wrap;
+  }
+  .header .meta span {
+    background: var(--primary-light);
+    color: var(--primary);
+    padding: 4px 12px;
+    border-radius: 4px;
+    font-weight: 500;
+  }
+
+  h2 {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--text);
+    margin: 40px 0 16px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  h2 .num {
+    background: var(--primary);
+    color: white;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    flex-shrink: 0;
+  }
+  h3 {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text);
+    margin: 24px 0 12px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 12px 0 24px;
+    font-size: 14px;
+    background: white;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+  }
+  thead th {
+    background: var(--primary);
+    color: white;
+    font-weight: 600;
+    text-align: left;
+    padding: 10px 14px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  tbody td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: var(--bg-alt); }
+  td strong { color: var(--primary); }
+
+  .card {
+    background: white;
+    border-radius: 8px;
+    padding: 20px 24px;
+    margin: 16px 0;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+  }
+  .card p { margin-bottom: 8px; }
+
+  .mermaid {
+    background: white;
+    border-radius: 8px;
+    padding: 24px;
+    margin: 16px 0;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+    text-align: center;
+    overflow-x: auto;
+  }
+
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .badge-green { background: #d1fae5; color: #065f46; }
+  .badge-yellow { background: #fef3c7; color: #92400e; }
+  .badge-red { background: #fee2e2; color: #991b1b; }
+  .badge-blue { background: var(--primary-light); color: var(--primary); }
+
+  .decision-table td:first-child { font-weight: 600; width: 40px; text-align: center; }
+  .permission-table { text-align: center; }
+  .permission-table td:not(:first-child) { text-align: center; }
+  .permission-table td:first-child { text-align: left; font-weight: 500; }
+
+  .pending-box {
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 8px;
+    padding: 16px 20px;
+    margin: 16px 0;
+  }
+  .pending-box h4 {
+    color: #92400e;
+    font-size: 14px;
+    margin-bottom: 8px;
+  }
+  .pending-box ul {
+    padding-left: 20px;
+    font-size: 14px;
+    color: #78350f;
+  }
+  .pending-box li { margin-bottom: 4px; }
+
+  .flow-steps {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    margin: 16px 0;
+    flex-wrap: wrap;
+  }
+  .flow-step {
+    background: var(--primary-light);
+    color: var(--primary);
+    padding: 8px 16px;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .flow-arrow {
+    color: var(--text-secondary);
+    font-size: 18px;
+    padding: 0 8px;
+  }
+
+  @media print {
+    body { background: white; }
+    .page { padding: 20px; }
+    table, .card, .mermaid { box-shadow: none; border: 1px solid var(--border); }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="header">
+    <h1>项目情况管理系统 - 需求分析</h1>
+    <div class="meta">
+      <span>钉钉宜搭（低代码）</span>
+      <span>无代码开发</span>
+      <span>2026-08-11</span>
+    </div>
+  </div>
+
+  <!-- 1. 业务背景与目标 -->
+  <h2><span class="num">1</span>业务背景与目标</h2>
+  <table>
+    <thead><tr><th style="width:120px">维度</th><th>内容</th></tr></thead>
+    <tbody>
+      <tr><td><strong>业务痛点</strong></td><td>项目情况分散在各负责人处，管理人缺乏全局视角；人工催收效率低、遗漏率高；项目报告格式不统一，汇总成本高</td></tr>
+      <tr><td><strong>核心目标</strong></td><td>建立一套 <strong>定期填报 → 自动催收 → 全局总览 → 定制化推送</strong> 的闭环管理系统</td></tr>
+      <tr><td><strong>技术选型</strong></td><td>钉钉宜搭（低代码），零代码开发，利用钉钉原生组织架构与消息通道</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 2. 已确认决策 -->
+  <h2><span class="num">2</span>已确认决策</h2>
+  <table class="decision-table">
+    <thead><tr><th>#</th><th style="width:140px">决策项</th><th>结论</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>审批流</td><td><strong>不需要</strong>，使用普通表单，提交即生效</td></tr>
+      <tr><td>2</td><td>填报周期</td><td><strong>周报 + 月报</strong>，单表单通过"周期类型"字段区分</td></tr>
+      <tr><td>3</td><td>项目数据来源</td><td>通过宜搭表单填写，新建项目主数据表</td></tr>
+      <tr><td>4</td><td>推送范围</td><td><strong>个别领导 + 管理人（即领导助理）</strong>，总览所有项目情况</td></tr>
+      <tr><td>5</td><td>催收策略</td><td><strong>梯度催收</strong>（截止前1天、逾期1天、逾期3天升级）</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 3. 用户角色 -->
+  <h2><span class="num">3</span>用户角色</h2>
+  <table>
+    <thead><tr><th style="width:160px">角色</th><th>职责</th><th>关键场景</th></tr></thead>
+    <tbody>
+      <tr><td><strong>项目负责人</strong></td><td>定期填写所负责项目的进展、风险、下一步计划</td><td>收到提醒 → 进入填报页 → 提交表单</td></tr>
+      <tr><td><strong>管理人（领导助理）</strong></td><td>查看所有项目状态，识别风险项目，协助领导跟踪汇总</td><td>打开报表 → 筛选/排序 → 查看异常项目；接收定制化推送报告</td></tr>
+      <tr><td><strong>领导</strong></td><td>总览全局，关注风险与趋势</td><td>接收定制化推送报告</td></tr>
+      <tr><td><strong>系统管理员</strong></td><td>维护表单字段、自动化规则、权限配置</td><td>宜搭后台配置</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 4. 功能模块 -->
+  <h2><span class="num">4</span>功能模块</h2>
+  <div class="mermaid">
+graph TB
+    A[定时触发器] -->|周期触发| B[自动化流程]
+    B -->|条件过滤| C[未填报负责人]
+    C -->|DING/工作通知| D[发送提醒]
+
+    E[项目负责人] -->|收到提醒| F[进入填报页面]
+    F -->|填写提交| G[项目情况表单]
+    G -->|数据沉淀| H[项目数据表]
+
+    H -->|SQL查询| I[自定义报表]
+    I -->|图表/大屏| J[管理人总览]
+
+    H -->|连接器| K[云函数/FaaS]
+    K -->|生成报告| L[Webhook推送]
+    L -->|定制化内容| M[领导/管理人]
+  </div>
+
+  <h3>4.1 模块一：项目情况填报</h3>
+  <table>
+    <thead><tr><th style="width:120px">要素</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td><strong>表单类型</strong></td><td>普通表单（无审批流）</td></tr>
+      <tr><td><strong>填报入口</strong></td><td>宜搭数据填报页面（移动端 + PC端）</td></tr>
+      <tr><td><strong>周期支持</strong></td><td>周报 + 月报（通过"周期类型"字段区分）</td></tr>
+      <tr><td><strong>核心字段</strong></td><td>关联项目、周期类型、填报周期、整体状态（🟢/🟡/🔴）、本期进展（富文本）、风险与问题（富文本）、下一步计划（富文本）、附件（可选）</td></tr>
+      <tr><td><strong>校验规则</strong></td><td>必填字段校验、状态字段必选、富文本字数下限</td></tr>
+    </tbody>
+  </table>
+
+  <h3>4.2 模块二：项目总览报表</h3>
+  <table>
+    <thead><tr><th style="width:120px">要素</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td><strong>报表类型</strong></td><td>自定义报表 / 数据大屏</td></tr>
+      <tr><td><strong>数据源</strong></td><td>项目情况填报表 + 项目主数据表（跨表关联）</td></tr>
+      <tr><td><strong>核心视图</strong></td><td>① 项目状态分布（饼图） ② 未填报清单（表格） ③ 风险项目高亮 ④ 填报趋势（折线图） ⑤ 项目详情下钻</td></tr>
+      <tr><td><strong>查询能力</strong></td><td>SQL 查询、多条件筛选（按项目 / 负责人 / 周期类型 / 状态）</td></tr>
+      <tr><td><strong>权限</strong></td><td>管理人 / 领导可见全部；负责人仅可见自己项目</td></tr>
+    </tbody>
+  </table>
+
+  <h3>4.3 模块三：梯度催收</h3>
+  <table>
+    <thead><tr><th style="width:80px">梯度</th><th>触发时机（周报）</th><th>触发时机（月报）</th><th>动作</th></tr></thead>
+    <tbody>
+      <tr><td><span class="badge badge-blue">第1级</span></td><td>周一 09:00（触发=截止当天）</td><td>每月25号 09:00（提前一周通知）</td><td>工作通知给负责人</td></tr>
+      <tr><td><span class="badge badge-yellow">第2级</span></td><td>周二 09:00（逾期1天）</td><td>下月2号 09:00（逾期1天）</td><td>DING消息给负责人</td></tr>
+      <tr><td><span class="badge badge-red">第3级</span></td><td>周四 09:00（逾期3天）</td><td>下月4号 09:00（逾期3天）</td><td>DING消息 + 通知上级</td></tr>
+    </tbody>
+  </table>
+
+  <h3>4.4 模块四：定制化推送</h3>
+  <table>
+    <thead><tr><th style="width:120px">要素</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td><strong>触发时机</strong></td><td>周报截止后（周一 19:00）/ 月报截止后（下月1号 19:00）/ 手动触发</td></tr>
+      <tr><td><strong>执行引擎</strong></td><td>连接器 → FaaS 云函数 → Webhook</td></tr>
+      <tr><td><strong>推送对象</strong></td><td>指定领导 + 管理人（具体名单待确认）</td></tr>
+      <tr><td><strong>推送内容</strong></td><td><strong>周报：</strong>本周汇总 + 风险项 + 未填报清单<br><strong>月报：</strong>本月汇总 + 同比/环比 + 趋势分析</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 5. 数据模型 -->
+  <h2><span class="num">5</span>数据模型</h2>
+
+  <h3>5.1 项目主数据表</h3>
+  <table>
+    <thead><tr><th>字段</th><th style="width:120px">类型</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>项目编号</td><td>文本（主键）</td><td>自动生成或手动录入</td></tr>
+      <tr><td>项目名称</td><td>文本</td><td>—</td></tr>
+      <tr><td>项目负责人</td><td>成员选择</td><td>关联钉钉组织架构</td></tr>
+      <tr><td>所属部门</td><td>部门选择</td><td>—</td></tr>
+      <tr><td>项目状态</td><td>单选</td><td>进行中 / 已暂停 / 已结项</td></tr>
+      <tr><td>创建时间</td><td>日期</td><td>—</td></tr>
+    </tbody>
+  </table>
+
+  <h3>5.2 项目情况填报表</h3>
+  <table>
+    <thead><tr><th>字段</th><th style="width:120px">类型</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>关联项目</td><td>关联表单</td><td>→ 项目主数据表</td></tr>
+      <tr><td>周期类型</td><td>单选</td><td>周报 / 月报</td></tr>
+      <tr><td>填报周期</td><td>文本</td><td>如"2026-W32"或"2026-07"</td></tr>
+      <tr><td>整体状态</td><td>单选</td><td><span class="badge badge-green">🟢 正常</span> / <span class="badge badge-yellow">🟡 有风险</span> / <span class="badge badge-red">🔴 严重滞后</span></td></tr>
+      <tr><td>本期进展</td><td>富文本</td><td>—</td></tr>
+      <tr><td>风险与问题</td><td>富文本</td><td>—</td></tr>
+      <tr><td>下一步计划</td><td>富文本</td><td>—</td></tr>
+      <tr><td>附件</td><td>附件</td><td>—</td></tr>
+      <tr><td>提交人</td><td>成员</td><td>自动填充当前用户</td></tr>
+      <tr><td>提交时间</td><td>日期</td><td>自动填充</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 6. 核心流程 -->
+  <h2><span class="num">6</span>核心流程</h2>
+  <div class="mermaid">
+sequenceDiagram
+    participant Timer as 定时触发器
+    participant Auto as 自动化流程
+    participant Owner as 项目负责人
+    participant Form as 填报表单
+    participant DB as 数据表
+    participant Mgr as 管理人
+    participant Leader as 领导
+
+    rect rgb(240, 248, 255)
+    Note over Timer,Owner: 梯度催收流程
+    Timer->>Auto: 周一09:00 触发提醒（当日18:00截止）
+    Auto->>DB: 查询本周未填报记录
+    Auto->>Owner: 工作通知（含填报链接）
+    Timer->>Auto: 周二09:00 逾期1天催收
+    Auto->>Owner: DING消息
+    Timer->>Auto: 周四09:00 逾期3天升级
+    Auto->>Owner: DING消息
+    Auto->>Owner: 通知上级
+    end
+
+    rect rgb(255, 248, 240)
+    Note over Owner,DB: 填报流程
+    Owner->>Form: 点击链接进入填报页
+    Form->>DB: 提交表单数据
+    end
+
+    rect rgb(240, 255, 240)
+    Note over DB,Leader: 总览与推送
+    Mgr->>DB: 打开报表查看全局
+    DB->>Mgr: 展示项目状态/风险/趋势
+    Auto->>Auto: 截止后触发汇总
+    Auto->>Leader: 推送定制化报告
+    end
+  </div>
+
+  <!-- 7. 权限矩阵 -->
+  <h2><span class="num">7</span>权限矩阵</h2>
+  <table class="permission-table">
+    <thead>
+      <tr><th style="text-align:left">能力</th><th>项目负责人</th><th>管理人</th><th>领导</th><th>系统管理员</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>填报项目情况</td><td>✅ 自己负责的</td><td>✅</td><td>❌</td><td>❌</td></tr>
+      <tr><td>查看项目数据</td><td>✅ 自己的</td><td>✅ 全部</td><td>✅ 全部</td><td>✅ 全部</td></tr>
+      <tr><td>查看报表/大屏</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td></tr>
+      <tr><td>接收催收提醒</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td></tr>
+      <tr><td>接收定制化推送</td><td>❌</td><td>✅</td><td>✅</td><td>❌</td></tr>
+      <tr><td>手动触发推送</td><td>❌</td><td>✅</td><td>❌</td><td>❌</td></tr>
+      <tr><td>配置表单/自动化</td><td>❌</td><td>❌</td><td>❌</td><td>✅</td></tr>
+      <tr><td>管理项目主数据</td><td>❌</td><td>✅</td><td>❌</td><td>✅</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 8. 待确认事项 -->
+  <h2><span class="num">8</span>待确认事项</h2>
+  <div class="pending-box">
+    <h4>⚠️ 以下事项需要您确认后，方可进入实施阶段</h4>
+    <table>
+      <thead><tr><th style="width:40px">#</th><th style="width:200px">待确认项</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>周报/月报时间节点</td><td>✅ 已确认（2026-08-13）：周报周一09:00触发/周一18:00截止；月报每月25号09:00触发/下月1号18:00截止</td></tr>
+        <tr><td>2</td><td>推送对象具体名单</td><td>需要哪些领导 / 管理人的钉钉账号或角色标识</td></tr>
+        <tr><td>3</td><td>富文本字数下限</td><td>建议≥20字防止敷衍，是否合适？</td></tr>
+        <tr><td>4</td><td>是否需要数据大屏</td><td>管理驾驶舱场景，可选</td></tr>
+        <tr><td>5</td><td>逾期3天升级催收的"上级"</td><td>指钉钉组织架构中的直属上级，还是指定人员？</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</div>
+
+<script>
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'default',
+    flowchart: { curve: 'basis', padding: 16 },
+    sequence: { mirrorActors: false, messageMargin: 40 }
+  });
+</script>
+</body>
+</html>

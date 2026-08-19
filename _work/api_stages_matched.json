@@ -1,0 +1,231 @@
+{
+  "matched": [
+    {
+      "code": "AZ004-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "FL058-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "SO053-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "ZO014-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "MI067-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "AC051-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "BO008-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "RO170-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "MT002-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "TH075-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "CL167-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "BU094-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "DE097-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "CA060-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "IR012-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "ME187-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "CY062-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "AM059-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "MO156-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "ET142-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "CA214-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "ME220-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "GO086-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "NI225-A",
+      "stage": "已获批"
+    },
+    {
+      "code": "LA114-A",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "CA026-A",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "GO086-F",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "GO086-1-F-1",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "GO086-1-F-2",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "IF145-A",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "TR285-A",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "SU083-A",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "NU243-A",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "LO141-A",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "FC181-A",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "LA231-A",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "ER175-A",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "CY018-A",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "IX239-A",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "ME093-A",
+      "stage": "（待）已申报"
+    },
+    {
+      "code": "AV319-A",
+      "stage": "研发阶段"
+    },
+    {
+      "code": "FD242-A",
+      "stage": "研发阶段"
+    },
+    {
+      "code": "OL293-A",
+      "stage": "研发阶段"
+    },
+    {
+      "code": "SZ273-A",
+      "stage": "研发阶段"
+    },
+    {
+      "code": "PA280-A",
+      "stage": "研发阶段"
+    },
+    {
+      "code": "HY-2003-A",
+      "stage": "研发阶段"
+    },
+    {
+      "code": "OR200-A",
+      "stage": "研发阶段"
+    },
+    {
+      "code": "IN323-A",
+      "stage": "研发阶段"
+    }
+  ],
+  "unmatched_source": [
+    "TE069-A",
+    "EP036-A",
+    "CI042-A",
+    "OX013-A",
+    "PE003-A",
+    "TR107-A",
+    "DO115-A",
+    "DA085-A",
+    "DE038-A",
+    "IM105-A",
+    "ER127-A",
+    "CE099-A",
+    "PR185-A",
+    "AM174-A",
+    "TR144-A",
+    "NI178-A",
+    "PE198-A",
+    "EP169-A",
+    "IS064-A",
+    "PO196-A",
+    "GA108-A",
+    "GA168-A",
+    "PB154-A",
+    "UL233-A",
+    "GA197-A",
+    "LA226-A",
+    "AM161-A",
+    "LU172-A",
+    "MB256-A",
+    "UT195-A",
+    "DI247-A",
+    "ED265-A",
+    "VE268-A"
+  ]
+}

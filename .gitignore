@@ -1,0 +1,13 @@
+assets/
+# Local secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+process_term_data/
+.vscode/
+
+# Python runtime artifacts
+__pycache__/
+*.py[cod]

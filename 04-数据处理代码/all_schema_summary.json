@@ -1,0 +1,1078 @@
+{
+ "F1": {
+  "totalCount": 139,
+  "nfields": 34,
+  "fields": [
+   {
+    "fieldId": "numberField_mss9egb1",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"总周期(月)\"}"
+   },
+   {
+    "fieldId": "numberField_mss9egb0",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"年度预算-2028\"}"
+   },
+   {
+    "fieldId": "numberField_mss9egaz",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"年度预算-2027\"}"
+   },
+   {
+    "fieldId": "numberField_mss9egay",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"年度预算-2026\"}"
+   },
+   {
+    "fieldId": "numberField_mss9egax",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"年度预算-2025\"}"
+   },
+   {
+    "fieldId": "numberField_mss9egaw",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"立项总预算\"}"
+   },
+   {
+    "fieldId": "dateField_mss9egav",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"总体进度目标-产品获批\"}"
+   },
+   {
+    "fieldId": "dateField_mss9egau",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"总体进度目标-发补回复\"}"
+   },
+   {
+    "fieldId": "dateField_mss9egat",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"总体进度目标-注册申报\"}"
+   },
+   {
+    "fieldId": "dateField_mss9egas",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"总体进度目标-工艺验证\"}"
+   },
+   {
+    "fieldId": "dateField_mss9egar",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"总体进度目标-临床研究\"}"
+   },
+   {
+    "fieldId": "dateField_mss9egaq",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"总体进度目标-非临床研究\"}"
+   },
+   {
+    "fieldId": "dateField_mss9egap",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"总体进度目标-处方工艺\"}"
+   },
+   {
+    "fieldId": "employeeField_mss9egan",
+    "type": "EmployeeField",
+    "label": "{\"en_US\":\"Employee Field\",\"pureEn_US\":\"Employee Field\",\"type\":\"JSExpression\",\"zh_CN\":\"团队成员\"}"
+   },
+   {
+    "fieldId": "employeefield_UKJN0pZ6",
+    "type": "EmployeeField",
+    "label": "{\"en_US\":\"Employee Field\",\"pureEn_US\":\"Employee Field\",\"type\":\"JSExpression\",\"zh_CN\":\"项目负责人\"}"
+   },
+   {
+    "fieldId": "departmentSelectField_mss9egam",
+    "type": "DepartmentSelectField",
+    "label": "{\"en_US\":\"Department Select Field\",\"pureEn_US\":\"Department Select Field\",\"type\":\"JSExpression\",\"zh_CN\":\"项目负责科室\"}"
+   },
+   {
+    "fieldId": "textareaField_mss9egak",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"关注要点及风险点\"}"
+   },
+   {
+    "fieldId": "textareaField_mss9egaj",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"成功标准\"}"
+   },
+   {
+    "fieldId": "textareaField_mss9egai",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"技术要点\"}"
+   },
+   {
+    "fieldId": "textareaField_mss9egah",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"原料药外购货源情况\"}"
+   },
+   {
+    "fieldId": "textField_mss9egag",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"专利\"}"
+   },
+   {
+    "fieldId": "textField_mss9egaf",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"包材\"}"
+   },
+   {
+    "fieldId": "textField_mss9egae",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"注册分类\"}"
+   },
+   {
+    "fieldId": "textField_mss9egad",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"批量\"}"
+   },
+   {
+    "fieldId": "textField_mss9egac",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"适应症\"}"
+   },
+   {
+    "fieldId": "textField_mss9egab",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"规格\"}"
+   },
+   {
+    "fieldId": "textField_mss9ega8",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"剂型\"}"
+   },
+   {
+    "fieldId": "dateField_mssrfx7c",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"立项通过时间\"}"
+   },
+   {
+    "fieldId": "selectField_mssc233l",
+    "type": "SelectField",
+    "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"项目阶段\"}"
+   },
+   {
+    "fieldId": "selectField_mssa90q3",
+    "type": "SelectField",
+    "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"产品类别\"}"
+   },
+   {
+    "fieldId": "radioField_mss9ega9",
+    "type": "RadioField",
+    "label": "{\"en_US\":\"Radio\",\"pureEn_US\":\"Radio\",\"type\":\"JSExpression\",\"zh_CN\":\"项目类型\"}"
+   },
+   {
+    "fieldId": "textField_msskv4aq",
+    "type": "TextField",
+    "label": "{\"en_US\":\"Text Field\",\"pureEn_US\":\"Text Field\",\"type\":\"JSExpression\",\"zh_CN\":\"英文名称\"}"
+   },
+   {
+    "fieldId": "textfield_82iteo3G",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"产品名称\"}"
+   },
+   {
+    "fieldId": "textfield_zKZ8Xu3y",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"项目代码\"}"
+   }
+  ]
+ },
+ "F2": {
+  "totalCount": 0,
+  "nfields": 13,
+  "fields": [
+   {
+    "fieldId": "textareafield_hrL0tvMc",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"TextareaField\",\"pureEn_US\":\"TextareaField\",\"type\":\"JSExpression\",\"zh_CN\":\"纠偏措施\"}"
+   },
+   {
+    "fieldId": "dateField_msr25xrx",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"实际/预计日期\"}"
+   },
+   {
+    "fieldId": "dateField_msr25xrw",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"计划日期\"}"
+   },
+   {
+    "fieldId": "textareaField_msr5qrk0",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"TextareaField\",\"pureEn_US\":\"TextareaField\",\"type\":\"JSExpression\",\"zh_CN\":\"阶段进度\"}"
+   },
+   {
+    "fieldId": "textareaField_msr5qrjz",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"TextareaField\",\"pureEn_US\":\"TextareaField\",\"type\":\"JSExpression\",\"zh_CN\":\"下一里程碑\"}"
+   },
+   {
+    "fieldId": "textareafield_Oj2AQboo",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"TextareaField\",\"pureEn_US\":\"TextareaField\",\"type\":\"JSExpression\",\"zh_CN\":\"月度计划完成情况\"}"
+   },
+   {
+    "fieldId": "textareaField_msr5qrjx",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"TextareaField\",\"pureEn_US\":\"TextareaField\",\"type\":\"JSExpression\",\"zh_CN\":\"月度计划\"}"
+   },
+   {
+    "fieldId": "textareaField_msr5qrjy",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"TextareaField\",\"pureEn_US\":\"TextareaField\",\"type\":\"JSExpression\",\"zh_CN\":\"周计划完成情况\"}"
+   },
+   {
+    "fieldId": "textareafield_PSBwdEYj",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"TextareaField\",\"pureEn_US\":\"TextareaField\",\"type\":\"JSExpression\",\"zh_CN\":\"周任务计划\"}"
+   },
+   {
+    "fieldId": "dateField_msr5qrjw",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"填报周期(月)\"}"
+   },
+   {
+    "fieldId": "dateField_msqx68r8",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"填报周期(周)\"}"
+   },
+   {
+    "fieldId": "radioField_msr5qrju",
+    "type": "RadioField",
+    "label": "{\"en_US\":\"Radio\",\"pureEn_US\":\"Radio\",\"type\":\"JSExpression\",\"zh_CN\":\"周期类型\"}"
+   },
+   {
+    "fieldId": "selectField_msoc7jhm",
+    "type": "SelectField",
+    "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"关联项目\"}"
+   }
+  ]
+ },
+ "F3": {
+  "totalCount": 371,
+  "nfields": 3,
+  "fields": [
+   {
+    "fieldId": "numberField_msr3oivp",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"实际使用金额\"}"
+   },
+   {
+    "fieldId": "dateField_msqx68r8",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"使用月份\"}"
+   },
+   {
+    "fieldId": "selectField_msoc7jhm",
+    "type": "SelectField",
+    "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"关联项目\"}"
+   }
+  ]
+ },
+ "F4": {
+  "totalCount": 97,
+  "nfields": 77,
+  "fields": [
+   {
+    "fieldId": "textareaField_msr8w7n1",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"研发阶段 - 备注\"}"
+   },
+   {
+    "fieldId": "textareaField_mssibj5i",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"（待）已申报 - 备注\"}"
+   },
+   {
+    "fieldId": "textareaField_mssibj5h",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"已获批 - 备注\"}"
+   },
+   {
+    "fieldId": "textareaField_mssrtm2d",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"北美仿制药和原料药事业部 - 理由备注\"}"
+   },
+   {
+    "fieldId": "textField_msr8w7mv",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"北美仿制药和原料药事业部 - 注册优先顺序\"}"
+   },
+   {
+    "fieldId": "textareaField_mssrtm2c",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"欧洲事业部 - 理由备注\"}"
+   },
+   {
+    "fieldId": "textField_msr8w7mt",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"欧洲事业部 - 注册优先顺序\"}"
+   },
+   {
+    "fieldId": "textareaField_msr8w7mi",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"中国区-可以三终端销售的产品\"}"
+   },
+   {
+    "fieldId": "textareaField_mssrq4ex",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"中国区 - 理由备注\"}"
+   },
+   {
+    "fieldId": "textfield_azKnZuIq",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"中国区 - 重点产品筛选及理由\"}"
+   },
+   {
+    "fieldId": "numberfield_8oiDy8Xq",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"中国区 - 中国市场排序\"}"
+   },
+   {
+    "fieldId": "textareaField_msr8w7ld",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"立项管理部理由备注\"}"
+   },
+   {
+    "fieldId": "numberfield_lLfzMzy3",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"立项管理部综合排序\"}"
+   },
+   {
+    "fieldId": "textareaField_msr8w7mp",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"药物研究一所反馈潜在竞争情况\"}"
+   },
+   {
+    "fieldId": "textareaField_msss2126",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"状态（一所补充）\"}"
+   },
+   {
+    "fieldId": "textareaField_msr8w7mk",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"PV状态\"}"
+   },
+   {
+    "fieldId": "textField_msr8w7mj",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"如排位第5位，与第4位递交时间差距\"}"
+   },
+   {
+    "fieldId": "textareaField_msr8w7me",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"国外客户感兴趣的（北美市场）\"}"
+   },
+   {
+    "fieldId": "textareaField_msr8w7md",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"国外客户签了协议的（北美市场）\"}"
+   },
+   {
+    "fieldId": "textareaField_msr8w7mc",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"国外客户感兴趣的（欧洲市场）\"}"
+   },
+   {
+    "fieldId": "textareaField_msr8w7mb",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"国外客户签了协议的（欧洲市场）\"}"
+   },
+   {
+    "fieldId": "radioField_msr8w7ma",
+    "type": "RadioField",
+    "label": "{\"en_US\":\"Radio\",\"pureEn_US\":\"Radio\",\"type\":\"JSExpression\",\"zh_CN\":\"是否集采\"}"
+   },
+   {
+    "fieldId": "textareaField_msshxm86",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"是否赶得上集采\"}"
+   },
+   {
+    "fieldId": "textareaField_msr8w7m7",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"原料药登记情况及状态\"}"
+   },
+   {
+    "fieldId": "textareaField_msr8w7m8",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"国内参比制剂公示情况\"}"
+   },
+   {
+    "fieldId": "textField_msshxm87",
+    "type": "TextField",
+    "label": "{\"en_US\":\"Text Field\",\"pureEn_US\":\"Text Field\",\"type\":\"JSExpression\",\"zh_CN\":\"仿制药国内老分类未提交一致性评价企业数\"}"
+   },
+   {
+    "fieldId": "numberField_msr8w7m0",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"汇宇（预计）排位\"}"
+   },
+   {
+    "fieldId": "numberField_msr8w7lz",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"总体获批和申报家数\"}"
+   },
+   {
+    "fieldId": "textareaField_msr8w7ly",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"是否需要PIV\"}"
+   },
+   {
+    "fieldId": "textareaField_msr8w7lx",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"美国PIV情况\"}"
+   },
+   {
+    "fieldId": "textareaField_msr8w7lw",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"国外市场竞争情况\"}"
+   },
+   {
+    "fieldId": "radioField_msr8w7lu",
+    "type": "RadioField",
+    "label": "{\"en_US\":\"Radio\",\"pureEn_US\":\"Radio\",\"type\":\"JSExpression\",\"zh_CN\":\"是否重点考虑国外市场\"}"
+   },
+   {
+    "fieldId": "numberField_msr8w7lt",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"投入产出比\"}"
+   },
+   {
+    "fieldId": "numberField_msr8w7lr",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"研发总投入（万元）\"}"
+   },
+   {
+    "fieldId": "tableField_mssjr33j",
+    "type": "TableField",
+    "label": "{\"en_US\":\"Table Field\",\"pureEn_US\":\"Table Field\",\"type\":\"JSExpression\",\"zh_CN\":\"研发投入明细\"}"
+   },
+   {
+    "fieldId": "numberField_mssjr33k",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"Table Field-NumberField\",\"pureEn_US\":\"Table Field-NumberField\",\"type\":\"i18n\",\"zh_CN\":\"研发投入明细-数值\"}"
+   },
+   {
+    "fieldId": "textField_mssjr33l",
+    "type": "TextField",
+    "label": "{\"en_US\":\"Table Field-Text Field\",\"pureEn_US\":\"Table Field-Text Field\",\"type\":\"i18n\",\"zh_CN\":\"研发投入明细-明细说明\"}"
+   },
+   {
+    "fieldId": "numberField_msr8w7lp",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"中美欧5年总利润（万元）\"}"
+   },
+   {
+    "fieldId": "numberField_msr8w7lo",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"欧洲市场（英国+欧盟）5年利润（万元）\"}"
+   },
+   {
+    "fieldId": "numberField_msr8w7ln",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"美国市场5年利润（万元）\"}"
+   },
+   {
+    "fieldId": "numberField_msr8w7lm",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"中国市场5年利润（万元）\"}"
+   },
+   {
+    "fieldId": "textareaField_msr8w7lc",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"项目关键节点时间\"}"
+   },
+   {
+    "fieldId": "selectField_mssdigax",
+    "type": "SelectField",
+    "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"欧洲市场阶段\"}"
+   },
+   {
+    "fieldId": "selectField_mssdigaw",
+    "type": "SelectField",
+    "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"美国市场阶段\"}"
+   },
+   {
+    "fieldId": "selectField_mssdigav",
+    "type": "SelectField",
+    "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"中国市场阶段\"}"
+   },
+   {
+    "fieldId": "textareaField_msshxm84",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"小适应症/专科\"}"
+   },
+   {
+    "fieldId": "textareaField_msshxm83",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"API技术难度\"}"
+   },
+   {
+    "fieldId": "textareaField_msshxm82",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"制剂技术难度\"}"
+   },
+   {
+    "fieldId": "textareaField_msshtrc3",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"国内医保情况\"}"
+   },
+   {
+    "fieldId": "textareaField_msshtrc4",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"国内基药情况\"}"
+   },
+   {
+    "fieldId": "numberField_msr8w7lg",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"2025年米内网公立机构销售额（万元）\"}"
+   },
+   {
+    "fieldId": "selectField_msscc3bg",
+    "type": "SelectField",
+    "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"项目最高阶段\"}"
+   },
+   {
+    "fieldId": "textareaField_msr6yi0e",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"一致性评价\"}"
+   },
+   {
+    "fieldId": "textareaField_mssdigat",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"仿制药新注册分类\"}"
+   },
+   {
+    "fieldId": "textareaField_msr8w7m4",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"原研国内上市/申报情况\"}"
+   },
+   {
+    "fieldId": "textfield_bVDIATpL",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"在研/立项规格\"}"
+   },
+   {
+    "fieldId": "textareaField_msseizq6",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"美国注册\"}"
+   },
+   {
+    "fieldId": "textareaField_msseizq5",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"欧洲注册\"}"
+   },
+   {
+    "fieldId": "textareaField_msseizq4",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"中国注册\"}"
+   },
+   {
+    "fieldId": "dateField_msseizq3",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"产品获批完成时间\"}"
+   },
+   {
+    "fieldId": "dateField_msseizq2",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"发补回复完成时间\"}"
+   },
+   {
+    "fieldId": "dateField_msseizq1",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"注册申报完成时间\"}"
+   },
+   {
+    "fieldId": "dateField_msseizq0",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"工艺验证完成时间\"}"
+   },
+   {
+    "fieldId": "dateField_msseizpz",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"临床研究完成时间\"}"
+   },
+   {
+    "fieldId": "dateField_msseizpy",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"非临床研究完成时间\"}"
+   },
+   {
+    "fieldId": "dateField_msseizpx",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"处方工艺完成时间\"}"
+   },
+   {
+    "fieldId": "departmentSelectField_msr8w7mq",
+    "type": "DepartmentSelectField",
+    "label": "{\"en_US\":\"Department Select Field\",\"pureEn_US\":\"Department Select Field\",\"type\":\"JSExpression\",\"zh_CN\":\"科室\"}"
+   },
+   {
+    "fieldId": "employeeField_msr8w7ml",
+    "type": "EmployeeField",
+    "label": "{\"en_US\":\"Employee Field\",\"pureEn_US\":\"Employee Field\",\"type\":\"JSExpression\",\"zh_CN\":\"项目负责人\"}"
+   },
+   {
+    "fieldId": "datefield_cxir3Z4i",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"立项通过时间\"}"
+   },
+   {
+    "fieldId": "selectField_msskylcp",
+    "type": "SelectField",
+    "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"英文名称\"}"
+   },
+   {
+    "fieldId": "selectField_mssaohkf",
+    "type": "SelectField",
+    "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"产品名称\"}"
+   },
+   {
+    "fieldId": "selectField_msr8w7la",
+    "type": "SelectField",
+    "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"产品类别\"}"
+   },
+   {
+    "fieldId": "numberField_msskdwuc",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"研发阶段 - 排序\"}"
+   },
+   {
+    "fieldId": "numberField_msskdwub",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"（待）已申报 - 排序\"}"
+   },
+   {
+    "fieldId": "numberField_msskdwua",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"已获批 - 排序\"}"
+   },
+   {
+    "fieldId": "selectField_mss9z58f",
+    "type": "SelectField",
+    "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"项目代码\"}"
+   },
+   {
+    "fieldId": "radioField_msr3ti4m",
+    "type": "RadioField",
+    "label": "{\"en_US\":\"Radio\",\"pureEn_US\":\"Radio\",\"type\":\"JSExpression\",\"zh_CN\":\"管线类型\"}"
+   }
+  ]
+ },
+ "F5": {
+  "totalCount": 50,
+  "nfields": 32,
+  "fields": [
+   {
+    "fieldId": "textareaField_msr4ctqj",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"已获批 - 备注\"}"
+   },
+   {
+    "fieldId": "textareaField_mswk7srn",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"研发阶段 - 备注\"}"
+   },
+   {
+    "fieldId": "textareaField_mswk7srm",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"（待）已申报 - 备注\"}"
+   },
+   {
+    "fieldId": "dateField_msshik6x",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"产品获批完成时间\"}"
+   },
+   {
+    "fieldId": "dateField_msshik6w",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"发补回复完成时间\"}"
+   },
+   {
+    "fieldId": "dateField_msshik6v",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"注册申报完成时间\"}"
+   },
+   {
+    "fieldId": "dateField_msshik6u",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"工艺验证完成时间\"}"
+   },
+   {
+    "fieldId": "dateField_msshik6t",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"临床研究完成时间\"}"
+   },
+   {
+    "fieldId": "dateField_msshik6s",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"非临床研究完成时间\"}"
+   },
+   {
+    "fieldId": "dateField_msshik6r",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"处方工艺完成时间\"}"
+   },
+   {
+    "fieldId": "textareaField_msr4ctqh",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"技术难度\"}"
+   },
+   {
+    "fieldId": "textareaField_msrc08zr",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"PV情况\"}"
+   },
+   {
+    "fieldId": "textareaField_msr4ctqg",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"状态（一所补充）\"}"
+   },
+   {
+    "fieldId": "textareaField_msr4ctqf",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"欧洲注册\"}"
+   },
+   {
+    "fieldId": "textareaField_msr4ctqe",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"美国注册\"}"
+   },
+   {
+    "fieldId": "textareaField_msr4ctqd",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"中国注册\"}"
+   },
+   {
+    "fieldId": "textareaField_mssoalx5",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"项目关键里程碑\"}"
+   },
+   {
+    "fieldId": "textfield_yNvlCicf",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"API厂家情况\"}"
+   },
+   {
+    "fieldId": "textareaField_mssmxyud",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"厂家资料及配合度\"}"
+   },
+   {
+    "fieldId": "textareaField_mssmxyuc",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"外购API质量\"}"
+   },
+   {
+    "fieldId": "textField_mssmb1vs",
+    "type": "TextField",
+    "label": "{\"en_US\":\"Text Field\",\"pureEn_US\":\"Text Field\",\"type\":\"JSExpression\",\"zh_CN\":\"原料药项目阶段\"}"
+   },
+   {
+    "fieldId": "numberfield_KPIkAH9M",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"制剂研发顺序\"}"
+   },
+   {
+    "fieldId": "selectField_mssc4xk1",
+    "type": "SelectField",
+    "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"制剂项目阶段\"}"
+   },
+   {
+    "fieldId": "textField_mssmb1vt",
+    "type": "TextField",
+    "label": "{\"en_US\":\"Text Field\",\"pureEn_US\":\"Text Field\",\"type\":\"JSExpression\",\"zh_CN\":\"原料药研发阶段\"}"
+   },
+   {
+    "fieldId": "departmentSelectField_mssnilzf",
+    "type": "DepartmentSelectField",
+    "label": "{\"en_US\":\"Department Select Field\",\"pureEn_US\":\"Department Select Field\",\"type\":\"JSExpression\",\"zh_CN\":\"科室\"}"
+   },
+   {
+    "fieldId": "employeefield_CkXxJKOL",
+    "type": "EmployeeField",
+    "label": "{\"en_US\":\"Employee Field\",\"pureEn_US\":\"Employee Field\",\"type\":\"JSExpression\",\"zh_CN\":\"项目负责人\"}"
+   },
+   {
+    "fieldId": "textField_mssm92rz",
+    "type": "TextField",
+    "label": "{\"en_US\":\"Text Field\",\"pureEn_US\":\"Text Field\",\"type\":\"JSExpression\",\"zh_CN\":\"产品名称\"}"
+   },
+   {
+    "fieldId": "textField_mssm92ry",
+    "type": "TextField",
+    "label": "{\"en_US\":\"Text Field\",\"pureEn_US\":\"Text Field\",\"type\":\"JSExpression\",\"zh_CN\":\"产品代码\"}"
+   },
+   {
+    "fieldId": "numberField_msslzy5l",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"研发阶段 - 排序\"}"
+   },
+   {
+    "fieldId": "numberField_msslzy5k",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"（待）已申报 - 排序\"}"
+   },
+   {
+    "fieldId": "numberField_msslzy5j",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"已获批 - 排序\"}"
+   },
+   {
+    "fieldId": "radiofield_3g6AoEoH",
+    "type": "RadioField",
+    "label": "{\"en_US\":\"RadioField\",\"pureEn_US\":\"RadioField\",\"type\":\"JSExpression\",\"zh_CN\":\"管线类型\"}"
+   }
+  ]
+ },
+ "F6": {
+  "totalCount": 0,
+  "nfields": 49,
+  "fields": [
+   {
+    "fieldId": "textfield_46Dldtus",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"备注\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbh8",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"需新增供应商名称\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbh7",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"关键物料（起始物料/溶试剂/包材）\"}"
+   },
+   {
+    "fieldId": "dateField_msrcsbh6",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"PV开始-完成时间\"}"
+   },
+   {
+    "fieldId": "dateField_msrcsbh5",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"预试开始-完成时间\"}"
+   },
+   {
+    "fieldId": "dateField_msrcsbh4",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"临床批开始-完成时间\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbh3",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"单批车间占用天数时间\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbh2",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"是否有特殊设备要求或者生产线新增改造\"}"
+   },
+   {
+    "fieldId": "numberfield_2OrPiYxT",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"预计需验证的方法数量\"}"
+   },
+   {
+    "fieldId": "numberField_msrcsbh1",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"需研究中间体数量\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbh0",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"研究院\"}"
+   },
+   {
+    "fieldId": "textareaField_msrcsbgz",
+    "type": "TextareaField",
+    "label": "{\"en_US\":\"Text Area\",\"pureEn_US\":\"Text Area\",\"type\":\"JSExpression\",\"zh_CN\":\"特殊要求\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbgy",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"瓶子和胶塞规格\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbgx",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"储存条件\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbgw",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"模具规格\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbgv",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"产品规格\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbgu",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"辅料方法清单\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbgt",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"辅料供应商\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbgs",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"辅料名称\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbgr",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"是否为药典方法\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbgq",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"原料方法清单\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbgp",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"原料药供应商\"}"
+   },
+   {
+    "fieldId": "dateField_msrcsbgo",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"US注册预计批准时间\"}"
+   },
+   {
+    "fieldId": "dateField_msrcsbgl",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"US计划递交时间\"}"
+   },
+   {
+    "fieldId": "dateField_msrcsbgn",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"欧洲/UK注册预计批准时间\"}"
+   },
+   {
+    "fieldId": "dateField_msrcsbgk",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"欧洲/UK计划递交时间\"}"
+   },
+   {
+    "fieldId": "dateField_msrcsbgm",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"CDE预计批准时间\"}"
+   },
+   {
+    "fieldId": "dateField_msrcsbgj",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"CDE计划递交时间\"}"
+   },
+   {
+    "fieldId": "dateField_msrcsbgi",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"6个月稳定性考察预计完成时间\"}"
+   },
+   {
+    "fieldId": "numberfield_q0GSKKyT",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"每批生产周期 （天）\"}"
+   },
+   {
+    "fieldId": "textField_msrcsbgg",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"生产批次 （预试+PV）\"}"
+   },
+   {
+    "fieldId": "dateField_msrcsbgf",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"计划PV结束时间\"}"
+   },
+   {
+    "fieldId": "dateField_msrcsbge",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"计划PV开始时间\"}"
+   },
+   {
+    "fieldId": "radioField_msrcsbgd",
+    "type": "RadioField",
+    "label": "{\"en_US\":\"Radio\",\"pureEn_US\":\"Radio\",\"type\":\"JSExpression\",\"zh_CN\":\"API是否外购\"}"
+   },
+   {
+    "fieldId": "dateField_msrcsbgb",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"API PV完成时间\"}"
+   },
+   {
+    "fieldId": "dateField_msrcsbga",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"计划预试时间\"}"
+   },
+   {
+    "fieldId": "datefield_dNlFUZ4A",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"计划测试时间\"}"
+   },
+   {
+    "fieldId": "datefield_z7BRH9PV",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"分析方法验证/确认计划完成时间\"}"
+   },
+   {
+    "fieldId": "datefield_ESoFrrym",
+    "type": "DateField",
+    "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"工艺报告开发计划完成时间\"}"
+   },
+   {
+    "fieldId": "textfield_07kZXFy3",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"车间\"}"
+   },
+   {
+    "fieldId": "textfield_XZtdUuL9",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"剂型\"}"
+   },
+   {
+    "fieldId": "textfield_t3DU58pS",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"科室\"}"
+   },
+   {
+    "fieldId": "employeeField_msr5knox",
+    "type": "EmployeeField",
+    "label": "{\"en_US\":\"Employee Field\",\"pureEn_US\":\"Employee Field\",\"type\":\"JSExpression\",\"zh_CN\":\"项目负责人\"}"
+   },
+   {
+    "fieldId": "textfield_qTkrR1tn",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"OEL值/PDE\"}"
+   },
+   {
+    "fieldId": "textfield_2L00CAFa",
+    "type": "TextField",
+    "label": "{\"en_US\":\"TextField\",\"pureEn_US\":\"TextField\",\"type\":\"JSExpression\",\"zh_CN\":\"产品分类\"}"
+   },
+   {
+    "fieldId": "selectField_mssbdgu2",
+    "type": "SelectField",
+    "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"产品名称\"}"
+   },
+   {
+    "fieldId": "selectField_mssa12ju",
+    "type": "SelectField",
+    "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"项目代码\"}"
+   },
+   {
+    "fieldId": "numberField_msr5know",
+    "type": "NumberField",
+    "label": "{\"en_US\":\"NumberField\",\"pureEn_US\":\"NumberField\",\"type\":\"JSExpression\",\"zh_CN\":\"优先顺序\"}"
+   },
+   {
+    "fieldId": "radioField_msr5knov",
+    "type": "RadioField",
+    "label": "{\"en_US\":\"Radio\",\"pureEn_US\":\"Radio\",\"type\":\"JSExpression\",\"zh_CN\":\"单选\"}"
+   }
+  ]
+ }
+}

@@ -1,0 +1,91 @@
+{
+ "result": [
+  {
+   "label": "{\"en_US\":\"\",\"pureEn_US\":\"\",\"type\":\"i18n\",\"zh_CN\":\"\"}",
+   "componentName": "FooterYida"
+  },
+  {
+   "label": "{\"en_US\":\"\",\"pureEn_US\":\"\",\"type\":\"i18n\",\"zh_CN\":\"\"}",
+   "componentName": "FormContainer",
+   "fieldId": "formContainer_kmokypc4"
+  },
+  {
+   "label": "{\"en_US\":\"TextareaField\",\"pureEn_US\":\"TextareaField\",\"type\":\"JSExpression\",\"zh_CN\":\"纠偏措施\"}",
+   "componentName": "TextareaField",
+   "parentId": "formContainer_kmokypc4",
+   "fieldId": "textareafield_hrL0tvMc"
+  },
+  {
+   "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"实际/预计日期\"}",
+   "componentName": "DateField",
+   "parentId": "formContainer_kmokypc4",
+   "fieldId": "dateField_msr25xrx"
+  },
+  {
+   "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"计划日期\"}",
+   "componentName": "DateField",
+   "parentId": "formContainer_kmokypc4",
+   "fieldId": "dateField_msr25xrw"
+  },
+  {
+   "label": "{\"en_US\":\"TextareaField\",\"pureEn_US\":\"TextareaField\",\"type\":\"JSExpression\",\"zh_CN\":\"阶段进度\"}",
+   "componentName": "TextareaField",
+   "parentId": "formContainer_kmokypc4",
+   "fieldId": "textareaField_msr5qrk0"
+  },
+  {
+   "label": "{\"en_US\":\"TextareaField\",\"pureEn_US\":\"TextareaField\",\"type\":\"JSExpression\",\"zh_CN\":\"下一里程碑\"}",
+   "componentName": "TextareaField",
+   "parentId": "formContainer_kmokypc4",
+   "fieldId": "textareaField_msr5qrjz"
+  },
+  {
+   "label": "{\"en_US\":\"TextareaField\",\"pureEn_US\":\"TextareaField\",\"type\":\"JSExpression\",\"zh_CN\":\"月度计划完成情况\"}",
+   "componentName": "TextareaField",
+   "parentId": "formContainer_kmokypc4",
+   "fieldId": "textareafield_Oj2AQboo"
+  },
+  {
+   "label": "{\"en_US\":\"TextareaField\",\"pureEn_US\":\"TextareaField\",\"type\":\"JSExpression\",\"zh_CN\":\"月度计划\"}",
+   "componentName": "TextareaField",
+   "parentId": "formContainer_kmokypc4",
+   "fieldId": "textareaField_msr5qrjx"
+  },
+  {
+   "label": "{\"en_US\":\"TextareaField\",\"pureEn_US\":\"TextareaField\",\"type\":\"JSExpression\",\"zh_CN\":\"周计划完成情况\"}",
+   "componentName": "TextareaField",
+   "parentId": "formContainer_kmokypc4",
+   "fieldId": "textareaField_msr5qrjy"
+  },
+  {
+   "label": "{\"en_US\":\"TextareaField\",\"pureEn_US\":\"TextareaField\",\"type\":\"JSExpression\",\"zh_CN\":\"周任务计划\"}",
+   "componentName": "TextareaField",
+   "parentId": "formContainer_kmokypc4",
+   "fieldId": "textareafield_PSBwdEYj"
+  },
+  {
+   "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"填报周期(月)\"}",
+   "componentName": "DateField",
+   "parentId": "formContainer_kmokypc4",
+   "fieldId": "dateField_msr5qrjw"
+  },
+  {
+   "label": "{\"en_US\":\"DateField\",\"pureEn_US\":\"DateField\",\"type\":\"JSExpression\",\"zh_CN\":\"填报周期(周)\"}",
+   "componentName": "DateField",
+   "parentId": "formContainer_kmokypc4",
+   "fieldId": "dateField_msqx68r8"
+  },
+  {
+   "label": "{\"en_US\":\"Radio\",\"pureEn_US\":\"Radio\",\"type\":\"JSExpression\",\"zh_CN\":\"周期类型\"}",
+   "componentName": "RadioField",
+   "parentId": "formContainer_kmokypc4",
+   "fieldId": "radioField_msr5qrju"
+  },
+  {
+   "label": "{\"en_US\":\"Select\",\"pureEn_US\":\"Select\",\"type\":\"JSExpression\",\"zh_CN\":\"关联项目\"}",
+   "componentName": "SelectField",
+   "parentId": "formContainer_kmokypc4",
+   "fieldId": "selectField_msoc7jhm"
+  }
+ ]
+}

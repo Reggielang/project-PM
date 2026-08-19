@@ -1,0 +1,650 @@
+{
+  "matched": {
+    "AB300": {
+      "f1_name": "阿巴帕肽注射液(美国市场，欧洲市场待定)",
+      "current_budget": null,
+      "extracted_budget": 577709.64,
+      "difference": 577709.64,
+      "source_codes": [
+        "AB300"
+      ],
+      "dept_breakdown": {
+        "一所一室": 577709.64
+      }
+    },
+    "FC181": {
+      "f1_name": "羧基麦芽糖铁注射液",
+      "current_budget": null,
+      "extracted_budget": 39346909.09896653,
+      "difference": 39346909.09896653,
+      "source_codes": [
+        "FC181",
+        "FC181-A"
+      ],
+      "dept_breakdown": {
+        "一所一室": 38121586.04,
+        "一所三室": 1225323.05896653
+      }
+    },
+    "CA288": {
+      "f1_name": "卡替拉韦注射液（中美欧市场）",
+      "current_budget": null,
+      "extracted_budget": 214817.85,
+      "difference": 214817.85,
+      "source_codes": [
+        "CA288"
+      ],
+      "dept_breakdown": {
+        "一所一室": 214817.85
+      }
+    },
+    "CR287": {
+      "f1_name": "卡替拉韦/利匹韦林注射液（中美欧市场）",
+      "current_budget": null,
+      "extracted_budget": 287082.3,
+      "difference": 287082.3,
+      "source_codes": [
+        "CR287"
+      ],
+      "dept_breakdown": {
+        "一所一室": 287082.3
+      }
+    },
+    "ET142": {
+      "f1_name": "依托泊苷注射液",
+      "current_budget": null,
+      "extracted_budget": 18667913.46,
+      "difference": 18667913.46,
+      "source_codes": [
+        "ET142",
+        "ET142-A"
+      ],
+      "dept_breakdown": {
+        "一所一室": 9797321.16,
+        "一所三室": 8870592.3
+      }
+    },
+    "CA026": {
+      "f1_name": "注射用卡非佐米",
+      "current_budget": null,
+      "extracted_budget": 7525251.995921565,
+      "difference": 7525251.995921565,
+      "source_codes": [
+        "CA026",
+        "CA026-A"
+      ],
+      "dept_breakdown": {
+        "一所一室": 7357530.75,
+        "一所三室": 167721.245921565
+      }
+    },
+    "FD242": {
+      "f1_name": "异麦芽糖酐铁注射液\n（中美欧市场）",
+      "current_budget": null,
+      "extracted_budget": 11615392.693288248,
+      "difference": 11615392.693288248,
+      "source_codes": [
+        "FD242",
+        "FD242-A"
+      ],
+      "dept_breakdown": {
+        "一所一室": 3292539.58,
+        "药理部": 89668.6491290172,
+        "一所四室": 8233184.46415923
+      }
+    },
+    "GL299-2": {
+      "f1_name": "注射用胰高血糖素（重点美国市场，欧洲市场跟随）",
+      "current_budget": null,
+      "extracted_budget": 22473.21,
+      "difference": 22473.21,
+      "source_codes": [
+        "GL299-2"
+      ],
+      "dept_breakdown": {
+        "一所一室": 22473.21
+      }
+    },
+    "HY-1016": {
+      "f1_name": "地诺孕素长效制剂（改良）（重点中国市场）",
+      "current_budget": null,
+      "extracted_budget": 9902732.870391347,
+      "difference": 9902732.870391347,
+      "source_codes": [
+        "HY-1016"
+      ],
+      "dept_breakdown": {
+        "一所一室": 9599852.1,
+        "药理部": 302880.770391347
+      }
+    },
+    "IF145": {
+      "f1_name": "注射用异环磷酰胺（欧美市场）",
+      "current_budget": null,
+      "extracted_budget": 2659699.909245758,
+      "difference": 2659699.909245758,
+      "source_codes": [
+        "IF145",
+        "IF145-A"
+      ],
+      "dept_breakdown": {
+        "一所一室": 2333017.23,
+        "一所四室": 326682.679245758
+      }
+    },
+    "LA114": {
+      "f1_name": "醋酸兰瑞肽缓释注射液(预充式)",
+      "current_budget": null,
+      "extracted_budget": 41527560.44,
+      "difference": 41527560.44,
+      "source_codes": [
+        "LA114",
+        "LA114-A"
+      ],
+      "dept_breakdown": {
+        "一所一室": 29096376.48,
+        "一所四室": 12431183.96
+      }
+    },
+    "MI283": {
+      "f1_name": "注射用丝裂霉素（欧美市场）",
+      "current_budget": null,
+      "extracted_budget": 1376228.76,
+      "difference": 1376228.76,
+      "source_codes": [
+        "MI283"
+      ],
+      "dept_breakdown": {
+        "一所一室": 1376228.76
+      }
+    },
+    "MT002-2": {
+      "f1_name": "预充式甲氨蝶呤注射液",
+      "current_budget": null,
+      "extracted_budget": 2319389.72,
+      "difference": 2319389.72,
+      "source_codes": [
+        "MT002-2"
+      ],
+      "dept_breakdown": {
+        "一所一室": 2319389.72
+      }
+    },
+    "MT002-3": {
+      "f1_name": "甲氨蝶呤注射笔\n（根据中国官方要求及公司策略，中国预充式和注射笔按一个品种“甲氨蝶呤注射液”申报）",
+      "current_budget": null,
+      "extracted_budget": 1166379.31,
+      "difference": 1166379.31,
+      "source_codes": [
+        "MT002-3"
+      ],
+      "dept_breakdown": {
+        "一所一室": 1166379.31
+      }
+    },
+    "NE284": {
+      "f1_name": "奈拉滨注射液（欧洲市场）",
+      "current_budget": null,
+      "extracted_budget": 2273347.58,
+      "difference": 2273347.58,
+      "source_codes": [
+        "NE284"
+      ],
+      "dept_breakdown": {
+        "一所一室": 2273347.58
+      }
+    },
+    "OZ278": {
+      "f1_name": "盐酸奥扎莫德胶囊\n（中美欧市场）",
+      "current_budget": null,
+      "extracted_budget": 2393671.76,
+      "difference": 2393671.76,
+      "source_codes": [
+        "OZ278"
+      ],
+      "dept_breakdown": {
+        "一所一室": 2393671.76
+      }
+    },
+    "PA280": {
+      "f1_name": "帕替罗姆山梨醇钙口服混悬剂（中美欧市场）",
+      "current_budget": null,
+      "extracted_budget": 3355962.98,
+      "difference": 3355962.98,
+      "source_codes": [
+        "PA280",
+        "PA280-A"
+      ],
+      "dept_breakdown": {
+        "一所一室": 537677.36,
+        "一所三室": 2818285.62
+      }
+    },
+    "AM161": {
+      "f1_name": "注射用两性霉素B脂质体",
+      "current_budget": null,
+      "extracted_budget": 1105125.2815045123,
+      "difference": 1105125.2815045123,
+      "source_codes": [
+        "AM161"
+      ],
+      "dept_breakdown": {
+        "一所二室": 1075235.73179484,
+        "药理部": 29889.5497096724
+      }
+    },
+    "BL302": {
+      "f1_name": "注射用硫酸博来霉素（欧洲市场）",
+      "current_budget": null,
+      "extracted_budget": 5643754.96499138,
+      "difference": 5643754.96499138,
+      "source_codes": [
+        "BL302"
+      ],
+      "dept_breakdown": {
+        "一所二室": 5643754.96499138
+      }
+    },
+    "BU275": {
+      "f1_name": "布地奈德肠溶胶囊（中美欧市场）",
+      "current_budget": null,
+      "extracted_budget": 2049450.819419345,
+      "difference": 2049450.819419345,
+      "source_codes": [
+        "BU275"
+      ],
+      "dept_breakdown": {
+        "一所二室": 1989671.72,
+        "药理部": 59779.0994193448
+      }
+    },
+    "CA214": {
+      "f1_name": "亚叶酸钙注射液",
+      "current_budget": null,
+      "extracted_budget": 21914359.04,
+      "difference": 21914359.04,
+      "source_codes": [
+        "CA214",
+        "CA214-A"
+      ],
+      "dept_breakdown": {
+        "一所二室": 10295579.38,
+        "一所四室": 11618779.66
+      }
+    },
+    "HY-1022": {
+      "f1_name": "多西他赛注射液（改良）（中美市场）",
+      "current_budget": null,
+      "extracted_budget": 2011856.4892451481,
+      "difference": 2011856.4892451481,
+      "source_codes": [
+        "HY-1022"
+      ],
+      "dept_breakdown": {
+        "一所二室": 1934143.66,
+        "药理部": 77712.8292451483
+      }
+    },
+    "HY-1024": {
+      "f1_name": "紫杉醇注射液（改良）（重点美国市场）",
+      "current_budget": null,
+      "extracted_budget": 799472.2063494279,
+      "difference": 799472.2063494279,
+      "source_codes": [
+        "HY-1024"
+      ],
+      "dept_breakdown": {
+        "一所二室": 595226.95,
+        "药理部": 204245.256349428
+      }
+    },
+    "HY-2003-X1": {
+      "f1_name": "",
+      "current_budget": null,
+      "extracted_budget": 4319988.72,
+      "difference": 4319988.72,
+      "source_codes": [
+        "HY-2003-X1"
+      ],
+      "dept_breakdown": {
+        "一所二室": 4319988.72
+      }
+    },
+    "LU172": {
+      "f1_name": "注射用芦比替定（重点美国市场，中国跟随，欧洲待定）",
+      "current_budget": null,
+      "extracted_budget": 2188594.78,
+      "difference": 2188594.78,
+      "source_codes": [
+        "LU172"
+      ],
+      "dept_breakdown": {
+        "一所二室": 2188594.78
+      }
+    },
+    "NU243": {
+      "f1_name": "诺西那生钠注射液",
+      "current_budget": null,
+      "extracted_budget": 6871290.378491514,
+      "difference": 6871290.378491514,
+      "source_codes": [
+        "NU243",
+        "NU243-A"
+      ],
+      "dept_breakdown": {
+        "一所二室": 6512045.02,
+        "一所四室": 359245.358491515
+      }
+    },
+    "OL293": {
+      "f1_name": "注射用双羟萘酸奥氮平(欧洲市场）",
+      "current_budget": null,
+      "extracted_budget": 3233999.395520187,
+      "difference": 3233999.395520187,
+      "source_codes": [
+        "OL293",
+        "OL293-A"
+      ],
+      "dept_breakdown": {
+        "一所二室": 314966.54,
+        "药理部": 209226.847967707,
+        "一所四室": 2709806.00755248
+      }
+    },
+    "OL311": {
+      "f1_name": "注射用奥氮平\n（重点欧洲市场，美国市场跟随）",
+      "current_budget": null,
+      "extracted_budget": 159001.26,
+      "difference": 159001.26,
+      "source_codes": [
+        "OL311"
+      ],
+      "dept_breakdown": {
+        "一所二室": 159001.26
+      }
+    },
+    "PA023": {
+      "f1_name": "注射用紫杉醇（白蛋白结合型）（不考虑中国市场）",
+      "current_budget": null,
+      "extracted_budget": 41176355.8,
+      "difference": 41176355.8,
+      "source_codes": [
+        "PA023"
+      ],
+      "dept_breakdown": {
+        "一所二室": 41176355.8
+      }
+    },
+    "TR285": {
+      "f1_name": "注射用曲奥舒凡\n（欧美市场）",
+      "current_budget": null,
+      "extracted_budget": 8233799.47,
+      "difference": 8233799.47,
+      "source_codes": [
+        "TR285",
+        "TR285-A"
+      ],
+      "dept_breakdown": {
+        "一所二室": 4750149.39,
+        "一所四室": 3483650.08
+      }
+    },
+    "CY018": {
+      "f1_name": "注射用环磷酰胺",
+      "current_budget": null,
+      "extracted_budget": 632526.603092644,
+      "difference": 632526.603092644,
+      "source_codes": [
+        "CY018-A"
+      ],
+      "dept_breakdown": {
+        "一所三室": 632526.603092644
+      }
+    },
+    "GO086-1-F-1": {
+      "f1_name": "低分子量丙交酯乙交酯共聚物(9505)",
+      "current_budget": null,
+      "extracted_budget": 1943260.08949786,
+      "difference": 1943260.08949786,
+      "source_codes": [
+        "GO086-1-F-1"
+      ],
+      "dept_breakdown": {
+        "一所三室": 1943260.08949786
+      }
+    },
+    "GO086-1-F-2": {
+      "f1_name": "高分子量丙交酯乙交酯共聚物(9505)",
+      "current_budget": null,
+      "extracted_budget": 1828780.08949786,
+      "difference": 1828780.08949786,
+      "source_codes": [
+        "GO086-1-F-2"
+      ],
+      "dept_breakdown": {
+        "一所三室": 1828780.08949786
+      }
+    },
+    "GO086-F": {
+      "f1_name": "丙交酯乙交酯共聚物（5050）\n（对应制剂项目：醋酸戈舍瑞林缓释植入剂）",
+      "current_budget": null,
+      "extracted_budget": 264246.319530946,
+      "difference": 264246.319530946,
+      "source_codes": [
+        "GO086-F"
+      ],
+      "dept_breakdown": {
+        "一所三室": 264246.319530946
+      }
+    },
+    "LO141": {
+      "f1_name": "注射用洛铂",
+      "current_budget": null,
+      "extracted_budget": 10643726.15,
+      "difference": 10643726.15,
+      "source_codes": [
+        "LO141-A"
+      ],
+      "dept_breakdown": {
+        "一所三室": 10643726.15
+      }
+    },
+    "ME093-A": {
+      "f1_name": "异甘草酸镁",
+      "current_budget": null,
+      "extracted_budget": 8621537.39,
+      "difference": 8621537.39,
+      "source_codes": [
+        "ME093-A"
+      ],
+      "dept_breakdown": {
+        "一所三室": 8621537.39
+      }
+    },
+    "SU083": {
+      "f1_name": "蔗糖铁注射液",
+      "current_budget": null,
+      "extracted_budget": 12770371.414,
+      "difference": 12770371.414,
+      "source_codes": [
+        "SU083-A"
+      ],
+      "dept_breakdown": {
+        "一所三室": 12770371.414
+      }
+    },
+    "SZ273": {
+      "f1_name": "环硅酸锆钠散（中美欧市场）",
+      "current_budget": null,
+      "extracted_budget": 5820802.56,
+      "difference": 5820802.56,
+      "source_codes": [
+        "SZ273-A"
+      ],
+      "dept_breakdown": {
+        "一所三室": 5820802.56
+      }
+    },
+    "IX239-A": {
+      "f1_name": "枸橼酸伊沙佐米",
+      "current_budget": null,
+      "extracted_budget": 344176.90566101,
+      "difference": 344176.90566101,
+      "source_codes": [
+        "IX239-A"
+      ],
+      "dept_breakdown": {
+        "一所四室": 344176.90566101
+      }
+    },
+    "HY-2003-A": {
+      "f1_name": "",
+      "current_budget": null,
+      "extracted_budget": 6397907.720385,
+      "difference": 6397907.720385,
+      "source_codes": [
+        "HY-2003-A"
+      ],
+      "dept_breakdown": {
+        "一所四室": 6397907.720385
+      }
+    },
+    "ER175-A": {
+      "f1_name": "马来酸麦角新碱",
+      "current_budget": null,
+      "extracted_budget": 9988848.82,
+      "difference": 9988848.82,
+      "source_codes": [
+        "ER175-A"
+      ],
+      "dept_breakdown": {
+        "一所四室": 9988848.82
+      }
+    },
+    "MT002": {
+      "f1_name": "甲氨蝶呤注射液",
+      "current_budget": null,
+      "extracted_budget": 13047138.03,
+      "difference": 13047138.03,
+      "source_codes": [
+        "MT002-A"
+      ],
+      "dept_breakdown": {
+        "一所四室": 13047138.03
+      }
+    }
+  },
+  "unmatched_budget": [
+    "ET142-1",
+    "FL058-1",
+    "GO086",
+    "GO086-1",
+    "HY-1029",
+    "HY-1030",
+    "HY-1019",
+    "LBTD-CDMO-2412（注射用芦比替定）",
+    "ML141C",
+    "PA023-1",
+    "TY-9591",
+    "HY-0001-Plan A-X1"
+  ],
+  "unmatched_f1": [
+    "ZO014-A",
+    "TR285-A",
+    "TH075-A",
+    "SZ273-A",
+    "SU083-A",
+    "RO170-A",
+    "PA280-A",
+    "OR200-A",
+    "OL293-A",
+    "NU243-A",
+    "NI225-A",
+    "MT002-A",
+    "MO156-A",
+    "MI067-A",
+    "ME220-A",
+    "ME187-A",
+    "LO141-A",
+    "LA231-A",
+    "LA114-A",
+    "IR012-A",
+    "IN323-A",
+    "IF145-A",
+    "GO086-A",
+    "FL058-A",
+    "FD242-A",
+    "FC181-A",
+    "ET142-A",
+    "DE097-A",
+    "CY062-A",
+    "CY018-A",
+    "CL167-A",
+    "CA214-A",
+    "CA060-A",
+    "CA026-A",
+    "BU094-A",
+    "BO008-A",
+    "AZ004-A",
+    "AV319-A",
+    "AM059-A",
+    "AC051-A",
+    "SO053-A",
+    "GL299-1",
+    "SE322",
+    "IN323",
+    "HY-1030-TA",
+    "RE315",
+    "HY-1029-TA",
+    "ET301",
+    "AV319",
+    "LA231",
+    "BU094-1",
+    "TR144",
+    "CI257",
+    "NI225",
+    "TH075",
+    "CA218",
+    "PB154",
+    "ME220",
+    "TE069",
+    "MO156",
+    "AM059",
+    "CY062-1",
+    "ME187",
+    "AC051",
+    "CA060",
+    "VO052",
+    "DE097",
+    "DI217",
+    "FA212",
+    "NI215",
+    "OC034",
+    "RO170",
+    "CL167",
+    "GE035",
+    "SO053",
+    "MI067",
+    "FU021",
+    "ZO014-1",
+    "CI042",
+    "ZO014-2",
+    "FL058",
+    "EP036",
+    "SO048",
+    "PL019",
+    "LE049",
+    "BO008",
+    "PA020",
+    "IR012",
+    "BE006",
+    "PA015",
+    "OX013",
+    "MT002-1",
+    "GO086-1（中英加）",
+    "GO086（中美英加）",
+    "AZ004",
+    "DO011",
+    "PE003"
+  ]
+}

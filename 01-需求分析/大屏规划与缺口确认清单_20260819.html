@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>指标大屏规划与缺口确认清单</title>
+<style>
+  :root {
+    --ink: #1f2d3d;
+    --ink-2: #5a6b7d;
+    --line: #dbe4ee;
+    --bg-soft: #f4f7fb;
+    --blue: #2f6db5;
+    --blue-deep: #1e4a82;
+    --red: #c0392b;
+    --amber: #b9770e;
+    --green: #1e7a46;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+    color: var(--ink);
+    background: #eef2f7;
+    line-height: 1.6;
+    padding: 32px 16px;
+  }
+  .page {
+    max-width: 980px;
+    margin: 0 auto;
+    background: #fff;
+    border-radius: 10px;
+    box-shadow: 0 2px 14px rgba(31, 45, 61, .08);
+    padding: 40px 48px 32px;
+  }
+  h1 { font-size: 24px; color: var(--blue-deep); margin-bottom: 6px; }
+  .sub { color: var(--ink-2); font-size: 14px; margin-bottom: 4px; }
+  .meta { color: var(--ink-2); font-size: 13px; margin-bottom: 18px; }
+  .note {
+    background: var(--bg-soft);
+    border-left: 4px solid var(--blue);
+    padding: 10px 16px;
+    font-size: 13px;
+    color: var(--ink-2);
+    border-radius: 0 6px 6px 0;
+    margin-bottom: 28px;
+  }
+  h2 {
+    font-size: 18px;
+    color: var(--blue-deep);
+    margin: 32px 0 14px;
+    padding-bottom: 6px;
+    border-bottom: 2px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  h2 .no {
+    background: var(--blue-deep);
+    color: #fff;
+    font-size: 13px;
+    width: 26px; height: 26px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  h3 { font-size: 15px; color: var(--blue); margin: 18px 0 10px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 10px; }
+  th {
+    background: var(--blue-deep);
+    color: #fff;
+    text-align: left;
+    padding: 8px 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  td {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+  tr:nth-child(even) td { background: #f8fafc; }
+  tr:hover td { background: #edf4fc; }
+  td.center, th.center { text-align: center; }
+
+  /* KPI 卡 */
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 12px;
+    margin-bottom: 6px;
+  }
+  .kpi {
+    background: var(--bg-soft);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 12px 14px;
+    text-align: center;
+  }
+  .kpi .v {
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--blue-deep);
+  }
+  .kpi .t { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+
+  /* 预警规则 */
+  .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 10px; }
+  .tag.yellow { background: #fdf3d7; color: var(--amber); }
+  .tag.red { background: #fbe4e1; color: var(--red); }
+  .tag.blue { background: #e4edf8; color: var(--blue-deep); }
+  .tag.green { background: #e2f3e9; color: var(--green); }
+
+  /* 待确认口径 */
+  .decide { margin-bottom: 14px; }
+  .decide .head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    background: var(--bg-soft);
+    border: 1px solid var(--line);
+    border-left: 4px solid var(--amber);
+    border-radius: 6px;
+    padding: 10px 16px;
+  }
+  .decide .idx {
+    background: var(--amber);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+    width: 26px; height: 26px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .decide .q { font-weight: 700; font-size: 14px; }
+  .decide .body { padding: 10px 16px 4px 52px; font-size: 13px; }
+  .decide .body .row { margin-bottom: 6px; }
+  .decide .lb { color: var(--ink-2); margin-right: 6px; }
+  .decide .suggest { color: var(--green); font-weight: 600; }
+  .decide .impact { color: var(--red); }
+  .decide.done .head { border-left-color: var(--green); }
+  .decide.done .idx { background: var(--green); }
+
+  .foot {
+    margin-top: 30px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+
+  @media print {
+    body { background: #fff; padding: 0; }
+    .page { box-shadow: none; border-radius: 0; padding: 20px; max-width: none; }
+    tr:hover td { background: inherit; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <h1>指标大屏规划与缺口确认清单</h1>
+  <div class="sub">钉钉宜搭项目管理系统 · 项目全景大屏（四版块）</div>
+  <div class="meta">2026-08-19 · 待领导确认 · 确认后按清单逐项落地（需求分析 / 架构设计 / 任务清单已同步此版本）</div>
+
+  <div class="note">
+    大屏数据源均为 F1 项目主数据 + F3 预算使用（字段齐全，可直接计算）。实施前缺两类东西：<b>计算规则 B1~B5</b>（自动化配置，见第二部分）与 <b>口径确认</b>（第三部分，①②③④⑤ 已确认，剩 1 项 ⑥ 管线更新周期需领导拍板）。
+  </div>
+
+  <!-- ============ 一、大屏整体规划 ============ -->
+  <h2><span class="no">一</span>大屏整体规划</h2>
+
+  <h3>1. 顶部 KPI 卡（6 个）</h3>
+  <div class="kpis">
+    <div class="kpi"><div class="v">139</div><div class="t">项目总数</div></div>
+    <div class="kpi"><div class="v">—</div><div class="t">阶段完成率</div></div>
+    <div class="kpi"><div class="v">—</div><div class="t">超支风险项目数</div></div>
+    <div class="kpi"><div class="v">—</div><div class="t">预警总数</div></div>
+    <div class="kpi"><div class="v">—</div><div class="t">滞后项目占比</div></div>
+    <div class="kpi"><div class="v">—</div><div class="t">平均滞后天数</div></div>
+  </div>
+
+  <h3>2. 四版块图表（16 张）</h3>
+  <table>
+    <tr><th style="width:76px">版块</th><th style="width:110px">图表</th><th>指标</th><th>数据源</th></tr>
+    <tr><td rowspan="3" class="center"><b>① 项目版块</b><br>存量盘点</td><td>漏斗条形</td><td>各阶段项目数（标准 10 阶段，如 技术转移 10 / 撰写资料 24）</td><td>F1 项目阶段</td></tr>
+    <tr><td>环形图</td><td>项目类型（API / 普通制剂等）</td><td>F1 项目类型</td></tr>
+    <tr><td>横向条形</td><td>产品类别 Top10</td><td>F1 产品类别</td></tr>
+    <tr><td rowspan="5" class="center"><b>② 进度版块</b><br>年度对标+组合风险</td><td>对比条形</td><td>年度目标 vs 完成 + 完成率（如 技术转移 年目标 23 vs 完成 9）</td><td>F1 进度目标×7 日期按年聚合</td></tr>
+    <tr><td>预警清单</td><td>阶段目标日期逾期 &gt;0 天黄 / &gt;30 天红</td><td>F1</td></tr>
+    <tr><td>S 曲线</td><td>计划 vs 实际累计里程碑，两线间距 = 组合整体滞后量</td><td>F1</td></tr>
+    <tr><td>热力图</td><td>阶段 × 项目偏差（同阶段多行变红 = 共性风险）</td><td>F1</td></tr>
+    <tr><td>直方图</td><td>预计获批延迟分布（当前阶段滞后 → 后续节点顺延传导）</td><td>F1</td></tr>
+    <tr><td rowspan="4" class="center"><b>③ 人员版块</b><br>工作量分析</td><td>横向条形</td><td>科室项目数分布</td><td>F1 科室</td></tr>
+    <tr><td>横向条形</td><td>人均项目数（科室间对比）</td><td>F1 负责人</td></tr>
+    <tr><td>直方图</td><td>每项目人数分布</td><td>F1 团队成员</td></tr>
+    <tr><td>环形仪表</td><td>科室饱和度（绿/黄/红，阈值待拍板）</td><td>F1</td></tr>
+    <tr><td rowspan="4" class="center"><b>④ 成本版块</b><br>超支风险</td><td>横向条形</td><td>预算使用率（≤120% 绿 / 120~150% 黄 / &gt;150% 红）</td><td>F1 总预算 + F3 按项目 SUM</td></tr>
+    <tr><td>堆叠柱状</td><td>年度预算 vs 当年累计使用</td><td>F1 年度预算 + F3</td></tr>
+    <tr><td>散点图</td><td>X = 当前阶段，Y = 预算使用率</td><td>F1 + F3</td></tr>
+    <tr><td>Top 清单</td><td>超支风险项目排名</td><td>F1 + F3</td></tr>
+  </table>
+
+  <h3>3. 预警规则（5 组）</h3>
+  <table>
+    <tr><th>预警</th><th>触发条件</th><th class="center">级别</th><th>说明</th></tr>
+    <tr><td><b>进度滞后</b></td><td>阶段目标日期逾期</td><td class="center"><span class="tag yellow">&gt;0天 黄</span> <span class="tag red">&gt;30天 红</span></td><td>单项目</td></tr>
+    <tr><td><b>年度目标滞后</b></td><td>达成率 &lt;50% 且时间过半</td><td class="center"><span class="tag amber">⚠️ 标记</span></td><td>阶段级</td></tr>
+    <tr><td><b>成本超支</b></td><td>预算使用率：≤120% 无 / 120~150% 低 / &gt;150% 高（✅ 已确认）</td><td class="center"><span class="tag yellow">120~150% 黄</span> <span class="tag red">&gt;150% 红</span></td><td>单项目</td></tr>
+    <tr><td><b>人员饱和</b></td><td>人均项目超阈值（待拍板，见口径④）</td><td class="center"><span class="tag blue">待定</span></td><td>科室级</td></tr>
+    <tr><td><b>共性滞后</b></td><td>同阶段滞后 ≥3 且 &gt;30 天</td><td class="center"><span class="tag red">升级</span></td><td>组合级：该阶段<b>全部</b>项目标记风险，自动纳入周/月推送</td></tr>
+  </table>
+
+  <!-- ============ 二、缺的计算规则 ============ -->
+  <h2><span class="no">二</span>缺的计算规则（B1~B5，均未配置）</h2>
+  <table>
+    <tr><th>规则</th><th>触发事件</th><th>计算逻辑</th><th>缺失影响</th></tr>
+    <tr>
+      <td><b>B1 偏差天数</b></td><td>周期截止判定</td><td><b>未填报 = 偏差</b>（逾期天数 = 当前 − 截止，2026-08-19 确认）；已填报按 实际/预计日期 − 计划日期</td>
+      <td rowspan="5" class="center">进度预警、热力图、滞后 KPI、「预警总数」、成本版块<b>全部无数据源</b></td>
+    </tr>
+    <tr><td><b>B2 风险等级</b></td><td>B1 后</td><td>偏差 → 等级（阈值粒度见口径②）</td></tr>
+    <tr><td><b>B3 RAG 状态</b></td><td>B2 后</td><td>无/低→🟢绿；中→🟡黄；高/阻塞→🔴红</td></tr>
+    <tr><td><b>B4 使用率 + 成本风险</b></td><td>F3 提交</td><td>累计实际使用 ÷ 立项总预算；≤120% 无 / 120~150% 低 / &gt;150% 高（✅ 已确认）</td></tr>
+    <tr><td><b>B5 预警标记</b></td><td>B2/B4 后</td><td>进度≥中 或 成本≥低 → 标记 + 预警文案；共性滞后升级</td></tr>
+  </table>
+
+  <!-- ============ 三、待确认口径 ============ -->
+  <h2><span class="no">三</span>待确认口径（6 项，需领导拍板）</h2>
+
+  <div class="decide done">
+    <div class="head"><span class="idx">①</span><div class="q">F1 项目阶段归一映射 —— ✅ 用户自行处理（2026-08-19）</div></div>
+    <div class="body">
+      <div class="row"><span class="lb">结论：</span>属<b>数据不规范填写</b>问题，由用户直接规范化库内数据（14 种写法 → 标准 10 项），系统侧无需映射任务；《枚举值对齐审计报告_20260817》映射表供参考</div>
+    </div>
+  </div>
+
+  <div class="decide done">
+    <div class="head"><span class="idx">②</span><div class="q">周报/月报偏差判定 —— ✅ 已确认（2026-08-19）</div></div>
+    <div class="body">
+      <div class="row"><span class="lb">结论：</span><b>只要没填就是偏差</b>：周期截止未提交 → 按逾期天数计偏差并套进度风险阈值；已填报 → 按 实际/预计日期 − 计划日期 计算（原"周报按周粒度"方案作废，未填报本身即视为滞后）</div>
+    </div>
+  </div>
+
+  <div class="decide done">
+    <div class="head"><span class="idx">③</span><div class="q">成本预警阈值 —— ✅ 已确认（2026-08-19）</div></div>
+    <div class="body">
+      <div class="row"><span class="lb">结论：</span>按「各阶段配置及风险状态」表执行：预算使用率 <b>≤120% → 无 / 120~150% → 低 / &gt;150% → 高</b>（原大屏"100~120% 黄"方案作废）</div>
+      <div class="row"><span class="lb">配套：</span>成本侧风险等级无"中"级；RAG 映射：无/低→🟢绿，高→🔴红；B5 预警触发：成本 = 低（120% 以上）即标记预警</div>
+    </div>
+  </div>
+
+  <div class="decide done">
+    <div class="head"><span class="idx">④</span><div class="q">人员饱和度判定 —— ✅ 已确认（2026-08-19）</div></div>
+    <div class="body">
+      <div class="row"><span class="lb">结论：</span>按<b>人员负责项目数</b>判定饱和度（人均 &gt;3 建议判饱和，阈值可调）；科室饱和度仪表 = 科室人均负责项目数</div>
+    </div>
+  </div>
+
+  <div class="decide done">
+    <div class="head"><span class="idx">⑤</span><div class="q">预算实际花费填报粒度 —— ✅ 已确认（2026-08-19）</div></div>
+    <div class="body">
+      <div class="row"><span class="lb">结论：</span><b>按月填报</b>（实际花费随月报每月提交，F3 按月记录）</div>
+    </div>
+  </div>
+
+  <div class="decide">
+    <div class="head"><span class="idx">⑥</span><div class="q">管线表更新周期（F4/F5 催收）</div></div>
+    <div class="body">
+      <div class="row"><span class="lb">建议：</span><span class="suggest">研发阶段、待已申报 → 1 个月；已获批、历史终止 → 3 个月</span>（技术转移表 F6 不催收，半年/一年更新）</div>
+      <div class="row"><span class="lb">影响：</span><span class="impact">不确认 → 管线催收自动化 A7/A8 无法配置</span></div>
+    </div>
+  </div>
+
+  <div class="foot">
+    已确认项：年度目标从 F1 进度目标×7 日期按年聚合推导（无需单独配置表）；周报/月报时间节点；数据大屏四版块方案；成本/进度风险等级阈值（按「各阶段配置及风险状态」表）。<br>
+    关联文档：01-需求分析/requirements-analysis.md · 02-架构设计/表单表格拆解与自动化规划.md · 03 任务进度/task-list.md
+  </div>
+
+</div>
+</body>
+</html>
