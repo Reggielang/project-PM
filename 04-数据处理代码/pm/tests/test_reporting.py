@@ -141,6 +141,56 @@ class ModelReportValidationTests(unittest.TestCase):
 
         self.assertEqual(len(parsed["key_observations"]), 3)
 
+    def test_model_report_accepts_safe_singular_risk_and_action_aliases(self):
+        content = json.dumps({
+            "management_summary": "请优先关注成本风险。",
+            "key_observations": [],
+            "risk_analysis": [{
+                "severity": "红",
+                "project_code": "PM-001",
+                "risk": "建议优先核查并闭环。",
+            }],
+            "recommended_actions": [{
+                "priority": "高",
+                "action": "推动成本纠偏计划。",
+                "owner": "项目负责人",
+                "timeframe": "尽快",
+            }],
+        }, ensure_ascii=False)
+
+        parsed = parse_model_report(content, allowed_project_codes={"PM-001"})
+
+        self.assertEqual(parsed["risk_analysis"][0]["severity"], "HIGH")
+        self.assertEqual(parsed["risk_analysis"][0]["project_codes"], ["PM-001"])
+        self.assertEqual(parsed["recommended_actions"][0]["priority"], "P0")
+
+    def test_model_report_filters_progress_claims_when_progress_is_unavailable(self):
+        content = json.dumps({
+            "management_summary": "当前有十四项预警需要关注。",
+            "key_observations": [
+                "成本风险需要及时处置。",
+                "预算使用率达到 160%。",
+                "目前无进度滞后。",
+            ],
+            "risk_analysis": [],
+            "recommended_actions": [{
+                "priority": "P1",
+                "action": "推动重点风险闭环。",
+                "owner_role": "项目负责人",
+                "due_window": "尽快",
+            }],
+        }, ensure_ascii=False)
+
+        parsed = parse_model_report(
+            content, allowed_project_codes={"PM-001"}, progress_available=False
+        )
+
+        self.assertEqual(parsed["management_summary"], "当前有十四项预警需要关注。")
+        self.assertEqual(
+            parsed["key_observations"],
+            ["成本风险需要及时处置。", "预算使用率达到 160%。"],
+        )
+
     def test_kimi_client_calls_the_configured_openai_endpoint(self):
         class FakeResponse:
             def __enter__(self):
