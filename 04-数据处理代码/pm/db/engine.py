@@ -8,8 +8,35 @@ from pathlib import Path
 import pandas as pd
 
 from config import MYSQL, mysql_configured
+from db.columns import DB_COLUMN_MAP
 
 SCHEMA_SQL = Path(__file__).parent / "schema.sql"
+DASHBOARD_TABLES = (
+    "kpi_overview", "v1_stage_dist", "v2_yearly_target", "v2_lag_list",
+    "v3_dept", "v4_cost", "v4_cost_yearly", "v_alert",
+)
+
+
+def _migrate_column_names(cur):
+    """Rename legacy Chinese columns in-place without losing table data."""
+    migrated = 0
+    for table, mapping in DB_COLUMN_MAP.items():
+        cur.execute(f"SHOW COLUMNS FROM `{table}`")
+        existing = {row["Field"] for row in cur.fetchall()}
+        for old_name, new_name in mapping.items():
+            if old_name == new_name or old_name not in existing:
+                continue
+            if new_name in existing:
+                raise RuntimeError(
+                    f"Cannot migrate {table}.{old_name}: {new_name} already exists"
+                )
+            cur.execute(
+                f"ALTER TABLE `{table}` RENAME COLUMN `{old_name}` TO `{new_name}`"
+            )
+            existing.remove(old_name)
+            existing.add(new_name)
+            migrated += 1
+    return migrated
 
 
 def get_conn():
@@ -23,13 +50,25 @@ def get_conn():
     return pymysql.connect(**MYSQL, autocommit=True, cursorclass=pymysql.cursors.DictCursor)
 
 
-def init_db():
+def init_db(verbose=True):
     """执行 db/schema.sql（CREATE TABLE IF NOT EXISTS，幂等）"""
     conn = get_conn()
-    with conn.cursor() as cur:
-        cur.execute(SCHEMA_SQL.read_text(encoding="utf-8"))
-    conn.close()
-    print("[init-db] 表结构就绪")
+    try:
+        # PyMySQL 默认不允许在一次 execute 中发送多条语句；按分号拆分后
+        # 逐条执行，避免依赖 CLIENT.MULTI_STATEMENTS 连接选项。
+        statements = [
+            statement.strip()
+            for statement in SCHEMA_SQL.read_text(encoding="utf-8").split(";")
+            if statement.strip()
+        ]
+        with conn.cursor() as cur:
+            for statement in statements:
+                cur.execute(statement)
+            migrated = _migrate_column_names(cur)
+    finally:
+        conn.close()
+    if verbose:
+        print(f"[init-db] 表结构就绪（{len(statements)} 条语句，迁移列 {migrated} 个）")
 
 
 def _to_native(v):
@@ -61,3 +100,43 @@ def upsert_many(table, rows):
             n += cur.execute(sql, [_to_native(row[c]) for c in cols])
     conn.close()
     return n
+
+
+def fetch_dashboard_tables(table_names=DASHBOARD_TABLES):
+    """Read only the allowlisted metric tables required by AI reporting."""
+    names = tuple(table_names)
+    unknown = set(names) - set(DASHBOARD_TABLES)
+    if unknown:
+        raise ValueError(f"Unsupported dashboard tables: {sorted(unknown)}")
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            result = {}
+            for name in names:
+                cur.execute(f"SELECT * FROM `{name}`")
+                result[name] = cur.fetchall()
+            return result
+    finally:
+        conn.close()
+
+
+def save_ai_report_run(record):
+    """Persist a report snapshot and result for later audit and replay."""
+    sql = """
+        INSERT INTO `ai_report_runs`
+        (`report_id`, `period`, `status`, `data_as_of`, `model_name`,
+         `snapshot_json`, `report_json`, `error_message`)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+    """
+    values = [
+        record["report_id"], record["period"], record["status"],
+        record["data_as_of"], record.get("model_name"), record["snapshot_json"],
+        record["report_json"], record.get("error_message"),
+    ]
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, values)
+            return cur.lastrowid
+    finally:
+        conn.close()

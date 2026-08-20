@@ -1,0 +1,63 @@
+# AI 项目整体汇报（第一期）
+
+## 目标
+
+基于 MySQL 中已经落库的 PM 看板指标生成一份中文项目整体汇报。KIMI 只负责对受控数据快照作文字研判；项目数量、成本、预警等数值全部由程序查询、渲染。
+
+## 使用方式
+
+在 `04-数据处理代码/pm` 目录执行：
+
+```powershell
+python cli.py report --period weekly
+python cli.py report --period monthly
+python cli.py report --period weekly --dry-run
+python -m unittest discover -s tests -v
+```
+
+默认向标准输出返回 JSON，其中 `markdown` 可直接作为钉钉 Markdown 消息正文，`dingtalk_payload` 是可供后续机器人/自动化直接使用的消息体。`--dry-run` 不调用模型，用确定性内容预览。
+
+## 配置
+
+以下配置均位于项目根目录 `.env`，不得提交到 Git：
+
+```dotenv
+KIMI_BASE_URL=http://172.16.31.200:8112/v1
+KIMI_MODEL=/home/prod/models/Kimi-K2.6
+KIMI_API_KEY=
+KIMI_TIMEOUT_SECONDS=90
+KIMI_MAX_TOKENS=4096
+```
+
+若内部网关不要求鉴权，`KIMI_API_KEY` 可留空；若要求鉴权，填写由公司分配的密钥。当前地址为内网 HTTP，部署网络需限制为公司可信网段；若网关支持 HTTPS，应优先切换 HTTPS。
+
+KIMI K2.6 请求会传入 `chat_template_kwargs: {"thinking": false}`，关闭推理过程输出，避免报告生成预算被内部思考占满。
+
+## 数据契约
+
+输入只读取固定白名单表：`kpi_overview`、阶段分布、进度、成本、预警和部门负载表。项目明细、人员姓名、数据库密码和 API 密钥不会进入模型上下文。
+
+输出稳定为：
+
+```json
+{
+  "status": "ok | fallback | preview",
+  "period": "weekly | monthly",
+  "snapshot": {},
+  "insights": {},
+  "markdown": "",
+  "dingtalk_payload": {"msgtype": "markdown", "markdown": {"title": "", "text": ""}}
+}
+```
+
+模型输出必须是 JSON，且项目代码只能来自输入快照；程序校验失败、超时或模型不可用时，`status` 为 `fallback`，仍生成只含确定性指标和默认建议的报告。
+
+## 边界与验收
+
+- 必须：从 `.env` 读取 KIMI 配置；给模型发送最小数据快照；校验模型 JSON；不记录密钥；模型失败可降级。
+- 暂不做：直接调用钉钉、无鉴权公开 HTTP 接口、同比/环比历史分析。
+- 验收：`report --dry-run` 能生成可消费 JSON；KIMI 可用时 `report` 生成 AI 研判；进度指标为空时报告明确提示数据缺失；全部单元测试通过。
+
+## 后续钉钉接入
+
+待确定是“自定义机器人 Webhook”、宜搭自动化 HTTP 调用，还是钉钉工作流后，再将本命令输出的 `dingtalk_payload` 接入对应通道。第一期不在代码中保存机器人 Webhook 或群成员信息。
