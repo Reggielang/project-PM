@@ -33,14 +33,15 @@ def _load_env_file(path: Path):
 _load_env_file(ENV_FILE)
 
 # ---- 宜搭应用凭证（钉钉企业内部应用，凭据由用户提供） ----
-APP_KEY = "dingjlsz2ww1kcuhp0rt"
-APP_SECRET = "dwb5-QMSfkgQTRQBd-XkXl-8Dbb18EygFjs0IjcMZuiun2Tq4uWjJlsFM_H6umdY"
-APP_TYPE = "APP_Z82Q76RIM52DIQE84XEB"           # 宜搭应用 ID
-SYSTEM_TOKEN = "6F766QB1TS88ISCLONLO87TO0VXD3QQN3COSM9D2"
-USER_ID = "17830685584775497"                   # 操作用户（表单权限按此人）
-TOKEN_FILE = WORK / "token.json"                # token 缓存（兼容旧文件，无时间戳按 mtime 判断）
+APP_KEY = os.environ.get("DINGTALK_APP_KEY", "")
+APP_SECRET = os.environ.get("DINGTALK_APP_SECRET", "")
+APP_TYPE = os.environ.get("DINGTALK_APP_TYPE", "")
+SYSTEM_TOKEN = os.environ.get("DINGTALK_SYSTEM_TOKEN", "")
+USER_ID = os.environ.get("DINGTALK_USER_ID", "")
+# token 是运行时凭据缓存，默认放在根目录的忽略文件中，不再使用 Git 跟踪的旧文件。
+TOKEN_FILE = Path(os.environ.get("DINGTALK_TOKEN_FILE", str(ROOT / ".dingtalk_token.json")))
 
-API_BASE = "https://api.dingtalk.com/v1.0"
+API_BASE = os.environ.get("DINGTALK_API_BASE", "https://api.dingtalk.com/v1.0").rstrip("/")
 
 # ---- 公司数据库（MySQL，部署时填） ----
 # 优先环境变量，未设置则不落库（dump/dry-run 模式可用）
