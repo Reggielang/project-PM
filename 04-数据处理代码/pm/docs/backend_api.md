@@ -50,7 +50,76 @@ Compose 中的 `mysql` 服务只用于本地开发；API 和 worker 实际使用
 
 统一返回 JSON。鉴权失败返回 `401`；参数校验失败返回 `422`；资源不存在返回 `404`；服务未配置或 MySQL 不可用返回 `503`。
 
-## 4. `GET /healthz`：存活检查
+## 4. 所有接口的可复制请求示例
+
+下面示例使用 `curl`，将 `<PM_API_KEY>` 替换为 `.env` 中的实际密钥，将 `<jobId>`、`<reportId>` 替换为前一步接口返回的值。
+
+### 4.1 存活检查
+
+```bash
+curl -i -X GET "http://localhost:8000/healthz"
+```
+
+### 4.2 就绪检查
+
+```bash
+curl -i -X GET "http://localhost:8000/readyz"
+```
+
+### 4.3 刷新大屏
+
+该请求没有请求体；`Content-Type` 也不是必需的。
+
+```bash
+curl -i -X POST "http://localhost:8000/api/v1/dashboard/refresh" \
+  -H "X-API-Key: <PM_API_KEY>" \
+  -H "Idempotency-Key: dashboard-refresh-2026-08-20"
+```
+
+### 4.4 生成报告
+
+该请求必须带 JSON 请求体。`period` 必填，`dryRun` 可省略，省略时按 `false` 处理。
+
+```bash
+curl -i -X POST "http://localhost:8000/api/v1/reports" \
+  -H "X-API-Key: <PM_API_KEY>" \
+  -H "Idempotency-Key: weekly-report-2026-08-20" \
+  -H "Content-Type: application/json" \
+  -d '{"period":"weekly","dryRun":false}'
+```
+
+生成月报时只需要把请求体改为：
+
+```json
+{"period":"monthly","dryRun":false}
+```
+
+只验证刷新和报告排版、不调用 KIMI 时：
+
+```bash
+curl -i -X POST "http://localhost:8000/api/v1/reports" \
+  -H "X-API-Key: <PM_API_KEY>" \
+  -H "Content-Type: application/json" \
+  -d '{"period":"weekly","dryRun":true}'
+```
+
+### 4.5 查询任务
+
+```bash
+curl -i -X GET "http://localhost:8000/api/v1/jobs/<jobId>" \
+  -H "X-API-Key: <PM_API_KEY>"
+```
+
+### 4.6 查询报告
+
+```bash
+curl -i -X GET "http://localhost:8000/api/v1/reports/<reportId>" \
+  -H "X-API-Key: <PM_API_KEY>"
+```
+
+完整链路示例：先执行 4.4，拿到 `jobId`；重复执行 4.5，直到返回 `status=SUCCEEDED`；再执行 4.6 获取 `markdown` 和 `dingtalkPayload`。
+
+## 5. `GET /healthz`：存活检查
 
 无参数、无请求体、无需密钥。该接口不访问 MySQL，只表示 API 进程已启动。
 
@@ -67,7 +136,7 @@ Host: localhost:8000
 {"status":"ok"}
 ```
 
-## 5. `GET /readyz`：就绪检查
+## 6. `GET /readyz`：就绪检查
 
 无参数、无请求体、无需密钥。该接口检查两项：
 
@@ -92,7 +161,7 @@ Invoke-RestMethod -Method Get -Uri "http://localhost:8000/readyz"
 {"detail":"Service is not ready."}
 ```
 
-## 6. `POST /api/v1/dashboard/refresh`：异步刷新大屏
+## 7. `POST /api/v1/dashboard/refresh`：异步刷新大屏
 
 该接口没有请求体，也没有业务参数。它只创建一个 `REFRESH` 任务，worker 随后从宜搭读取 F1/F3、重新计算所有派生表并写入 MySQL。
 
@@ -128,7 +197,7 @@ $job
 }
 ```
 
-## 7. `POST /api/v1/reports`：刷新后生成报告
+## 8. `POST /api/v1/reports`：刷新后生成报告
 
 该接口必须有 JSON 请求体。
 
@@ -180,7 +249,7 @@ $job
 
 会返回 `422`，因为 `period` 只能是 `weekly` 或 `monthly`。
 
-## 8. `GET /api/v1/jobs/{jobId}`：查询任务状态
+## 9. `GET /api/v1/jobs/{jobId}`：查询任务状态
 
 路径参数：
 
@@ -225,7 +294,7 @@ Invoke-RestMethod `
 
 报告任务只有完成后才会有 `reportId`。如果刷新失败，任务直接为 `FAILED`，不会调用 KIMI。
 
-## 9. `GET /api/v1/reports/{reportId}`：查询报告
+## 10. `GET /api/v1/reports/{reportId}`：查询报告
 
 路径参数 `reportId` 是任务完成后返回的报告 ID。无请求体，需要 `X-API-Key`。
 
@@ -255,7 +324,7 @@ Invoke-RestMethod `
 
 该接口不会返回审计表中的 `snapshot_json` 原始输入快照。
 
-## 10. 完整调用顺序
+## 11. 完整调用顺序
 
 自动化平台应按以下顺序处理：
 
