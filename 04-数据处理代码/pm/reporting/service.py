@@ -13,7 +13,8 @@ from reporting.snapshot import REPORT_TABLES, build_report_snapshot
 
 
 def generate_project_report(period: str, *, dry_run: bool = False) -> dict[str, Any]:
-    """Return a JSON-ready report; model failures degrade to deterministic content."""
+    """生成并审计一份报告；模型失败时降级为确定性内容，仍可被自动化消费。"""
+    # 每次生成前执行幂等建表/补列，支持在已有数据库上直接升级审计字段。
     engine.init_db(verbose=False)
     snapshot = build_report_snapshot(
         engine.fetch_dashboard_tables(REPORT_TABLES), period=period
@@ -21,12 +22,14 @@ def generate_project_report(period: str, *, dry_run: bool = False) -> dict[str, 
     status = "ok"
     error_message = None
     if dry_run:
+        # 预览模式不访问模型，便于先验证快照、排版和自动化接收方。
         status = "preview"
         insights = fallback_insights(snapshot)
     else:
         try:
             insights = generate_kimi_insights(snapshot)
         except (KimiRequestError, ReportValidationError):
+            # 模型网络异常或输出不合约时，不阻断领导看板的定期推送。
             status = "fallback"
             error_message = "KIMI analysis was unavailable or failed output validation."
             insights = fallback_insights(snapshot)
@@ -41,6 +44,7 @@ def generate_project_report(period: str, *, dry_run: bool = False) -> dict[str, 
         "markdown": markdown,
         "dingtalk_payload": build_dingtalk_payload(markdown, period),
     }
+    # 审计中分别保存事实快照、机器可读结果和最终正文，便于复盘每次生成。
     engine.save_ai_report_run({
         "report_id": result["report_id"],
         "period": period,

@@ -5,6 +5,7 @@ from typing import Any, Mapping
 
 
 def _safe_text(value: Any, limit: int = 300) -> str:
+    """移除可能改变 Markdown 结构的字符，保持模型文本只作为普通正文显示。"""
     text = str(value or "").replace("\r", " ").replace("\n", " ").strip()
     for character in ("\\", "`", "*", "_", "[", "]", "<", ">"):
         text = text.replace(character, "")
@@ -20,7 +21,7 @@ def _amount(value: Any) -> str:
 
 
 def fallback_insights(snapshot: Mapping[str, Any]) -> dict[str, Any]:
-    """Use safe deterministic wording whenever the model is unavailable."""
+    """模型不可用时提供确定性摘要和最低限度的闭环行动，保证自动化不断档。"""
     if snapshot["alerts"] or snapshot["cost"]["risk_projects"]:
         summary = "当前项目组合存在需要优先处置的预警和成本风险，请结合下列清单推进闭环。"
     else:
@@ -39,7 +40,7 @@ def fallback_insights(snapshot: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def render_markdown(snapshot: Mapping[str, Any], insights: Mapping[str, Any]) -> str:
-    """Render code-owned numeric facts and validated model-owned interpretation."""
+    """将程序负责的数值事实与已校验的模型研判拼装为最终 Markdown。"""
     period_label = "周报" if snapshot["period"] == "weekly" else "月报"
     overview = snapshot["overview"]
     lines = [
@@ -61,6 +62,7 @@ def render_markdown(snapshot: Mapping[str, Any], insights: Mapping[str, Any]) ->
 
     if snapshot["cost"]["risk_projects"] or snapshot["alerts"]:
         lines.extend(["", "## 三、重点风险（数据清单）"])
+        # 此处的前五项是固定看板清单的展示上限，不会截断模型的观察、风险或行动列表。
         for row in snapshot["cost"]["risk_projects"][:5]:
             lines.append(
                 "- 成本风险｜{code}｜预算使用率 {rate}｜超支 {overspend}".format(
@@ -107,5 +109,6 @@ def render_markdown(snapshot: Mapping[str, Any], insights: Mapping[str, Any]) ->
 
 
 def build_dingtalk_payload(markdown: str, period: str) -> dict[str, Any]:
+    """将正文包成钉钉 Markdown 消息体；发送动作仍由外部自动化负责。"""
     label = "项目整体周报" if period == "weekly" else "项目整体月报"
     return {"msgtype": "markdown", "markdown": {"title": label, "text": markdown}}

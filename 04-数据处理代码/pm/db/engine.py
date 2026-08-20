@@ -40,11 +40,12 @@ def _migrate_column_names(cur):
 
 
 def _ensure_ai_report_columns(cur):
-    """Apply additive audit-table migrations required by report persistence."""
+    """补齐 AI 审计表的新增字段，且不改写任何历史报告数据。"""
     cur.execute("SHOW COLUMNS FROM `ai_report_runs`")
     existing = {row["Field"] for row in cur.fetchall()}
     migrated = 0
     if "report_markdown" not in existing:
+        # CREATE TABLE IF NOT EXISTS 不会为已存在的表增加列，因此显式做可重复执行的加列迁移。
         cur.execute(
             "ALTER TABLE `ai_report_runs` "
             "ADD COLUMN `report_markdown` LONGTEXT NULL AFTER `report_json`"
@@ -78,6 +79,7 @@ def init_db(verbose=True):
         with conn.cursor() as cur:
             for statement in statements:
                 cur.execute(statement)
+            # 先确保新库建表，再对历史库执行无损的列名和审计字段迁移。
             migrated = _migrate_column_names(cur) + _ensure_ai_report_columns(cur)
     finally:
         conn.close()
@@ -117,7 +119,7 @@ def upsert_many(table, rows):
 
 
 def fetch_dashboard_tables(table_names=DASHBOARD_TABLES):
-    """Read only the allowlisted metric tables required by AI reporting."""
+    """只读 AI 报告所需的指标白名单，避免把明细或敏感数据发送到模型。"""
     names = tuple(table_names)
     unknown = set(names) - set(DASHBOARD_TABLES)
     if unknown:
@@ -135,7 +137,7 @@ def fetch_dashboard_tables(table_names=DASHBOARD_TABLES):
 
 
 def save_ai_report_run(record):
-    """Persist a report snapshot and result for later audit and replay."""
+    """保存报告快照、结构化结果和可直接推送的 Markdown 正文，供审计与重放。"""
     sql = """
         INSERT INTO `ai_report_runs`
         (`report_id`, `period`, `status`, `data_as_of`, `model_name`,

@@ -7,6 +7,7 @@ from typing import Any, Mapping, Sequence
 
 
 REPORT_TABLES = (
+    # 只向模型提供看板汇总指标；项目原始明细和人员信息不在白名单中。
     "kpi_overview",
     "v1_stage_dist",
     "v2_yearly_target",
@@ -19,6 +20,7 @@ REPORT_TABLES = (
 
 
 def _json_value(value: Any) -> Any:
+    """将数据库中的 Decimal、日期等值转换为可安全传递给 JSON 的类型。"""
     if isinstance(value, Decimal):
         return float(value)
     if isinstance(value, (datetime, date)):
@@ -27,11 +29,13 @@ def _json_value(value: Any) -> Any:
 
 
 def _text(value: Any, limit: int = 160) -> str:
+    """清理换行并控制单个输入字段长度，避免异常脏数据撑大快照。"""
     text = str(value or "").replace("\r", " ").replace("\n", " ").strip()
     return text[:limit]
 
 
 def _number(value: Any, default: float = 0) -> float:
+    """对缺失或非数值指标采用稳定默认值，保证报告能降级生成。"""
     if value is None:
         return default
     try:
@@ -41,6 +45,7 @@ def _number(value: Any, default: float = 0) -> float:
 
 
 def _rows(tables: Mapping[str, Sequence[Mapping[str, Any]]], name: str) -> list[dict[str, Any]]:
+    """复制白名单表行，避免后续规范化过程修改数据库读取结果。"""
     return [{key: _json_value(value) for key, value in row.items()} for row in tables.get(name, [])]
 
 
@@ -57,7 +62,7 @@ def build_report_snapshot(
     period: str,
     generated_at: datetime | None = None,
 ) -> dict[str, Any]:
-    """Create the small, allowlisted fact set available to report rendering and KIMI."""
+    """构造供渲染和 KIMI 使用的最小、白名单化事实快照。"""
     if period not in {"weekly", "monthly"}:
         raise ValueError("period must be 'weekly' or 'monthly'")
 
@@ -72,6 +77,7 @@ def build_report_snapshot(
     yearly_cost = _rows(tables, "v4_cost_yearly")
     alerts = _rows(tables, "v_alert")
 
+    # 风险清单只依据已落库的成本风险标签生成，不让模型自行推断“风险项目”。
     risk_projects = [
         {
             "project_code": _text(row.get("project_code"), 64),
@@ -95,6 +101,7 @@ def build_report_snapshot(
         }
         for row in alerts
     ][:10]
+    # 这份代码清单也是模型风险分析的唯一项目代码来源。
     project_codes = sorted(
         {
             row["project_code"]
@@ -104,6 +111,7 @@ def build_report_snapshot(
     )
 
     data_quality: list[str] = []
+    # 数据缺项会显式进入报告，同时给模型校验层提供“不作进度结论”的依据。
     if not kpi_rows:
         data_quality.append("未读取到看板汇总指标，报告仅能展示有限信息。")
     if not yearly_targets:
