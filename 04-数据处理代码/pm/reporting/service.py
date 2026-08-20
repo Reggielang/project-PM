@@ -49,6 +49,7 @@ def generate_project_report(period: str, *, dry_run: bool = False) -> dict[str, 
         "model_name": KIMI["model"] if status == "ok" else None,
         "snapshot_json": json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")),
         "report_json": json.dumps(result, ensure_ascii=False, separators=(",", ":")),
+        "report_markdown": markdown,
         "error_message": error_message,
     })
     return result

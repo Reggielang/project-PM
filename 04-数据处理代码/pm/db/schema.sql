@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS `ai_report_runs` (
   `model_name` VARCHAR(255) NULL,
   `snapshot_json` LONGTEXT NOT NULL,
   `report_json` LONGTEXT NOT NULL,
+  `report_markdown` LONGTEXT NULL,
   `error_message` VARCHAR(500) NULL,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),

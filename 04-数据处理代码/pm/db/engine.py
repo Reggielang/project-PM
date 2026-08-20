@@ -39,6 +39,20 @@ def _migrate_column_names(cur):
     return migrated
 
 
+def _ensure_ai_report_columns(cur):
+    """Apply additive audit-table migrations required by report persistence."""
+    cur.execute("SHOW COLUMNS FROM `ai_report_runs`")
+    existing = {row["Field"] for row in cur.fetchall()}
+    migrated = 0
+    if "report_markdown" not in existing:
+        cur.execute(
+            "ALTER TABLE `ai_report_runs` "
+            "ADD COLUMN `report_markdown` LONGTEXT NULL AFTER `report_json`"
+        )
+        migrated += 1
+    return migrated
+
+
 def get_conn():
     if not mysql_configured():
         raise RuntimeError(
@@ -64,7 +78,7 @@ def init_db(verbose=True):
         with conn.cursor() as cur:
             for statement in statements:
                 cur.execute(statement)
-            migrated = _migrate_column_names(cur)
+            migrated = _migrate_column_names(cur) + _ensure_ai_report_columns(cur)
     finally:
         conn.close()
     if verbose:
@@ -125,13 +139,13 @@ def save_ai_report_run(record):
     sql = """
         INSERT INTO `ai_report_runs`
         (`report_id`, `period`, `status`, `data_as_of`, `model_name`,
-         `snapshot_json`, `report_json`, `error_message`)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+         `snapshot_json`, `report_json`, `report_markdown`, `error_message`)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
     """
     values = [
         record["report_id"], record["period"], record["status"],
         record["data_as_of"], record.get("model_name"), record["snapshot_json"],
-        record["report_json"], record.get("error_message"),
+        record["report_json"], record["report_markdown"], record.get("error_message"),
     ]
     conn = get_conn()
     try:
