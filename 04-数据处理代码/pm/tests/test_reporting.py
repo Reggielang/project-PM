@@ -1,10 +1,21 @@
 import json
+import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from reporting.kimi import KimiClient, ReportValidationError, _messages, parse_model_report
+import yaml
+
+from reporting.kimi import (
+    KimiClient,
+    KimiRequestError,
+    PROMPT_FILE,
+    ReportValidationError,
+    _messages,
+    load_system_prompt,
+    parse_model_report,
+)
 from reporting.render import fallback_insights, render_markdown
 from reporting.snapshot import build_report_snapshot
 
@@ -172,6 +183,21 @@ class ModelReportValidationTests(unittest.TestCase):
         system_prompt = _messages({})[0]["content"]
 
         self.assertNotIn("\u4e0d\u5f97\u5305\u542b\u963f\u62c9\u4f2f\u6570\u5b57", system_prompt)
+
+    def test_prompt_is_loaded_from_the_editable_prompt_file(self):
+        expected = "\n\n".join(
+            f"{section['title']}\n{section['content'].strip()}"
+            for section in yaml.safe_load(PROMPT_FILE.read_text(encoding="utf-8"))["sections"]
+        )
+
+        self.assertEqual(_messages({})[0]["content"], expected)
+
+    def test_missing_prompt_fails_with_a_clear_request_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing_prompt = Path(directory) / "missing.txt"
+            with patch("reporting.kimi.PROMPT_FILE", missing_prompt):
+                with self.assertRaises(KimiRequestError):
+                    load_system_prompt()
 
     def test_audit_schema_declares_report_markdown_column(self):
         schema_path = Path(__file__).resolve().parents[1] / "db" / "schema.sql"
