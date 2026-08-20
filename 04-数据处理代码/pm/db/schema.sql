@@ -133,3 +133,25 @@ CREATE TABLE IF NOT EXISTS `ai_report_runs` (
   UNIQUE KEY `uq_report_id` (`report_id`),
   KEY `idx_period_created` (`period`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Persistent API task queue. A worker claims QUEUED jobs atomically, so an API
+-- process restart cannot discard a request that has already been accepted.
+CREATE TABLE IF NOT EXISTS `api_jobs` (
+  `job_id` CHAR(36) NOT NULL,
+  `job_type` VARCHAR(20) NOT NULL,
+  `status` VARCHAR(20) NOT NULL,
+  `period` VARCHAR(10) NULL,
+  `dry_run` TINYINT(1) NOT NULL DEFAULT 0,
+  `idempotency_key` VARCHAR(100) NULL,
+  `worker_id` VARCHAR(100) NULL,
+  `report_id` CHAR(36) NULL,
+  `result_json` LONGTEXT NULL,
+  `error_message` VARCHAR(500) NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `started_at` DATETIME NULL,
+  `completed_at` DATETIME NULL,
+  PRIMARY KEY (`job_id`),
+  UNIQUE KEY `uq_job_type_idempotency` (`job_type`, `idempotency_key`),
+  KEY `idx_job_status_created` (`status`, `created_at`),
+  KEY `idx_job_report_id` (`report_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

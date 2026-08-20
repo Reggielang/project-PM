@@ -2,8 +2,10 @@
 """公司数据库访问（MySQL）：连接、建表、upsert
 未配置 MYSQL 时（config.mysql_configured()=False）所有函数给出明确报错提示，不影响 dump 模式
 """
+import json
 import sys
 from pathlib import Path
+from uuid import uuid4
 
 import pandas as pd
 
@@ -54,6 +56,19 @@ def _ensure_ai_report_columns(cur):
     return migrated
 
 
+def _ensure_api_job_columns(cur):
+    """Add backward-compatible queue metadata after the first API deployment."""
+    cur.execute("SHOW COLUMNS FROM `api_jobs`")
+    existing = {row["Field"] for row in cur.fetchall()}
+    if "worker_id" in existing:
+        return 0
+    cur.execute(
+        "ALTER TABLE `api_jobs` ADD COLUMN `worker_id` VARCHAR(100) NULL "
+        "AFTER `idempotency_key`"
+    )
+    return 1
+
+
 def get_conn():
     if not mysql_configured():
         raise RuntimeError(
@@ -80,7 +95,11 @@ def init_db(verbose=True):
             for statement in statements:
                 cur.execute(statement)
             # 先确保新库建表，再对历史库执行无损的列名和审计字段迁移。
-            migrated = _migrate_column_names(cur) + _ensure_ai_report_columns(cur)
+            migrated = (
+                _migrate_column_names(cur)
+                + _ensure_ai_report_columns(cur)
+                + _ensure_api_job_columns(cur)
+            )
     finally:
         conn.close()
     if verbose:
@@ -154,5 +173,175 @@ def save_ai_report_run(record):
         with conn.cursor() as cur:
             cur.execute(sql, values)
             return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def create_api_job(*, job_type, period=None, dry_run=False, idempotency_key=None):
+    """Create a durable job, returning an existing one for a retried request key."""
+    job_id = str(uuid4())
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            try:
+                cur.execute(
+                    """
+                    INSERT INTO `api_jobs`
+                    (`job_id`, `job_type`, `status`, `period`, `dry_run`, `idempotency_key`)
+                    VALUES (%s, %s, 'QUEUED', %s, %s, %s)
+                    """,
+                    [job_id, job_type, period, int(dry_run), idempotency_key],
+                )
+                return {"job_id": job_id, "status": "QUEUED"}, True
+            except Exception as exc:
+                # A duplicate idempotency key is the only expected insert error.
+                # Re-raise all other database failures unchanged for observability.
+                try:
+                    import pymysql
+                except ImportError:
+                    raise exc
+                if not idempotency_key or not isinstance(exc, pymysql.err.IntegrityError):
+                    raise
+                cur.execute(
+                    """
+                    SELECT `job_id`, `status` FROM `api_jobs`
+                    WHERE `job_type`=%s AND `idempotency_key`=%s
+                    """,
+                    [job_type, idempotency_key],
+                )
+                existing = cur.fetchone()
+                if existing is None:
+                    raise
+                return existing, False
+    finally:
+        conn.close()
+
+
+def get_api_job(job_id):
+    """Return one job's safe-to-expose state, or None when the ID is unknown."""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT `job_id`, `job_type`, `status`, `period`, `dry_run`, `report_id`,
+                       `created_at`, `started_at`, `completed_at`
+                FROM `api_jobs` WHERE `job_id`=%s
+                """,
+                [job_id],
+            )
+            return cur.fetchone()
+    finally:
+        conn.close()
+
+
+def recover_api_jobs(worker_id):
+    """Requeue jobs abandoned by this worker before it was restarted.
+
+    A deployment runs one worker identity. This avoids leaving a task in
+    RUNNING after the process was terminated between claiming and finishing it.
+    """
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE `api_jobs`
+                SET `status`='QUEUED', `worker_id`=NULL, `started_at`=NULL
+                WHERE `status`='RUNNING' AND `worker_id`=%s
+                """,
+                [worker_id],
+            )
+            return cur.rowcount
+    finally:
+        conn.close()
+
+
+def claim_next_api_job(worker_id):
+    """Atomically change the earliest queued job to RUNNING and return it.
+
+    Simultaneous workers may read the same candidate, but only one conditional
+    UPDATE can change its status from QUEUED. The loser retries the selection.
+    """
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            while True:
+                cur.execute(
+                    """
+                    SELECT `job_id` FROM `api_jobs`
+                    WHERE `status`='QUEUED' ORDER BY `created_at`, `job_id` LIMIT 1
+                    """
+                )
+                candidate = cur.fetchone()
+                if candidate is None:
+                    return None
+                cur.execute(
+                    """
+                    UPDATE `api_jobs`
+                    SET `status`='RUNNING', `worker_id`=%s, `started_at`=CURRENT_TIMESTAMP
+                    WHERE `job_id`=%s AND `status`='QUEUED'
+                    """,
+                    [worker_id, candidate["job_id"]],
+                )
+                if cur.rowcount != 1:
+                    continue
+                cur.execute("SELECT * FROM `api_jobs` WHERE `job_id`=%s", [candidate["job_id"]])
+                return cur.fetchone()
+    finally:
+        conn.close()
+
+
+def finish_api_job(job_id, *, result, report_id=None):
+    """Persist a completed worker result after the report audit record is saved."""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE `api_jobs`
+                SET `status`='SUCCEEDED', `report_id`=%s, `result_json`=%s,
+                    `error_message`=NULL, `completed_at`=CURRENT_TIMESTAMP
+                WHERE `job_id`=%s AND `status`='RUNNING'
+                """,
+                [report_id, json.dumps(result, ensure_ascii=False, separators=(",", ":")), job_id],
+            )
+            return cur.rowcount == 1
+    finally:
+        conn.close()
+
+
+def fail_api_job(job_id, *, error_message):
+    """Record a generic failure without placing operational details in the API."""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE `api_jobs`
+                SET `status`='FAILED', `error_message`=%s, `completed_at`=CURRENT_TIMESTAMP
+                WHERE `job_id`=%s AND `status`='RUNNING'
+                """,
+                [error_message[:500], job_id],
+            )
+            return cur.rowcount == 1
+    finally:
+        conn.close()
+
+
+def fetch_ai_report_run(report_id):
+    """Read an audit report for the API without selecting the raw input snapshot."""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT `report_id`, `period`, `status`, `data_as_of`, `model_name`,
+                       `report_json`, `report_markdown`, `created_at`
+                FROM `ai_report_runs` WHERE `report_id`=%s
+                """,
+                [report_id],
+            )
+            return cur.fetchone()
     finally:
         conn.close()

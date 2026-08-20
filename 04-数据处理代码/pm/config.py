@@ -63,6 +63,13 @@ KIMI = {
     "max_tokens": int(os.environ.get("KIMI_MAX_TOKENS", "4096")),
 }
 
+# Backend API credentials are independent from DingTalk and model credentials.
+API_KEY = os.environ.get("PM_API_KEY", "")
+WORKER_POLL_SECONDS = max(1, int(os.environ.get("PM_WORKER_POLL_SECONDS", "2")))
+# Keep this stable for one deployed worker so restart recovery can safely
+# requeue only that worker's abandoned RUNNING jobs.
+WORKER_ID = os.environ.get("PM_WORKER_ID", "pm-worker-1")
+
 def mysql_configured() -> bool:
     return bool(MYSQL["host"] and MYSQL["user"])
 

@@ -1,0 +1,170 @@
+"""Authenticated FastAPI interface for dashboard refresh and AI report jobs."""
+from __future__ import annotations
+
+import json
+import logging
+import time
+from datetime import datetime
+from typing import Any
+from uuid import uuid4
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field
+
+from api.auth import require_api_key
+from db import engine
+
+app = FastAPI(title="PM Dashboard API", version="1.0.0", docs_url=None, redoc_url=None)
+LOGGER = logging.getLogger(__name__)
+
+
+class ReportRequest(BaseModel):
+    """Only the requested report period and preview flag are caller-controlled."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    period: str = Field(pattern="^(weekly|monthly)$")
+    dry_run: bool = Field(default=False, alias="dryRun")
+
+
+class JobAccepted(BaseModel):
+    """Response returned immediately after a durable queue write."""
+
+    job_id: str = Field(serialization_alias="jobId")
+    status: str
+
+
+def _validate_idempotency_key(idempotency_key: str | None):
+    """Keep database keys bounded and ignore whitespace-only retry identifiers."""
+    if idempotency_key is None:
+        return None
+    key = idempotency_key.strip()
+    if not key:
+        return None
+    if len(key) > 100:
+        raise HTTPException(status_code=422, detail="Idempotency-Key is too long.")
+    return key
+
+
+def _to_iso(value):
+    """Convert database timestamps while preserving null values in HTTP responses."""
+    return value.isoformat() if isinstance(value, datetime) else value
+
+
+@app.middleware("http")
+async def add_request_id(request: Request, call_next):
+    """Return a correlation ID without logging credentials or request content."""
+    request_id = request.headers.get("X-Request-ID") or str(uuid4())
+    started = time.perf_counter()
+    response: Response = await call_next(request)
+    response.headers["X-Request-ID"] = request_id
+    LOGGER.info(
+        "request_complete request_id=%s method=%s path=%s status=%s duration_ms=%d",
+        request_id,
+        request.method,
+        request.url.path,
+        response.status_code,
+        (time.perf_counter() - started) * 1000,
+    )
+    return response
+
+
+@app.get("/healthz")
+def healthz():
+    """Liveness endpoint: no database or authentication dependency."""
+    return {"status": "ok"}
+
+
+@app.get("/readyz")
+def readyz():
+    """Readiness endpoint: verify API configuration and MySQL connectivity."""
+    from config import API_KEY
+
+    if not API_KEY:
+        raise HTTPException(status_code=503, detail="Service is not ready.")
+    try:
+        conn = engine.get_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+        finally:
+            conn.close()
+    except Exception:
+        raise HTTPException(status_code=503, detail="Service is not ready.")
+    return {"status": "ready"}
+
+
+@app.post(
+    "/api/v1/dashboard/refresh",
+    response_model=JobAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_api_key)],
+)
+def queue_refresh(idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+    """Queue a durable dashboard refresh without executing external calls in HTTP."""
+    job, _created = engine.create_api_job(
+        job_type="REFRESH", idempotency_key=_validate_idempotency_key(idempotency_key)
+    )
+    return {"job_id": job["job_id"], "status": job["status"]}
+
+
+@app.post(
+    "/api/v1/reports",
+    response_model=JobAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_api_key)],
+)
+def queue_report(
+    payload: ReportRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    """Queue the required refresh-then-report pipeline as a single durable job."""
+    job, _created = engine.create_api_job(
+        job_type="REPORT",
+        period=payload.period,
+        dry_run=payload.dry_run,
+        idempotency_key=_validate_idempotency_key(idempotency_key),
+    )
+    return {"job_id": job["job_id"], "status": job["status"]}
+
+
+@app.get("/api/v1/jobs/{job_id}", dependencies=[Depends(require_api_key)])
+def get_job(job_id: str):
+    """Poll a job without exposing internal failure details or raw task metadata."""
+    job = engine.get_api_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return {
+        "jobId": job["job_id"],
+        "jobType": job["job_type"],
+        "status": job["status"],
+        "period": job["period"],
+        "dryRun": bool(job["dry_run"]),
+        "reportId": job["report_id"],
+        "createdAt": _to_iso(job["created_at"]),
+        "startedAt": _to_iso(job["started_at"]),
+        "completedAt": _to_iso(job["completed_at"]),
+    }
+
+
+@app.get("/api/v1/reports/{report_id}", dependencies=[Depends(require_api_key)])
+def get_report(report_id: str):
+    """Return final report content while keeping the raw source snapshot internal."""
+    record = engine.fetch_ai_report_run(report_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    try:
+        report = json.loads(record["report_json"])
+    except (TypeError, json.JSONDecodeError):
+        raise HTTPException(status_code=500, detail="Report record is invalid.")
+    return {
+        "reportId": record["report_id"],
+        "period": record["period"],
+        "status": record["status"],
+        "dataAsOf": record["data_as_of"],
+        "modelName": record["model_name"],
+        "createdAt": _to_iso(record["created_at"]),
+        "markdown": record["report_markdown"],
+        "insights": report.get("insights", {}),
+        "dingtalkPayload": report.get("dingtalk_payload", {}),
+    }
