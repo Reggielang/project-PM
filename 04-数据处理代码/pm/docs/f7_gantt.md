@@ -1,0 +1,65 @@
+# F7 项目任务进度表甘特数据处理
+
+## 数据来源
+
+处理对象为宜搭表单 `F7-项目任务进度表`：
+
+```text
+FORM-06E99D8B4BC8495FA528F5001DCEC856SWP5
+```
+
+当前新版 F7 主表包含“项目类型”和“关联项目”。不同项目类型显示的子表名称、任务内容可以不同，但每个子表按照相同字段合同解析：
+
+| 子表字段 | 甘特任务字段 |
+| --- | --- |
+| 研究内容 | `task_name` |
+| 预计开始时间 | `planned_start` |
+| 原计划完成时间 | `planned_end` |
+| 负责人 | `owner` |
+| 备注 | `note` |
+
+子表名称直接作为 `task_group`，不在代码中按项目类型或子表名称编写固定映射。
+
+## 调用方式
+
+在 `04-数据处理代码/pm` 目录执行：
+
+```python
+from etl import build_client
+from gantt.f7 import fetch_f7_gantt_tasks
+
+dataset = fetch_f7_gantt_tasks(build_client())
+```
+
+返回结构：
+
+```json
+{
+  "source_form_uuid": "FORM-06E99D8B4BC8495FA528F5001DCEC856SWP5",
+  "tasks": [
+    {
+      "project_type": "仿制药",
+      "project_name": "PM-001",
+      "task_group": "工艺开发",
+      "task_name": "处方工艺确认",
+      "planned_start": "2026-08-01",
+      "planned_end": "2026-08-15",
+      "owner": "张三",
+      "note": "按计划推进"
+    }
+  ],
+  "skipped_rows": []
+}
+```
+
+`tasks` 可按 `project_name` 分组后直接提供给甘特图组件。模拟数据仅存在于单元测试中，不会写入宜搭或 MySQL。
+
+## 数据质量规则
+
+- 缺少研究内容：进入 `skipped_rows`，原因 `missing_task_name`；
+- 缺少开始或完成日期：原因 `missing_schedule`；
+- 完成日期早于开始日期：原因 `end_before_start`；
+- 实例中子表字段与当前 F7 定义不一致：原因 `unknown_table_schema`。
+- 实例缺少原始 `instanceValue`：原因 `missing_instance_value`。
+
+历史版本实例不会被强行套入新版字段定义。应先在 `skipped_rows` 核对，再决定是否补录或另行迁移。

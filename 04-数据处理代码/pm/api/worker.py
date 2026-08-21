@@ -26,6 +26,10 @@ def run_once():
         # can contain source-system responses, while the job ID is sufficient
         # to correlate with restricted service logs.
         LOGGER.exception("job_failed job_id=%s job_type=%s", job["job_id"], job["job_type"])
+        if job["job_type"] == "GANTT":
+            # Image rows are meaningful only with a SUCCEEDED job result. Remove
+            # a partial batch so a retried request cannot inherit stale charts.
+            engine.delete_gantt_chart_artifacts(job["job_id"])
         engine.fail_api_job(job["job_id"], error_message="Job execution failed.")
     return True
 

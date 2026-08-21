@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dashboard import service as dashboard_service
+from gantt import service as gantt_service
 from reporting import service as report_service
 
 
@@ -22,4 +23,6 @@ def execute_job(job):
             "reportId": report["report_id"],
             "reportStatus": report["status"],
         }
+    if job_type == "GANTT":
+        return {"gantt": gantt_service.generate_f7_gantt_charts(job["job_id"])}
     raise ValueError(f"Unsupported job type: {job_type}")

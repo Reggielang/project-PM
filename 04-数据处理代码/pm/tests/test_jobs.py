@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from api.jobs import execute_job
+from api.worker import run_once
 
 
 class JobExecutionTests(unittest.TestCase):
@@ -35,3 +36,16 @@ class JobExecutionTests(unittest.TestCase):
 
         generate_report.assert_not_called()
 
+    @patch("api.worker.engine.fail_api_job")
+    @patch("api.worker.engine.delete_gantt_chart_artifacts")
+    @patch("api.worker.execute_job", side_effect=RuntimeError("draw failed"))
+    @patch("api.worker.engine.claim_next_api_job")
+    def test_failed_gantt_job_removes_partial_artifacts(
+        self, claim_job, execute_job_mock, delete_artifacts, fail_job
+    ):
+        claim_job.return_value = {"job_id": "gantt-job-001", "job_type": "GANTT"}
+
+        self.assertTrue(run_once())
+
+        delete_artifacts.assert_called_once_with("gantt-job-001")
+        fail_job.assert_called_once_with("gantt-job-001", error_message="Job execution failed.")

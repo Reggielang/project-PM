@@ -2,6 +2,7 @@
 """公司数据库访问（MySQL）：连接、建表、upsert
 未配置 MYSQL 时（config.mysql_configured()=False）所有函数给出明确报错提示，不影响 dump 模式
 """
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -224,7 +225,7 @@ def get_api_job(job_id):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT `job_id`, `job_type`, `status`, `period`, `dry_run`, `report_id`,
+                SELECT `job_id`, `job_type`, `status`, `period`, `dry_run`, `report_id`, `result_json`,
                        `created_at`, `started_at`, `completed_at`
                 FROM `api_jobs` WHERE `job_id`=%s
                 """,
@@ -343,5 +344,63 @@ def fetch_ai_report_run(report_id):
                 [report_id],
             )
             return cur.fetchone()
+    finally:
+        conn.close()
+
+
+def save_gantt_chart_artifact(
+    *, chart_id, job_id, project_name, task_count, source_form_uuid, image_png
+):
+    """Persist the immutable PNG bytes with a checksum for later authenticated download."""
+    if not isinstance(image_png, bytes) or not image_png:
+        raise ValueError("Gantt chart image must be non-empty PNG bytes.")
+    sql = """
+        INSERT INTO `gantt_chart_artifacts`
+        (`chart_id`, `job_id`, `project_name`, `task_count`, `source_form_uuid`,
+         `image_png`, `image_sha256`)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+    """
+    values = [
+        chart_id,
+        job_id,
+        project_name,
+        task_count,
+        source_form_uuid,
+        image_png,
+        hashlib.sha256(image_png).hexdigest(),
+    ]
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, values)
+            return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def fetch_gantt_chart_artifact(chart_id):
+    """Read one persisted Gantt artifact, including bytes, for the authenticated API route."""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT `chart_id`, `job_id`, `project_name`, `image_png`, `image_sha256`
+                FROM `gantt_chart_artifacts` WHERE `chart_id`=%s
+                """,
+                [chart_id],
+            )
+            return cur.fetchone()
+    finally:
+        conn.close()
+
+
+def delete_gantt_chart_artifacts(job_id):
+    """Remove partial Gantt artifacts when their worker job fails before completion."""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM `gantt_chart_artifacts` WHERE `job_id`=%s", [job_id])
+            return cur.rowcount
     finally:
         conn.close()

@@ -3,7 +3,10 @@ FROM python:3.12-slim
 
 WORKDIR /app/pm
 COPY 04-数据处理代码/pm/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir -r requirements.txt
 
 # .dockerignore excludes local credentials and Python cache files.
 COPY 04-数据处理代码/pm/ ./

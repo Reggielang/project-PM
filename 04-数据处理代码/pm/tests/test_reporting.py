@@ -87,6 +87,78 @@ class ReportSnapshotTests(unittest.TestCase):
         self.assertIn("进度里程碑目标日期", snapshot["data_quality"][0])
         self.assertEqual(snapshot["cost"]["risk_projects"][0]["project_code"], "PM-001")
 
+    def test_snapshot_keeps_all_report_rows_and_progress_detail(self):
+        tables = sample_tables()
+        tables["v2_yearly_target"] = [{
+            "year": 2026,
+            "stage": "Stage A",
+            "target_count": 12,
+            "completed_count": 5,
+            "completion_rate": 5 / 12,
+        }]
+        tables["v2_lag_list"] = [{
+            "project_code": f"LAG-{index:02d}",
+            "stage": "Stage A",
+            "target_date": datetime(2026, 8, 20, 9, 0, 0),
+            "deviation_days": index,
+            "risk_level": "HIGH",
+            "rag": "RED",
+        } for index in range(12)]
+        tables["v4_cost"] = [{
+            "project_code": f"COST-{index:02d}",
+            "project_stage": "Stage A",
+            "approved_budget": 100,
+            "cumulative_actual_usage": 120,
+            "budget_usage_rate": 1.2,
+            "cost_risk": "HIGH",
+            "overspend_amount": 20,
+        } for index in range(12)]
+        tables["v4_cost_yearly"] = [{
+            "year": 2020 + index,
+            "annual_budget": 100,
+            "cumulative_actual_usage": 110,
+        } for index in range(7)]
+        tables["v_alert"] = [{
+            "project_code": f"ALERT-{index:02d}",
+            "alert_type": "COST",
+            "severity": "HIGH",
+            "alert_message": f"Alert {index}",
+            "generated_at": datetime(2026, 8, 20, 9, 0, 0),
+        } for index in range(12)]
+        tables["v1_stage_dist"] = [{
+            "project_stage": f"Stage {index}",
+            "project_count": index,
+        } for index in range(21)]
+        tables["v3_dept"] = [{
+            "department": f"Dept {index}",
+            "project_count": index,
+            "unique_owner_count": 1,
+            "projects_per_owner": index,
+            "saturation": "NORMAL",
+        } for index in range(11)]
+
+        snapshot = build_report_snapshot(tables, period="weekly")
+
+        self.assertEqual(len(snapshot["alerts"]), 12)
+        self.assertEqual(len(snapshot["progress"]["top_lag_items"]), 12)
+        self.assertEqual(len(snapshot["cost"]["risk_projects"]), 12)
+        self.assertEqual(len(snapshot["cost"]["yearly"]), 7)
+        self.assertEqual(len(snapshot["stage_distribution"]), 21)
+        self.assertEqual(len(snapshot["department_load"]), 11)
+        self.assertEqual(snapshot["progress"]["yearly_targets"], [{
+            "year": 2026,
+            "stage": "Stage A",
+            "target_count": 12,
+            "completed_count": 5,
+            "completion_rate": 5 / 12,
+        }])
+        self.assertEqual(snapshot["progress"]["top_lag_items"][0]["rag"], "RED")
+        self.assertEqual(snapshot["department_load"][0]["unique_owner_count"], 1)
+
+        markdown = render_markdown(snapshot, fallback_insights(snapshot))
+        self.assertIn("COST-11", markdown)
+        self.assertIn("ALERT-11", markdown)
+
     def test_rendered_fallback_keeps_numeric_facts_deterministic(self):
         snapshot = build_report_snapshot(sample_tables(), period="weekly")
 

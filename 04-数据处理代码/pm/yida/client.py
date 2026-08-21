@@ -9,6 +9,7 @@ import json, os, time, urllib.request, urllib.error
 
 SEARCH_URL = "/yida/forms/instances/search"
 INST_URL = "/yida/forms/instances/{inst_id}"
+FORM_DEFINITION_URL = "/yida/forms/definitions/{app_type}/{form_uuid}"
 
 
 class YidaError(Exception):
@@ -101,6 +102,13 @@ class YidaClient:
         return "https://api.dingtalk.com/v1.0"
 
     # ---------- 数据访问 ----------
+    def fetch_definition(self, form_uuid):
+        """Read the current form definition, including TableField child columns."""
+        path = FORM_DEFINITION_URL.format(app_type=self.app_type, form_uuid=form_uuid)
+        return self._api(
+            "GET", f"{path}?systemToken={self.system_token}&userId={self.user_id}"
+        )
+
     def search_page(self, form_uuid, page, page_size=100):
         return self._api("POST", SEARCH_URL, {
             "formUuid": form_uuid, "appType": self.app_type,
@@ -120,6 +128,8 @@ class YidaClient:
                 out.append({
                     "inst_id": it.get("formInstanceId"),
                     "data": it.get("formData") or {},
+                    "instance_value": it.get("instanceValue"),
+                    "version": it.get("version"),
                     "create_time": it.get("createTimeGMT") or it.get("createTime"),
                     "modified_time": it.get("modifiedTimeGMT") or it.get("modifiedTime"),
                 })

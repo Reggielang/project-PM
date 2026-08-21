@@ -1,0 +1,223 @@
+"""Normalize current F7 task-progress form instances into Gantt task rows."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from typing import Any, Mapping, Sequence
+
+
+_SHANGHAI = timezone(timedelta(hours=8))
+_TASK_FIELD_SUFFIXES = {
+    "研究内容": "task_name",
+    "预计开始时间": "planned_start",
+    "原计划完成时间": "planned_end",
+    "负责人": "owner",
+    "备注": "note",
+}
+F7_FORM_UUID = "FORM-06E99D8B4BC8495FA528F5001DCEC856SWP5"
+
+
+def _label(item: Mapping[str, Any]) -> str:
+    """Read a plain or YiDa i18n JSON label as Chinese text."""
+    value = item.get("label") or ""
+    if not isinstance(value, str):
+        return str(value)
+    try:
+        decoded = json.loads(value)
+    except json.JSONDecodeError:
+        return value.strip()
+    return str(decoded.get("zh_CN") or value).strip() if isinstance(decoded, dict) else value.strip()
+
+
+def _field_value(field: Mapping[str, Any]) -> Any:
+    """Extract a display value from one field entry in instanceValue."""
+    data = field.get("fieldData") or {}
+    value = data.get("value")
+    if value in (None, "", [], {}):
+        return None
+    if isinstance(value, dict):
+        return value.get("name") or value.get("value") or value.get("text")
+    if isinstance(value, list):
+        names = [
+            item if isinstance(item, str) else item.get("name") or item.get("value")
+            for item in value
+            if item
+        ]
+        return "、".join(str(item) for item in names if item)
+    return value
+
+
+def _date(value: Any) -> str | None:
+    """Normalize YiDa date values to YYYY-MM-DD in Asia/Shanghai time."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(value / 1000, _SHANGHAI).date().isoformat()
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).date().isoformat()
+    except ValueError:
+        return text[:10] if len(text) >= 10 else None
+
+
+def _schema_contract(schema_items: Sequence[Mapping[str, Any]]) -> tuple[dict[str, str], dict[str, dict[str, str]], dict[str, str]]:
+    """Build table names, child-column roles, and main-field labels from F7 schema."""
+    table_names: dict[str, str] = {}
+    main_fields: dict[str, str] = {}
+    for item in schema_items:
+        field_id = str(item.get("fieldId") or "")
+        label = _label(item)
+        if item.get("componentName") == "TableField" and field_id:
+            table_names[field_id] = label
+        if label in {"项目类型", "关联项目"} and field_id:
+            main_fields[label] = field_id
+
+    table_columns: dict[str, dict[str, str]] = {field_id: {} for field_id in table_names}
+    for item in schema_items:
+        parent_id = str(item.get("parentId") or "")
+        field_id = str(item.get("fieldId") or "")
+        if parent_id not in table_columns or not field_id:
+            continue
+        label = _label(item)
+        for suffix, role in _TASK_FIELD_SUFFIXES.items():
+            if label.endswith(suffix):
+                table_columns[parent_id][role] = field_id
+                break
+    return table_names, table_columns, main_fields
+
+
+def _instance_fields(instance: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Decode the raw YiDa instanceValue payload without relying on empty formData."""
+    raw = instance.get("instanceValue")
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    if not isinstance(raw, list):
+        raise ValueError("F7 instanceValue must be a JSON field list")
+    return [field for field in raw if isinstance(field, Mapping)]
+
+
+def fetch_f7_gantt_tasks(client: Any) -> dict[str, Any]:
+    """Fetch current F7 data and combine all project instances into Gantt task rows."""
+    definition = client.fetch_definition(F7_FORM_UUID)
+    schema_items = definition.get("result") or []
+    tasks: list[dict[str, Any]] = []
+    skipped_rows: list[dict[str, Any]] = []
+
+    for record in client.fetch_all(F7_FORM_UUID):
+        if not record.get("instance_value"):
+            skipped_rows.append({
+                "source_instance_id": str(record.get("inst_id") or ""),
+                "task_group": None,
+                "source_row_number": None,
+                "reason": "missing_instance_value",
+            })
+            continue
+        normalized = normalize_f7_instance(schema_items, {
+            "formInstanceId": record.get("inst_id"),
+            "instanceValue": record.get("instance_value"),
+            "version": record.get("version"),
+            "createdTimeGMT": record.get("create_time"),
+            "modifiedTimeGMT": record.get("modified_time"),
+        })
+        tasks.extend(normalized["tasks"])
+        skipped_rows.extend({
+            "source_instance_id": normalized["source_instance_id"],
+            **row,
+        } for row in normalized["skipped_rows"])
+
+    tasks.sort(key=lambda task: (
+        str(task.get("project_name") or ""),
+        task["planned_start"],
+        task["task_group"],
+        task["source_row_number"],
+    ))
+    return {
+        "source_form_uuid": F7_FORM_UUID,
+        "tasks": tasks,
+        "skipped_rows": skipped_rows,
+    }
+
+
+def normalize_f7_instance(
+    schema_items: Sequence[Mapping[str, Any]], instance: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Convert one current-version F7 instance into Gantt rows and explicit diagnostics."""
+    table_names, table_columns, main_fields = _schema_contract(schema_items)
+    fields = _instance_fields(instance)
+    values_by_id = {
+        str(field.get("fieldId") or ""): _field_value(field)
+        for field in fields
+        if field.get("componentName") != "TableField"
+    }
+    project_type = values_by_id.get(main_fields.get("项目类型", ""))
+    project_name = values_by_id.get(main_fields.get("关联项目", ""))
+    instance_id = str(instance.get("formInstanceId") or "")
+    tasks: list[dict[str, Any]] = []
+    skipped_rows: list[dict[str, Any]] = []
+
+    for table in fields:
+        if table.get("componentName") != "TableField":
+            continue
+        table_id = str(table.get("fieldId") or "")
+        table_name = table_names.get(table_id)
+        rows = (table.get("fieldData") or {}).get("value") or []
+        if not isinstance(rows, list):
+            continue
+        for row_number, row in enumerate(rows, start=1):
+            if not isinstance(row, list):
+                continue
+            if not table_name:
+                skipped_rows.append({
+                    "task_group": None,
+                    "source_row_number": row_number,
+                    "reason": "unknown_table_schema",
+                })
+                continue
+            row_values = {
+                str(cell.get("fieldId") or ""): _field_value(cell)
+                for cell in row
+                if isinstance(cell, Mapping)
+            }
+            columns = table_columns[table_id]
+            task_name = row_values.get(columns.get("task_name", ""))
+            planned_start = _date(row_values.get(columns.get("planned_start", "")))
+            planned_end = _date(row_values.get(columns.get("planned_end", "")))
+            if not task_name:
+                reason = "missing_task_name"
+            elif not planned_start or not planned_end:
+                reason = "missing_schedule"
+            elif planned_end < planned_start:
+                reason = "end_before_start"
+            else:
+                reason = None
+            if reason:
+                skipped_rows.append({
+                    "task_group": table_name,
+                    "source_row_number": row_number,
+                    "reason": reason,
+                })
+                continue
+            tasks.append({
+                "project_type": project_type,
+                "project_name": project_name,
+                "task_group": table_name,
+                "task_name": str(task_name),
+                "planned_start": planned_start,
+                "planned_end": planned_end,
+                "owner": row_values.get(columns.get("owner", "")),
+                "note": row_values.get(columns.get("note", "")),
+                "source_instance_id": instance_id,
+                "source_table_id": table_id,
+                "source_row_number": row_number,
+            })
+
+    tasks.sort(key=lambda task: (task["planned_start"], task["task_group"], task["source_row_number"]))
+    return {
+        "source_instance_id": instance_id,
+        "project_type": project_type,
+        "project_name": project_name,
+        "tasks": tasks,
+        "skipped_rows": skipped_rows,
+    }
