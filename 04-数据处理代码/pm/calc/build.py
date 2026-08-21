@@ -75,6 +75,18 @@ def _owners_set(owner_str):
     return {n.strip() for n in str(owner_str).split("、") if n.strip()}
 
 
+def _department_leaf(department):
+    """宜搭部门全路径转末级科室，兼容多选部门的“、”分隔值。"""
+    if not isinstance(department, str):
+        return None
+    leaves = []
+    for name in department.split("、"):
+        leaf = name.rsplit("-", 1)[-1].strip()
+        if leaf:
+            leaves.append(leaf)
+    return "、".join(leaves) if leaves else None
+
+
 def _passed_count(stage):
     """项目当前阶段已越过的里程碑数（S 曲线实际点用）"""
     cur = STAGE_IDX.get(str(stage or ""))
@@ -236,10 +248,10 @@ def build_v2_roll_forecast(f1, dev):
 
 
 def build_v3_dept(f1):
+    # 兜底处理绕过 ETL 直接传入计算层的部门全路径，确保同一末级科室合并统计。
+    f1 = f1.assign(_department=f1["项目负责科室"].map(_department_leaf))
     rows = []
-    for dept, g in f1.groupby("项目负责科室"):
-        if not dept:
-            continue
+    for dept, g in f1.groupby("_department"):
         owners = set()
         for v in g["项目负责人"].dropna():
             owners |= _owners_set(v)

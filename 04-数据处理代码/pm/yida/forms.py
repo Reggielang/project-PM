@@ -37,6 +37,18 @@ def _name_list(v):
     return out
 
 
+def normalize_department_name(value):
+    """部门全路径转为末级科室；多选部门仍以“、”拼接。"""
+    if not isinstance(value, str):
+        return None
+    departments = []
+    for name in value.split("、"):
+        leaf = name.rsplit("-", 1)[-1].strip()
+        if leaf:
+            departments.append(leaf)
+    return "、".join(departments) if departments else None
+
+
 class Field:
     __slots__ = ("fid", "type", "label")
 
@@ -68,7 +80,10 @@ class Field:
             return str(v) if v is not None and v != "" else None
         if self.type in MEMBER:
             names = _name_list(fd.get(fid))
-            return "、".join(names) if names else None
+            value = "、".join(names) if names else None
+            if self.type == "DepartmentSelectField":
+                return normalize_department_name(value)
+            return value
         if self.type == "TableField":
             v = fd.get(fid)
             return json.dumps(v, ensure_ascii=False) if v else None
