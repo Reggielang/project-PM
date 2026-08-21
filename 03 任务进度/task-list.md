@@ -176,7 +176,7 @@
 
 - [x] **5.6.1 数据访问层搭建**（`04-数据处理代码/pm`）：config / yida-client（token 自动刷新+文件缓存/分页/PUT+回读）/ forms 映射+规范化 / db-engine+schema.sql / etl / cli
   - [x] dry-run 验证：F1 139 条、F3 371 条规范化解码与手算结果一致（预算 55/139、PA023 累计 4511.0 万等）
-- [ ] **5.6.2 MySQL 落库联调**：服务器 `172.16.31.144` 的 Docker MySQL；同一 Compose 内使用 `PM_MYSQL_HOST=mysql`，执行 `python cli.py init-db` + `python cli.py build` 全量落库
+- [ ] **5.6.2 MySQL 落库联调**：服务器 `172.16.31.144` 上已运行的 Docker MySQL；使用 `PM_MYSQL_HOST=172.16.31.144` 或共享网络别名，执行 `python cli.py init-db` + `python cli.py build` 全量落库
 - [ ] **5.6.3 宜搭大屏数据源直连公司库**（库就绪后配置，成本版块改为读库）
 - [x] **5.6.4 B1~B5 计算 + 大屏指标表**（calc/build.py，2026-08-19）：产出 **14 张指标表**（每表=大屏一个图表：KPI卡/①项目3图/②进度5图/③人员2表/④成本2表/预警），`build --dump` 抽查与手算一致（139 项目、完成率 33.09%、超支风险 14、预警 14、FD242-A 超支 1548 万）；⚠️ **F1 进度目标×7 全空 → ②进度版块 5 表暂 0 行，待补填后重跑**
 - [ ] **5.6.5 A 催收 / C 报告推送**（后置，暂不做）
