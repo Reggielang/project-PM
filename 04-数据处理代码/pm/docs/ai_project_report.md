@@ -33,9 +33,9 @@ KIMI_MAX_TOKENS=4096
 
 KIMI K2.6 请求会传入 `chat_template_kwargs: {"thinking": false}`，关闭推理过程输出，避免报告生成预算被内部思考占满。
 
-报告系统 Prompt 单独保存在 `04-数据处理代码/pm/reporting/prompts/project_report_system.yaml`，使用 UTF-8 YAML 编码。需要调整报告口径、分析重点、输出字段说明或限制条件时，直接编辑 `sections` 中的 `title` 和 `content` 即可，不需要修改 Python 代码；程序每次调用 KIMI 时重新读取并按文件顺序拼接。文件缺失、格式错误或段落不完整时，本次报告会按既有机制降级为确定性报告。
+报告系统 Prompt 单独保存在 `04-数据处理代码/pm/reporting/prompts/project_report_system.md`，使用 UTF-8 Markdown 编码。需要调整报告口径、分析重点、输出字段说明或限制条件时，直接编辑 Markdown 正文即可，不需要修改 Python 代码；程序每次调用 KIMI 时重新读取并按文件顺序拼接。文件缺失、格式错误或段落不完整时，本次报告会按既有机制降级为确定性报告。
 
-读取 YAML 需要运行环境提供 `PyYAML`；缺少该依赖时同样会进入确定性降级。
+Markdown 文件按 UTF-8 纯文本读取，不需要额外的 YAML 解析依赖。
 
 ## 数据契约
 

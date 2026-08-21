@@ -5,8 +5,6 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-import yaml
-
 from reporting.kimi import (
     KimiClient,
     KimiRequestError,
@@ -185,10 +183,8 @@ class ModelReportValidationTests(unittest.TestCase):
         self.assertNotIn("\u4e0d\u5f97\u5305\u542b\u963f\u62c9\u4f2f\u6570\u5b57", system_prompt)
 
     def test_prompt_is_loaded_from_the_editable_prompt_file(self):
-        expected = "\n\n".join(
-            f"{section['title']}\n{section['content'].strip()}"
-            for section in yaml.safe_load(PROMPT_FILE.read_text(encoding="utf-8"))["sections"]
-        )
+        self.assertEqual(PROMPT_FILE.suffix, ".md")
+        expected = PROMPT_FILE.read_text(encoding="utf-8").strip()
 
         self.assertEqual(_messages({})[0]["content"], expected)
 
