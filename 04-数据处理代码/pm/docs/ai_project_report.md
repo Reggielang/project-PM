@@ -26,10 +26,13 @@ KIMI_BASE_URL=http://172.16.31.200:8112/v1
 KIMI_MODEL=/home/prod/models/Kimi-K2.6
 KIMI_API_KEY=
 KIMI_TIMEOUT_SECONDS=90
-KIMI_MAX_TOKENS=4096
+# 留空时不发送 max_tokens，由 KIMI 服务端决定输出上限；也可填写 256~8192
+KIMI_MAX_TOKENS=
 ```
 
 若内部网关不要求鉴权，`KIMI_API_KEY` 可留空；若要求鉴权，填写由公司分配的密钥。当前地址为内网 HTTP，部署网络需限制为公司可信网段；若网关支持 HTTPS，应优先切换 HTTPS。
+
+`KIMI_MAX_TOKENS` 留空时，程序不会向 KIMI 请求发送 `max_tokens`，由 KIMI 网关和模型自身决定输出上限；填写数值时必须在 `256~8192` 范围内。
 
 KIMI K2.6 请求会传入 `chat_template_kwargs: {"thinking": false}`，关闭推理过程输出，避免报告生成预算被内部思考占满。
 

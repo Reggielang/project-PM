@@ -43,6 +43,15 @@ TOKEN_FILE = Path(os.environ.get("DINGTALK_TOKEN_FILE", str(ROOT / ".dingtalk_to
 
 API_BASE = os.environ.get("DINGTALK_API_BASE", "https://api.dingtalk.com/v1.0").rstrip("/")
 
+
+def _optional_int_env(name, default):
+    """读取可选整数配置；空值表示由下游服务决定上限。"""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    raw = raw.strip()
+    return None if raw == "" else int(raw)
+
 # ---- 公司数据库（MySQL，部署时填） ----
 # 优先环境变量，未设置则不落库（dump/dry-run 模式可用）
 MYSQL = {
@@ -60,7 +69,8 @@ KIMI = {
     "model": os.environ.get("KIMI_MODEL", ""),
     "api_key": os.environ.get("KIMI_API_KEY", ""),
     "timeout_seconds": int(os.environ.get("KIMI_TIMEOUT_SECONDS", "90")),
-    "max_tokens": int(os.environ.get("KIMI_MAX_TOKENS", "4096")),
+    # 留空时不向 KIMI 发送 max_tokens，由 KIMI 网关/模型自身决定输出上限。
+    "max_tokens": _optional_int_env("KIMI_MAX_TOKENS", 4096),
 }
 
 # Backend API credentials are independent from DingTalk and model credentials.
