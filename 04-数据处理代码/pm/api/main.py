@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 import time
 from datetime import datetime
@@ -49,6 +50,22 @@ def _validate_idempotency_key(idempotency_key: str | None):
 def _to_iso(value):
     """Convert database timestamps while preserving null values in HTTP responses."""
     return value.isoformat() if isinstance(value, datetime) else value
+
+
+def _gantt_job(job_id: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Return one Gantt job and its worker result only after successful rendering."""
+    job = engine.get_api_job(job_id)
+    if job is None or job["job_type"] != "GANTT":
+        raise HTTPException(status_code=404, detail="Gantt chart job not found.")
+    if job["status"] != "SUCCEEDED":
+        return job, None
+    try:
+        result = json.loads(job["result_json"]) ["gantt"]
+    except (KeyError, TypeError, json.JSONDecodeError):
+        raise HTTPException(status_code=500, detail="Gantt chart job result is invalid.")
+    if not isinstance(result, dict):
+        raise HTTPException(status_code=500, detail="Gantt chart job result is invalid.")
+    return job, result
 
 
 @app.middleware("http")
@@ -128,6 +145,22 @@ def queue_report(
     return {"job_id": job["job_id"], "status": job["status"]}
 
 
+@app.post(
+    "/api/v1/gantt-charts",
+    response_model=JobAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_api_key)],
+)
+def queue_gantt_chart(
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    """Queue F7 reading and PNG drawing; worker persists artifacts in MySQL."""
+    job, _created = engine.create_api_job(
+        job_type="GANTT", idempotency_key=_validate_idempotency_key(idempotency_key)
+    )
+    return {"job_id": job["job_id"], "status": job["status"]}
+
+
 @app.get("/api/v1/jobs/{job_id}", dependencies=[Depends(require_api_key)])
 def get_job(job_id: str):
     """Poll a job without exposing internal failure details or raw task metadata."""
@@ -145,6 +178,54 @@ def get_job(job_id: str):
         "startedAt": _to_iso(job["started_at"]),
         "completedAt": _to_iso(job["completed_at"]),
     }
+
+
+@app.get("/api/v1/gantt-charts/{job_id}", dependencies=[Depends(require_api_key)])
+def get_gantt_chart_job(job_id: str):
+    """Return a Gantt job state and safe image links without exposing server paths."""
+    job, result = _gantt_job(job_id)
+    response = {
+        "jobId": job["job_id"],
+        "status": job["status"],
+        "createdAt": _to_iso(job["created_at"]),
+        "startedAt": _to_iso(job["started_at"]),
+        "completedAt": _to_iso(job["completed_at"]),
+    }
+    if result is None:
+        return response
+    response.update({
+        "sourceFormUuid": result["sourceFormUuid"],
+        "chartCount": result["chartCount"],
+        "skippedRowCount": result["skippedRowCount"],
+        "charts": [
+            {
+                "chartId": chart["chartId"],
+                "projectName": chart["projectName"],
+                "taskCount": chart["taskCount"],
+                "imageUrl": f"/api/v1/gantt-charts/{job_id}/images/{chart['chartId']}",
+            }
+            for chart in result["charts"]
+        ],
+    })
+    return response
+
+
+@app.get("/api/v1/gantt-charts/{job_id}/images/{chart_id}", dependencies=[Depends(require_api_key)])
+def get_gantt_chart_image(job_id: str, chart_id: str):
+    """Read a completed job's PNG directly from MySQL after ownership validation."""
+    job, result = _gantt_job(job_id)
+    if result is None:
+        raise HTTPException(status_code=409, detail="Gantt chart job is not completed.")
+    artifact = engine.fetch_gantt_chart_artifact(chart_id)
+    if artifact is None or artifact["job_id"] != job_id:
+        raise HTTPException(status_code=404, detail="Gantt chart image not found.")
+    if hashlib.sha256(artifact["image_png"]).hexdigest() != artifact["image_sha256"]:
+        raise HTTPException(status_code=500, detail="Gantt chart image integrity check failed.")
+    return Response(
+        content=artifact["image_png"],
+        media_type="image/png",
+        headers={"Content-Disposition": f'inline; filename="{chart_id}.png"'},
+    )
 
 
 @app.get("/api/v1/reports/{report_id}", dependencies=[Depends(require_api_key)])

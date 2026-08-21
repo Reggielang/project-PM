@@ -1,0 +1,200 @@
+"""Tests for normalizing the current F7 task-progress form into Gantt tasks."""
+import json
+import unittest
+from unittest.mock import patch
+
+from gantt.f7 import fetch_f7_gantt_tasks, normalize_f7_instance
+from yida.client import YidaClient
+
+
+def _field(field_id, component, value):
+    return {
+        "fieldId": field_id,
+        "componentName": component,
+        "fieldData": {"value": value},
+    }
+
+
+def _schema():
+    return [
+        {"fieldId": "project_type", "componentName": "SelectField", "label": "项目类型"},
+        {"fieldId": "project_name", "componentName": "SelectField", "label": "关联项目"},
+        {"fieldId": "table_process", "componentName": "TableField", "label": "工艺开发"},
+        {"fieldId": "process_task", "parentId": "table_process", "componentName": "TextField", "label": "工艺开发-研究内容"},
+        {"fieldId": "process_start", "parentId": "table_process", "componentName": "DateField", "label": "工艺开发-预计开始时间"},
+        {"fieldId": "process_end", "parentId": "table_process", "componentName": "DateField", "label": "工艺开发-原计划完成时间"},
+        {"fieldId": "process_owner", "parentId": "table_process", "componentName": "EmployeeField", "label": "工艺开发-负责人"},
+        {"fieldId": "process_note", "parentId": "table_process", "componentName": "TextField", "label": "工艺开发-备注"},
+        {"fieldId": "table_stability", "componentName": "TableField", "label": "稳定性研究"},
+        {"fieldId": "stability_task", "parentId": "table_stability", "componentName": "TextField", "label": "稳定性研究-研究内容"},
+        {"fieldId": "stability_start", "parentId": "table_stability", "componentName": "DateField", "label": "稳定性研究-预计开始时间"},
+        {"fieldId": "stability_end", "parentId": "table_stability", "componentName": "DateField", "label": "稳定性研究-原计划完成时间"},
+        {"fieldId": "stability_owner", "parentId": "table_stability", "componentName": "EmployeeField", "label": "稳定性研究-负责人"},
+        {"fieldId": "stability_note", "parentId": "table_stability", "componentName": "TextField", "label": "稳定性研究-备注"},
+    ]
+
+
+def _instance():
+    return {
+        "formInstanceId": "F7-001",
+        "version": 3,
+        "createdTimeGMT": "2026-08-21T00:00Z",
+        "modifiedTimeGMT": "2026-08-21T01:00Z",
+        "instanceValue": json.dumps([
+            _field("project_type", "SelectField", "仿制药"),
+            _field("project_name", "SelectField", "PM-001"),
+            _field("table_process", "TableField", [[
+                _field("process_task", "TextField", "处方工艺确认"),
+                _field("process_start", "DateField", "2026-08-01"),
+                _field("process_end", "DateField", "2026-08-15"),
+                _field("process_owner", "EmployeeField", [{"name": "张三"}]),
+                _field("process_note", "TextField", "按计划推进"),
+            ]]),
+            _field("table_stability", "TableField", [[
+                _field("stability_task", "TextField", "加速稳定性考察"),
+                _field("stability_start", "DateField", "2026-08-05"),
+                _field("stability_end", "DateField", "2026-09-05"),
+                _field("stability_owner", "EmployeeField", [{"name": "李四"}]),
+                _field("stability_note", "TextField", ""),
+            ]]),
+        ], ensure_ascii=False),
+    }
+
+
+class F7GanttTests(unittest.TestCase):
+    def test_normalizes_different_subtables_with_the_same_field_contract(self):
+        result = normalize_f7_instance(_schema(), _instance())
+
+        self.assertEqual(result["project_type"], "仿制药")
+        self.assertEqual(result["project_name"], "PM-001")
+        self.assertEqual(result["source_instance_id"], "F7-001")
+        self.assertEqual(result["skipped_rows"], [])
+        self.assertEqual(result["tasks"], [
+            {
+                "project_type": "仿制药",
+                "project_name": "PM-001",
+                "task_group": "工艺开发",
+                "task_name": "处方工艺确认",
+                "planned_start": "2026-08-01",
+                "planned_end": "2026-08-15",
+                "owner": "张三",
+                "note": "按计划推进",
+                "source_instance_id": "F7-001",
+                "source_table_id": "table_process",
+                "source_row_number": 1,
+            },
+            {
+                "project_type": "仿制药",
+                "project_name": "PM-001",
+                "task_group": "稳定性研究",
+                "task_name": "加速稳定性考察",
+                "planned_start": "2026-08-05",
+                "planned_end": "2026-09-05",
+                "owner": "李四",
+                "note": None,
+                "source_instance_id": "F7-001",
+                "source_table_id": "table_stability",
+                "source_row_number": 1,
+            },
+        ])
+
+    def test_keeps_invalid_rows_in_diagnostics_instead_of_silently_dropping_them(self):
+        instance = _instance()
+        fields = json.loads(instance["instanceValue"])
+        fields[2]["fieldData"]["value"].append([
+            _field("process_task", "TextField", "缺少计划完成日期"),
+            _field("process_start", "DateField", "2026-08-20"),
+            _field("process_end", "DateField", None),
+        ])
+        fields[3]["fieldData"]["value"].append([
+            _field("stability_task", "TextField", "日期倒置"),
+            _field("stability_start", "DateField", "2026-09-10"),
+            _field("stability_end", "DateField", "2026-09-01"),
+        ])
+        instance["instanceValue"] = json.dumps(fields, ensure_ascii=False)
+
+        result = normalize_f7_instance(_schema(), instance)
+
+        self.assertEqual(len(result["tasks"]), 2)
+        self.assertEqual(result["skipped_rows"], [
+            {"task_group": "工艺开发", "source_row_number": 2, "reason": "missing_schedule"},
+            {"task_group": "稳定性研究", "source_row_number": 2, "reason": "end_before_start"},
+        ])
+
+    @patch.object(YidaClient, "search_page")
+    def test_yida_fetch_all_preserves_raw_instance_value_for_f7_processing(self, search_page):
+        search_page.side_effect = [{
+            "data": [{
+                "formInstanceId": "F7-001",
+                "formData": {},
+                "instanceValue": "[]",
+                "version": 3,
+                "createTimeGMT": "2026-08-21T00:00Z",
+                "modifiedTimeGMT": "2026-08-21T01:00Z",
+            }],
+        }]
+        client = YidaClient("key", "secret", "app", "system", "user")
+
+        records = client.fetch_all("F7", page_size=100)
+
+        self.assertEqual(records, [{
+            "inst_id": "F7-001",
+            "data": {},
+            "instance_value": "[]",
+            "version": 3,
+            "create_time": "2026-08-21T00:00Z",
+            "modified_time": "2026-08-21T01:00Z",
+        }])
+
+    def test_fetches_all_f7_instances_as_one_gantt_dataset(self):
+        class FakeClient:
+            def fetch_definition(self, form_uuid):
+                self.form_uuid = form_uuid
+                return {"result": _schema()}
+
+            def fetch_all(self, form_uuid):
+                self.form_uuid = form_uuid
+                instance = _instance()
+                return [{
+                    "inst_id": instance["formInstanceId"],
+                    "instance_value": instance["instanceValue"],
+                    "version": instance["version"],
+                    "create_time": instance["createdTimeGMT"],
+                    "modified_time": instance["modifiedTimeGMT"],
+                    "data": {},
+                }]
+
+        result = fetch_f7_gantt_tasks(FakeClient())
+
+        self.assertEqual(len(result["tasks"]), 2)
+        self.assertEqual(result["skipped_rows"], [])
+        self.assertEqual(result["tasks"][0]["project_name"], "PM-001")
+
+    def test_keeps_instances_without_raw_payload_in_diagnostics(self):
+        class FakeClient:
+            def fetch_definition(self, form_uuid):
+                return {"result": _schema()}
+
+            def fetch_all(self, form_uuid):
+                return [{
+                    "inst_id": "F7-EMPTY",
+                    "instance_value": None,
+                    "version": 3,
+                    "create_time": "2026-08-21T00:00Z",
+                    "modified_time": "2026-08-21T01:00Z",
+                    "data": {},
+                }]
+
+        result = fetch_f7_gantt_tasks(FakeClient())
+
+        self.assertEqual(result["tasks"], [])
+        self.assertEqual(result["skipped_rows"], [{
+            "source_instance_id": "F7-EMPTY",
+            "task_group": None,
+            "source_row_number": None,
+            "reason": "missing_instance_value",
+        }])
+
+
+if __name__ == "__main__":
+    unittest.main()

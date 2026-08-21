@@ -1,0 +1,53 @@
+"""Tests for generating stored F7 Gantt chart image artifacts."""
+import unittest
+from unittest.mock import patch
+
+from gantt.service import generate_f7_gantt_charts
+
+
+class F7GanttServiceTests(unittest.TestCase):
+    """Keep per-job image artifacts isolated beneath the configured work folder."""
+
+    @patch("gantt.service.engine.save_gantt_chart_artifact")
+    @patch("gantt.service.fetch_f7_gantt_tasks")
+    def test_persists_one_png_blob_per_project(self, fetch_tasks, save_artifact):
+        fetch_tasks.return_value = {
+            "source_form_uuid": "F7",
+            "skipped_rows": [{"reason": "missing_schedule"}],
+            "tasks": [
+                {
+                    "project_name": "PM-002",
+                    "task_group": "工艺开发",
+                    "task_name": "中试放大",
+                    "planned_start": "2026-09-01",
+                    "planned_end": "2026-09-12",
+                    "owner": "李四",
+                },
+                {
+                    "project_name": "PM-001",
+                    "task_group": "项目启动准备",
+                    "task_name": "立项资料准备",
+                    "planned_start": "2026-08-01",
+                    "planned_end": "2026-08-08",
+                    "owner": "张三",
+                },
+            ],
+        }
+        result = generate_f7_gantt_charts("job-001", client=object())
+
+        self.assertEqual(result["sourceFormUuid"], "F7")
+        self.assertEqual(result["chartCount"], 2)
+        self.assertEqual(result["skippedRowCount"], 1)
+        self.assertEqual(
+            [chart["projectName"] for chart in result["charts"]], ["PM-001", "PM-002"]
+        )
+        self.assertFalse(any("fileName" in chart for chart in result["charts"]))
+        self.assertEqual(save_artifact.call_count, 2)
+        for call in save_artifact.call_args_list:
+            self.assertEqual(call.kwargs["job_id"], "job-001")
+            self.assertEqual(call.kwargs["source_form_uuid"], "F7")
+            self.assertEqual(call.kwargs["image_png"][:8], b"\x89PNG\r\n\x1a\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

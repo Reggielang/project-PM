@@ -62,8 +62,8 @@ def render_markdown(snapshot: Mapping[str, Any], insights: Mapping[str, Any]) ->
 
     if snapshot["cost"]["risk_projects"] or snapshot["alerts"]:
         lines.extend(["", "## 三、重点风险（数据清单）"])
-        # 此处的前五项是固定看板清单的展示上限，不会截断模型的观察、风险或行动列表。
-        for row in snapshot["cost"]["risk_projects"][:5]:
+        # 快照中的风险与预警明细全部展示，避免报告正文丢失事实依据。
+        for row in snapshot["cost"]["risk_projects"]:
             lines.append(
                 "- 成本风险｜{code}｜预算使用率 {rate}｜超支 {overspend}".format(
                     code=_safe_text(row["project_code"]),
@@ -71,7 +71,7 @@ def render_markdown(snapshot: Mapping[str, Any], insights: Mapping[str, Any]) ->
                     overspend=_amount(row["overspend_amount"]),
                 )
             )
-        for row in snapshot["alerts"][:5]:
+        for row in snapshot["alerts"]:
             lines.append(
                 "- {severity}色预警｜{code}｜{alert_type}｜{message}".format(
                     severity=_safe_text(row["severity"]),

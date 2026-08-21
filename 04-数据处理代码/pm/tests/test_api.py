@@ -1,5 +1,7 @@
 """Public HTTP contract tests for the PM dashboard backend."""
 import os
+import json
+import hashlib
 import unittest
 from unittest.mock import patch
 
@@ -29,6 +31,43 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
 
     @patch("api.main.engine.create_api_job")
+    def test_gantt_endpoint_enqueues_durable_job(self, create_api_job):
+        create_api_job.return_value = ({"job_id": "gantt-job-001", "status": "QUEUED"}, True)
+
+        response = self.client.post("/api/v1/gantt-charts", headers=self.headers)
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json(), {"jobId": "gantt-job-001", "status": "QUEUED"})
+        create_api_job.assert_called_once_with(job_type="GANTT", idempotency_key=None)
+
+    @patch("api.main.engine.fetch_gantt_chart_artifact")
+    @patch("api.main.engine.get_api_job")
+    def test_gantt_image_is_returned_from_database(self, get_api_job, fetch_artifact):
+        get_api_job.return_value = {
+            "job_id": "gantt-job-001",
+            "job_type": "GANTT",
+            "status": "SUCCEEDED",
+            "created_at": None,
+            "started_at": None,
+            "completed_at": None,
+            "result_json": json.dumps({"gantt": {"charts": [{"chartId": "chart-001"}]}}),
+        }
+        fetch_artifact.return_value = {
+            "chart_id": "chart-001",
+            "job_id": "gantt-job-001",
+            "image_png": b"\x89PNG\r\n\x1a\nmock-image",
+            "image_sha256": hashlib.sha256(b"\x89PNG\r\n\x1a\nmock-image").hexdigest(),
+        }
+
+        response = self.client.get(
+            "/api/v1/gantt-charts/gantt-job-001/images/chart-001", headers=self.headers
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "image/png")
+        self.assertEqual(response.content, b"\x89PNG\r\n\x1a\nmock-image")
+
+    @patch("api.main.engine.create_api_job")
     def test_report_enqueues_durable_job(self, create_api_job):
         create_api_job.return_value = ({"job_id": "job-001", "status": "QUEUED"}, True)
 
@@ -43,4 +82,3 @@ class ApiContractTests(unittest.TestCase):
         create_api_job.assert_called_once_with(
             job_type="REPORT", period="weekly", dry_run=False, idempotency_key=None
         )
-
