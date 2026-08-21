@@ -68,7 +68,7 @@ def _model_text(
 
 
 def _list(value: Any, field: str) -> list[Any]:
-    """保留完整模型列表；响应总体大小已由 KIMI_MAX_TOKENS 限制。"""
+    """保留完整模型列表；响应大小由配置值或 KIMI 服务端决定。"""
     if not isinstance(value, list):
         raise ReportValidationError(f"{field} must be a list")
     return value
@@ -222,23 +222,27 @@ class KimiClient:
         if not self.settings.get("base_url") or not self.settings.get("model"):
             raise KimiRequestError("KIMI endpoint is not configured")
         endpoint = f"{str(self.settings['base_url']).rstrip('/')}/chat/completions"
-        try:
-            max_tokens = int(self.settings.get("max_tokens", 4096))
-        except (TypeError, ValueError) as exc:
-            raise KimiRequestError("KIMI max_tokens is invalid") from exc
-        if not 256 <= max_tokens <= 8192:
-            raise KimiRequestError("KIMI max_tokens must be between 256 and 8192")
-        body = json.dumps(
-            {
-                "model": self.settings["model"],
-                "messages": _messages(snapshot),
-                "temperature": 0.1,
-                "max_tokens": max_tokens,
-                # Kimi K2.6 内网部署约定关闭 thinking，避免推理内容挤占报告输出预算。
-                "chat_template_kwargs": {"thinking": False},
-            },
-            ensure_ascii=False,
-        ).encode("utf-8")
+        raw_max_tokens = self.settings.get("max_tokens", 4096)
+        if raw_max_tokens in (None, ""):
+            max_tokens = None
+        else:
+            try:
+                max_tokens = int(raw_max_tokens)
+            except (TypeError, ValueError) as exc:
+                raise KimiRequestError("KIMI max_tokens is invalid") from exc
+            if not 256 <= max_tokens <= 8192:
+                raise KimiRequestError("KIMI max_tokens must be between 256 and 8192")
+
+        request_body = {
+            "model": self.settings["model"],
+            "messages": _messages(snapshot),
+            "temperature": 0.1,
+            # Kimi K2.6 内网部署约定关闭 thinking，避免推理内容挤占报告输出预算。
+            "chat_template_kwargs": {"thinking": False},
+        }
+        if max_tokens is not None:
+            request_body["max_tokens"] = max_tokens
+        body = json.dumps(request_body, ensure_ascii=False).encode("utf-8")
         headers = {"Content-Type": "application/json"}
         if self.settings.get("api_key"):
             headers["Authorization"] = f"Bearer {self.settings['api_key']}"

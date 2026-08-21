@@ -290,6 +290,36 @@ class ModelReportValidationTests(unittest.TestCase):
         self.assertEqual(request_body["max_tokens"], 4096)
         self.assertEqual(request_body["chat_template_kwargs"], {"thinking": False})
 
+    def test_kimi_client_omits_max_tokens_when_unlimited(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+
+            def read(self):
+                return json.dumps({"choices": [{"message": {"content": json.dumps({
+                    "management_summary": "请优先关注成本风险。",
+                    "key_observations": [],
+                    "risk_analysis": [],
+                    "recommended_actions": [],
+                }, ensure_ascii=False)}}]}).encode("utf-8")
+
+        snapshot = build_report_snapshot(sample_tables(), period="weekly")
+        settings = {
+            "base_url": "http://kimi.internal/v1",
+            "model": "internal-kimi",
+            "timeout_seconds": 5,
+            "max_tokens": None,
+        }
+        with patch("reporting.kimi.urlopen", return_value=FakeResponse()) as opener:
+            KimiClient(settings).generate(snapshot)
+
+        request_body = json.loads(opener.call_args.args[0].data.decode("utf-8"))
+        self.assertNotIn("max_tokens", request_body)
+        self.assertEqual(request_body["chat_template_kwargs"], {"thinking": False})
+
     def test_kimi_client_rejects_an_empty_final_content(self):
         class FakeResponse:
             def __enter__(self):
