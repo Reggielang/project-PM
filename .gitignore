@@ -5,6 +5,8 @@ assets/
 .env.*.local
 *.pem
 *.key
+.dingtalk_token.json
+/04-数据处理代码/token.json
 process_term_data/
 .vscode/
 

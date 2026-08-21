@@ -1,107 +1,157 @@
--- PM 看板派生指标表（手工维护 DDL）
--- 数据流: 宜搭 F1~F6 -> pandas 计算 -> 本库派生表 -> 宜搭大屏数据源直连
--- 列名 = 中文语义，宜搭大屏侧按此配置维度/数值
+-- Dashboard derived tables. All database columns use stable ASCII names.
 SET NAMES utf8mb4;
 
--- 1. 项目主数据（F1 清洗归一版）: ①项目版块 / ②进度版块 / ③人员版块 数据源
-CREATE TABLE IF NOT EXISTS `dim_project` (
-  `项目代码` VARCHAR(50) NOT NULL,
-  `产品名称` VARCHAR(200) NULL,
-  `英文名称` VARCHAR(200) NULL,
-  `项目类型` VARCHAR(50) NULL,            -- API / 普通制剂
-  `产品类别` VARCHAR(50) NULL,
-  `项目阶段` VARCHAR(50) NULL,            -- 归一后标准阶段
-  `剂型` VARCHAR(200) NULL,
-  `规格` VARCHAR(200) NULL,
-  `适应症` VARCHAR(500) NULL,
-  `立项通过时间` DATETIME NULL,
-  `总周期(月)` DECIMAL(8,1) NULL,
-  `项目负责科室` VARCHAR(2000) NULL,
-  `项目负责人` VARCHAR(500) NULL,
-  `团队人数` INT NULL,                    -- F1 团队成员去重计数
-  `进度目标-处方工艺` DATETIME NULL,
-  `进度目标-非临床研究` DATETIME NULL,
-  `进度目标-临床研究` DATETIME NULL,
-  `进度目标-工艺验证` DATETIME NULL,
-  `进度目标-注册申报` DATETIME NULL,
-  `进度目标-发补回复` DATETIME NULL,
-  `进度目标-产品获批` DATETIME NULL,
-  `立项总预算` DECIMAL(20,4) NULL,
-  `年度预算-2025` DECIMAL(20,4) NULL,
-  `年度预算-2026` DECIMAL(20,4) NULL,
-  `年度预算-2027` DECIMAL(20,4) NULL,
-  `年度预算-2028` DECIMAL(20,4) NULL,
-  `_modified_time` DATETIME NULL,
-  PRIMARY KEY (`项目代码`),
-  KEY `idx_stage` (`项目阶段`),
-  KEY `idx_dept` (`项目负责科室`(100))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='项目主数据（清洗）';
+CREATE TABLE IF NOT EXISTS `kpi_overview` (
+  `id` INT NOT NULL DEFAULT 1,
+  `project_total` INT NULL,
+  `stage_completion_rate` DECIMAL(10,4) NULL,
+  `cost_risk_project_count` INT NULL,
+  `alert_total` INT NULL,
+  `lag_project_ratio` DECIMAL(10,4) NULL,
+  `avg_lag_days` DECIMAL(10,2) NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 2. 预算按月使用（F3）: 成本版块堆叠柱状 / 年度对比
-CREATE TABLE IF NOT EXISTS `fact_budget_month` (
-  `项目代码` VARCHAR(50) NOT NULL,
-  `使用月份` DATE NOT NULL,
-  `实际使用金额` DECIMAL(20,4) NOT NULL,
-  PRIMARY KEY (`项目代码`, `使用月份`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='预算按月使用';
+CREATE TABLE IF NOT EXISTS `v1_stage_dist` (
+  `project_stage` VARCHAR(50) NOT NULL,
+  `project_count` INT NOT NULL,
+  PRIMARY KEY (`project_stage`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 3. 项目成本汇总: ④成本版块 + KPI「超支风险项目数」
--- 口径: 使用率 = SUM(实际使用)/立项总预算; <=120% 无 / 120~150% 低 / >150% 高
-CREATE TABLE IF NOT EXISTS `fact_project_cost` (
-  `项目代码` VARCHAR(50) NOT NULL,
-  `立项总预算` DECIMAL(20,4) NULL,
-  `累计实际使用` DECIMAL(20,4) NULL,
-  `预算使用率` DECIMAL(10,4) NULL,        -- 1.20 = 120%
-  `成本风险` VARCHAR(10) NULL,            -- 无 / 低 / 高
-  PRIMARY KEY (`项目代码`),
-  KEY `idx_risk` (`成本风险`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='项目成本汇总';
+CREATE TABLE IF NOT EXISTS `v1_type_dist` (
+  `project_type` VARCHAR(50) NOT NULL,
+  `project_count` INT NOT NULL,
+  PRIMARY KEY (`project_type`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 4. 进度偏差: ②进度版块 滞后预警清单 / 热力图 / KPI 滞后占比·平均滞后天数
--- 口径: 目标日期逾期天数; 阈值 <=1月低 / 1~3月中 / 3~6月高 / >6月阻塞; RAG: 无低=绿 中=黄 高阻=红
-CREATE TABLE IF NOT EXISTS `fact_progress_deviation` (
-  `项目代码` VARCHAR(50) NOT NULL,
-  `阶段` VARCHAR(50) NOT NULL,
-  `目标日期` DATETIME NULL,
-  `实际日期` DATETIME NULL,
-  `偏差天数` INT NULL,                    -- 正=滞后
-  `风险等级` VARCHAR(10) NULL,            -- 无 / 低 / 中 / 高 / 阻塞
-  `RAG` VARCHAR(5) NULL,                  -- 绿 / 黄 / 红
-  PRIMARY KEY (`项目代码`, `阶段`),
-  KEY `idx_rag` (`RAG`),
-  KEY `idx_stage` (`阶段`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='阶段进度偏差';
+CREATE TABLE IF NOT EXISTS `v1_category_top10` (
+  `product_category` VARCHAR(100) NOT NULL,
+  `project_count` INT NOT NULL,
+  PRIMARY KEY (`product_category`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 5. 年度目标 vs 完成: ②进度版块 年度对比条形 + 完成率
--- 口径: 目标数 = 进度目标×7 日期落在该年的项目数; 完成数 = 目标日期已过且项目已越过该阶段
-CREATE TABLE IF NOT EXISTS `fact_yearly_target` (
-  `年度` INT NOT NULL,
-  `阶段` VARCHAR(50) NOT NULL,
-  `目标数` INT NULL,
-  `完成数` INT NULL,
-  `完成率` DECIMAL(10,4) NULL,
-  PRIMARY KEY (`年度`, `阶段`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='年度目标';
+CREATE TABLE IF NOT EXISTS `v2_yearly_target` (
+  `year` INT NOT NULL,
+  `stage` VARCHAR(50) NOT NULL,
+  `target_count` INT NULL,
+  `completed_count` INT NULL,
+  `completion_rate` DECIMAL(10,4) NULL,
+  PRIMARY KEY (`year`, `stage`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 6. 科室工作量: ③人员版块（科室项目数 / 人均 / 饱和度）
--- 口径: 人均 = 项目数 / 去重负责人数; >3 饱和
-CREATE TABLE IF NOT EXISTS `fact_dept_workload` (
-  `科室` VARCHAR(2000) NOT NULL,
-  `项目数` INT NULL,
-  `去重负责人数` INT NULL,
-  `人均项目数` DECIMAL(10,4) NULL,
-  `饱和度` VARCHAR(10) NULL,              -- 正常 / 饱和
-  PRIMARY KEY (`科室`(200))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='科室工作量';
+CREATE TABLE IF NOT EXISTS `v2_lag_list` (
+  `project_code` VARCHAR(50) NOT NULL,
+  `stage` VARCHAR(50) NOT NULL,
+  `target_date` DATETIME NULL,
+  `deviation_days` INT NULL,
+  `risk_level` VARCHAR(10) NULL,
+  `rag` VARCHAR(5) NULL,
+  PRIMARY KEY (`project_code`, `stage`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 7. 预警记录: T1 KPI「预警总数」+ 预警清单
--- 口径: 进度风险>=中 或 成本风险>=低 -> 生成预警; 共性滞后(同阶段>=3且>30天)升级
-CREATE TABLE IF NOT EXISTS `fact_alert` (
-  `项目代码` VARCHAR(50) NOT NULL,
-  `预警类型` VARCHAR(50) NOT NULL,        -- 进度滞后 / 成本超支 / 共性滞后
-  `级别` VARCHAR(5) NULL,                 -- 黄 / 红
-  `预警文案` VARCHAR(500) NULL,
-  `生成时间` DATETIME NULL,
-  PRIMARY KEY (`项目代码`, `预警类型`),
-  KEY `idx_level` (`级别`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='预警记录';
+CREATE TABLE IF NOT EXISTS `v2_s_curve` (
+  `date` DATE NOT NULL,
+  `planned_cumulative_milestones` INT NULL,
+  `actual_cumulative_milestones` INT NULL,
+  PRIMARY KEY (`date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `v2_heatmap` (
+  `project_code` VARCHAR(50) NOT NULL,
+  `stage` VARCHAR(50) NOT NULL,
+  `deviation_days` INT NULL,
+  `rag` VARCHAR(5) NULL,
+  PRIMARY KEY (`project_code`, `stage`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `v2_roll_forecast` (
+  `project_code` VARCHAR(50) NOT NULL,
+  `approval_target_date` DATETIME NULL,
+  `estimated_approval_date` DATETIME NULL,
+  `estimated_delay_days` INT NULL,
+  PRIMARY KEY (`project_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `v3_dept` (
+  `department` VARCHAR(2000) NOT NULL,
+  `project_count` INT NULL,
+  `unique_owner_count` INT NULL,
+  `projects_per_owner` DECIMAL(10,4) NULL,
+  `saturation` VARCHAR(10) NULL,
+  PRIMARY KEY (`department`(200))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `v3_project_team` (
+  `project_code` VARCHAR(50) NOT NULL,
+  `team_size` INT NULL,
+  PRIMARY KEY (`project_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `v4_cost` (
+  `project_code` VARCHAR(50) NOT NULL,
+  `project_stage` VARCHAR(50) NULL,
+  `approved_budget` DECIMAL(20,4) NULL,
+  `cumulative_actual_usage` DECIMAL(20,4) NULL,
+  `budget_usage_rate` DECIMAL(10,4) NULL,
+  `cost_risk` VARCHAR(10) NULL,
+  `overspend_amount` DECIMAL(20,4) NULL,
+  PRIMARY KEY (`project_code`),
+  KEY `idx_risk` (`cost_risk`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `v4_cost_yearly` (
+  `year` INT NOT NULL,
+  `annual_budget` DECIMAL(20,4) NULL,
+  `cumulative_actual_usage` DECIMAL(20,4) NULL,
+  PRIMARY KEY (`year`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `v_alert` (
+  `project_code` VARCHAR(50) NOT NULL,
+  `alert_type` VARCHAR(50) NOT NULL,
+  `severity` VARCHAR(5) NULL,
+  `alert_message` VARCHAR(500) NULL,
+  `generated_at` DATETIME NULL,
+  PRIMARY KEY (`project_code`, `alert_type`),
+  KEY `idx_level` (`severity`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `ai_report_runs` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `report_id` CHAR(36) NOT NULL,
+  `period` VARCHAR(10) NOT NULL,
+  `status` VARCHAR(20) NOT NULL,
+  `data_as_of` VARCHAR(40) NOT NULL,
+  `model_name` VARCHAR(255) NULL,
+  `snapshot_json` LONGTEXT NOT NULL,
+  `report_json` LONGTEXT NOT NULL,
+  -- 独立保存最终推送正文，查询审计记录时无需再解析 report_json。
+  `report_markdown` LONGTEXT NULL,
+  `error_message` VARCHAR(500) NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_report_id` (`report_id`),
+  KEY `idx_period_created` (`period`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Persistent API task queue. A worker claims QUEUED jobs atomically, so an API
+-- process restart cannot discard a request that has already been accepted.
+CREATE TABLE IF NOT EXISTS `api_jobs` (
+  `job_id` CHAR(36) NOT NULL,
+  `job_type` VARCHAR(20) NOT NULL,
+  `status` VARCHAR(20) NOT NULL,
+  `period` VARCHAR(10) NULL,
+  `dry_run` TINYINT(1) NOT NULL DEFAULT 0,
+  `idempotency_key` VARCHAR(100) NULL,
+  `worker_id` VARCHAR(100) NULL,
+  `report_id` CHAR(36) NULL,
+  `result_json` LONGTEXT NULL,
+  `error_message` VARCHAR(500) NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `started_at` DATETIME NULL,
+  `completed_at` DATETIME NULL,
+  PRIMARY KEY (`job_id`),
+  UNIQUE KEY `uq_job_type_idempotency` (`job_type`, `idempotency_key`),
+  KEY `idx_job_status_created` (`status`, `created_at`),
+  KEY `idx_job_report_id` (`report_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -1,0 +1,49 @@
+"""Standalone durable worker process for PM dashboard API jobs."""
+from __future__ import annotations
+
+import logging
+import time
+
+from config import WORKER_ID, WORKER_POLL_SECONDS
+from db import engine
+from api.jobs import execute_job
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+LOGGER = logging.getLogger(__name__)
+
+
+def run_once():
+    """Claim and process one queue item; return True only when a job was claimed."""
+    job = engine.claim_next_api_job(WORKER_ID)
+    if job is None:
+        return False
+    try:
+        result = execute_job(job)
+        engine.finish_api_job(job["job_id"], result=result, report_id=result.get("reportId"))
+        LOGGER.info("job_succeeded job_id=%s job_type=%s", job["job_id"], job["job_type"])
+    except Exception:
+        # Do not send exception details back through the task-polling API. They
+        # can contain source-system responses, while the job ID is sufficient
+        # to correlate with restricted service logs.
+        LOGGER.exception("job_failed job_id=%s job_type=%s", job["job_id"], job["job_type"])
+        engine.fail_api_job(job["job_id"], error_message="Job execution failed.")
+    return True
+
+
+def main():
+    """Run continuously; schema initialization is idempotent across restarts."""
+    engine.init_db(verbose=False)
+    recovered = engine.recover_api_jobs(WORKER_ID)
+    LOGGER.info(
+        "worker_started worker_id=%s poll_seconds=%s recovered_jobs=%s",
+        WORKER_ID,
+        WORKER_POLL_SECONDS,
+        recovered,
+    )
+    while True:
+        if not run_once():
+            time.sleep(WORKER_POLL_SECONDS)
+
+
+if __name__ == "__main__":
+    main()

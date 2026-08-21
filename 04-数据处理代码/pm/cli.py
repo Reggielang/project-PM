@@ -6,7 +6,7 @@
   python cli.py init-db               # 执行 db/schema.sql 建表
   python cli.py tables                # 列出 6 张表单字段数
 """
-import io, sys
+import io, json, sys
 from pathlib import Path
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
@@ -48,6 +48,21 @@ def cmd_build(argv):
     print("[build] 派生表落库完成")
 
 
+def cmd_report(argv):
+    period = "weekly"
+    if "--period" in argv:
+        try:
+            period = argv[argv.index("--period") + 1]
+        except IndexError:
+            raise ValueError("--period requires weekly or monthly")
+    unknown = set(argv) - {"--period", period, "--dry-run"}
+    if unknown or period not in {"weekly", "monthly"}:
+        raise ValueError("usage: python cli.py report --period weekly|monthly [--dry-run]")
+    from reporting.service import generate_project_report
+    result = generate_project_report(period, dry_run="--dry-run" in argv)
+    print(json.dumps(result, ensure_ascii=False, default=str))
+
+
 def main(argv):
     if not argv:
         print(__doc__)
@@ -61,6 +76,8 @@ def main(argv):
     elif cmd == "tables":
         for k, t in TABLES.items():
             print(f"{k}: {t.uuid}  字段 {len(t.fields)}")
+    elif cmd == "report":
+        cmd_report(argv[1:])
     else:
         print(__doc__)
 

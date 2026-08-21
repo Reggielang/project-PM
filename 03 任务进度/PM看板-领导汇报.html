@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>项目情况管理系统 · 领导汇报</title>
+<style>
+/* ============ 设计令牌 ============ */
+:root {
+  --bg: #F2F8FD;
+  --card: #FFFFFF;
+  --line: #D9E9F8;
+  --blue: #0B6BCB;
+  --blue-mid: #1677D2;
+  --blue-deep: #0A3D66;
+  --ink: #14324E;
+  --sub: #5A7A99;
+  --red: #E5484D;
+  --amber: #F2A93B;
+  --green: #16A34A;
+  --grad: linear-gradient(160deg, #EBF5FF 0%, #D0E8FC 55%, #B8DCF9 100%);
+  --shadow: 0 6px 24px rgba(11, 107, 203, 0.08);
+  --shadow-hover: 0 12px 32px rgba(11, 107, 203, 0.14);
+  --radius: 14px;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", "Noto Sans SC", sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  line-height: 1.7;
+  font-size: 16.5px;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
+
+/* ============ 通用 ============ */
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 10px;
+  font-size: 14px; font-weight: 700; letter-spacing: 4px;
+  color: var(--blue);
+  margin-bottom: 14px;
+}
+.eyebrow::before { content: ""; width: 22px; height: 3px; background: var(--blue); border-radius: 2px; }
+.sec-title { font-size: 34px; font-weight: 700; letter-spacing: 1px; color: var(--blue-deep); }
+.sec-desc { color: var(--sub); font-size: 16px; margin-top: 8px; max-width: 720px; }
+section { padding: 84px 0; }
+
+/* ============ Header ============ */
+.hero {
+  background: var(--grad);
+  position: relative; overflow: hidden;
+  padding: 110px 0 96px;
+  border-bottom: 1px solid rgba(11, 107, 203, 0.12);
+}
+/* 细网格：数据大屏语境 */
+.hero::before {
+  content: ""; position: absolute; inset: 0;
+  background-image:
+    linear-gradient(rgba(11, 107, 203, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(11, 107, 203, 0.05) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 90% 70% at 50% 0%, #000 30%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 90% 70% at 50% 0%, #000 30%, transparent 78%);
+}
+.hero .wrap { position: relative; }
+.hero-kicker {
+  display: inline-block; font-size: 13.5px; font-weight: 700; letter-spacing: 3px;
+  color: var(--blue); background: rgba(255,255,255,0.65);
+  padding: 6px 16px; border-radius: 999px; margin-bottom: 26px;
+}
+.hero h1 {
+  font-size: 56px; font-weight: 700; letter-spacing: 3px; color: var(--blue-deep);
+  line-height: 1.25;
+}
+.hero-sub {
+  font-size: 19px; color: var(--ink); margin-top: 18px; letter-spacing: 1px;
+}
+.hero-sub b { color: var(--blue); }
+
+/* ============ Section 1 痛点 ============ */
+.pain-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 30px; }
+.pain-card {
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 20px 22px 18px; box-shadow: var(--shadow);
+  transition: transform .25s ease, box-shadow .25s ease;
+}
+.pain-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-hover); }
+.pain-ico {
+  width: 34px; height: 34px; border-radius: 9px; margin-bottom: 12px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 17px; background: #E8F3FD;
+}
+.pain-card h3 { font-size: 17.5px; font-weight: 700; color: var(--blue-deep); margin-bottom: 5px; }
+.pain-card p { color: var(--sub); font-size: 13.5px; line-height: 1.65; }
+
+/* ============ Section 2 闭环 ============ */
+.flow-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; margin-top: 50px; position: relative; }
+.flow-step { padding: 30px 22px 28px; position: relative; }
+.flow-step::after {
+  content: "→"; position: absolute; right: -14px; top: 50%; transform: translateY(-50%);
+  font-size: 22px; color: #9DC6EC; font-weight: 700; z-index: 2;
+}
+.flow-step:last-child::after { content: none; }
+.flow-badge {
+  width: 40px; height: 40px; border-radius: 50%;
+  background: var(--blue); color: #fff; font-weight: 700; font-size: 17px;
+  display: flex; align-items: center; justify-content: center;
+  margin-bottom: 18px; box-shadow: 0 4px 12px rgba(11, 107, 203, 0.3);
+}
+.flow-step h3 { font-size: 19px; font-weight: 700; color: var(--blue-deep); margin-bottom: 8px; }
+.flow-step p { font-size: 14.5px; color: var(--sub); }
+.flow-step .tag {
+  display: inline-block; margin-top: 12px; font-size: 12.5px; font-weight: 600;
+  color: var(--blue-mid); background: #E8F3FD; padding: 3px 10px; border-radius: 999px;
+}
+.base-line {
+  margin-top: 44px; padding: 20px 28px;
+  background: rgba(255,255,255,0.75); border: 1px dashed #BFDCF5; border-radius: var(--radius);
+  display: flex; flex-wrap: wrap; gap: 10px 34px; align-items: center;
+  color: var(--sub); font-size: 15px;
+}
+.base-line b { color: var(--blue-deep); font-size: 17px; margin-right: 4px; }
+.base-line .sep { color: #BFDCF5; }
+
+/* ============ Section 3 大屏四版块 ============ */
+.screen-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 24px; margin-top: 44px; }
+.screen-card {
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 30px 30px 26px; box-shadow: var(--shadow);
+  transition: transform .25s ease, box-shadow .25s ease;
+}
+.screen-card:hover { transform: translateY(-5px); box-shadow: var(--shadow-hover); }
+.screen-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.screen-ico {
+  width: 40px; height: 40px; border-radius: 10px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center; font-size: 19px;
+}
+.screen-card h3 { font-size: 20px; font-weight: 700; color: var(--blue-deep); }
+.screen-card .desc { font-size: 14px; color: var(--sub); margin: 4px 0 18px; }
+
+/* 迷你条形图 */
+.mini-bars { display: flex; flex-direction: column; gap: 9px; }
+.mb-row { display: grid; grid-template-columns: 118px 1fr 34px; align-items: center; gap: 10px; font-size: 13px; }
+.mb-row .name { color: var(--ink); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mb-row .track { background: #EDF4FB; height: 10px; border-radius: 5px; overflow: hidden; }
+.mb-row .track i { display: block; height: 100%; border-radius: 5px; background: linear-gradient(90deg, var(--blue-mid), #6FB6EF); }
+.mb-row .val { color: var(--blue-deep); font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* 环形图 */
+.donut-row { display: flex; align-items: center; gap: 22px; }
+.donut {
+  width: 108px; height: 108px; border-radius: 50%; flex-shrink: 0;
+  background: conic-gradient(var(--blue-mid) 0 34.5%, #9DC6EC 34.5% 100%);
+  position: relative;
+}
+.donut::after {
+  content: ""; position: absolute; inset: 22px; border-radius: 50%; background: var(--card);
+}
+.donut b {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 15px; color: var(--blue-deep); z-index: 1;
+}
+.legend { display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+.legend .li { display: flex; align-items: center; gap: 8px; color: var(--sub); }
+.legend .dot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+.legend b { color: var(--blue-deep); margin-left: 6px; font-variant-numeric: tabular-nums; }
+
+/* 阈值图例（进度版块） */
+.gauge { display: flex; gap: 0; border-radius: 8px; overflow: hidden; height: 16px; margin: 4px 0 14px; }
+.gauge i { flex: 1; }
+.gauge .g-green { background: #4FB477; flex: 4; }
+.gauge .g-yellow { background: #F2C94C; flex: 2; }
+.gauge .g-red { background: #E5605F; flex: 2; }
+.gauge-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--sub); margin-bottom: 16px; }
+.gauge-legend .li { display: flex; align-items: center; gap: 6px; }
+.gauge-legend .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.lag-demo { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 13.5px; }
+.lag-demo .row { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; padding: 9px 14px; align-items: center; }
+.lag-demo .row + .row { border-top: 1px solid #F0F6FC; }
+.lag-demo .head { background: #F5FAFE; color: var(--sub); font-weight: 600; font-size: 12.5px; }
+.lag-demo .pill { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.pill-y { background: #FDF3DC; color: #B7791F; }
+.pill-r { background: #FDE5E5; color: #C53030; }
+
+/* 超支清单（成本版块） */
+.over-list { display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.over-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid #F0F6FC; }
+.over-row .code { font-weight: 700; color: var(--blue-deep); }
+.over-row .pct { color: var(--red); font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.over-row .track { background: #FDF0F0; height: 8px; border-radius: 4px; overflow: hidden; }
+.over-row .track i { display: block; height: 100%; background: linear-gradient(90deg, #F2A93B, var(--red)); border-radius: 4px; }
+
+/* ============ Section 4 智能推送 ============ */
+.push-grid { display: grid; grid-template-columns: 1fr 1.15fr; gap: 56px; margin-top: 50px; align-items: start; }
+.push-steps { display: flex; flex-direction: column; gap: 30px; }
+.push-step { display: flex; gap: 18px; }
+.push-num {
+  width: 44px; height: 44px; border-radius: 50%; flex-shrink: 0;
+  background: linear-gradient(135deg, var(--blue-mid), #4EA3E8); color: #fff;
+  font-weight: 700; font-size: 17px; display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 4px 12px rgba(11, 107, 203, 0.28);
+}
+.push-step h3 { font-size: 19px; font-weight: 700; color: var(--blue-deep); margin-bottom: 6px; }
+.push-step p { font-size: 15px; color: var(--sub); }
+.push-step .tag {
+  display: inline-block; margin-top: 10px; font-size: 12.5px; font-weight: 600;
+  padding: 3px 10px; border-radius: 999px;
+}
+.tag-now { color: var(--blue-mid); background: #E8F3FD; }
+.tag-next { color: #B7791F; background: #FDF3DC; }
+.push-note {
+  margin-top: 6px; padding: 16px 20px; border-left: 3px solid var(--blue);
+  background: rgba(255,255,255,0.8); border-radius: 0 10px 10px 0;
+  font-size: 14.5px; color: var(--ink);
+}
+.push-note b { color: var(--blue-deep); }
+
+/* 钉钉会话 mock —— 页面签名元素 */
+.ding {
+  background: #EFF2F5; border-radius: 16px; overflow: hidden;
+  box-shadow: 0 16px 44px rgba(10, 61, 102, 0.16);
+  border: 1px solid #E2E8EF;
+}
+.ding-top {
+  background: #fff; padding: 14px 20px; display: flex; align-items: center; gap: 12px;
+  border-bottom: 1px solid #E8ECF1;
+}
+.ding-top .avatar {
+  width: 36px; height: 36px; border-radius: 8px; flex-shrink: 0;
+  background: linear-gradient(135deg, #1677D2, #4EA3E8); color: #fff;
+  display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px;
+}
+.ding-top .who { font-size: 15px; font-weight: 700; color: #20303F; }
+.ding-top .when { font-size: 12px; color: #8C9BA8; }
+.ding-body { padding: 22px 18px; display: flex; flex-direction: column; gap: 18px; }
+.ding-msg { display: flex; gap: 10px; align-items: flex-start; }
+.ding-msg .avatar {
+  width: 32px; height: 32px; border-radius: 7px; flex-shrink: 0; margin-top: 2px;
+  background: linear-gradient(135deg, #1677D2, #4EA3E8); color: #fff;
+  display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px;
+}
+.bubble {
+  background: #fff; border-radius: 4px 12px 12px 12px; padding: 12px 14px;
+  box-shadow: 0 1px 2px rgba(20, 50, 78, 0.06); max-width: 92%;
+}
+.ding-card { background: #fff; border-radius: 4px 12px 12px 12px; overflow: hidden; box-shadow: 0 2px 8px rgba(20,50,78,0.08); max-width: 92%; }
+.ding-card .dc-head {
+  background: #1677D2; color: #fff; padding: 11px 16px;
+  font-size: 14.5px; font-weight: 700; letter-spacing: .5px;
+  display: flex; justify-content: space-between; align-items: center;
+}
+.ding-card .dc-head .ver { font-size: 11.5px; font-weight: 600; background: rgba(255,255,255,0.22); padding: 2px 8px; border-radius: 999px; letter-spacing: 1px; }
+.ding-card .dc-body { padding: 16px 16px 14px; }
+.dc-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.dc-kpi { background: #F5FAFE; border-radius: 8px; padding: 10px 4px; text-align: center; }
+.dc-kpi .n { font-size: 22px; font-weight: 700; color: #0A3D66; font-variant-numeric: tabular-nums; }
+.dc-kpi.r .n { color: #E5484D; }
+.dc-kpi .l { font-size: 11.5px; color: #5A7A99; margin-top: 2px; }
+.dc-divider { height: 1px; background: #EDF2F7; margin: 14px 0 10px; }
+.dc-sub { font-size: 12.5px; color: #5A7A99; font-weight: 600; margin-bottom: 8px; letter-spacing: 1px; }
+.dc-over { display: flex; flex-direction: column; gap: 7px; }
+.dc-over .row { display: flex; justify-content: space-between; align-items: center; font-size: 13.5px; }
+.dc-over .row .code { color: #14324E; font-weight: 600; }
+.dc-over .row .pct { color: #E5484D; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dc-btn {
+  margin-top: 14px; background: #1677D2; color: #fff; text-align: center;
+  padding: 9px 0; border-radius: 7px; font-size: 13.5px; font-weight: 600; letter-spacing: 1px;
+}
+.ding-msg .bubble { font-size: 13.5px; color: #20303F; }
+.ding-msg .bubble p + p { margin-top: 6px; }
+.ding-badge {
+  display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 1px;
+  padding: 2px 9px; border-radius: 999px; vertical-align: 2px;
+}
+.badge-now { background: #E8F3FD; color: #0B6BCB; }
+.badge-next { background: #FDF3DC; color: #B7791F; }
+.ding-foot {
+  background: #fff; border-top: 1px solid #E8ECF1; padding: 11px 20px;
+  font-size: 12.5px; color: #8C9BA8; display: flex; gap: 14px;
+}
+.ding-foot b { color: #5A7A99; font-weight: 600; }
+
+/* ============ Footer ============ */
+footer {
+  padding: 40px 0 56px; text-align: center; color: #8CA8C4; font-size: 14px;
+  letter-spacing: 2px; border-top: 1px solid var(--line); background: #EDF5FC;
+}
+footer .mark { font-weight: 700; color: #5A7A99; }
+
+/* ============ 响应式 & 动效 ============ */
+@media (max-width: 900px) {
+  .pain-grid, .flow-row, .screen-grid, .push-grid { grid-template-columns: 1fr; }
+  .flow-step::after { content: none; }
+  .hero h1 { font-size: 38px; }
+  .push-grid { gap: 36px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.hero > .wrap > * { animation: rise .7s ease both; }
+.hero > .wrap > *:nth-child(2) { animation-delay: .08s; }
+.hero > .wrap > *:nth-child(3) { animation-delay: .16s; }
+</style>
+</head>
+<body>
+
+<!-- ================= Header ================= -->
+<header class="hero">
+  <div class="wrap">
+    <span class="hero-kicker">PM 看板 · 项目全生命周期管理</span>
+    <h1>项目情况管理系统</h1>
+    <p class="hero-sub">定期填报 → 自动催收 → <b>全局大屏</b> → <b>智能推送</b>，让每一个在研项目都看得见、管得住。</p>
+  </div>
+</header>
+
+<!-- ================= 痛点 ================= -->
+<section>
+  <div class="wrap">
+    <span class="eyebrow">现状痛点</span>
+    <h2 class="sec-title">三个问题，催生了这套系统</h2>
+    <p class="sec-desc">139 个在研项目分布在多个研究所与科室，靠人工管理已经跟不上项目推进的速度。</p>
+    <div class="pain-grid">
+      <div class="pain-card">
+        <div class="pain-ico">👁️</div>
+        <h3>看不见</h3>
+        <p>项目进展散落在各负责人手中，领导缺乏全局视角，风险项目靠事后汇报才知道。</p>
+      </div>
+      <div class="pain-card">
+        <div class="pain-ico">🔔</div>
+        <h3>催不动</h3>
+        <p>周报月报靠人盯人催收，效率低、易遗漏，逾期情况无法追溯、无法升级。</p>
+      </div>
+      <div class="pain-card">
+        <div class="pain-ico">📑</div>
+        <h3>汇不齐</h3>
+        <p>报告格式五花八门，人工汇总耗时费力，数据滞后，领导拿到手时已经过期。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 功能闭环 ================= -->
+<section style="background: rgba(255,255,255,0.6); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);">
+  <div class="wrap">
+    <span class="eyebrow">核心功能</span>
+    <h2 class="sec-title">一条闭环，把项目管理跑起来</h2>
+    <p class="sec-desc">从填报到推送全部自动化，负责人只管填，领导只管看，中间环节零人工干预。</p>
+    <div class="flow-row">
+      <div class="flow-step">
+        <div class="flow-badge">①</div>
+        <h3>定期填报</h3>
+        <p>钉钉内一键填报周报 / 月报，负责人 1 分钟完成，格式统一。</p>
+        <span class="tag">每周一 · 每月25号</span>
+      </div>
+      <div class="flow-step">
+        <div class="flow-badge">②</div>
+        <h3>自动催收</h3>
+        <p>三级梯度提醒：截止前 1 天 → 逾期 1 天 → 逾期 3 天升级通知上级。</p>
+        <span class="tag">DING 强提醒 · 零遗漏</span>
+      </div>
+      <div class="flow-step">
+        <div class="flow-badge">③</div>
+        <h3>数据大屏</h3>
+        <p>项目 / 进度 / 人员 / 成本四版块全景，6 项核心 KPI，风险自动标色。</p>
+        <span class="tag">自动刷新 · 支持下钻</span>
+      </div>
+      <div class="flow-step">
+        <div class="flow-badge">④</div>
+        <h3>智能推送</h3>
+        <p>分析报告定时送达领导钉钉：数据卡片先行，大模型解读跟进。</p>
+        <span class="tag">主动送达 · 不用打开系统</span>
+      </div>
+    </div>
+    <div class="base-line">
+      <span><b>6</b> 张业务表单</span><span class="sep">·</span>
+      <span><b>139</b> 个在研项目</span><span class="sep">·</span>
+      <span><b>371</b> 条预算记录</span><span class="sep">·</span>
+      <span>已全部入库，系统开始运转</span>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 数据大屏 ================= -->
+<section>
+  <div class="wrap">
+    <span class="eyebrow">全景大屏</span>
+    <h2 class="sec-title">四版块大屏，一眼看清全局</h2>
+    <p class="sec-desc">图表数据为系统当前真实数据（2026-08-19 提取）。</p>
+    <div class="screen-grid">
+      <!-- ① 项目版块 -->
+      <div class="screen-card">
+        <div class="screen-head">
+          <div class="screen-ico" style="background:#E8F3FD;">🗂️</div>
+          <h3>① 项目版块 · 存量盘点</h3>
+        </div>
+        <p class="desc">各阶段项目分布 + 项目类型结构</p>
+        <div class="donut-row" style="margin-bottom:18px;">
+          <div class="donut"><b>139 项目</b></div>
+          <div class="legend">
+            <div class="li"><span class="dot" style="background:#1677D2;"></span>API 原料药<b>48</b></div>
+            <div class="li"><span class="dot" style="background:#9DC6EC;"></span>普通制剂<b>91</b></div>
+          </div>
+        </div>
+        <div class="mini-bars">
+          <div class="mb-row"><span class="name">已获批</span><span class="track"><i style="width:100%"></i></span><span class="val">46</span></div>
+          <div class="mb-row"><span class="name">申报资料撰写</span><span class="track"><i style="width:24%"></i></span><span class="val">11</span></div>
+          <div class="mb-row"><span class="name">完成 PV</span><span class="track"><i style="width:17%"></i></span><span class="val">8</span></div>
+          <div class="mb-row"><span class="name">注册审评</span><span class="track"><i style="width:11%"></i></span><span class="val">5</span></div>
+          <div class="mb-row"><span class="name">处方工艺开发</span><span class="track"><i style="width:9%"></i></span><span class="val">4</span></div>
+        </div>
+      </div>
+      <!-- ② 进度版块 -->
+      <div class="screen-card">
+        <div class="screen-head">
+          <div class="screen-ico" style="background:#FDF3DC;">📈</div>
+          <h3>② 进度版块 · 年度目标对标</h3>
+        </div>
+        <p class="desc">目标日期逾期分级预警，滞后自动标色</p>
+        <div class="gauge"><i class="g-green"></i><i class="g-yellow"></i><i class="g-red"></i></div>
+        <div class="gauge-legend">
+          <span class="li"><span class="dot" style="background:#4FB477;"></span>正常</span>
+          <span class="li"><span class="dot" style="background:#F2C94C;"></span>滞后 ≤30 天 · 黄</span>
+          <span class="li"><span class="dot" style="background:#E5605F;"></span>滞后 &gt;30 天 · 红</span>
+        </div>
+        <div class="lag-demo">
+          <div class="row head"><span>滞后预警清单（样式示意）</span><span>偏差</span><span>状态</span></div>
+          <div class="row"><span>示例项目 A · 注册申报</span><span style="color:#B7791F;">+12 天</span><span class="pill pill-y">黄 · 关注</span></div>
+          <div class="row"><span>示例项目 B · 产品获批</span><span style="color:#C53030;">+47 天</span><span class="pill pill-r">红 · 介入</span></div>
+        </div>
+        <p class="desc" style="margin:14px 0 0;">组合级风险视图：S 曲线 / 偏差热力图 / 顺延预测 / 共性滞后升级。</p>
+      </div>
+      <!-- ③ 人员版块 -->
+      <div class="screen-card">
+        <div class="screen-head">
+          <div class="screen-ico" style="background:#E8F6EE;">👥</div>
+          <h3>③ 人员版块 · 工作量分析</h3>
+        </div>
+        <p class="desc">科室项目数分布（当前数据）</p>
+        <div class="mini-bars" style="margin-bottom:18px;">
+          <div class="mb-row"><span class="name">化学研究一室</span><span class="track"><i style="width:100%"></i></span><span class="val">16</span></div>
+          <div class="mb-row"><span class="name">化学研究四室</span><span class="track"><i style="width:63%"></i></span><span class="val">10</span></div>
+          <div class="mb-row"><span class="name">化学研究二室</span><span class="track"><i style="width:50%"></i></span><span class="val">8</span></div>
+          <div class="mb-row"><span class="name">化学研究三室</span><span class="track"><i style="width:50%"></i></span><span class="val">8</span></div>
+        </div>
+        <div class="push-note">
+          科室饱和度仪表：人均负责项目数 <b>&gt;3</b> 判定饱和，自动标色提醒。
+        </div>
+      </div>
+      <!-- ④ 成本版块 -->
+      <div class="screen-card">
+        <div class="screen-head">
+          <div class="screen-ico" style="background:#FDEBEC;">💰</div>
+          <h3>④ 成本版块 · 超支风险</h3>
+        </div>
+        <p class="desc">预算使用率 Top（当前数据）</p>
+        <div class="over-list">
+          <div class="over-row"><span class="code">FD242-A</span><span class="track"><i style="width:100%"></i></span><span class="pct">361%</span></div>
+          <div class="over-row"><span class="code">GO086-F</span><span class="track"><i style="width:99%"></i></span><span class="pct">359%</span></div>
+          <div class="over-row"><span class="code">SU083-A</span><span class="track"><i style="width:95%"></i></span><span class="pct">344%</span></div>
+          <div class="over-row"><span class="code">FC181-A</span><span class="track"><i style="width:58%"></i></span><span class="pct">209%</span></div>
+          <div class="over-row"><span class="code">IX239-A</span><span class="track"><i style="width:54%"></i></span><span class="pct">196%</span></div>
+        </div>
+        <p class="desc" style="margin:14px 0 0;">使用率 ≤120% 正常 · 120~150% 低风险 · &gt;150% 高风险，全部自动判定。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 智能推送 ================= -->
+<section style="background: rgba(255,255,255,0.6); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);">
+  <div class="wrap">
+    <span class="eyebrow">智能推送</span>
+    <h2 class="sec-title">报告主动送上门，领导不用打开系统</h2>
+    <p class="sec-desc">指标数据每日自动计算，通过钉钉定时推送给领导与管理人。分两期实施：先数据卡片，后大模型分析。</p>
+    <div class="push-grid">
+      <div class="push-steps">
+        <div class="push-step">
+          <div class="push-num">1</div>
+          <div>
+            <h3>指标数据就绪</h3>
+            <p>14 张指标表每日自动计算更新，覆盖四版块全部图表。</p>
+          </div>
+        </div>
+        <div class="push-step">
+          <div class="push-num">2</div>
+          <div>
+            <h3>生成推送内容</h3>
+            <p>一期：结构化数据卡片，KPI + 风险清单一目了然。</p>
+            <p style="margin-top:4px;">二期：大模型解读数据，生成自然语言分析报告与建议。</p>
+            <span class="tag tag-now">一期 · 数据卡片</span>&nbsp;&nbsp;<span class="tag tag-next">二期 · 大模型分析</span>
+          </div>
+        </div>
+        <div class="push-step">
+          <div class="push-num">3</div>
+          <div>
+            <h3>钉钉定时送达</h3>
+            <p>周报截止后 19:00 / 月报次月 1 号 19:00 自动推送，也可手动触发。</p>
+          </div>
+        </div>
+        <div class="push-note">
+          效果：领导每周一晚上在钉钉收到一条消息，<b>139 个项目的健康度尽在掌握</b>——哪些滞后、哪些超支、该关注什么，全部说清楚。
+        </div>
+      </div>
+      <!-- 钉钉会话 mock -->
+      <div class="ding">
+        <div class="ding-top">
+          <div class="avatar">PM</div>
+          <div>
+            <div class="who">PM 看板助手</div>
+            <div class="when">钉钉 · 定时推送</div>
+          </div>
+        </div>
+        <div class="ding-body">
+          <div class="ding-msg">
+            <div class="avatar">PM</div>
+            <div class="ding-card">
+              <div class="dc-head">
+                <span>📊 项目周报 · 数据卡片</span>
+                <span class="ver">一期</span>
+              </div>
+              <div class="dc-body">
+                <div class="dc-kpis">
+                  <div class="dc-kpi"><div class="n">139</div><div class="l">在研项目</div></div>
+                  <div class="dc-kpi"><div class="n">14</div><div class="l">新增预警</div></div>
+                  <div class="dc-kpi r"><div class="n">14</div><div class="l">成本超支</div></div>
+                </div>
+                <div class="dc-divider"></div>
+                <div class="dc-sub">超支风险 TOP 3</div>
+                <div class="dc-over">
+                  <div class="row"><span class="code">FD242-A</span><span class="pct">361%</span></div>
+                  <div class="row"><span class="code">GO086-F</span><span class="pct">359%</span></div>
+                  <div class="row"><span class="code">SU083-A</span><span class="pct">344%</span></div>
+                </div>
+                <div class="dc-btn">查看全景大屏 ›</div>
+              </div>
+            </div>
+          </div>
+          <div class="ding-msg">
+            <div class="avatar">PM</div>
+            <div class="bubble">
+              <span class="ding-badge badge-next">二期 · 大模型分析</span>
+              <p style="margin-top:8px;">本周共 14 个项目触发成本预警，其中 7 个使用率超过 150%。超支集中在注册审评与申报资料撰写阶段，建议优先关注 FD242-A、SU083-A 两个项目的预算追加申请。</p>
+            </div>
+          </div>
+        </div>
+        <div class="ding-foot">
+          <span>🕖 每周一 19:00 自动送达</span>
+          <span>📅 每月 1 号 19:00 月报</span>
+          <span>👆 点击直达大屏</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Footer ================= -->
+<footer>
+  <div class="wrap">
+    <span class="mark">项目情况管理系统</span> · 让每一个在研项目都看得见、管得住
+  </div>
+</footer>
+
+</body>
+</html>

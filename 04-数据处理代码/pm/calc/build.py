@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
-"""指标计算层：宜搭规范化数据 → pandas 处理 → 派生表 DataFrame
+"""指标计算层：宜搭规范化数据 → pandas 处理 → 大屏指标表 DataFrame
+每张表 = 大屏一个图表的数据（架构设计 3.4 T1 四版块），宜搭大屏数据源直连直接绑定。
 口径来源：需求分析 4.2 / 架构设计 7.9（2026-08-19 已确认）
 - 成本：使用率 = 累计实际 ÷ 立项总预算；≤120% 无 / 120~150% 低 / >150% 高
-- 进度：目标日期逾期天数；≤0 无 / ≤30天 低 / ≤90天 中 / ≤180天 高 / >180天 阻塞；RAG 无低=绿 中=黄 高阻=红
+- 进度：偏差天数 = 今天 − 目标日期；≤0 无 / ≤30 低 / ≤90 中 / ≤180 高 / >180 阻塞；RAG 无低=绿 中=黄 高阻=红
 - 年度：目标数 = 进度目标×7 日期落在该年；完成 = 目标日期已过 且 项目阶段已越过该里程碑
 - 人员：人均 = 项目数 ÷ 去重负责人数；>3 饱和
-- 预警：进度≥中 或 成本≥低；共性滞后 = 同阶段滞后>30天 ≥3 项目 → 该阶段全部升级
+- 预警：进度≥中 或 成本≥低 → 黄/红；共性滞后（同阶段滞后>30天 ≥3 项目）→ 该阶段全部升级红
 """
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
+
+from db.columns import rename_for_db
 
 # ---- 阶段顺序（低→高，F1「项目阶段」枚举；变体已含，新增在此追加） ----
 STAGE_ORDER = [
@@ -35,12 +38,16 @@ MILESTONE_PASS = {
     "产品获批": STAGE_IDX["已获批"],
 }
 STAGES7 = ["处方工艺", "非临床研究", "临床研究", "工艺验证", "注册申报", "发补回复", "产品获批"]
+YEARLY_BUDGET = {2025: "年度预算-2025", 2026: "年度预算-2026",
+                 2027: "年度预算-2027", 2028: "年度预算-2028"}
 
 TODAY = date.today()
 
+_EMPTY = lambda cols: pd.DataFrame(columns=cols)  # noqa: E731
+
 
 def _dev_risk(dev_days):
-    """偏差天数 → 风险等级（口径 7.9，按天折算）"""
+    """偏差天数 → 风险等级（口径 7.9）"""
     if dev_days is None or dev_days <= 0:
         return "无"
     if dev_days <= 30:
@@ -59,8 +66,7 @@ def _rag(level):
 def _team_size(team_str):
     if not team_str:
         return None
-    names = {n.strip() for n in str(team_str).split("、") if n.strip()}
-    return len(names)
+    return len({n.strip() for n in str(team_str).split("、") if n.strip()})
 
 
 def _owners_set(owner_str):
@@ -69,89 +75,167 @@ def _owners_set(owner_str):
     return {n.strip() for n in str(owner_str).split("、") if n.strip()}
 
 
-# ---------------- 各派生表 ----------------
-
-def build_dim_project(f1):
-    cols = ["项目代码", "产品名称", "英文名称", "项目类型", "产品类别", "项目阶段",
-            "剂型", "规格", "适应症", "立项通过时间", "总周期(月)",
-            "项目负责科室", "项目负责人", "立项总预算",
-            "年度预算-2025", "年度预算-2026", "年度预算-2027", "年度预算-2028"]
-    df = f1[cols].copy()
-    df["团队人数"] = f1["团队成员"].apply(_team_size)
-    for s in STAGES7:
-        df[f"进度目标-{s}"] = f1[f"总体进度目标-{s}"]
-    df["_modified_time"] = f1["_modified_time"]
-    return df.drop_duplicates("项目代码", keep="first").reset_index(drop=True)
+def _passed_count(stage):
+    """项目当前阶段已越过的里程碑数（S 曲线实际点用）"""
+    cur = STAGE_IDX.get(str(stage or ""))
+    if cur is None:
+        return 0
+    return sum(1 for s in STAGES7 if cur > MILESTONE_PASS[s])
 
 
-def build_fact_budget_month(f3):
-    df = f3[["关联项目", "使用月份", "实际使用金额"]].copy()
-    df = df.rename(columns={"关联项目": "项目代码"})
-    df = df[df["项目代码"].notna() & df["实际使用金额"].notna()]
-    df["使用月份"] = pd.to_datetime(df["使用月份"]).dt.date
-    df["实际使用金额"] = df["实际使用金额"].astype(float)
-    return df.groupby(["项目代码", "使用月份"], as_index=False)["实际使用金额"].sum()
-
-
-def build_fact_project_cost(f1, f3):
-    used = f3.groupby("关联项目", as_index=False)["实际使用金额"].sum()
-    used = used.rename(columns={"关联项目": "项目代码"})
-    df = f1[["项目代码", "立项总预算"]].copy()
-    df = df.merge(used, on="项目代码", how="left")
-    df["累计实际使用"] = df["实际使用金额"].fillna(0)
-    df["预算使用率"] = df["累计实际使用"] / df["立项总预算"]  # 预算空 → NaN
-    df["成本风险"] = df["预算使用率"].apply(
-        lambda r: "高" if pd.notna(r) and r > 1.5 else
-                  ("低" if pd.notna(r) and r > 1.2 else
-                   ("无" if pd.notna(r) else None)))
-    return df.drop(columns=["实际使用金额"])
+def _plan_date(r, s):
+    v = r.get(f"总体进度目标-{s}")
+    if pd.isna(v):
+        return None
+    return v.date() if isinstance(v, pd.Timestamp) else v
 
 
 def _dev_df(f1, with_done=False):
-    """每项目 × 7 里程碑的偏差明细（内部用，可带 已完成 列）"""
+    """每项目 × 7 里程碑偏差明细（内部用）"""
     rows = []
     for _, r in f1.iterrows():
-        code = r["项目代码"]
         cur_idx = STAGE_IDX.get(str(r["项目阶段"] or ""))
         for s in STAGES7:
-            plan = r.get(f"总体进度目标-{s}")
-            if pd.isna(plan):
+            plan_d = _plan_date(r, s)
+            if plan_d is None:
                 continue
-            plan_d = plan.date() if isinstance(plan, pd.Timestamp) else plan
-            dev = (TODAY - plan_d).days
-            done = cur_idx is not None and cur_idx > MILESTONE_PASS[s]
-            rows.append({"项目代码": code, "阶段": s, "目标日期": plan_d,
-                         "实际日期": None,  # F1 无实际完成字段；F2 填报数据到位后接入
-                         "偏差天数": max(dev, 0),
-                         "已完成": done})
+            dev = max((TODAY - plan_d).days, 0)
+            rows.append({"项目代码": r["项目代码"], "阶段": s, "目标日期": plan_d,
+                         "偏差天数": dev,
+                         "已完成": cur_idx is not None and cur_idx > MILESTONE_PASS[s]})
     df = pd.DataFrame(rows)
     if df.empty:
         df["已完成"] = pd.Series(dtype=bool)
         return df if with_done else df.drop(columns=["已完成"])
+    df["风险等级"] = df["偏差天数"].apply(_dev_risk)
     df["RAG"] = df["风险等级"].apply(_rag)
     if not with_done:
         df = df.drop(columns=["已完成"])
     return df
 
 
-def build_fact_progress_deviation(f1):
-    return _dev_df(f1)
+def _cost_df(f1, f3):
+    used = f3.groupby("关联项目", as_index=False)["实际使用金额"].sum()
+    used = used.rename(columns={"关联项目": "项目代码"})
+    df = f1[["项目代码", "项目阶段", "立项总预算"]].copy()
+    df = df.merge(used, on="项目代码", how="left")
+    df["累计实际使用"] = df["实际使用金额"].fillna(0)
+    df["预算使用率"] = df["累计实际使用"] / df["立项总预算"]
+    df["成本风险"] = df["预算使用率"].apply(
+        lambda r: "高" if pd.notna(r) and r > 1.5 else
+                  ("低" if pd.notna(r) and r > 1.2 else
+                   ("无" if pd.notna(r) else None)))
+    df["超支金额"] = df.apply(
+        lambda r: max(r["累计实际使用"] - r["立项总预算"], 0)
+        if pd.notna(r["立项总预算"]) else None, axis=1)
+    return df.drop(columns=["实际使用金额"])
 
 
-def build_fact_yearly_target(dev_done):
-    """dev_done: 带「已完成」列的偏差明细（内部 _dev_df(f1, with_done=True) 输出）"""
+# ---------------- KPI / 版块表 ----------------
+
+def build_kpi_overview(cost, dev, alerts):
+    total = len(cost)
+    n_approved = int((cost["项目阶段"] == "已获批").sum())
+    n_over = int(cost["成本风险"].isin(["低", "高"]).sum())
+    lag = dev[dev["偏差天数"] > 0] if not dev.empty else dev
+    n_lag_proj = lag["项目代码"].nunique() if not lag.empty else 0
+    n_plan_proj = dev["项目代码"].nunique() if not dev.empty else 0
+    avg_lag = round(float(lag["偏差天数"].mean()), 2) if not lag.empty else 0
+    return pd.DataFrame([{
+        "id": 1,
+        "项目总数": total,
+        "阶段完成率": round(n_approved / total, 4) if total else 0,
+        "超支风险项目数": n_over,
+        "预警总数": len(alerts),
+        "滞后项目占比": round(n_lag_proj / n_plan_proj, 4) if n_plan_proj else 0,
+        "平均滞后天数": avg_lag,
+    }])
+
+
+def build_v1_stage_dist(f1):
+    df = f1[["项目阶段"]].copy()
+    df["项目阶段"] = df["项目阶段"].fillna("未填写")
+    return df.groupby("项目阶段", as_index=False).size().rename(columns={"size": "项目数"})
+
+
+def build_v1_type_dist(f1):
+    df = f1[["项目类型"]].copy()
+    df["项目类型"] = df["项目类型"].fillna("未填写")
+    return df.groupby("项目类型", as_index=False).size().rename(columns={"size": "项目数"})
+
+
+def build_v1_category_top10(f1, top=10):
+    df = f1[["产品类别"]].dropna().copy()
+    if df.empty:
+        return _EMPTY(["产品类别", "项目数"])
+    return df.groupby("产品类别", as_index=False).size().rename(
+        columns={"size": "项目数"}).nlargest(top, "项目数").reset_index(drop=True)
+
+
+def build_v2_yearly_target(dev_done):
     if dev_done.empty:
-        return pd.DataFrame(columns=["年度", "阶段", "目标数", "完成数", "完成率"])
+        return _EMPTY(["年度", "阶段", "目标数", "完成数", "完成率"])
     df = dev_done.copy()
     df["年度"] = pd.to_datetime(df["目标日期"]).dt.year
     agg = df.groupby(["年度", "阶段"], as_index=False).agg(
-        目标数=("目标日期", "count"),
-        完成数=("已完成", "sum"))
+        目标数=("目标日期", "count"), 完成数=("已完成", "sum"))
     agg["完成率"] = agg["完成数"] / agg["目标数"]
     return agg
 
 
-def build_fact_dept_workload(f1):
+def build_v2_lag_list(dev):
+    if dev.empty:
+        return _EMPTY(["项目代码", "阶段", "目标日期", "偏差天数", "风险等级", "RAG"])
+    return dev[dev["偏差天数"] > 0].sort_values("偏差天数", ascending=False).reset_index(drop=True)
+
+
+def build_v2_s_curve(f1, dev):
+    """S 曲线：计划 = 目标日期累计里程碑；实际 = 当前阶段已越过里程碑（今日单点）"""
+    plan_dates = [d for _, r in f1.iterrows()
+                  for s in STAGES7 if (d := _plan_date(r, s)) is not None]
+    if not plan_dates and dev.empty:
+        return _EMPTY(["日期", "计划累计里程碑数", "实际累计里程碑数"])
+    rows = []
+    total_plan = len(plan_dates)
+    if plan_dates:
+        cum = pd.Series(plan_dates).value_counts().sort_index().cumsum()
+        for d, c in cum.items():
+            rows.append({"日期": d, "计划累计里程碑数": int(c), "实际累计里程碑数": 0})
+    total_actual = int(f1["项目阶段"].apply(_passed_count).sum())
+    rows.append({"日期": TODAY, "计划累计里程碑数": total_plan, "实际累计里程碑数": total_actual})
+    df = pd.DataFrame(rows).drop_duplicates("日期", keep="last")
+    return df.sort_values("日期").reset_index(drop=True)
+
+
+def build_v2_heatmap(dev):
+    if dev.empty:
+        return _EMPTY(["项目代码", "阶段", "偏差天数", "RAG"])
+    return dev[["项目代码", "阶段", "偏差天数", "RAG"]]
+
+
+def build_v2_roll_forecast(f1, dev):
+    if dev.empty:
+        return _EMPTY(["项目代码", "获批目标日期", "预计获批日期", "预计延迟天数"])
+    plan = {}
+    for _, r in f1.iterrows():
+        d = _plan_date(r, "产品获批")
+        if d is not None:
+            plan[r["项目代码"]] = d
+    rows = []
+    for code, g in dev.groupby("项目代码"):
+        approval = plan.get(code)
+        if approval is None:
+            continue
+        max_lag = int(g["偏差天数"].max())
+        rows.append({"项目代码": code, "获批目标日期": approval,
+                     "预计获批日期": approval + timedelta(days=max_lag),
+                     "预计延迟天数": max_lag})
+    if not rows:
+        return _EMPTY(["项目代码", "获批目标日期", "预计获批日期", "预计延迟天数"])
+    return pd.DataFrame(rows).sort_values("预计延迟天数", ascending=False).reset_index(drop=True)
+
+
+def build_v3_dept(f1):
     rows = []
     for dept, g in f1.groupby("项目负责科室"):
         if not dept:
@@ -164,10 +248,42 @@ def build_fact_dept_workload(f1):
         per = round(n_proj / n_owner, 4) if n_owner else None
         rows.append({"科室": dept, "项目数": n_proj, "去重负责人数": n_owner,
                      "人均项目数": per, "饱和度": "饱和" if per and per > 3 else "正常"})
+    if not rows:
+        return _EMPTY(["科室", "项目数", "去重负责人数", "人均项目数", "饱和度"])
+    return pd.DataFrame(rows).sort_values("项目数", ascending=False).reset_index(drop=True)
+
+
+def build_v3_project_team(f1):
+    df = f1[["项目代码", "团队成员"]].copy()
+    df["团队人数"] = df["团队成员"].apply(_team_size)
+    df = df[df["团队人数"].notna()]
+    if df.empty:
+        return _EMPTY(["项目代码", "团队人数"])
+    return df[["项目代码", "团队人数"]]
+
+
+def build_v4_cost(cost):
+    return cost[["项目代码", "项目阶段", "立项总预算", "累计实际使用",
+                 "预算使用率", "成本风险", "超支金额"]].sort_values(
+        "预算使用率", ascending=False, na_position="last").reset_index(drop=True)
+
+
+def build_v4_cost_yearly(f1, f3):
+    rows = []
+    for year, col in YEARLY_BUDGET.items():
+        b = float(f1[col].sum(skipna=True)) if col in f1.columns else 0.0
+        rows.append({"年度": year, "年度预算": b, "累计实际使用": 0.0})
+    if not f3.empty and f3["使用月份"].notna().any():
+        used = f3.copy()
+        used["年度"] = pd.to_datetime(used["使用月份"]).dt.year
+        for year, s in used.groupby("年度")["实际使用金额"].sum().items():
+            row = next((r for r in rows if r["年度"] == year), None)
+            if row:
+                row["累计实际使用"] = round(float(s), 4)
     return pd.DataFrame(rows)
 
 
-def build_fact_alert(cost, dev):
+def build_v_alert(cost, dev):
     alerts = []
     if not dev.empty:
         for _, r in dev.iterrows():
@@ -194,20 +310,30 @@ def build_fact_alert(cost, dev):
                                "预警文案": f"阶段「{stage}」共性滞后（≥3 项目超 30 天），全部项目升级关注",
                                "生成时间": TODAY})
     if not alerts:
-        return pd.DataFrame(columns=["项目代码", "预警类型", "级别", "预警文案", "生成时间"])
+        return _EMPTY(["项目代码", "预警类型", "级别", "预警文案", "生成时间"])
     return pd.DataFrame(alerts).drop_duplicates(["项目代码", "预警类型"], keep="first")
 
 
 def build_all(f1, f3):
-    """返回 {表名: DataFrame}（含 yearly_target 与 alert）"""
+    """返回 {表名: DataFrame}，14 张大屏指标表"""
     dev_done = _dev_df(f1, with_done=True)
-    cost = build_fact_project_cost(f1, f3)
-    return {
-        "dim_project": build_dim_project(f1),
-        "fact_budget_month": build_fact_budget_month(f3),
-        "fact_project_cost": cost,
-        "fact_progress_deviation": dev_done.drop(columns=["已完成"]),
-        "fact_yearly_target": build_fact_yearly_target(dev_done),
-        "fact_dept_workload": build_fact_dept_workload(f1),
-        "fact_alert": build_fact_alert(cost, dev_done.drop(columns=["已完成"])),
+    dev = dev_done.drop(columns=["已完成"])
+    cost = _cost_df(f1, f3)
+    alerts = build_v_alert(cost, dev)
+    tables = {
+        "kpi_overview": build_kpi_overview(cost, dev, alerts),
+        "v1_stage_dist": build_v1_stage_dist(f1),
+        "v1_type_dist": build_v1_type_dist(f1),
+        "v1_category_top10": build_v1_category_top10(f1),
+        "v2_yearly_target": build_v2_yearly_target(dev_done),
+        "v2_lag_list": build_v2_lag_list(dev),
+        "v2_s_curve": build_v2_s_curve(f1, dev),
+        "v2_heatmap": build_v2_heatmap(dev),
+        "v2_roll_forecast": build_v2_roll_forecast(f1, dev),
+        "v3_dept": build_v3_dept(f1),
+        "v3_project_team": build_v3_project_team(f1),
+        "v4_cost": build_v4_cost(cost),
+        "v4_cost_yearly": build_v4_cost_yearly(f1, f3),
+        "v_alert": alerts,
     }
+    return {name: rename_for_db(name, frame) for name, frame in tables.items()}
