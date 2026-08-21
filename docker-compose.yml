@@ -1,22 +1,39 @@
-version: '3.8'
-
 services:
-  # API 只负责创建 MySQL 队列任务；耗时的宜搭刷新和 KIMI 调用由 worker 执行。
+  # API 只负责创建 MySQL 队列任务；耗时操作由 worker 执行
   api:
     build: .
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      TZ: Asia/Shanghai
     ports:
       - "${PM_API_PORT:-8000}:8000"
-    command: ["python", "-m", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    command:
+      [
+        "python",
+        "-m",
+        "uvicorn",
+        "api.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000"
+      ]
 
   worker:
     build: .
     restart: unless-stopped
     env_file:
       - .env
-    command: ["python", "-m", "api.worker"]
+    environment:
+      TZ: Asia/Shanghai
+    command:
+      [
+        "python",
+        "-m",
+        "api.worker"
+      ]
 
   mysql:
     image: mysql:8.0
@@ -29,13 +46,19 @@ services:
       MYSQL_ROOT_PASSWORD: ${PM_MYSQL_PASS:?PM_MYSQL_PASS must be set in .env}
       MYSQL_DATABASE: ${PM_MYSQL_DB:-project}
       MYSQL_CHARSET: utf8mb4
+      TZ: Asia/Shanghai
     command: >
       --default-authentication-plugin=mysql_native_password
+      --default-time-zone=+08:00
       --character-set-server=utf8mb4
       --collation-server=utf8mb4_general_ci
       --lower_case_table_names=1
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
+      test:
+        [
+          "CMD-SHELL",
+          "mysqladmin ping -h 127.0.0.1 -uroot -p\"$${MYSQL_ROOT_PASSWORD}\" --silent"
+        ]
       interval: 5s
       timeout: 5s
       retries: 20
