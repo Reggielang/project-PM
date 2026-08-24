@@ -430,7 +430,7 @@ Body 示例：
 }
 ```
 
-将 `jobId` 保存到 `reportPushJobId`。收件人只从 `.env` 的 `DINGTALK_REPORT_RECIPIENT_USER_IDS` 读取，使用英文逗号分隔多个钉钉 `userId`；不能为空。它不使用宜搭上下文的 `DINGTALK_USER_ID`，也不读取甘特图收件人。
+将 `jobId` 保存到 `reportPushJobId`。worker 会读取宜搭“后台推送人ID”表单（`FORM-83D030CFDE59496E92E0A916E2B5CF37NK7L`）中 `单选=AI-report` 的“推送人”；它不使用宜搭上下文的 `DINGTALK_USER_ID`，也不读取甘特图配置。
 
 ### 11. 生成并推送 F7 甘特图
 
@@ -469,7 +469,7 @@ Headers：
 }
 ```
 
-将 `jobId` 保存到 `ganttPushJobId`。收件人只从 `.env` 的 `DINGTALK_GANTT_RECIPIENT_USER_IDS` 读取，使用英文逗号分隔多个钉钉 `userId`；不能为空。一个项目生成一张图，每张图对每位收件人形成独立投递审计行。
+将 `jobId` 保存到 `ganttPushJobId`。worker 会按每张图的项目代码读取宜搭“后台推送人ID”表单中 `单选=甘特图` 且“项目名称”相同的“推送人”。未配置收件人的项目直接跳过，不影响同一任务内其他已配置项目；一个项目生成一张图，每张图对每位收件人形成独立投递审计行。
 
 ### 12. 查询钉钉投递状态
 
@@ -548,10 +548,9 @@ Headers：
 | --- | --- |
 | `DINGTALK_APP_KEY` / `DINGTALK_APP_SECRET` | 同一企业内部应用的鉴权凭据 |
 | `DINGTALK_ROBOT_CODE` | 该应用机器人代码 |
-| `DINGTALK_REPORT_RECIPIENT_USER_IDS` | 报告收件人，多个 `userId` 用英文逗号分隔 |
-| `DINGTALK_GANTT_RECIPIENT_USER_IDS` | 甘特图收件人，多个 `userId` 用英文逗号分隔 |
+| 宜搭“后台推送人ID”表单 | 报告与甘特图收件人来源；表单 ID 为 `FORM-83D030CFDE59496E92E0A916E2B5CF37NK7L` |
 
-两组收件人完全独立；报告接口不会向甘特图名单发送，反之亦然。
+`AI-report` 行用于整体报告；`甘特图` 行必须配置项目名称，仅用于该项目图片。两类名单完全独立；报告接口不会向甘特图名单发送，反之亦然。
 
 ## 四、Postman 调用顺序
 

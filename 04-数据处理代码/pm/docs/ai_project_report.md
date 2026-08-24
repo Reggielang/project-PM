@@ -77,4 +77,4 @@ Markdown 文件按 UTF-8 纯文本读取，不需要额外的 YAML 解析依赖�
 
 ## 钉钉报告推送
 
-生产服务使用 `POST /api/v1/dingtalk/reports` 创建 `REPORT_PUSH` 异步任务，固定执行“刷新 → 生成报告 → 企业机器人逐人发送 Markdown”。收件人仅来自 `.env` 的 `DINGTALK_REPORT_RECIPIENT_USER_IDS`，与甘特图收件人隔离。每位收件人有一条独立投递审计记录；只可重试明确 `FAILED` 的记录，`SENDING` 不自动重发。详细 Postman 示例见 [backend_api.md](backend_api.md)。
+生产服务使用 `POST /api/v1/dingtalk/reports` 创建 `REPORT_PUSH` 异步任务，固定执行“刷新 → 生成报告 → 企业机器人逐人发送 Markdown”。收件人来自宜搭“后台推送人ID”表单（`FORM-83D030CFDE59496E92E0A916E2B5CF37NK7L`）中 `单选=AI-report` 的推送人，与甘特图项目名单隔离。每位收件人有一条独立投递审计记录；只可重试明确 `FAILED` 的记录，`SENDING` 不自动重发。详细 Postman 示例见 [backend_api.md](backend_api.md)。
