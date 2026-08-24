@@ -48,11 +48,32 @@ def _shorten(text: object, limit: int = 22) -> str:
 def _month_starts(first_day: date, last_day: date) -> list[date]:
     """Return the first day of every month intersecting the rendered timeline."""
     current = first_day.replace(day=1)
+    if current < first_day:
+        current = (current.replace(day=28) + timedelta(days=4)).replace(day=1)
     result: list[date] = []
     while current <= last_day:
         result.append(current)
         current = (current.replace(day=28) + timedelta(days=4)).replace(day=1)
     return result
+
+
+def _end_of_month(value: date) -> date:
+    """Return the last day of the month containing ``value``."""
+    next_month = (value.replace(day=28) + timedelta(days=4)).replace(day=1)
+    return next_month - timedelta(days=1)
+
+
+def _fit_month_label_x(
+    month_x: int,
+    label_width: int,
+    timeline_left: int,
+    timeline_right: int,
+    padding: int = 8,
+) -> int:
+    """Keep a month label inside the timeline instead of clipping the last one."""
+    left_limit = timeline_left + padding
+    right_limit = timeline_right - label_width - padding
+    return max(left_limit, min(month_x + padding, right_limit))
 
 
 def _render_gantt_image(
@@ -79,7 +100,7 @@ def _render_gantt_image(
     rows.sort(key=lambda row: (row[1], str(row[0].get("task_group") or ""), str(row[0].get("task_name") or "")))
 
     timeline_start = min(row[1] for row in rows) - timedelta(days=7)
-    timeline_end = max(row[2] for row in rows) + timedelta(days=7)
+    timeline_end = _end_of_month(max(row[2] for row in rows) + timedelta(days=7))
     timeline_days = (timeline_end - timeline_start).days + 1
     timeline_left = _LABEL_WIDTH + 28
     timeline_right = _CANVAS_WIDTH - 56
@@ -117,7 +138,15 @@ def _render_gantt_image(
     for month in _month_starts(timeline_start, timeline_end):
         x = x_for(month)
         draw.line((x, grid_top, x, grid_bottom), fill="#E2E8F0", width=1)
-        draw.text((x + 8, grid_top + 13), f"{month.year}.{month.month:02d}", fill="#475569", font=small_font)
+        label = f"{month.year}.{month.month:02d}"
+        label_box = draw.textbbox((0, 0), label, font=small_font)
+        label_x = _fit_month_label_x(
+            x,
+            label_box[2] - label_box[0],
+            timeline_left,
+            timeline_right,
+        )
+        draw.text((label_x, grid_top + 13), label, fill="#475569", font=small_font)
     draw.line((timeline_right, grid_top, timeline_right, grid_bottom), fill="#E2E8F0", width=1)
 
     colors: dict[str, str] = {}
