@@ -1,0 +1,111 @@
+"""Tests for per-recipient DingTalk delivery audit behavior."""
+import hashlib
+import os
+import unittest
+from unittest.mock import patch
+
+# Keep API authentication tests deterministic when unittest loads modules in another order.
+os.environ.setdefault("PM_API_KEY", "test-api-key")
+
+from dingtalk.service import deliver_gantt, deliver_report
+
+
+class DingTalkDeliveryTests(unittest.TestCase):
+    """A publication must retain separate outcomes for the report and each image."""
+
+    @patch("dingtalk.service.engine.fetch_dingtalk_delivery_logs")
+    @patch("dingtalk.service.engine.mark_dingtalk_delivery_sent")
+    @patch("dingtalk.service.engine.begin_dingtalk_delivery")
+    @patch("dingtalk.service.engine.fetch_gantt_chart_artifact")
+    @patch("dingtalk.service.engine.create_dingtalk_delivery_log")
+    @patch("dingtalk.service.DingTalkRobotClient")
+    def test_delivers_report_as_an_individual_audited_row(
+        self, client_class, create_log, fetch_artifact, begin_delivery, mark_sent, fetch_logs
+    ):
+        client = client_class.return_value
+        client.recipients = ("user-001",)
+        client.send_markdown.return_value = "report-message"
+        client.send_png.return_value = "chart-message"
+        create_log.return_value = {
+            "delivery_id": "delivery-report", "recipient_user_id": "user-001",
+            "delivery_type": "REPORT", "artifact_key": "report-push-job-001", "status": "PENDING",
+        }
+        fetch_logs.return_value = [{"status": "SENT"}]
+
+        result = deliver_report(
+            "report-push-job-001",
+            report={"report_id": "report-001", "period": "weekly", "markdown": "# 周报"},
+        )
+
+        self.assertEqual(result, {"status": "SENT", "total": 1, "sent": 1, "failed": 0, "unknown": 0})
+        client.send_markdown.assert_called_once_with(
+            "项目整体周报", "# 周报", recipients=("user-001",)
+        )
+        client.send_png.assert_not_called()
+        self.assertEqual(begin_delivery.call_count, 1)
+        self.assertEqual(mark_sent.call_count, 1)
+        self.assertEqual(create_log.call_args.kwargs["artifact_key"], "report-push-job-001")
+
+    @patch("dingtalk.service.engine.fetch_dingtalk_delivery_logs")
+    @patch("dingtalk.service.engine.begin_dingtalk_delivery")
+    @patch("dingtalk.service.engine.create_dingtalk_delivery_log")
+    @patch("dingtalk.service.DingTalkRobotClient")
+    def test_worker_recovery_never_resends_a_report_already_marked_sent(
+        self, client_class, create_log, begin_delivery, fetch_logs
+    ):
+        client = client_class.return_value
+        client.recipients = ("user-001",)
+        create_log.return_value = {
+            "delivery_id": "delivery-report", "recipient_user_id": "user-001",
+            "delivery_type": "REPORT", "artifact_key": "report-push-job-001", "status": "SENT",
+        }
+        fetch_logs.return_value = [{"status": "SENT"}]
+
+        result = deliver_report(
+            "report-push-job-001",
+            report={"report_id": "report-rebuilt", "period": "weekly", "markdown": "# 周报"},
+        )
+
+        self.assertEqual(result["status"], "SENT")
+        client.send_markdown.assert_not_called()
+        begin_delivery.assert_not_called()
+
+    @patch("dingtalk.service.DINGTALK_GANTT_RECIPIENT_USER_IDS", ("user-001", "user-002"))
+    @patch("dingtalk.service.engine.fetch_dingtalk_delivery_logs")
+    @patch("dingtalk.service.engine.mark_dingtalk_delivery_sent")
+    @patch("dingtalk.service.engine.begin_dingtalk_delivery")
+    @patch("dingtalk.service.engine.fetch_gantt_chart_artifact")
+    @patch("dingtalk.service.engine.create_dingtalk_delivery_log")
+    @patch("dingtalk.service.DingTalkRobotClient")
+    def test_delivers_each_gantt_chart_to_the_separate_gantt_recipient_list(
+        self, client_class, create_log, fetch_artifact, begin_delivery, mark_sent, fetch_logs
+    ):
+        client = client_class.return_value
+        client.recipients = ("user-001", "user-002")
+        client.send_png.side_effect = ["chart-message-1", "chart-message-2"]
+        create_log.side_effect = [
+            {
+                "delivery_id": "delivery-chart-1", "recipient_user_id": "user-001",
+                "delivery_type": "GANTT", "artifact_key": "chart-001", "status": "PENDING",
+            },
+            {
+                "delivery_id": "delivery-chart-2", "recipient_user_id": "user-002",
+                "delivery_type": "GANTT", "artifact_key": "chart-001", "status": "PENDING",
+            },
+        ]
+        image = b"\x89PNG\r\n\x1a\nchart"
+        fetch_artifact.return_value = {
+            "chart_id": "chart-001", "image_png": image,
+            "image_sha256": hashlib.sha256(image).hexdigest(),
+        }
+        fetch_logs.return_value = [{"status": "SENT"}, {"status": "SENT"}]
+
+        result = deliver_gantt("gantt-push-job-001", gantt={"charts": [{"chartId": "chart-001"}]})
+
+        self.assertEqual(result, {"status": "SENT", "total": 2, "sent": 2, "failed": 0, "unknown": 0})
+        client.send_markdown.assert_not_called()
+        self.assertEqual(client.send_png.call_count, 2)
+        self.assertEqual(client.send_png.call_args_list[0].kwargs["recipients"], ("user-001",))
+        self.assertEqual(client.send_png.call_args_list[1].kwargs["recipients"], ("user-002",))
+        self.assertEqual(begin_delivery.call_count, 2)
+        self.assertEqual(mark_sent.call_count, 2)

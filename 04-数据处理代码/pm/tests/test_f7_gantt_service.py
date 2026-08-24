@@ -47,6 +47,10 @@ class F7GanttServiceTests(unittest.TestCase):
             self.assertEqual(call.kwargs["job_id"], "job-001")
             self.assertEqual(call.kwargs["source_form_uuid"], "F7")
             self.assertEqual(call.kwargs["image_png"][:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(
+            [chart["chartId"] for chart in result["charts"]],
+            [call.kwargs["chart_id"] for call in save_artifact.call_args_list],
+        )
 
     @patch("gantt.service.engine.save_gantt_chart_artifact")
     @patch("gantt.service.fetch_f7_gantt_tasks")

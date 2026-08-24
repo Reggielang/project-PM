@@ -14,6 +14,9 @@
 | `reportId` | 留空 | 报告任务成功后填写 |
 | `ganttJobId` | 留空 | 创建 F7 甘特图任务后填写 |
 | `chartId` | 留空 | F7 甘特图任务成功后，从图片清单中填写 |
+| `reportPushJobId` | 留空 | 创建“生成并推送报告”任务后填写 |
+| `ganttPushJobId` | 留空 | 创建“生成并推送甘特图”任务后填写 |
+| `deliveryRetryJobId` | 留空 | 创建钉钉失败投递重试任务后填写 |
 
 后文 URL 中的 `{{baseUrl}}`、`{{apiKey}}`、`{{jobId}}`、`{{reportId}}`、`{{ganttJobId}}`、`{{chartId}}` 都是 Postman 环境变量。
 
@@ -30,6 +33,10 @@
 | POST | `/api/v1/gantt-charts` | 可选 JSON | `X-API-Key` | 异步生成全部或指定 F7 项目甘特图 |
 | GET | `/api/v1/gantt-charts/{ganttJobId}` | 无 | `X-API-Key` | 查询 F7 生成状态和图片清单 |
 | GET | `/api/v1/gantt-charts/{ganttJobId}/images/{chartId}` | 无 | `X-API-Key` | 下载一张 PNG 甘特图 |
+| POST | `/api/v1/dingtalk/reports` | JSON | `X-API-Key` | 刷新、生成 AI 报告，并仅推送给报告收件人 |
+| POST | `/api/v1/dingtalk/gantt-charts` | 可选 JSON | `X-API-Key` | 生成 F7 甘特图，并仅推送给甘特图收件人 |
+| GET | `/api/v1/dingtalk/deliveries/{jobId}` | 无 | `X-API-Key` | 查询一条钉钉投递任务的安全汇总状态 |
+| POST | `/api/v1/dingtalk/deliveries/{jobId}/retry` | 无 | `X-API-Key` | 仅重试该任务中明确失败的投递行 |
 
 除健康检查外，接口都建议配置 `Idempotency-Key` 请求头。自动化重试时使用同一个值，可以避免重复创建任务。
 
@@ -383,7 +390,168 @@ Headers：
 | --- | --- | --- |
 | `X-API-Key` | `{{apiKey}}` | 是 |
 
-成功响应为 `200 OK`，`Content-Type: image/png`。在 Postman 中选择 **Send and Download** 保存图片；钉钉接入时由适配器携带同一 `X-API-Key` 下载或转存图片。
+成功响应为 `200 OK`，`Content-Type: image/png`。在 Postman 中选择 **Send and Download** 保存图片。钉钉推送任务由 worker 直接读取 MySQL 中已校验的 PNG BLOB，不会再调用此受保护下载接口。
+
+### 10. 生成并推送 AI 项目报告
+
+这是**报告专用**接口：worker 固定按“刷新 F1/F3 → 生成 KIMI 报告 → 向报告收件人逐人发送 Markdown”的顺序执行；不生成、不发送 F7 甘特图。
+
+Postman 设置：
+
+| 项目 | 内容 |
+| --- | --- |
+| Method | `POST` |
+| URL | `{{baseUrl}}/api/v1/dingtalk/reports` |
+| Authorization | `No Auth` |
+| Body | `raw` → `JSON` |
+
+Headers：
+
+| Key | Value | 必填 |
+| --- | --- | --- |
+| `X-API-Key` | `{{apiKey}}` | 是 |
+| `Idempotency-Key` | `dingtalk-report-weekly-2026-08-24-001` | 否，建议 |
+
+Body 示例：
+
+```json
+{
+  "period": "weekly",
+  "dryRun": false
+}
+```
+
+成功返回 `202`：
+
+```json
+{
+  "jobId": "b2c3d4e5-f607-4801-9002-abcdef123456",
+  "status": "QUEUED"
+}
+```
+
+将 `jobId` 保存到 `reportPushJobId`。收件人只从 `.env` 的 `DINGTALK_REPORT_RECIPIENT_USER_IDS` 读取，使用英文逗号分隔多个钉钉 `userId`；不能为空。它不使用宜搭上下文的 `DINGTALK_USER_ID`，也不读取甘特图收件人。
+
+### 11. 生成并推送 F7 甘特图
+
+这是**甘特图专用**接口：worker 只读取 F7、生成并持久化 PNG，然后向甘特图收件人逐人发送图片；不会刷新看板、不会调用 KIMI、不会发送报告正文。
+
+Postman 设置：
+
+| 项目 | 内容 |
+| --- | --- |
+| Method | `POST` |
+| URL | `{{baseUrl}}/api/v1/dingtalk/gantt-charts` |
+| Authorization | `No Auth` |
+| Body | 可选 `raw` → `JSON`；不传表示全部项目 |
+
+Headers：
+
+| Key | Value | 必填 |
+| --- | --- | --- |
+| `X-API-Key` | `{{apiKey}}` | 是 |
+| `Idempotency-Key` | `dingtalk-gantt-2026-08-24-001` | 否，建议 |
+
+指定单个项目时，Body 示例：
+
+```json
+{
+  "projectCode": "AC051"
+}
+```
+
+成功返回 `202`：
+
+```json
+{
+  "jobId": "c3d4e5f6-a708-4902-9003-bcdef1234567",
+  "status": "QUEUED"
+}
+```
+
+将 `jobId` 保存到 `ganttPushJobId`。收件人只从 `.env` 的 `DINGTALK_GANTT_RECIPIENT_USER_IDS` 读取，使用英文逗号分隔多个钉钉 `userId`；不能为空。一个项目生成一张图，每张图对每位收件人形成独立投递审计行。
+
+### 12. 查询钉钉投递状态
+
+Postman 设置：
+
+| 项目 | 内容 |
+| --- | --- |
+| Method | `GET` |
+| URL | `{{baseUrl}}/api/v1/dingtalk/deliveries/{{reportPushJobId}}` |
+| Authorization | `No Auth` |
+| Body | `none` |
+
+Headers：
+
+| Key | Value | 必填 |
+| --- | --- | --- |
+| `X-API-Key` | `{{apiKey}}` | 是 |
+
+响应示例：
+
+```json
+{
+  "jobId": "b2c3d4e5-f607-4801-9002-abcdef123456",
+  "jobType": "REPORT_PUSH",
+  "status": "SUCCEEDED",
+  "sourceJobId": "b2c3d4e5-f607-4801-9002-abcdef123456",
+  "reportId": "rpt-20260824-001",
+  "delivery": {
+    "status": "PARTIAL",
+    "total": 3,
+    "sent": 2,
+    "failed": 1,
+    "unknown": 0
+  }
+}
+```
+
+`delivery.status` 为 `SENT`、`PARTIAL`、`FAILED`、`UNKNOWN` 或 `EMPTY`。为保护个人标识和钉钉关联键，接口不会返回具体收件人、`processQueryKey`、报告正文或 PNG 数据。
+
+### 13. 重试明确失败的钉钉投递
+
+该接口不重新刷新、不重新调用 KIMI、不重新绘制甘特图；它只对原投递任务中状态为 `FAILED` 的收件人/图片组合重新发送。状态为 `SENDING` 的不自动重试，以免网络中断后造成重复消息。
+
+Postman 设置：
+
+| 项目 | 内容 |
+| --- | --- |
+| Method | `POST` |
+| URL | `{{baseUrl}}/api/v1/dingtalk/deliveries/{{reportPushJobId}}/retry` |
+| Authorization | `No Auth` |
+| Body | `none` |
+
+Headers：
+
+| Key | Value | 必填 |
+| --- | --- | --- |
+| `X-API-Key` | `{{apiKey}}` | 是 |
+| `Idempotency-Key` | `dingtalk-retry-2026-08-24-001` | 否，建议 |
+
+成功返回 `202`：
+
+```json
+{
+  "jobId": "d4e5f607-b819-4003-9004-cdef12345678",
+  "status": "QUEUED"
+}
+```
+
+将该 `jobId` 保存到 `deliveryRetryJobId`，然后用本节的查询接口查询 `{{deliveryRetryJobId}}`。查询结果的 `sourceJobId` 会指向原报告或甘特图投递任务。
+
+### 钉钉运行配置
+
+以下配置写在服务器仓库根目录 `.env`，不提交到 Git：
+
+| 配置项 | 用途 |
+| --- | --- |
+| `DINGTALK_APP_KEY` / `DINGTALK_APP_SECRET` | 同一企业内部应用的鉴权凭据 |
+| `DINGTALK_ROBOT_CODE` | 该应用机器人代码 |
+| `DINGTALK_REPORT_RECIPIENT_USER_IDS` | 报告收件人，多个 `userId` 用英文逗号分隔 |
+| `DINGTALK_GANTT_RECIPIENT_USER_IDS` | 甘特图收件人，多个 `userId` 用英文逗号分隔 |
+
+两组收件人完全独立；报告接口不会向甘特图名单发送，反之亦然。
 
 ## 四、Postman 调用顺序
 
@@ -392,9 +560,9 @@ Headers：
 3. 每隔几秒发送 **查询任务状态** 请求。
 4. 当 `status` 为 `SUCCEEDED` 时，将返回的 `reportId` 保存到环境变量。
 5. 发送 **获取报告内容** 请求。
-6. 将返回的 `markdown` 或 `dingtalkPayload` 交给钉钉自动化推送。
+6. 如需后端直接推送，改用 **生成并推送 AI 项目报告** 接口；提交后查询投递状态，不需要再由 Postman 转发正文。
 
-F7 甘特图调用顺序：创建生成任务 → 查询 `ganttJobId` 状态 → 成功后从 `charts` 取得 `chartId` → 下载 PNG。
+F7 甘特图查询/下载顺序：创建生成任务 → 查询 `ganttJobId` 状态 → 成功后从 `charts` 取得 `chartId` → 下载 PNG。直接推送时改用 **生成并推送 F7 甘特图** 接口 → 查询投递状态。
 
 ## 五、常见错误
 

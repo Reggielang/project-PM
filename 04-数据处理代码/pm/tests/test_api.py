@@ -99,3 +99,51 @@ class ApiContractTests(unittest.TestCase):
         create_api_job.assert_called_once_with(
             job_type="REPORT", period="weekly", dry_run=False, idempotency_key=None
         )
+
+    @patch("api.main.engine.create_api_job")
+    def test_dingtalk_report_enqueues_a_separate_durable_job(self, create_api_job):
+        create_api_job.return_value = ({"job_id": "report-push-job-001", "status": "QUEUED"}, True)
+
+        response = self.client.post(
+            "/api/v1/dingtalk/reports",
+            headers=self.headers,
+            json={"period": "weekly", "dryRun": False},
+        )
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json(), {"jobId": "report-push-job-001", "status": "QUEUED"})
+        create_api_job.assert_called_once_with(
+            job_type="REPORT_PUSH", period="weekly", dry_run=False, idempotency_key=None
+        )
+
+    @patch("api.main.engine.create_api_job")
+    def test_dingtalk_gantt_enqueues_a_separate_durable_job(self, create_api_job):
+        create_api_job.return_value = ({"job_id": "gantt-push-job-001", "status": "QUEUED"}, True)
+
+        response = self.client.post(
+            "/api/v1/dingtalk/gantt-charts",
+            headers=self.headers,
+            json={"projectCode": "AC051"},
+        )
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json(), {"jobId": "gantt-push-job-001", "status": "QUEUED"})
+        create_api_job.assert_called_once_with(
+            job_type="GANTT_PUSH", project_code="AC051", idempotency_key=None
+        )
+
+    @patch("api.main.engine.create_api_job")
+    @patch("api.main.engine.get_api_job")
+    def test_dingtalk_delivery_retry_creates_a_retry_job(self, get_api_job, create_api_job):
+        get_api_job.return_value = {"job_id": "report-push-job-001", "job_type": "REPORT_PUSH"}
+        create_api_job.return_value = ({"job_id": "retry-job-001", "status": "QUEUED"}, True)
+
+        response = self.client.post(
+            "/api/v1/dingtalk/deliveries/report-push-job-001/retry", headers=self.headers
+        )
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json(), {"jobId": "retry-job-001", "status": "QUEUED"})
+        create_api_job.assert_called_once_with(
+            job_type="DINGTALK_RETRY", source_job_id="report-push-job-001", idempotency_key=None
+        )

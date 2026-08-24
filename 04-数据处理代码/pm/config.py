@@ -43,6 +43,21 @@ TOKEN_FILE = Path(os.environ.get("DINGTALK_TOKEN_FILE", str(ROOT / ".dingtalk_to
 
 API_BASE = os.environ.get("DINGTALK_API_BASE", "https://api.dingtalk.com/v1.0").rstrip("/")
 
+# ---- 钉钉企业机器人（单聊主动推送；与宜搭 user_id 参数职责分离）----
+def _csv_env(name):
+    """Read configured DingTalk user IDs without accepting blank recipients."""
+    return tuple(value.strip() for value in os.environ.get(name, "").split(",") if value.strip())
+
+
+DINGTALK_ROBOT = {
+    "app_key": APP_KEY,
+    "app_secret": APP_SECRET,
+    "robot_code": os.environ.get("DINGTALK_ROBOT_CODE", "").strip(),
+    "api_base": API_BASE,
+}
+DINGTALK_REPORT_RECIPIENT_USER_IDS = _csv_env("DINGTALK_REPORT_RECIPIENT_USER_IDS")
+DINGTALK_GANTT_RECIPIENT_USER_IDS = _csv_env("DINGTALK_GANTT_RECIPIENT_USER_IDS")
+
 
 def _optional_int_env(name, default):
     """读取可选整数配置；空值表示由下游服务决定上限。"""
@@ -87,3 +102,12 @@ def mysql_configured() -> bool:
 def kimi_configured() -> bool:
     """Return whether the OpenAI-compatible KIMI endpoint is configured."""
     return bool(KIMI["base_url"] and KIMI["model"])
+
+
+def dingtalk_robot_configured() -> bool:
+    """Return whether shared enterprise-robot credentials exist; audiences are checked per delivery type."""
+    return bool(
+        DINGTALK_ROBOT["app_key"]
+        and DINGTALK_ROBOT["app_secret"]
+        and DINGTALK_ROBOT["robot_code"]
+    )

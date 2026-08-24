@@ -49,6 +49,60 @@ class JobExecutionTests(unittest.TestCase):
         self.assertEqual(result, {"gantt": {"chartCount": 1, "charts": []}})
         generate_gantt.assert_called_once_with("gantt-job-001", project_code="AC051")
 
+    @patch("api.jobs.dingtalk_service.deliver_report")
+    @patch("api.jobs.report_service.generate_project_report")
+    @patch("api.jobs.dashboard_service.refresh_dashboard")
+    def test_report_push_refreshes_then_generates_and_delivers_to_report_recipients(
+        self, refresh_dashboard, generate_report, deliver_report
+    ):
+        refresh_dashboard.return_value = {"tableRows": {"kpi_overview": 1}}
+        generate_report.return_value = {"report_id": "report-001", "status": "ok", "markdown": "# 周报"}
+        deliver_report.return_value = {"status": "SENT", "total": 1, "sent": 1, "failed": 0}
+
+        result = execute_job({
+            "job_id": "report-push-job-001",
+            "job_type": "REPORT_PUSH",
+            "period": "weekly",
+            "dry_run": False,
+        })
+
+        self.assertEqual(result["reportId"], "report-001")
+        self.assertEqual(result["delivery"]["status"], "SENT")
+        refresh_dashboard.assert_called_once_with()
+        generate_report.assert_called_once_with("weekly", dry_run=False)
+        deliver_report.assert_called_once_with("report-push-job-001", report=generate_report.return_value)
+
+    @patch("api.jobs.dingtalk_service.deliver_gantt")
+    @patch("api.jobs.gantt_service.generate_f7_gantt_charts")
+    def test_gantt_push_generates_and_delivers_only_gantt_to_gantt_recipients(
+        self, generate_gantt, deliver_gantt
+    ):
+        generate_gantt.return_value = {"chartCount": 1, "charts": [{"chartId": "chart-001"}]}
+        deliver_gantt.return_value = {"status": "SENT", "total": 1, "sent": 1, "failed": 0}
+
+        result = execute_job({
+            "job_id": "gantt-push-job-001", "job_type": "GANTT_PUSH", "project_code": "AC051"
+        })
+
+        self.assertEqual(result["gantt"]["chartCount"], 1)
+        self.assertEqual(result["delivery"]["status"], "SENT")
+        generate_gantt.assert_called_once_with("gantt-push-job-001", project_code="AC051")
+        deliver_gantt.assert_called_once_with("gantt-push-job-001", gantt=generate_gantt.return_value)
+
+    @patch("api.jobs.dingtalk_service.retry_delivery")
+    def test_delivery_retry_only_retries_prior_delivery(self, retry_delivery):
+        retry_delivery.return_value = {
+            "sourceJobId": "report-push-job-001", "reportId": "report-001",
+            "delivery": {"status": "SENT", "total": 1, "sent": 1, "failed": 0},
+        }
+
+        result = execute_job({
+            "job_id": "retry-job-001", "job_type": "DINGTALK_RETRY", "source_job_id": "report-push-job-001"
+        })
+
+        self.assertEqual(result["reportId"], "report-001")
+        retry_delivery.assert_called_once_with("report-push-job-001")
+
     @patch("api.worker.engine.fail_api_job")
     @patch("api.worker.engine.delete_gantt_chart_artifacts")
     @patch("api.worker.execute_job", side_effect=RuntimeError("draw failed"))
