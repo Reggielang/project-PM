@@ -74,6 +74,12 @@ def _ensure_api_job_columns(cur):
             "AFTER `idempotency_key`"
         )
         migrated += 1
+    if "source_job_id" not in existing:
+        cur.execute(
+            "ALTER TABLE `api_jobs` ADD COLUMN `source_job_id` CHAR(36) NULL "
+            "AFTER `project_code`"
+        )
+        migrated += 1
     return migrated
 
 
@@ -185,7 +191,9 @@ def save_ai_report_run(record):
         conn.close()
 
 
-def create_api_job(*, job_type, period=None, dry_run=False, project_code=None, idempotency_key=None):
+def create_api_job(
+    *, job_type, period=None, dry_run=False, project_code=None, source_job_id=None, idempotency_key=None
+):
     """Create a durable job, returning an existing one for a retried request key."""
     job_id = str(uuid4())
     conn = get_conn()
@@ -195,10 +203,10 @@ def create_api_job(*, job_type, period=None, dry_run=False, project_code=None, i
                 cur.execute(
                     """
                     INSERT INTO `api_jobs`
-                    (`job_id`, `job_type`, `status`, `period`, `dry_run`, `project_code`, `idempotency_key`)
-                    VALUES (%s, %s, 'QUEUED', %s, %s, %s, %s)
+                    (`job_id`, `job_type`, `status`, `period`, `dry_run`, `project_code`, `source_job_id`, `idempotency_key`)
+                    VALUES (%s, %s, 'QUEUED', %s, %s, %s, %s, %s)
                     """,
-                    [job_id, job_type, period, int(dry_run), project_code, idempotency_key],
+                    [job_id, job_type, period, int(dry_run), project_code, source_job_id, idempotency_key],
                 )
                 return {"job_id": job_id, "status": "QUEUED"}, True
             except Exception as exc:
@@ -232,7 +240,7 @@ def get_api_job(job_id):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT `job_id`, `job_type`, `status`, `period`, `dry_run`, `project_code`, `report_id`, `result_json`,
+                SELECT `job_id`, `job_type`, `status`, `period`, `dry_run`, `project_code`, `source_job_id`, `report_id`, `result_json`,
                        `created_at`, `started_at`, `completed_at`
                 FROM `api_jobs` WHERE `job_id`=%s
                 """,
@@ -366,6 +374,7 @@ def save_gantt_chart_artifact(
         (`chart_id`, `job_id`, `project_name`, `task_count`, `source_form_uuid`,
          `image_png`, `image_sha256`)
         VALUES (%s, %s, %s, %s, %s, %s, %s)
+        ON DUPLICATE KEY UPDATE `chart_id`=`chart_id`
     """
     values = [
         chart_id,
@@ -409,5 +418,115 @@ def delete_gantt_chart_artifacts(job_id):
         with conn.cursor() as cur:
             cur.execute("DELETE FROM `gantt_chart_artifacts` WHERE `job_id`=%s", [job_id])
             return cur.rowcount
+    finally:
+        conn.close()
+
+
+def create_dingtalk_delivery_log(*, job_id, recipient_user_id, delivery_type, artifact_key):
+    """Create one auditable outbound intent before contacting DingTalk."""
+    delivery_id = str(uuid4())
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO `dingtalk_delivery_logs`
+                (`delivery_id`, `job_id`, `recipient_user_id`, `delivery_type`, `artifact_key`, `status`)
+                VALUES (%s, %s, %s, %s, %s, 'PENDING')
+                ON DUPLICATE KEY UPDATE `delivery_id`=`delivery_id`
+                """,
+                [delivery_id, job_id, recipient_user_id, delivery_type, artifact_key],
+            )
+            if cur.rowcount == 1:
+                return {
+                    "delivery_id": delivery_id,
+                    "recipient_user_id": recipient_user_id,
+                    "delivery_type": delivery_type,
+                    "artifact_key": artifact_key,
+                    "status": "PENDING",
+                }
+            cur.execute(
+                """
+                SELECT `delivery_id`, `recipient_user_id`, `delivery_type`, `artifact_key`, `status`
+                FROM `dingtalk_delivery_logs`
+                WHERE `job_id`=%s AND `recipient_user_id`=%s AND `delivery_type`=%s AND `artifact_key`=%s
+                """,
+                [job_id, recipient_user_id, delivery_type, artifact_key],
+            )
+            return cur.fetchone()
+    finally:
+        conn.close()
+
+
+def begin_dingtalk_delivery(delivery_id):
+    """Increment only the selected delivery attempt; report/image bodies stay elsewhere."""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE `dingtalk_delivery_logs`
+                SET `status`='SENDING', `attempt_count`=`attempt_count`+1, `error_message`=NULL
+                WHERE `delivery_id`=%s
+                """,
+                [delivery_id],
+            )
+            return cur.rowcount == 1
+    finally:
+        conn.close()
+
+
+def mark_dingtalk_delivery_sent(delivery_id, process_query_key):
+    """Record DingTalk's safe message correlation key after a confirmed response."""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE `dingtalk_delivery_logs`
+                SET `status`='SENT', `process_query_key`=%s, `error_message`=NULL,
+                    `sent_at`=CURRENT_TIMESTAMP
+                WHERE `delivery_id`=%s
+                """,
+                [process_query_key[:500], delivery_id],
+            )
+            return cur.rowcount == 1
+    finally:
+        conn.close()
+
+
+def mark_dingtalk_delivery_failed(delivery_id, error_message):
+    """Persist a generic delivery outcome without retaining remote response bodies."""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE `dingtalk_delivery_logs`
+                SET `status`='FAILED', `error_message`=%s
+                WHERE `delivery_id`=%s
+                """,
+                [error_message[:500], delivery_id],
+            )
+            return cur.rowcount == 1
+    finally:
+        conn.close()
+
+
+def fetch_dingtalk_delivery_logs(job_id):
+    """Return delivery metadata only; report and image content never leaves source tables here."""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT `delivery_id`, `recipient_user_id`, `delivery_type`, `artifact_key`, `status`,
+                       `attempt_count`, `process_query_key`, `error_message`, `created_at`, `sent_at`
+                FROM `dingtalk_delivery_logs` WHERE `job_id`=%s
+                ORDER BY `created_at`, `delivery_id`
+                """,
+                [job_id],
+            )
+            return cur.fetchall()
     finally:
         conn.close()

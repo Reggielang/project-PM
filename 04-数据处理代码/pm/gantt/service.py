@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from typing import Any
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid5
 
 from db import engine
 from etl import build_client
@@ -42,7 +42,9 @@ def generate_f7_gantt_charts(
 
     charts: list[dict[str, Any]] = []
     for project_name in sorted(grouped_tasks):
-        chart_id = str(uuid4())
+        # A recovered worker must address the same chart row, otherwise a
+        # restart after message delivery could create a new outbound artifact.
+        chart_id = str(uuid5(NAMESPACE_URL, f"pm-gantt:{job_id}:{project_name}"))
         tasks = grouped_tasks[project_name]
         engine.save_gantt_chart_artifact(
             chart_id=chart_id,

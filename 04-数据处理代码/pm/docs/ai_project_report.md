@@ -19,7 +19,7 @@ python cli.py report --period weekly --dry-run
 python -m unittest discover -s tests -v
 ```
 
-默认向标准输出返回 JSON，其中 `markdown` 可直接作为钉钉 Markdown 消息正文，`dingtalk_payload` 是可供后续机器人/自动化直接使用的消息体。`--dry-run` 不调用模型，用确定性内容预览。
+默认向标准输出返回 JSON，其中 `markdown` 可直接作为钉钉 Markdown 消息正文，`dingtalk_payload` 是可供人工查询或其他自动化使用的消息体。`--dry-run` 不调用模型，用确定性内容预览。
 
 ## 配置
 
@@ -72,9 +72,9 @@ Markdown 文件按 UTF-8 纯文本读取，不需要额外的 YAML 解析依赖�
 ## 边界与验收
 
 - 必须：从 `.env` 读取 KIMI 配置；给模型发送完整的报告范围快照；校验模型 JSON；不记录密钥；模型失败可降级。
-- 暂不做：直接调用钉钉、无鉴权公开 HTTP 接口、同比/环比历史分析。
+- 暂不做：无鉴权公开 HTTP 接口、同比/环比历史分析。
 - 验收：`report --dry-run` 能生成可消费 JSON；KIMI 可用时 `report` 生成 AI 研判；进度指标为空时报告明确提示数据缺失；全部单元测试通过。
 
-## 后续钉钉接入
+## 钉钉报告推送
 
-待确定是“自定义机器人 Webhook”、宜搭自动化 HTTP 调用，还是钉钉工作流后，再将本命令输出的 `dingtalk_payload` 接入对应通道。第一期不在代码中保存机器人 Webhook 或群成员信息。
+生产服务使用 `POST /api/v1/dingtalk/reports` 创建 `REPORT_PUSH` 异步任务，固定执行“刷新 → 生成报告 → 企业机器人逐人发送 Markdown”。收件人仅来自 `.env` 的 `DINGTALK_REPORT_RECIPIENT_USER_IDS`，与甘特图收件人隔离。每位收件人有一条独立投递审计记录；只可重试明确 `FAILED` 的记录，`SENDING` 不自动重发。详细 Postman 示例见 [backend_api.md](backend_api.md)。

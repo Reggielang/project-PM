@@ -73,7 +73,7 @@ def _to_iso(value):
 def _gantt_job(job_id: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Return one Gantt job and its worker result only after successful rendering."""
     job = engine.get_api_job(job_id)
-    if job is None or job["job_type"] != "GANTT":
+    if job is None or job["job_type"] not in {"GANTT", "GANTT_PUSH"}:
         raise HTTPException(status_code=404, detail="Gantt chart job not found.")
     if job["status"] != "SUCCEEDED":
         return job, None
@@ -84,6 +84,30 @@ def _gantt_job(job_id: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
     if not isinstance(result, dict):
         raise HTTPException(status_code=500, detail="Gantt chart job result is invalid.")
     return job, result
+
+
+def _delivery_summary(job_id: str) -> dict[str, int | str]:
+    """Return a safe aggregate without exposing recipient IDs or provider correlation keys."""
+    records = engine.fetch_dingtalk_delivery_logs(job_id)
+    counts = {name: sum(row["status"] == name for row in records) for name in ("SENT", "FAILED", "SENDING")}
+    total = len(records)
+    if total == 0:
+        delivery_status = "EMPTY"
+    elif counts["SENT"] == total:
+        delivery_status = "SENT"
+    elif counts["SENT"]:
+        delivery_status = "PARTIAL"
+    elif counts["SENDING"]:
+        delivery_status = "UNKNOWN"
+    else:
+        delivery_status = "FAILED"
+    return {
+        "status": delivery_status,
+        "total": total,
+        "sent": counts["SENT"],
+        "failed": counts["FAILED"],
+        "unknown": counts["SENDING"],
+    }
 
 
 @app.middleware("http")
@@ -182,6 +206,45 @@ def queue_gantt_chart(
     return {"job_id": job["job_id"], "status": job["status"]}
 
 
+@app.post(
+    "/api/v1/dingtalk/reports",
+    response_model=JobAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_api_key)],
+)
+def queue_dingtalk_report(
+    payload: ReportRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    """Queue refresh → AI report → configured report-recipient delivery only."""
+    job, _created = engine.create_api_job(
+        job_type="REPORT_PUSH",
+        period=payload.period,
+        dry_run=payload.dry_run,
+        idempotency_key=_validate_idempotency_key(idempotency_key),
+    )
+    return {"job_id": job["job_id"], "status": job["status"]}
+
+
+@app.post(
+    "/api/v1/dingtalk/gantt-charts",
+    response_model=JobAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_api_key)],
+)
+def queue_dingtalk_gantt(
+    payload: GanttRequest | None = None,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    """Queue F7 rendering and delivery only to configured Gantt recipients."""
+    job, _created = engine.create_api_job(
+        job_type="GANTT_PUSH",
+        project_code=_normalize_project_code(payload.project_code if payload else None),
+        idempotency_key=_validate_idempotency_key(idempotency_key),
+    )
+    return {"job_id": job["job_id"], "status": job["status"]}
+
+
 @app.get("/api/v1/jobs/{job_id}", dependencies=[Depends(require_api_key)])
 def get_job(job_id: str):
     """Poll a job without exposing internal failure details or raw task metadata."""
@@ -196,9 +259,53 @@ def get_job(job_id: str):
         "dryRun": bool(job["dry_run"]),
         "reportId": job["report_id"],
         "projectCode": job.get("project_code"),
+        "sourceJobId": job.get("source_job_id"),
         "createdAt": _to_iso(job["created_at"]),
         "startedAt": _to_iso(job["started_at"]),
         "completedAt": _to_iso(job["completed_at"]),
+    }
+
+
+@app.post(
+    "/api/v1/dingtalk/deliveries/{job_id}/retry",
+    response_model=JobAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_api_key)],
+)
+def retry_dingtalk_delivery(
+    job_id: str,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    """Retry only FAILED rows for one report or Gantt delivery job."""
+    source = engine.get_api_job(job_id)
+    if source is None or source["job_type"] not in {"REPORT_PUSH", "GANTT_PUSH"}:
+        raise HTTPException(status_code=404, detail="DingTalk delivery not found.")
+    job, _created = engine.create_api_job(
+        job_type="DINGTALK_RETRY",
+        source_job_id=job_id,
+        idempotency_key=_validate_idempotency_key(idempotency_key),
+    )
+    return {"job_id": job["job_id"], "status": job["status"]}
+
+
+@app.get("/api/v1/dingtalk/deliveries/{job_id}", dependencies=[Depends(require_api_key)])
+def get_dingtalk_delivery(job_id: str):
+    """Return one delivery job and safe aggregate status without exposing recipients or message keys."""
+    job = engine.get_api_job(job_id)
+    if job is None or job["job_type"] not in {"REPORT_PUSH", "GANTT_PUSH", "DINGTALK_RETRY"}:
+        raise HTTPException(status_code=404, detail="DingTalk delivery not found.")
+    source_job_id = job["job_id"] if job["job_type"] != "DINGTALK_RETRY" else job.get("source_job_id")
+    source = engine.get_api_job(source_job_id) if source_job_id and source_job_id != job["job_id"] else job
+    return {
+        "jobId": job["job_id"],
+        "jobType": job["job_type"],
+        "status": job["status"],
+        "sourceJobId": source_job_id,
+        "reportId": source.get("report_id") if source else None,
+        "createdAt": _to_iso(job["created_at"]),
+        "startedAt": _to_iso(job["started_at"]),
+        "completedAt": _to_iso(job["completed_at"]),
+        "delivery": _delivery_summary(source_job_id) if source_job_id else None,
     }
 
 

@@ -143,6 +143,7 @@ CREATE TABLE IF NOT EXISTS `api_jobs` (
   `period` VARCHAR(10) NULL,
   `dry_run` TINYINT(1) NOT NULL DEFAULT 0,
   `project_code` VARCHAR(100) NULL,
+  `source_job_id` CHAR(36) NULL,
   `idempotency_key` VARCHAR(100) NULL,
   `worker_id` VARCHAR(100) NULL,
   `report_id` CHAR(36) NULL,
@@ -170,4 +171,23 @@ CREATE TABLE IF NOT EXISTS `gantt_chart_artifacts` (
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`chart_id`),
   KEY `idx_gantt_job_created` (`job_id`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Delivery audit rows retain only outbound metadata and never duplicate the
+-- report body or image bytes that are already retained in their source tables.
+CREATE TABLE IF NOT EXISTS `dingtalk_delivery_logs` (
+  `delivery_id` CHAR(36) NOT NULL,
+  `job_id` CHAR(36) NOT NULL,
+  `recipient_user_id` VARCHAR(100) NOT NULL,
+  `delivery_type` VARCHAR(20) NOT NULL,
+  `artifact_key` VARCHAR(100) NOT NULL,
+  `status` VARCHAR(20) NOT NULL,
+  `attempt_count` INT NOT NULL DEFAULT 0,
+  `process_query_key` VARCHAR(500) NULL,
+  `error_message` VARCHAR(500) NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `sent_at` DATETIME NULL,
+  PRIMARY KEY (`delivery_id`),
+  UNIQUE KEY `uq_delivery_artifact` (`job_id`, `recipient_user_id`, `delivery_type`, `artifact_key`),
+  KEY `idx_delivery_job_status` (`job_id`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
