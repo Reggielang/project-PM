@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -19,10 +20,24 @@ class ReportValidationError(ValueError):
     """Raised when model output does not satisfy the report-output contract."""
 
 
+class UnknownProjectCodeError(ReportValidationError):
+    """Raised for a risk item that cannot be tied to the current snapshot."""
+
+    def __init__(self, codes: list[str]):
+        self.codes = codes
+        super().__init__("risk_analysis contains an unknown project code")
+
+
+LOGGER = logging.getLogger(__name__)
+
+
 _SEVERITIES = {"HIGH", "MEDIUM", "LOW"}
 _PRIORITIES = {"P0", "P1", "P2"}
 _SEVERITY_ALIASES = {"红": "HIGH", "高": "HIGH", "黄": "MEDIUM", "中": "MEDIUM", "绿": "LOW", "低": "LOW"}
 _PRIORITY_ALIASES = {"高": "P0", "中": "P1", "低": "P2"}
+# Natural-language sections may expand; this high ceiling only protects audit storage.
+_MODEL_PROSE_MAX = 2000
+_MODEL_METADATA_MAX = 200
 PROMPT_FILE = Path(__file__).resolve().parent / "prompts" / "project_report_system.md"
 # 进度源数据缺失时，不能让模型把推测写成结论；这里刻意只匹配少数结论性短语，
 # 不再像旧逻辑那样因出现“进度”或“滞后”两个词就删除整段建议。
@@ -52,8 +67,12 @@ def _text(value: Any, field: str, maximum: int) -> str:
     if not isinstance(value, str):
         raise ReportValidationError(f"{field} must be a string")
     text = value.replace("\r", " ").replace("\n", " ").strip()
-    if not text or len(text) > maximum:
-        raise ReportValidationError(f"{field} has invalid length")
+    if not text:
+        raise ReportValidationError(f"{field} has invalid length: empty text")
+    if len(text) > maximum:
+        raise ReportValidationError(
+            f"{field} exceeds max length {maximum} (actual {len(text)})"
+        )
     return text
 
 
@@ -82,8 +101,11 @@ def _project_codes(value: Any, allowed_codes: set[str]) -> list[str]:
         codes = [code.strip() for code in re.split(r"[，、,;/]", value) if code.strip()]
     else:
         codes = _list(value, "risk_analysis[].project_codes")
-    if not codes or any(not isinstance(code, str) or code not in allowed_codes for code in codes):
+    if not codes or any(not isinstance(code, str) for code in codes):
         raise ReportValidationError("risk_analysis contains an unknown project code")
+    unknown_codes = [code for code in codes if code not in allowed_codes]
+    if unknown_codes:
+        raise UnknownProjectCodeError(unknown_codes)
     return codes
 
 
@@ -128,7 +150,7 @@ def parse_model_report(
     observations = []
     for value in _list(raw.get("key_observations", []), "key_observations"):
         observation = _model_text(
-            value, "key_observations[]", 180, progress_available=progress_available
+            value, "key_observations[]", _MODEL_PROSE_MAX, progress_available=progress_available
         )
         if observation:
             observations.append(observation)
@@ -137,11 +159,18 @@ def parse_model_report(
         if not isinstance(item, dict):
             raise ReportValidationError("risk_analysis[] must be an object")
         severity = _severity(item.get("severity"))
-        codes = _project_codes(item.get("project_codes", item.get("project_code")), allowed_codes)
+        try:
+            codes = _project_codes(item.get("project_codes", item.get("project_code")), allowed_codes)
+        except UnknownProjectCodeError as error:
+            LOGGER.warning(
+                "kimi_risk_item_skipped reason=unknown_project_code project_codes=%s",
+                json.dumps(error.codes, ensure_ascii=False, separators=(",", ":")),
+            )
+            continue
         analysis = _model_text(
             item.get("analysis", item.get("risk", item.get("description"))),
             "risk_analysis[].analysis",
-            240,
+            _MODEL_PROSE_MAX,
             progress_available=progress_available,
         )
         if not analysis:
@@ -157,7 +186,7 @@ def parse_model_report(
         if not isinstance(item, dict):
             raise ReportValidationError("recommended_actions[] must be an object")
         action = _model_text(
-            item.get("action"), "recommended_actions[].action", 180,
+            item.get("action"), "recommended_actions[].action", _MODEL_PROSE_MAX,
             progress_available=progress_available,
         )
         if not action:
@@ -165,13 +194,13 @@ def parse_model_report(
         owner_role = _model_text(
             item.get("owner_role", item.get("owner", item.get("responsible_role", "项目负责人"))),
             "recommended_actions[].owner_role",
-            80,
+            _MODEL_METADATA_MAX,
             progress_available=progress_available,
         ) or "项目负责人"
         due_window = _model_text(
             item.get("due_window", item.get("timeframe", item.get("deadline", "下一报告周期前"))),
             "recommended_actions[].due_window",
-            80,
+            _MODEL_METADATA_MAX,
             progress_available=progress_available,
         ) or "下一报告周期前"
         actions.append({
@@ -182,7 +211,7 @@ def parse_model_report(
         })
 
     summary = _model_text(
-        raw.get("management_summary"), "management_summary", 300,
+        raw.get("management_summary"), "management_summary", _MODEL_PROSE_MAX,
         progress_available=progress_available,
     )
     if not summary:

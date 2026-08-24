@@ -202,7 +202,7 @@ class ModelReportValidationTests(unittest.TestCase):
 
         self.assertEqual(parsed["risk_analysis"][0]["project_codes"], ["PM-001"])
 
-    def test_model_report_rejects_project_codes_not_in_snapshot(self):
+    def test_model_report_does_not_emit_project_codes_not_in_snapshot(self):
         content = json.dumps({
             "management_summary": "请优先关注成本风险。",
             "key_observations": ["成本风险需要及时处置。"],
@@ -219,8 +219,33 @@ class ModelReportValidationTests(unittest.TestCase):
             }],
         }, ensure_ascii=False)
 
-        with self.assertRaises(ReportValidationError):
-            parse_model_report(content, allowed_project_codes={"PM-001"})
+        parsed = parse_model_report(content, allowed_project_codes={"PM-001"})
+
+        self.assertEqual(parsed["risk_analysis"], [])
+
+    def test_model_report_skips_unknown_risk_item_but_keeps_valid_insights(self):
+        content = json.dumps({
+            "management_summary": "请优先关注成本风险。",
+            "key_observations": ["快照中存在可核对的成本风险。"],
+            "risk_analysis": [
+                {
+                    "severity": "HIGH",
+                    "project_codes": ["NOT-IN-SNAPSHOT"],
+                    "analysis": "这条研判不能归属到本次快照。",
+                },
+                {
+                    "severity": "MEDIUM",
+                    "project_codes": ["PM-001"],
+                    "analysis": "这条研判可以归属到本次快照。",
+                },
+            ],
+            "recommended_actions": [],
+        }, ensure_ascii=False)
+
+        parsed = parse_model_report(content, allowed_project_codes={"PM-001"})
+
+        self.assertEqual(len(parsed["risk_analysis"]), 1)
+        self.assertEqual(parsed["risk_analysis"][0]["project_codes"], ["PM-001"])
 
     def test_model_report_keeps_all_model_list_items(self):
         content = json.dumps({
@@ -244,6 +269,23 @@ class ModelReportValidationTests(unittest.TestCase):
         self.assertEqual(len(parsed["key_observations"]), 4)
         self.assertEqual(len(parsed["risk_analysis"]), 4)
         self.assertEqual(len(parsed["recommended_actions"]), 6)
+
+    def test_model_report_accepts_extended_risk_analysis_text(self):
+        analysis = "风险依据：预算使用率和累计实际使用均显示需要持续跟踪。" * 50
+        content = json.dumps({
+            "management_summary": "请优先关注成本风险。",
+            "key_observations": [],
+            "risk_analysis": [{
+                "severity": "HIGH",
+                "project_codes": ["PM-001"],
+                "analysis": analysis,
+            }],
+            "recommended_actions": [],
+        }, ensure_ascii=False)
+
+        parsed = parse_model_report(content, allowed_project_codes={"PM-001"})
+
+        self.assertEqual(parsed["risk_analysis"][0]["analysis"], analysis)
 
     def test_model_report_accepts_empty_string_as_an_empty_list(self):
         content = json.dumps({
