@@ -68,7 +68,9 @@ def _model_text(
 
 
 def _list(value: Any, field: str) -> list[Any]:
-    """保留完整模型列表；响应大小由配置值或 KIMI 服务端决定。"""
+    """保留完整模型列表，并兼容空列表被模型序列化为空字符串/null。"""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return []
     if not isinstance(value, list):
         raise ReportValidationError(f"{field} must be a list")
     return value
