@@ -34,11 +34,28 @@ class ApiContractTests(unittest.TestCase):
     def test_gantt_endpoint_enqueues_durable_job(self, create_api_job):
         create_api_job.return_value = ({"job_id": "gantt-job-001", "status": "QUEUED"}, True)
 
-        response = self.client.post("/api/v1/gantt-charts", headers=self.headers)
+        response = self.client.post(
+            "/api/v1/gantt-charts",
+            headers=self.headers,
+            json={"projectCode": "AC051"},
+        )
 
         self.assertEqual(response.status_code, 202)
         self.assertEqual(response.json(), {"jobId": "gantt-job-001", "status": "QUEUED"})
-        create_api_job.assert_called_once_with(job_type="GANTT", idempotency_key=None)
+        create_api_job.assert_called_once_with(
+            job_type="GANTT", project_code="AC051", idempotency_key=None
+        )
+
+    @patch("api.main.engine.create_api_job")
+    def test_gantt_endpoint_keeps_all_project_behavior_without_a_body(self, create_api_job):
+        create_api_job.return_value = ({"job_id": "gantt-job-001", "status": "QUEUED"}, True)
+
+        response = self.client.post("/api/v1/gantt-charts", headers=self.headers)
+
+        self.assertEqual(response.status_code, 202)
+        create_api_job.assert_called_once_with(
+            job_type="GANTT", project_code=None, idempotency_key=None
+        )
 
     @patch("api.main.engine.fetch_gantt_chart_artifact")
     @patch("api.main.engine.get_api_job")

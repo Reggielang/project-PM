@@ -48,6 +48,43 @@ class F7GanttServiceTests(unittest.TestCase):
             self.assertEqual(call.kwargs["source_form_uuid"], "F7")
             self.assertEqual(call.kwargs["image_png"][:8], b"\x89PNG\r\n\x1a\n")
 
+    @patch("gantt.service.engine.save_gantt_chart_artifact")
+    @patch("gantt.service.fetch_f7_gantt_tasks")
+    def test_persists_only_the_requested_project(self, fetch_tasks, save_artifact):
+        fetch_tasks.return_value = {
+            "source_form_uuid": "F7",
+            "skipped_rows": [
+                {"project_name": "AC051", "reason": "missing_schedule"},
+                {"project_name": "PM-001", "reason": "end_before_start"},
+            ],
+            "tasks": [
+                {
+                    "project_name": "AC051",
+                    "task_group": "工艺开发",
+                    "task_name": "中试放大",
+                    "planned_start": "2026-09-01",
+                    "planned_end": "2026-09-12",
+                },
+                {
+                    "project_name": "PM-001",
+                    "task_group": "项目启动准备",
+                    "task_name": "立项资料准备",
+                    "planned_start": "2026-08-01",
+                    "planned_end": "2026-08-08",
+                },
+            ],
+        }
+
+        result = generate_f7_gantt_charts(
+            "job-001", project_code="AC051", client=object()
+        )
+
+        self.assertEqual(result["projectCode"], "AC051")
+        self.assertEqual(result["chartCount"], 1)
+        self.assertEqual(result["skippedRowCount"], 1)
+        self.assertEqual(result["charts"][0]["projectName"], "AC051")
+        self.assertEqual(save_artifact.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

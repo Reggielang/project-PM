@@ -24,5 +24,9 @@ def execute_job(job):
             "reportStatus": report["status"],
         }
     if job_type == "GANTT":
-        return {"gantt": gantt_service.generate_f7_gantt_charts(job["job_id"])}
+        return {
+            "gantt": gantt_service.generate_f7_gantt_charts(
+                job["job_id"], project_code=job.get("project_code")
+            )
+        }
     raise ValueError(f"Unsupported job type: {job_type}")

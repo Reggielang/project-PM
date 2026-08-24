@@ -22,13 +22,23 @@ def _project_name(task: dict[str, Any]) -> str:
 def generate_f7_gantt_charts(
     job_id: str,
     *,
+    project_code: str | None = None,
     client: Any | None = None,
 ) -> dict[str, Any]:
-    """Fetch F7 once and persist one PNG BLOB per project in MySQL."""
+    """Fetch F7 once and persist one PNG BLOB per project, optionally filtered by code."""
     dataset = fetch_f7_gantt_tasks(client or build_client())
+    selected_project = str(project_code or "").strip() or None
+    skipped_rows = dataset["skipped_rows"]
+    if selected_project is not None:
+        skipped_rows = [
+            row for row in skipped_rows
+            if str(row.get("project_name") or "").strip() == selected_project
+        ]
     grouped_tasks: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for task in dataset["tasks"]:
-        grouped_tasks[_project_name(task)].append(task)
+        project_name = _project_name(task)
+        if selected_project is None or project_name == selected_project:
+            grouped_tasks[project_name].append(task)
 
     charts: list[dict[str, Any]] = []
     for project_name in sorted(grouped_tasks):
@@ -50,7 +60,8 @@ def generate_f7_gantt_charts(
 
     return {
         "sourceFormUuid": dataset["source_form_uuid"],
+        "projectCode": selected_project,
         "chartCount": len(charts),
-        "skippedRowCount": len(dataset["skipped_rows"]),
+        "skippedRowCount": len(skipped_rows),
         "charts": charts,
     }

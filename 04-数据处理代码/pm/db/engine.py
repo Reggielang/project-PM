@@ -61,13 +61,20 @@ def _ensure_api_job_columns(cur):
     """Add backward-compatible queue metadata after the first API deployment."""
     cur.execute("SHOW COLUMNS FROM `api_jobs`")
     existing = {row["Field"] for row in cur.fetchall()}
-    if "worker_id" in existing:
-        return 0
-    cur.execute(
-        "ALTER TABLE `api_jobs` ADD COLUMN `worker_id` VARCHAR(100) NULL "
-        "AFTER `idempotency_key`"
-    )
-    return 1
+    migrated = 0
+    if "project_code" not in existing:
+        cur.execute(
+            "ALTER TABLE `api_jobs` ADD COLUMN `project_code` VARCHAR(100) NULL "
+            "AFTER `dry_run`"
+        )
+        migrated += 1
+    if "worker_id" not in existing:
+        cur.execute(
+            "ALTER TABLE `api_jobs` ADD COLUMN `worker_id` VARCHAR(100) NULL "
+            "AFTER `idempotency_key`"
+        )
+        migrated += 1
+    return migrated
 
 
 def get_conn():
@@ -178,7 +185,7 @@ def save_ai_report_run(record):
         conn.close()
 
 
-def create_api_job(*, job_type, period=None, dry_run=False, idempotency_key=None):
+def create_api_job(*, job_type, period=None, dry_run=False, project_code=None, idempotency_key=None):
     """Create a durable job, returning an existing one for a retried request key."""
     job_id = str(uuid4())
     conn = get_conn()
@@ -188,10 +195,10 @@ def create_api_job(*, job_type, period=None, dry_run=False, idempotency_key=None
                 cur.execute(
                     """
                     INSERT INTO `api_jobs`
-                    (`job_id`, `job_type`, `status`, `period`, `dry_run`, `idempotency_key`)
-                    VALUES (%s, %s, 'QUEUED', %s, %s, %s)
+                    (`job_id`, `job_type`, `status`, `period`, `dry_run`, `project_code`, `idempotency_key`)
+                    VALUES (%s, %s, 'QUEUED', %s, %s, %s, %s)
                     """,
-                    [job_id, job_type, period, int(dry_run), idempotency_key],
+                    [job_id, job_type, period, int(dry_run), project_code, idempotency_key],
                 )
                 return {"job_id": job_id, "status": "QUEUED"}, True
             except Exception as exc:
@@ -225,7 +232,7 @@ def get_api_job(job_id):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT `job_id`, `job_type`, `status`, `period`, `dry_run`, `report_id`, `result_json`,
+                SELECT `job_id`, `job_type`, `status`, `period`, `dry_run`, `project_code`, `report_id`, `result_json`,
                        `created_at`, `started_at`, `completed_at`
                 FROM `api_jobs` WHERE `job_id`=%s
                 """,

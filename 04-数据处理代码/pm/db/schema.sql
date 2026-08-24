@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS `api_jobs` (
   `status` VARCHAR(20) NOT NULL,
   `period` VARCHAR(10) NULL,
   `dry_run` TINYINT(1) NOT NULL DEFAULT 0,
+  `project_code` VARCHAR(100) NULL,
   `idempotency_key` VARCHAR(100) NULL,
   `worker_id` VARCHAR(100) NULL,
   `report_id` CHAR(36) NULL,
