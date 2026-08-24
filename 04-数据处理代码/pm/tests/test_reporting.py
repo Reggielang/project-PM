@@ -15,6 +15,7 @@ from reporting.kimi import (
     parse_model_report,
 )
 from reporting.render import fallback_insights, render_markdown
+from reporting.service import _kimi_failure_message
 from reporting.snapshot import build_report_snapshot
 
 
@@ -170,6 +171,16 @@ class ReportSnapshotTests(unittest.TestCase):
 
 
 class ModelReportValidationTests(unittest.TestCase):
+    def test_kimi_failure_message_keeps_a_safe_validation_detail(self):
+        self.assertEqual(
+            _kimi_failure_message(ReportValidationError("key_observations must be a list")),
+            "KIMI response validation failed: key_observations must be a list",
+        )
+        self.assertEqual(
+            _kimi_failure_message(KimiRequestError("remote response body")),
+            "KIMI request failed: KimiRequestError",
+        )
+
     def test_model_report_accepts_only_known_project_codes(self):
         content = json.dumps({
             "management_summary": "请优先关注成本风险。",
@@ -233,6 +244,20 @@ class ModelReportValidationTests(unittest.TestCase):
         self.assertEqual(len(parsed["key_observations"]), 4)
         self.assertEqual(len(parsed["risk_analysis"]), 4)
         self.assertEqual(len(parsed["recommended_actions"]), 6)
+
+    def test_model_report_accepts_empty_string_as_an_empty_list(self):
+        content = json.dumps({
+            "management_summary": "当前没有额外研判。",
+            "key_observations": "",
+            "risk_analysis": "",
+            "recommended_actions": "",
+        }, ensure_ascii=False)
+
+        parsed = parse_model_report(content, allowed_project_codes={"PM-001"})
+
+        self.assertEqual(parsed["key_observations"], [])
+        self.assertEqual(parsed["risk_analysis"], [])
+        self.assertEqual(parsed["recommended_actions"][0]["priority"], "P1")
 
     def test_model_report_allows_data_quality_progress_advice_when_progress_is_missing(self):
         summary = "\u8fdb\u5ea6\u76ee\u6807\u65e5\u671f\u4ecd\u9700\u8865\u9f50\u3002"

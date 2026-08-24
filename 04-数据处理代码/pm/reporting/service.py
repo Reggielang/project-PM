@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 from uuid import uuid4
 
@@ -11,6 +12,15 @@ from reporting.kimi import KimiRequestError, ReportValidationError, generate_kim
 from reporting.render import build_dingtalk_payload, fallback_insights, render_markdown
 from reporting.snapshot import REPORT_TABLES, build_report_snapshot
 
+LOGGER = logging.getLogger(__name__)
+
+
+def _kimi_failure_message(error: Exception) -> str:
+    """Return a safe, field-level diagnostic without retaining model output."""
+    if isinstance(error, ReportValidationError):
+        return f"KIMI response validation failed: {error}"
+    return f"KIMI request failed: {type(error).__name__}"
+
 
 def generate_project_report(period: str, *, dry_run: bool = False) -> dict[str, Any]:
     """生成并审计一份报告；模型失败时降级为确定性内容，仍可被自动化消费。"""
@@ -19,6 +29,7 @@ def generate_project_report(period: str, *, dry_run: bool = False) -> dict[str, 
     snapshot = build_report_snapshot(
         engine.fetch_dashboard_tables(REPORT_TABLES), period=period
     )
+    report_id = str(uuid4())
     status = "ok"
     error_message = None
     if dry_run:
@@ -28,15 +39,21 @@ def generate_project_report(period: str, *, dry_run: bool = False) -> dict[str, 
     else:
         try:
             insights = generate_kimi_insights(snapshot)
-        except (KimiRequestError, ReportValidationError):
+        except (KimiRequestError, ReportValidationError) as error:
             # 模型网络异常或输出不合约时，不阻断领导看板的定期推送。
             status = "fallback"
-            error_message = "KIMI analysis was unavailable or failed output validation."
+            error_message = _kimi_failure_message(error)
+            LOGGER.warning(
+                "kimi_fallback report_id=%s period=%s detail=%s",
+                report_id,
+                period,
+                error_message,
+            )
             insights = fallback_insights(snapshot)
 
     markdown = render_markdown(snapshot, insights)
     result = {
-        "report_id": str(uuid4()),
+        "report_id": report_id,
         "status": status,
         "period": period,
         "snapshot": snapshot,
