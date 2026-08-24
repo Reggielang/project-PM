@@ -47,3 +47,7 @@
   "recommended_actions": []
 }
 ```
+
+## 项目代码边界
+
+风险分析只能引用 `report_snapshot.project_codes` 中能逐字核对的项目代码。无法确认归属时，不要猜测项目代码，直接省略该条风险分析。
