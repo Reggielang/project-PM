@@ -245,6 +245,23 @@ class ModelReportValidationTests(unittest.TestCase):
         self.assertEqual(len(parsed["risk_analysis"]), 4)
         self.assertEqual(len(parsed["recommended_actions"]), 6)
 
+    def test_model_report_accepts_extended_risk_analysis_text(self):
+        analysis = "风险依据：预算使用率和累计实际使用均显示需要持续跟踪。" * 50
+        content = json.dumps({
+            "management_summary": "请优先关注成本风险。",
+            "key_observations": [],
+            "risk_analysis": [{
+                "severity": "HIGH",
+                "project_codes": ["PM-001"],
+                "analysis": analysis,
+            }],
+            "recommended_actions": [],
+        }, ensure_ascii=False)
+
+        parsed = parse_model_report(content, allowed_project_codes={"PM-001"})
+
+        self.assertEqual(parsed["risk_analysis"][0]["analysis"], analysis)
+
     def test_model_report_accepts_empty_string_as_an_empty_list(self):
         content = json.dumps({
             "management_summary": "当前没有额外研判。",
