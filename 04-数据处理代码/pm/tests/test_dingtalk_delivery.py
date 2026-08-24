@@ -8,6 +8,7 @@ from unittest.mock import patch
 os.environ.setdefault("PM_API_KEY", "test-api-key")
 
 from dingtalk.service import deliver_gantt, deliver_report
+from dingtalk.recipients import RecipientRoutes
 
 
 class DingTalkDeliveryTests(unittest.TestCase):
@@ -18,10 +19,12 @@ class DingTalkDeliveryTests(unittest.TestCase):
     @patch("dingtalk.service.engine.begin_dingtalk_delivery")
     @patch("dingtalk.service.engine.fetch_gantt_chart_artifact")
     @patch("dingtalk.service.engine.create_dingtalk_delivery_log")
+    @patch("dingtalk.service.resolve_recipient_routes")
     @patch("dingtalk.service.DingTalkRobotClient")
     def test_delivers_report_as_an_individual_audited_row(
-        self, client_class, create_log, fetch_artifact, begin_delivery, mark_sent, fetch_logs
+        self, client_class, resolve_routes, create_log, fetch_artifact, begin_delivery, mark_sent, fetch_logs
     ):
+        resolve_routes.return_value = RecipientRoutes(("user-001",), {})
         client = client_class.return_value
         client.recipients = ("user-001",)
         client.send_markdown.return_value = "report-message"
@@ -49,10 +52,12 @@ class DingTalkDeliveryTests(unittest.TestCase):
     @patch("dingtalk.service.engine.fetch_dingtalk_delivery_logs")
     @patch("dingtalk.service.engine.begin_dingtalk_delivery")
     @patch("dingtalk.service.engine.create_dingtalk_delivery_log")
+    @patch("dingtalk.service.resolve_recipient_routes")
     @patch("dingtalk.service.DingTalkRobotClient")
     def test_worker_recovery_never_resends_a_report_already_marked_sent(
-        self, client_class, create_log, begin_delivery, fetch_logs
+        self, client_class, resolve_routes, create_log, begin_delivery, fetch_logs
     ):
+        resolve_routes.return_value = RecipientRoutes(("user-001",), {})
         client = client_class.return_value
         client.recipients = ("user-001",)
         create_log.return_value = {
@@ -70,16 +75,20 @@ class DingTalkDeliveryTests(unittest.TestCase):
         client.send_markdown.assert_not_called()
         begin_delivery.assert_not_called()
 
-    @patch("dingtalk.service.DINGTALK_GANTT_RECIPIENT_USER_IDS", ("user-001", "user-002"))
     @patch("dingtalk.service.engine.fetch_dingtalk_delivery_logs")
     @patch("dingtalk.service.engine.mark_dingtalk_delivery_sent")
     @patch("dingtalk.service.engine.begin_dingtalk_delivery")
     @patch("dingtalk.service.engine.fetch_gantt_chart_artifact")
     @patch("dingtalk.service.engine.create_dingtalk_delivery_log")
+    @patch("dingtalk.service.resolve_recipient_routes")
     @patch("dingtalk.service.DingTalkRobotClient")
     def test_delivers_each_gantt_chart_to_the_separate_gantt_recipient_list(
-        self, client_class, create_log, fetch_artifact, begin_delivery, mark_sent, fetch_logs
+        self, client_class, resolve_routes, create_log, fetch_artifact, begin_delivery, mark_sent, fetch_logs
     ):
+        resolve_routes.return_value = RecipientRoutes(
+            report_recipient_user_ids=(),
+            gantt_recipient_user_ids_by_project={"AC051": ("user-001", "user-002")},
+        )
         client = client_class.return_value
         client.recipients = ("user-001", "user-002")
         client.send_png.side_effect = ["chart-message-1", "chart-message-2"]
@@ -100,7 +109,7 @@ class DingTalkDeliveryTests(unittest.TestCase):
         }
         fetch_logs.return_value = [{"status": "SENT"}, {"status": "SENT"}]
 
-        result = deliver_gantt("gantt-push-job-001", gantt={"charts": [{"chartId": "chart-001"}]})
+        result = deliver_gantt("gantt-push-job-001", gantt={"charts": [{"chartId": "chart-001", "projectName": "AC051"}]})
 
         self.assertEqual(result, {"status": "SENT", "total": 2, "sent": 2, "failed": 0, "unknown": 0})
         client.send_markdown.assert_not_called()
@@ -109,3 +118,43 @@ class DingTalkDeliveryTests(unittest.TestCase):
         self.assertEqual(client.send_png.call_args_list[1].kwargs["recipients"], ("user-002",))
         self.assertEqual(begin_delivery.call_count, 2)
         self.assertEqual(mark_sent.call_count, 2)
+
+    @patch("dingtalk.service.engine.fetch_dingtalk_delivery_logs")
+    @patch("dingtalk.service.engine.mark_dingtalk_delivery_sent")
+    @patch("dingtalk.service.engine.begin_dingtalk_delivery")
+    @patch("dingtalk.service.engine.fetch_gantt_chart_artifact")
+    @patch("dingtalk.service.engine.create_dingtalk_delivery_log")
+    @patch("dingtalk.service.resolve_recipient_routes")
+    @patch("dingtalk.service.DingTalkRobotClient")
+    def test_skips_gantt_projects_without_a_yida_recipient_route(
+        self, client_class, resolve_routes, create_log, fetch_artifact, begin_delivery, mark_sent, fetch_logs
+    ):
+        """All-project pushes must not fail merely because one project is not configured."""
+        resolve_routes.return_value = RecipientRoutes(
+            report_recipient_user_ids=(),
+            gantt_recipient_user_ids_by_project={"AC051": ("chart-user-1",)},
+        )
+        client = client_class.return_value
+        client.recipients = ()
+        client.send_png.return_value = "chart-message"
+        create_log.return_value = {
+            "delivery_id": "delivery-chart-1", "recipient_user_id": "chart-user-1",
+            "delivery_type": "GANTT", "artifact_key": "chart-001", "status": "PENDING",
+        }
+        image = b"\x89PNG\r\n\x1a\nchart"
+        fetch_artifact.return_value = {
+            "chart_id": "chart-001", "image_png": image,
+            "image_sha256": hashlib.sha256(image).hexdigest(),
+        }
+        fetch_logs.return_value = [{"status": "SENT"}]
+
+        result = deliver_gantt("gantt-push-job-001", gantt={"charts": [
+            {"chartId": "chart-001", "projectName": "AC051"},
+            {"chartId": "chart-002", "projectName": "UNCONFIGURED"},
+        ]})
+
+        self.assertEqual(result, {"status": "SENT", "total": 1, "sent": 1, "failed": 0, "unknown": 0})
+        client.send_png.assert_called_once()
+        self.assertEqual(create_log.call_count, 1)
+        self.assertEqual(begin_delivery.call_count, 1)
+        self.assertEqual(mark_sent.call_count, 1)

@@ -1,9 +1,11 @@
 """Contract tests for DingTalk enterprise robot outbound calls."""
 import json
 import unittest
+from io import BytesIO
+from urllib.error import HTTPError
 from unittest.mock import patch
 
-from dingtalk.robot import DingTalkRobotClient
+from dingtalk.robot import DingTalkRobotClient, DingTalkRobotError
 
 
 class _Response:
@@ -58,3 +60,51 @@ class DingTalkRobotTests(unittest.TestCase):
         image_body = json.loads(image_request.data.decode("utf-8"))
         self.assertEqual(image_body["msgKey"], "sampleImageMsg")
         self.assertEqual(json.loads(image_body["msgParam"])["photoURL"], "@media-id")
+
+    @patch("dingtalk.robot.urlopen")
+    def test_surfaces_safe_provider_code_when_message_request_is_rejected(self, urlopen):
+        """Keep the actionable provider code but never retain its response message."""
+        urlopen.side_effect = [
+            _Response({"accessToken": "access-token"}),
+            HTTPError(
+                "https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend",
+                400,
+                "Bad Request",
+                {},
+                BytesIO(json.dumps({
+                    "code": "invalidParameter.robotCode.notExsit",
+                    "message": "robot does not exist",
+                }).encode("utf-8")),
+            ),
+        ]
+        client = DingTalkRobotClient({
+            "app_key": "app-key",
+            "app_secret": "app-secret",
+            "robot_code": "robot-code",
+            "recipient_user_ids": ("user-001",),
+        })
+
+        with self.assertRaisesRegex(
+            DingTalkRobotError,
+            r"HTTP 400, code invalidParameter\.robotCode\.notExsit",
+        ) as raised:
+            client.send_markdown("test", "message")
+
+        self.assertNotIn("robot does not exist", str(raised.exception))
+
+    @patch("dingtalk.robot.urlopen")
+    def test_does_not_mark_a_provider_rejected_recipient_as_sent(self, urlopen):
+        """A 200 response can still contain an invalid-recipient list."""
+        urlopen.side_effect = [
+            _Response({"accessToken": "access-token"}),
+            _Response({"processQueryKey": "message-key", "invalidStaffIdList": ["hidden-user-id"]}),
+        ]
+        client = DingTalkRobotClient({
+            "app_key": "app-key",
+            "app_secret": "app-secret",
+            "robot_code": "robot-code",
+            "recipient_user_ids": ("user-001",),
+        })
+
+        with self.assertRaisesRegex(DingTalkRobotError, "message recipient was rejected"):
+            client.send_markdown("test", "message")

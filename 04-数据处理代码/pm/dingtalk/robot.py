@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Mapping
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
@@ -43,6 +45,22 @@ class DingTalkRobotClient:
             raise DingTalkRobotError("DingTalk API rejected the request.")
         return payload
 
+    @staticmethod
+    def _http_error(operation: str, error: HTTPError) -> DingTalkRobotError:
+        """Expose a bounded provider code without retaining remote response content."""
+        provider_code = None
+        try:
+            payload = json.loads(error.read().decode("utf-8"))
+            candidate = payload.get("code") or payload.get("errcode") if isinstance(payload, dict) else None
+            if isinstance(candidate, (str, int)) and re.fullmatch(r"[A-Za-z0-9._-]{1,200}", str(candidate)):
+                provider_code = str(candidate)
+        except (UnicodeDecodeError, json.JSONDecodeError, OSError):
+            pass
+        detail = f"HTTP {error.code}"
+        if provider_code:
+            detail += f", code {provider_code}"
+        return DingTalkRobotError(f"DingTalk {operation} request rejected ({detail}).")
+
     def _get_access_token(self) -> str:
         if self._access_token:
             return self._access_token
@@ -60,6 +78,8 @@ class DingTalkRobotClient:
                 payload = self._read_json(response)
         except DingTalkRobotError:
             raise
+        except HTTPError as exc:
+            raise self._http_error("access token", exc) from exc
         except Exception as exc:
             raise DingTalkRobotError("DingTalk access token request failed.") from exc
         token = payload.get("accessToken")
@@ -93,8 +113,14 @@ class DingTalkRobotClient:
                 payload = self._read_json(response)
         except DingTalkRobotError:
             raise
+        except HTTPError as exc:
+            raise self._http_error("message delivery", exc) from exc
         except Exception as exc:
             raise DingTalkRobotError("DingTalk message delivery failed.") from exc
+        if payload.get("invalidStaffIdList"):
+            raise DingTalkRobotError("DingTalk message recipient was rejected.")
+        if payload.get("flowControlledStaffIdList"):
+            raise DingTalkRobotError("DingTalk message recipient was rate limited.")
         process_key = payload.get("processQueryKey")
         if not isinstance(process_key, str) or not process_key:
             raise DingTalkRobotError("DingTalk message response is invalid.")
@@ -129,6 +155,8 @@ class DingTalkRobotClient:
                 payload = self._read_json(response)
         except DingTalkRobotError:
             raise
+        except HTTPError as exc:
+            raise self._http_error("image upload", exc) from exc
         except Exception as exc:
             raise DingTalkRobotError("DingTalk image upload failed.") from exc
         media_id = payload.get("media_id") or payload.get("mediaId")

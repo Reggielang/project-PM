@@ -2,16 +2,16 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections import Counter
 from typing import Any
 
-from config import (
-    DINGTALK_GANTT_RECIPIENT_USER_IDS,
-    DINGTALK_REPORT_RECIPIENT_USER_IDS,
-    DINGTALK_ROBOT,
-)
+from config import DINGTALK_ROBOT
 from db import engine
+from dingtalk.recipients import RecipientRoutes, resolve_recipient_routes
 from dingtalk.robot import DingTalkRobotClient, DingTalkRobotError
+
+LOGGER = logging.getLogger(__name__)
 
 
 def _report_title(period: str) -> str:
@@ -72,26 +72,35 @@ def _send_record(
         else:
             raise DingTalkRobotError("Unsupported DingTalk delivery type.")
     except DingTalkRobotError as exc:
+        LOGGER.warning(
+            "dingtalk_delivery_failed delivery_id=%s delivery_type=%s reason=%s",
+            record["delivery_id"], record["delivery_type"], exc,
+        )
         engine.mark_dingtalk_delivery_failed(record["delivery_id"], str(exc))
     except Exception:
         # Do not preserve provider payloads, network details, or credentials in the audit table.
+        LOGGER.warning(
+            "dingtalk_delivery_failed delivery_id=%s delivery_type=%s reason=unexpected_error",
+            record["delivery_id"], record["delivery_type"],
+        )
         engine.mark_dingtalk_delivery_failed(record["delivery_id"], "DingTalk delivery failed.")
     else:
         engine.mark_dingtalk_delivery_sent(record["delivery_id"], process_key)
 
 
 def _new_client(recipients: tuple[str, ...]) -> DingTalkRobotClient:
-    """Bind a client to one configured delivery audience without mixing report and Gantt users."""
+    """Create a robot client; each audited row supplies its own recipient at send time."""
     settings = dict(DINGTALK_ROBOT)
     settings["recipient_user_ids"] = recipients
     return DingTalkRobotClient(settings)
 
 
 def deliver_report(job_id: str, *, report: dict[str, Any]) -> dict[str, Any]:
-    """Send only the AI report to the configured report recipients."""
-    client = _new_client(DINGTALK_REPORT_RECIPIENT_USER_IDS)
+    """Send only the AI report to recipients configured by the YiDa AI-report route."""
+    routes = resolve_recipient_routes()
+    client = _new_client(routes.report_recipient_user_ids)
     if not client.recipients:
-        raise DingTalkRobotError("DingTalk report recipients are not configured.")
+        raise DingTalkRobotError("DingTalk report recipients are not configured in YiDa.")
     report_id = str(report.get("report_id") or "")
     markdown = str(report.get("markdown") or "")
     period = str(report.get("period") or "")
@@ -115,16 +124,20 @@ def deliver_report(job_id: str, *, report: dict[str, Any]) -> dict[str, Any]:
 
 
 def deliver_gantt(job_id: str, *, gantt: dict[str, Any]) -> dict[str, Any]:
-    """Send only the persisted F7 PNG artifacts to the configured Gantt recipients."""
-    client = _new_client(DINGTALK_GANTT_RECIPIENT_USER_IDS)
-    if not client.recipients:
-        raise DingTalkRobotError("DingTalk Gantt recipients are not configured.")
+    """Send each F7 PNG only to the YiDa recipients configured for its project."""
+    routes = resolve_recipient_routes()
+    client = _new_client(())
     prepared: list[dict[str, Any]] = []
     for chart in gantt.get("charts") or []:
         chart_id = str(chart.get("chartId") or "")
-        if not chart_id:
+        project_name = str(chart.get("projectName") or "").strip()
+        if not chart_id or not project_name:
             raise ValueError("Gantt publication result is invalid.")
-        for recipient in client.recipients:
+        recipients = routes.gantt_recipient_user_ids_by_project.get(project_name, ())
+        if not recipients:
+            LOGGER.info("dingtalk_gantt_skipped chart_id=%s project=%s reason=no_recipient_route", chart_id, project_name)
+            continue
+        for recipient in recipients:
             prepared.append(engine.create_dingtalk_delivery_log(
                 job_id=job_id,
                 recipient_user_id=recipient,
@@ -141,21 +154,25 @@ def retry_delivery(source_job_id: str) -> dict[str, Any]:
     source = engine.get_api_job(source_job_id)
     if source is None or source["job_type"] not in {"REPORT_PUSH", "GANTT_PUSH"} or source["status"] != "SUCCEEDED":
         raise ValueError("Source delivery is not available for retry.")
+    routes = resolve_recipient_routes()
+    client = _new_client(())
     report = None
     report_id = str(source.get("report_id") or "")
     if source["job_type"] == "REPORT_PUSH":
         report = engine.fetch_ai_report_run(report_id)
         if report is None or not report.get("report_markdown"):
             raise ValueError("Source report delivery is unavailable.")
-        recipients = DINGTALK_REPORT_RECIPIENT_USER_IDS
-    else:
-        recipients = DINGTALK_GANTT_RECIPIENT_USER_IDS
-    client = _new_client(recipients)
     failed = [row for row in engine.fetch_dingtalk_delivery_logs(source_job_id) if row["status"] == "FAILED"]
     for record in failed:
-        if record["recipient_user_id"] not in client.recipients:
+        if source["job_type"] == "REPORT_PUSH":
+            recipients = routes.report_recipient_user_ids
+        else:
+            artifact = engine.fetch_gantt_chart_artifact(record["artifact_key"])
+            project_name = str((artifact or {}).get("project_name") or "").strip()
+            recipients = routes.gantt_recipient_user_ids_by_project.get(project_name, ())
+        if record["recipient_user_id"] not in recipients:
             engine.mark_dingtalk_delivery_failed(
-                record["delivery_id"], "Recipient is no longer configured for DingTalk delivery."
+                record["delivery_id"], "Recipient is no longer configured for this YiDa delivery route."
             )
             continue
         record = dict(record)

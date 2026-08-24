@@ -24,7 +24,7 @@ FORM-06E99D8B4BC8495FA528F5001DCEC856SWP5
 
 生产环境通过 `POST /api/v1/gantt-charts` 创建 `GANTT` 任务：不传请求体生成全部 F7 项目，传入 `{"projectCode":"AC051"}` 时仅生成指定项目。worker 读取 F7、在内存中绘制 PNG，并将图片 BLOB 与 SHA-256 校验值写入 MySQL `gantt_chart_artifacts`；图片通过受 `X-API-Key` 保护的下载接口返回。
 
-如需直接发送图片，使用 `POST /api/v1/dingtalk/gantt-charts` 创建 `GANTT_PUSH` 任务。它使用相同的 F7 解析和 BLOB 持久化步骤，但由 worker 直接校验并读取 PNG、上传钉钉媒体后逐人发送；收件人只从 `.env` 的 `DINGTALK_GANTT_RECIPIENT_USER_IDS` 读取，不会向报告收件人发送。完整 Postman 示例见 [backend_api.md](backend_api.md)。
+如需直接发送图片，使用 `POST /api/v1/dingtalk/gantt-charts` 创建 `GANTT_PUSH` 任务。它使用相同的 F7 解析和 BLOB 持久化步骤，但由 worker 直接校验并读取 PNG、上传钉钉媒体后逐人发送；收件人来自宜搭“后台推送人ID”表单中 `单选=甘特图` 且“项目名称”与图片项目一致的推送人，不会向报告名单发送。未配置收件人的项目会跳过投递，不影响同一任务内其他项目。完整 Postman 示例见 [backend_api.md](backend_api.md)。
 
 以下函数调用仅用于本地调试和单元测试：
 
