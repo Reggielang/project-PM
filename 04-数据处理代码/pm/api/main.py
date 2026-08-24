@@ -28,6 +28,14 @@ class ReportRequest(BaseModel):
     dry_run: bool = Field(default=False, alias="dryRun")
 
 
+class GanttRequest(BaseModel):
+    """Optional project filter for an F7 Gantt generation job."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    project_code: str | None = Field(default=None, alias="projectCode", min_length=1, max_length=100)
+
+
 class JobAccepted(BaseModel):
     """Response returned immediately after a durable queue write."""
 
@@ -45,6 +53,16 @@ def _validate_idempotency_key(idempotency_key: str | None):
     if len(key) > 100:
         raise HTTPException(status_code=422, detail="Idempotency-Key is too long.")
     return key
+
+
+def _normalize_project_code(project_code: str | None):
+    """Require a nonblank F7 linked-project code when the caller supplies a filter."""
+    if project_code is None:
+        return None
+    code = project_code.strip()
+    if not code:
+        raise HTTPException(status_code=422, detail="projectCode must not be blank.")
+    return code
 
 
 def _to_iso(value):
@@ -152,11 +170,14 @@ def queue_report(
     dependencies=[Depends(require_api_key)],
 )
 def queue_gantt_chart(
+    payload: GanttRequest | None = None,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
-    """Queue F7 reading and PNG drawing; worker persists artifacts in MySQL."""
+    """Queue all F7 projects or the optional projectCode; worker persists PNGs in MySQL."""
     job, _created = engine.create_api_job(
-        job_type="GANTT", idempotency_key=_validate_idempotency_key(idempotency_key)
+        job_type="GANTT",
+        project_code=_normalize_project_code(payload.project_code if payload else None),
+        idempotency_key=_validate_idempotency_key(idempotency_key),
     )
     return {"job_id": job["job_id"], "status": job["status"]}
 
@@ -174,6 +195,7 @@ def get_job(job_id: str):
         "period": job["period"],
         "dryRun": bool(job["dry_run"]),
         "reportId": job["report_id"],
+        "projectCode": job.get("project_code"),
         "createdAt": _to_iso(job["created_at"]),
         "startedAt": _to_iso(job["started_at"]),
         "completedAt": _to_iso(job["completed_at"]),
@@ -187,6 +209,7 @@ def get_gantt_chart_job(job_id: str):
     response = {
         "jobId": job["job_id"],
         "status": job["status"],
+        "projectCode": job.get("project_code"),
         "createdAt": _to_iso(job["created_at"]),
         "startedAt": _to_iso(job["started_at"]),
         "completedAt": _to_iso(job["completed_at"]),

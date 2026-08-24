@@ -6,6 +6,10 @@
 
 ## 使用方式
 
+生产环境由后端异步接口 `POST /api/v1/reports` 创建 `REPORT` 任务。该任务固定先执行 F1/F3 刷新，再生成报告；Postman 请求示例见 [backend_api.md](backend_api.md)。
+
+以下 CLI 命令仅用于本地调试、运维排查或免 HTTP 的验证：
+
 在 `04-数据处理代码/pm` 目录执行：
 
 ```powershell

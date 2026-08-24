@@ -12,8 +12,10 @@
 | `apiKey` | `<PM_API_KEY>` | `.env` 中的 `PM_API_KEY` |
 | `jobId` | 留空 | 运行创建任务接口后填写 |
 | `reportId` | 留空 | 报告任务成功后填写 |
+| `ganttJobId` | 留空 | 创建 F7 甘特图任务后填写 |
+| `chartId` | 留空 | F7 甘特图任务成功后，从图片清单中填写 |
 
-后文 URL 中的 `{{baseUrl}}`、`{{apiKey}}`、`{{jobId}}`、`{{reportId}}` 都是 Postman 环境变量。
+后文 URL 中的 `{{baseUrl}}`、`{{apiKey}}`、`{{jobId}}`、`{{reportId}}`、`{{ganttJobId}}`、`{{chartId}}` 都是 Postman 环境变量。
 
 ## 二、接口总览
 
@@ -25,6 +27,9 @@
 | POST | `/api/v1/reports` | JSON | `X-API-Key` | 先刷新数据，再生成报告 |
 | GET | `/api/v1/jobs/{jobId}` | 无 | `X-API-Key` | 查询异步任务状态 |
 | GET | `/api/v1/reports/{reportId}` | 无 | `X-API-Key` | 获取报告正文和钉钉载荷 |
+| POST | `/api/v1/gantt-charts` | 可选 JSON | `X-API-Key` | 异步生成全部或指定 F7 项目甘特图 |
+| GET | `/api/v1/gantt-charts/{ganttJobId}` | 无 | `X-API-Key` | 查询 F7 生成状态和图片清单 |
+| GET | `/api/v1/gantt-charts/{ganttJobId}/images/{chartId}` | 无 | `X-API-Key` | 下载一张 PNG 甘特图 |
 
 除健康检查外，接口都建议配置 `Idempotency-Key` 请求头。自动化重试时使用同一个值，可以避免重复创建任务。
 
@@ -110,6 +115,23 @@ Headers：
 ```
 
 把返回的 `jobId` 保存到 Postman 环境变量 `jobId`，后续使用任务查询接口。
+
+#### 3.1 F1 项目主数据读取说明（后端内部服务）
+
+F1 不是另一个供调用方直接访问的 HTTP 接口，而是本刷新任务在 worker 内部调用的宜搭数据源。调用方只需调用本节的刷新接口；后端依次读取 F1、F3，计算看板指标并写入 MySQL。
+
+| 项目 | 内容 |
+| --- | --- |
+| 宜搭表单 | F1 项目主数据表 |
+| 表单 UUID | `FORM-9K966171B3B8UVTKJRDRE54YJ2WR39GYG8RSM1` |
+| 调用位置 | `dashboard/service.py` → `etl.fetch_df(client, "F1")` |
+| 访问方式 | worker 通过 `yida/client.py` 分页读取宜搭 OpenAPI |
+| 写入方向 | 只读 F1；不会通过刷新接口修改宜搭 F1 数据 |
+| 主要输入字段 | 项目代码、项目名称、项目类型、产品类别、项目阶段、总体进度目标、项目负责人、项目负责科室、团队成员、立项/年度预算 |
+| 部门口径 | `DepartmentSelectField` 的层级路径仅保留末级科室；例如“药物研究院-化学药物研究所-化学研究四室”记为“化学研究四室” |
+| 处理结果 | 与 F3 预算使用数据合并，计算 KPI、阶段/类型分布、年度目标、滞后、科室负荷、成本及预警等指标表 |
+
+F1 原始表单数据不会整表复制到 MySQL；刷新任务只持久化计算后的看板指标。若需更新科室、预算、阶段或进度目标等 F1 数据，应在宜搭 F1 表单中维护，再调用本节刷新接口。
 
 ### 4. 先刷新再生成报告
 
@@ -265,6 +287,104 @@ Headers：
 
 接口不会返回审计表中的 `snapshot_json` 原始数据快照，只返回报告正文和推送载荷。
 
+### 7. 创建 F7 甘特图生成任务
+
+该接口读取宜搭 F7「项目任务进度表」当前实例，按关联项目生成 PNG 甘特图。HTTP 请求只创建任务；宜搭读取、绘图和 MySQL 写入由 worker 异步执行。PNG 正文保存在 MySQL `gantt_chart_artifacts.image_png`，接口不会暴露服务器文件系统路径。
+
+Postman 设置：
+
+| 项目 | 内容 |
+| --- | --- |
+| Method | `POST` |
+| URL | `{{baseUrl}}/api/v1/gantt-charts` |
+| Authorization | `No Auth` |
+| Body | 可选 `raw` → `JSON`；不传表示全部项目 |
+
+Headers：
+
+| Key | Value | 必填 |
+| --- | --- | --- |
+| `X-API-Key` | `{{apiKey}}` | 是 |
+| `Idempotency-Key` | `f7-gantt-2026-08-21-001` | 否，建议 |
+
+指定单个项目时，Body → **raw** → **JSON**：
+
+```json
+{
+  "projectCode": "AC051"
+}
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `projectCode` | string | 否 | F7「关联项目」中的项目代码；不传或传 `{}` 时生成全部 F7 项目 |
+
+成功返回 `202`：
+
+```json
+{
+  "jobId": "f87a4ea5-c214-4cbd-a609-e33333333333",
+  "status": "QUEUED"
+}
+```
+
+将 `jobId` 保存到 `ganttJobId`。自动化重试时必须复用相同的 `Idempotency-Key`，以免重复生成图片。
+
+### 8. 查询 F7 甘特图状态和图片清单
+
+| 项目 | 内容 |
+| --- | --- |
+| Method | `GET` |
+| URL | `{{baseUrl}}/api/v1/gantt-charts/{{ganttJobId}}` |
+| Authorization | `No Auth` |
+| Body | `none` |
+
+Headers：
+
+| Key | Value | 必填 |
+| --- | --- | --- |
+| `X-API-Key` | `{{apiKey}}` | 是 |
+
+任务成功时返回示例：
+
+```json
+{
+  "jobId": "f87a4ea5-c214-4cbd-a609-e33333333333",
+  "status": "SUCCEEDED",
+  "projectCode": "AC051",
+  "sourceFormUuid": "FORM-06E99D8B4BC8495FA528F5001DCEC856SWP5",
+  "chartCount": 1,
+  "skippedRowCount": 1,
+  "charts": [
+    {
+      "chartId": "aaaabbbb-cccc-dddd-eeee-ffffffffffff",
+      "projectName": "PM-001",
+      "taskCount": 6,
+      "imageUrl": "/api/v1/gantt-charts/f87a4ea5-c214-4cbd-a609-e33333333333/images/aaaabbbb-cccc-dddd-eeee-ffffffffffff"
+    }
+  ]
+}
+```
+
+仅当 `status=SUCCEEDED` 时返回 `charts`。`projectCode=null` 表示本次任务生成全部项目；有具体值时仅生成该项目。`skippedRowCount` 是因缺少任务名称、日期不完整、日期倒置或子表结构不匹配而未绘图的任务行数；指定项目时仅统计该项目的跳过行。
+
+### 9. 下载一张 F7 甘特 PNG
+
+| 项目 | 内容 |
+| --- | --- |
+| Method | `GET` |
+| URL | `{{baseUrl}}/api/v1/gantt-charts/{{ganttJobId}}/images/{{chartId}}` |
+| Authorization | `No Auth` |
+| Body | `none` |
+
+Headers：
+
+| Key | Value | 必填 |
+| --- | --- | --- |
+| `X-API-Key` | `{{apiKey}}` | 是 |
+
+成功响应为 `200 OK`，`Content-Type: image/png`。在 Postman 中选择 **Send and Download** 保存图片；钉钉接入时由适配器携带同一 `X-API-Key` 下载或转存图片。
+
 ## 四、Postman 调用顺序
 
 1. 发送 **先刷新再生成报告** 请求，得到 `jobId`。
@@ -274,6 +394,8 @@ Headers：
 5. 发送 **获取报告内容** 请求。
 6. 将返回的 `markdown` 或 `dingtalkPayload` 交给钉钉自动化推送。
 
+F7 甘特图调用顺序：创建生成任务 → 查询 `ganttJobId` 状态 → 成功后从 `charts` 取得 `chartId` → 下载 PNG。
+
 ## 五、常见错误
 
 | HTTP 状态码 | 返回原因 |
@@ -282,3 +404,5 @@ Headers：
 | `404` | `jobId` 或 `reportId` 不存在 |
 | `422` | 请求体格式错误，例如 `period` 不是 `weekly` 或 `monthly` |
 | `503` | API 密钥未配置或 MySQL 尚未就绪 |
+| `409` | F7 甘特图任务尚未完成，暂不能下载图片 |
+| `500` | F7 图片记录损坏或校验和不一致；需查看受限服务日志 |

@@ -124,6 +124,7 @@ def fetch_f7_gantt_tasks(client: Any) -> dict[str, Any]:
         tasks.extend(normalized["tasks"])
         skipped_rows.extend({
             "source_instance_id": normalized["source_instance_id"],
+            "project_name": normalized["project_name"],
             **row,
         } for row in normalized["skipped_rows"])
 

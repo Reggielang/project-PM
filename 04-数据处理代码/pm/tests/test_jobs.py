@@ -36,6 +36,19 @@ class JobExecutionTests(unittest.TestCase):
 
         generate_report.assert_not_called()
 
+    @patch("api.jobs.gantt_service.generate_f7_gantt_charts")
+    def test_gantt_passes_the_requested_project_to_the_generator(self, generate_gantt):
+        generate_gantt.return_value = {"chartCount": 1, "charts": []}
+
+        result = execute_job({
+            "job_id": "gantt-job-001",
+            "job_type": "GANTT",
+            "project_code": "AC051",
+        })
+
+        self.assertEqual(result, {"gantt": {"chartCount": 1, "charts": []}})
+        generate_gantt.assert_called_once_with("gantt-job-001", project_code="AC051")
+
     @patch("api.worker.engine.fail_api_job")
     @patch("api.worker.engine.delete_gantt_chart_artifacts")
     @patch("api.worker.execute_job", side_effect=RuntimeError("draw failed"))
