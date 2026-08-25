@@ -37,6 +37,7 @@
 | GET | `/api/v1/gantt-charts/{ganttJobId}/images/{chartId}` | 无 | `X-API-Key` | 下载一张 PNG 甘特图 |
 | POST | `/api/v1/f7/exports` | JSON：`projectCode` | `X-API-Key` | 只异步导出一个指定 F7 项目的模板 Excel；不支持全部 |
 | GET | `/api/v1/f7/exports/{jobId}/file` | 无 | `X-API-Key` | F7 导出任务成功后下载 Excel |
+| POST | `/api/v1/yida/f7-task-sync` | JSON：`formInstanceId`、`eventType` | `X-API-Key` | 接收 F7 表单事件并异步同步 F8 明细 |
 | POST | `/api/v1/dingtalk/reports` | JSON | `X-API-Key` | 刷新、生成 AI 报告，并仅推送给报告收件人 |
 | POST | `/api/v1/dingtalk/gantt-charts` | 可选 JSON | `X-API-Key` | 生成 F7 甘特图，并仅推送给甘特图收件人 |
 | GET | `/api/v1/dingtalk/deliveries/{jobId}` | 无 | `X-API-Key` | 查询一条钉钉投递任务的安全汇总状态 |
@@ -730,9 +731,9 @@ Compose 启动：
 docker compose up -d --build api worker bot
 ```
 
-## 七、已删除：F7 外部填报、私有浏览与 F7→F8 回写
+## 七、已删除：F7 外部填报、私有浏览与旧版 Excel 回写
 
-旧版页面、OAuth 会话、Excel 上传回写、F7→F8 同步验收接口及其路由已经删除，不能再按旧文档配置域名、Cookie 或 `F7_INTERNAL_*` 参数。F8 仍作为独立宜搭表单保留，但当前 F7 机器人功能只读 F7，生成单项目 Excel，不写入 F8。
+旧版页面、OAuth 会话、Excel 上传回写以及旧版 F7→F8 同步验收接口已经删除，不能再按旧文档配置域名、Cookie 或 `F7_INTERNAL_*` 参数。F8 仍作为独立宜搭表单保留；当前机器人 Excel 功能只读 F7、生成单项目 Excel，不写入 F8。当前使用的 F7→F8 事件同步接口在下一节单独说明。
 ## F7 子表到 F8 明细同步
 
 旧版 F7 外部填报、OAuth 会话和 Excel 上传回写已经删除。当前 F7 由宜搭表单直接维护；宜搭“集成&自动化”监听 F7 的创建成功、编辑成功、删除成功事件，调用 `POST /api/v1/yida/f7-task-sync`。
