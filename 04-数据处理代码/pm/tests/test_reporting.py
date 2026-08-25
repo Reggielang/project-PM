@@ -198,6 +198,14 @@ class ReportSnapshotTests(unittest.TestCase):
         self.assertIn("🔴 HIGH", markdown)
         self.assertIn("万元", markdown)
 
+    def test_rendered_report_formats_data_as_of_as_local_datetime(self):
+        snapshot = build_report_snapshot(sample_tables(), period="weekly")
+
+        markdown = render_markdown(snapshot, fallback_insights(snapshot))
+
+        self.assertIn("> 数据截至：2026-08-20 09:00:00", markdown)
+        self.assertNotIn("数据截至：2026-08-20T09:00:00", markdown)
+
 
 class ModelReportValidationTests(unittest.TestCase):
     def test_model_report_keeps_expected_output_for_action_plan(self):

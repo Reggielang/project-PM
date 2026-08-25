@@ -13,6 +13,7 @@ RECIPIENT_USER_ID_FIELD_ID = RECIPIENT_FIELD_ID + "_id"
 PROJECT_FIELD_ID = "selectField_mt6s9n3w"
 DELIVERY_TYPE_FIELD_ID = "radioField_mt6s9n3x"
 REPORT_DELIVERY_TYPE = "AI-week-report"
+MONTHLY_REPORT_DELIVERY_TYPE = "AI-month-report"
 GANTT_DELIVERY_TYPE = "甘特图"
 F7_EXPORT_DELIVERY_TYPE = "导出F7"
 
@@ -26,6 +27,7 @@ class RecipientRoutes:
     f7_export_recipient_user_ids_by_project: dict[str, tuple[str, ...]] = field(
         default_factory=dict
     )
+    monthly_report_recipient_user_ids: tuple[str, ...] = ()
 
 
 def _value(value: Any) -> str:
@@ -56,6 +58,7 @@ def _append_unique(current: tuple[str, ...], added: tuple[str, ...]) -> tuple[st
 def resolve_recipient_routes(client: Any | None = None) -> RecipientRoutes:
     """Load the current recipient form for report, Gantt, and F7 export routes."""
     report_recipients: tuple[str, ...] = ()
+    monthly_report_recipients: tuple[str, ...] = ()
     gantt_recipients: dict[str, tuple[str, ...]] = {}
     f7_export_recipients: dict[str, tuple[str, ...]] = {}
     for instance in (client or build_client()).fetch_all(PUSH_RECIPIENT_FORM_UUID):
@@ -67,6 +70,8 @@ def resolve_recipient_routes(client: Any | None = None) -> RecipientRoutes:
         delivery_type = _value(data.get(DELIVERY_TYPE_FIELD_ID))
         if delivery_type == REPORT_DELIVERY_TYPE:
             report_recipients = _append_unique(report_recipients, recipients)
+        elif delivery_type == MONTHLY_REPORT_DELIVERY_TYPE:
+            monthly_report_recipients = _append_unique(monthly_report_recipients, recipients)
         elif delivery_type in {GANTT_DELIVERY_TYPE, F7_EXPORT_DELIVERY_TYPE}:
             project_code = _value(data.get(PROJECT_FIELD_ID))
             if project_code:
@@ -78,4 +83,9 @@ def resolve_recipient_routes(client: Any | None = None) -> RecipientRoutes:
                 target[project_code] = _append_unique(
                     target.get(project_code, ()), recipients
                 )
-    return RecipientRoutes(report_recipients, gantt_recipients, f7_export_recipients)
+    return RecipientRoutes(
+        report_recipient_user_ids=report_recipients,
+        gantt_recipient_user_ids_by_project=gantt_recipients,
+        f7_export_recipient_user_ids_by_project=f7_export_recipients,
+        monthly_report_recipient_user_ids=monthly_report_recipients,
+    )

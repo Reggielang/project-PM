@@ -6,6 +6,7 @@ source are rendered here so the delivered report remains auditable.
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any, Mapping
 
 
@@ -27,6 +28,18 @@ def _amount(value: Any) -> str:
 
 def _table_text(value: Any, limit: int = 300) -> str:
     return _safe_text(value, limit) or "数据待补全"
+
+
+def _display_datetime(value: Any) -> str:
+    """Render ISO timestamps in the report as ``YYYY-MM-DD HH:MM:SS``."""
+    text = str(value or "").strip()
+    if not text:
+        return "数据待补全"
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return _table_text(text)
+    return parsed.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _severity_name(value: Any) -> str:
@@ -181,7 +194,7 @@ def render_markdown(snapshot: Mapping[str, Any], insights: Mapping[str, Any]) ->
     risk_rows = _risk_rows(snapshot)
     lines = [
         f"# 📋 项目整体汇报｜{period_label}",
-        f"> 数据截至：{_table_text(snapshot.get('data_as_of'))}",
+        f"> 数据截至：{_display_datetime(snapshot.get('data_as_of'))}",
         "",
         "## 📋 一、管理摘要",
         _safe_text(insights.get("management_summary")) or "数据待补全：未生成管理摘要。",

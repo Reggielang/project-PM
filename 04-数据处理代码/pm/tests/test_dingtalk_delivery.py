@@ -78,6 +78,44 @@ class DingTalkDeliveryTests(unittest.TestCase):
     @patch("dingtalk.service.engine.fetch_dingtalk_delivery_logs")
     @patch("dingtalk.service.engine.mark_dingtalk_delivery_sent")
     @patch("dingtalk.service.engine.begin_dingtalk_delivery")
+    @patch("dingtalk.service.engine.create_dingtalk_delivery_log")
+    @patch("dingtalk.service.resolve_recipient_routes")
+    @patch("dingtalk.service.DingTalkRobotClient")
+    def test_delivers_monthly_report_only_to_monthly_recipient_route(
+        self, client_class, resolve_routes, create_log, begin_delivery, mark_sent, fetch_logs
+    ):
+        resolve_routes.return_value = RecipientRoutes(
+            report_recipient_user_ids=("weekly-user",),
+            gantt_recipient_user_ids_by_project={},
+            monthly_report_recipient_user_ids=("monthly-user",),
+        )
+        client = client_class.return_value
+        client.recipients = ("monthly-user",)
+        client.send_markdown.return_value = "monthly-message"
+        create_log.return_value = {
+            "delivery_id": "delivery-monthly", "recipient_user_id": "monthly-user",
+            "delivery_type": "REPORT", "artifact_key": "monthly-push-job", "status": "PENDING",
+        }
+        fetch_logs.return_value = [{"status": "SENT"}]
+
+        result = deliver_report(
+            "monthly-push-job",
+            report={"report_id": "report-monthly", "period": "monthly", "markdown": "# 月报"},
+        )
+
+        self.assertEqual(result["status"], "SENT")
+        self.assertEqual(client.recipients, ("monthly-user",))
+        self.assertEqual(
+            client_class.call_args.args[0]["recipient_user_ids"], ("monthly-user",)
+        )
+        client.send_markdown.assert_called_once_with(
+            "项目整体月报", "# 月报", recipients=("monthly-user",)
+        )
+        self.assertEqual(create_log.call_args.kwargs["recipient_user_id"], "monthly-user")
+
+    @patch("dingtalk.service.engine.fetch_dingtalk_delivery_logs")
+    @patch("dingtalk.service.engine.mark_dingtalk_delivery_sent")
+    @patch("dingtalk.service.engine.begin_dingtalk_delivery")
     @patch("dingtalk.service.engine.fetch_gantt_chart_artifact")
     @patch("dingtalk.service.engine.create_dingtalk_delivery_log")
     @patch("dingtalk.service.resolve_recipient_routes")

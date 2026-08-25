@@ -30,7 +30,7 @@
 - [x] **1.7 确定周报/月报时间节点**（2026-08-13 已确认）
   - 周报：周一 09:00 触发，周一 18:00 截止（触发=截止当天）
   - 月报：每月25号 09:00 触发，下月1号 18:00 截止
-- [x] **1.8 确定推送对象名单**：由宜搭“后台推送人ID”表单维护；`AI-week-report` 用于报告，`甘特图` 按项目名称绑定收件人。
+- [x] **1.8 确定推送对象名单**：由宜搭“后台推送人ID”表单维护；`AI-week-report` 用于周报，`AI-month-report` 用于月报，`甘特图` 按项目名称绑定收件人。
 - [x] **1.9 确认偏差判定口径**（2026-08-19 已确认）：周报月报**只要没填就是偏差**——周期截止未提交按逾期天数计偏差并套风险阈值；已填报按 实际/预计 − 计划 计算
 
 ## 阶段二：表单与数据搭建（✅ 六张表单已创建，字段按实际 schema 核对）
@@ -197,14 +197,14 @@
   - [x] `POST /api/v1/reports`：先刷新再生成 AI 项目报告，返回可查询任务和钉钉载荷
   - [x] `POST /api/v1/gantt-charts`：生成全部或指定 `projectCode` 的 F7 甘特 PNG
   - [x] `GET /api/v1/reports/{reportId}`、`GET /api/v1/gantt-charts/{jobId}` 及图片下载接口
-  - [x] `POST /api/v1/dingtalk/reports`：刷新、生成 AI 报告并发送给宜搭 `AI-week-report` 名单
+  - [x] `POST /api/v1/dingtalk/reports`：按 `period` 刷新、生成 AI 报告并发送给宜搭 `AI-week-report` 或 `AI-month-report` 名单
   - [x] `POST /api/v1/dingtalk/gantt-charts`：生成 F7 PNG，并按宜搭 `甘特图` 项目绑定名单发送；未配置项目跳过
   - [x] `GET /api/v1/dingtalk/deliveries/{jobId}`、`POST /api/v1/dingtalk/deliveries/{jobId}/retry`：查询逐人投递汇总、仅重试 `FAILED` 行
 - [ ] **6.3 配置推送触发时机**
   - [ ] 周报截止后自动触发（周一 19:00）
   - [ ] 月报截止后自动触发（下月1号 19:00）
   - [ ] 或管理人手动触发按钮
-- [x] **6.4 推送对象配置**：宜搭“后台推送人ID”表单已接入；`AI-week-report` 为报告名单，`甘特图` 按项目名称路由，未配置项目跳过。
+- [x] **6.4 推送对象配置**：宜搭“后台推送人ID”表单已接入；`AI-week-report` 为周报名单，`AI-month-report` 为月报名单，`甘特图` 按项目名称路由，未配置项目跳过。
   - [x] 配置 `DINGTALK_ROBOT_CODE`，并验证报告、甘特图和 F7 Excel 投递链路
 - [ ] **6.5 端到端测试**
   - [x] 模拟周报截止 → 验证报告生成与推送

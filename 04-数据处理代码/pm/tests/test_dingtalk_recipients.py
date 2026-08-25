@@ -24,6 +24,14 @@ class _FakeYidaClient:
             },
             {
                 "data": {
+                    "employeeField_mt6o071d": ["display-monthly-user"],
+                    "employeeField_mt6o071d_id": ["monthly-user"],
+                    "radioField_mt6s9n3x": "AI-month-report",
+                    "selectField_mt6s9n3w": None,
+                }
+            },
+            {
+                "data": {
                     "employeeField_mt6o071d": ["display-export-user"],
                     "employeeField_mt6o071d_id": ["export-user"],
                     "radioField_mt6s9n3x": "导出F7",
@@ -52,6 +60,7 @@ class DingTalkRecipientTests(unittest.TestCase):
 
         self.assertEqual(client.form_uuid, PUSH_RECIPIENT_FORM_UUID)
         self.assertEqual(routes.report_recipient_user_ids, ("report-user-1", "report-user-2"))
+        self.assertEqual(routes.monthly_report_recipient_user_ids, ("monthly-user",))
         self.assertEqual(
             routes.gantt_recipient_user_ids_by_project,
             {"AC051": ("chart-user-1", "chart-user-2")},
