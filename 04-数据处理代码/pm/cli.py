@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """PM 数据处理入口
-用法（在 _work/pm 目录下）:
+用法（在 04-数据处理代码/pm 目录下）:
   python cli.py build --dump out      # 拉取 F1+F3 → 计算派生表 → 导出 CSV（本地验证，不连库）
   python cli.py build                 # 拉取 F1+F3 → 计算派生表 → upsert 落库（需配置 MySQL）
   python cli.py init-db               # 执行 db/schema.sql 建表

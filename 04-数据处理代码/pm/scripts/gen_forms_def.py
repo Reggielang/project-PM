@@ -1,14 +1,16 @@
 # -*- coding: utf-8 -*-
-"""从 all_schema_summary.json 生成 yida/forms_def.py（表单字段映射纯数据）
-用法: python scripts/gen_forms_def.py   （在 _work/pm 目录下）
-重新生成时机: 宜搭表单增删字段后，重拉 schema 更新 all_schema_summary.json 再执行
+"""历史脚本：从 all_schema_summary.json 生成 yida/forms_def.py（表单字段映射纯数据）。
+
+当前生产运行时直接使用已生成的 `yida/forms_def.py`，不会执行本脚本；更新表单
+schema 时才运行它。输入是仓库中的 `04-数据处理代码/all_schema_summary.json`，
+运行前必须重新检查字段快照和输出目标。
 """
 import json, io, sys
 from pathlib import Path
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 
-ROOT = Path(__file__).resolve().parents[1]      # _work/pm
+ROOT = Path(__file__).resolve().parents[1]      # 04-数据处理代码/pm
 SCHEMA = ROOT.parent / "all_schema_summary.json"
 OUT = ROOT / "yida" / "forms_def.py"
 
