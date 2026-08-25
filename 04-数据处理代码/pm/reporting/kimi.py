@@ -213,11 +213,18 @@ def parse_model_report(
             _MODEL_METADATA_MAX,
             progress_available=progress_available,
         ) or "下一报告周期前"
+        expected_output = _model_text(
+            item.get("expected_output", item.get("deliverable", "形成行动闭环并更新状态。")),
+            "recommended_actions[].expected_output",
+            _MODEL_METADATA_MAX,
+            progress_available=progress_available,
+        ) or "形成行动闭环并更新状态。"
         actions.append({
             "priority": _priority(item.get("priority")),
             "action": action,
             "owner_role": owner_role,
             "due_window": due_window,
+            "expected_output": expected_output,
         })
 
     summary = _model_text(
@@ -235,6 +242,9 @@ def parse_model_report(
             "owner_role": "项目负责人",
             "due_window": "下一报告周期前",
         }]
+
+    for action in actions:
+        action.setdefault("expected_output", "形成行动闭环并更新状态。")
 
     return {
         "management_summary": summary,

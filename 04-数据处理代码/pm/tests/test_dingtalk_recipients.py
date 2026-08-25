@@ -10,7 +10,7 @@ class _FakeYidaClient:
                 "data": {
                     "employeeField_mt6o071d": ["display-user-1", "display-user-2"],
                     "employeeField_mt6o071d_id": ["report-user-1", "report-user-2", "report-user-1"],
-                    "radioField_mt6s9n3x": "AI-report",
+                    "radioField_mt6s9n3x": "AI-week-report",
                     "selectField_mt6s9n3w": None,
                 }
             },

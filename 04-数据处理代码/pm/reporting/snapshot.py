@@ -18,6 +18,9 @@ REPORT_TABLES = (
     "v_alert",
 )
 
+# F1/F3 amount fields are stored in yuan; reports expose a single unit in wan.
+_YUAN_PER_WAN = 10000
+
 
 def _json_value(value: Any) -> Any:
     """将数据库中的 Decimal、日期等值转换为可安全传递给 JSON 的类型。"""
@@ -42,6 +45,11 @@ def _number(value: Any, default: float = 0) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+def _report_amount(value: Any) -> float:
+    """Convert a source amount from yuan to ten-thousand-yuan for reports."""
+    return round(_number(value) / _YUAN_PER_WAN, 4)
 
 
 def _rows(tables: Mapping[str, Sequence[Mapping[str, Any]]], name: str) -> list[dict[str, Any]]:
@@ -82,11 +90,11 @@ def build_report_snapshot(
         {
             "project_code": _text(row.get("project_code"), 64),
             "project_stage": _text(row.get("project_stage"), 80),
-            "approved_budget": _number(row.get("approved_budget")),
-            "cumulative_actual_usage": _number(row.get("cumulative_actual_usage")),
+            "approved_budget": _report_amount(row.get("approved_budget")),
+            "cumulative_actual_usage": _report_amount(row.get("cumulative_actual_usage")),
             "budget_usage_rate": _number(row.get("budget_usage_rate")),
             "cost_risk": _text(row.get("cost_risk"), 16),
-            "overspend_amount": _number(row.get("overspend_amount")),
+            "overspend_amount": _report_amount(row.get("overspend_amount")),
         }
         for row in cost_rows
         if _text(row.get("cost_risk")) not in {"", "无", "正常"}
@@ -136,8 +144,8 @@ def build_report_snapshot(
     yearly_cost_items = [
         {
             "year": int(_number(row.get("year"))),
-            "annual_budget": _number(row.get("annual_budget")),
-            "cumulative_actual_usage": _number(row.get("cumulative_actual_usage")),
+            "annual_budget": _report_amount(row.get("annual_budget")),
+            "cumulative_actual_usage": _report_amount(row.get("cumulative_actual_usage")),
         }
         for row in yearly_cost
     ]
@@ -145,6 +153,7 @@ def build_report_snapshot(
     return {
         "schema_version": 1,
         "period": period,
+        "amount_unit": "万元",
         "generated_at": generated_at.isoformat(timespec="seconds"),
         "data_as_of": _max_generated_at(alerts, generated_at),
         "overview": {
@@ -172,9 +181,15 @@ def build_report_snapshot(
             ],
         },
         "cost": {
-            "approved_budget_total": round(sum(_number(row.get("approved_budget")) for row in cost_rows), 4),
-            "actual_usage_total": round(sum(_number(row.get("cumulative_actual_usage")) for row in cost_rows), 4),
-            "overspend_total": round(sum(_number(row.get("overspend_amount")) for row in cost_rows), 4),
+            "approved_budget_total": _report_amount(
+                sum(_number(row.get("approved_budget")) for row in cost_rows)
+            ),
+            "actual_usage_total": _report_amount(
+                sum(_number(row.get("cumulative_actual_usage")) for row in cost_rows)
+            ),
+            "overspend_total": _report_amount(
+                sum(_number(row.get("overspend_amount")) for row in cost_rows)
+            ),
             "risk_projects": risk_projects,
             "yearly": yearly_cost_items,
         },

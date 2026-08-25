@@ -108,7 +108,7 @@ def _new_client(recipients: tuple[str, ...]) -> DingTalkRobotClient:
 
 
 def deliver_report(job_id: str, *, report: dict[str, Any]) -> dict[str, Any]:
-    """Send only the AI report to recipients configured by the YiDa AI-report route."""
+    """Send only the AI report to recipients configured by the YiDa AI-week-report route."""
     routes = resolve_recipient_routes()
     client = _new_client(routes.report_recipient_user_ids)
     if not client.recipients:

@@ -53,6 +53,8 @@ class DashboardWebTests(unittest.TestCase):
         self.assertIn("set('stage-cost-chart', rateColumns", html)
         self.assertIn("donut(rows(data.people?.department), 'department', 'project_count')", html)
         self.assertIn(".bar-fill { display: block;", html)
+        self.assertIn("const formatDateTime", html)
+        self.assertIn("set('served-at', `数据读取：${formatDateTime(data.servedAt)}`)", html)
 
     def test_stage_cost_is_aggregated_from_existing_cost_metric_rows(self):
         payload = build_dashboard_payload(
