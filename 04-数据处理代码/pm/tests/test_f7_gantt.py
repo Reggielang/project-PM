@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from gantt.f7 import fetch_f7_gantt_tasks, normalize_f7_instance
+from gantt.f7 import fetch_f7_gantt_tasks, normalize_f7_form_data, normalize_f7_instance
 from yida.client import YidaClient
 
 
@@ -17,15 +17,16 @@ def _field(field_id, component, value):
 
 def _schema():
     return [
-        {"fieldId": "project_type", "componentName": "SelectField", "label": "项目类型"},
-        {"fieldId": "project_name", "componentName": "SelectField", "label": "关联项目"},
-        {"fieldId": "table_process", "componentName": "TableField", "label": "工艺开发"},
+        {"fieldId": "form", "componentName": "FormContainer"},
+        {"fieldId": "project_type", "parentId": "form", "componentName": "SelectField", "label": "项目类型"},
+        {"fieldId": "project_name", "parentId": "form", "componentName": "SelectField", "label": "关联项目"},
+        {"fieldId": "table_process", "parentId": "form", "componentName": "TableField", "label": "工艺开发"},
         {"fieldId": "process_task", "parentId": "table_process", "componentName": "TextField", "label": "工艺开发-研究内容"},
         {"fieldId": "process_start", "parentId": "table_process", "componentName": "DateField", "label": "工艺开发-预计开始时间"},
         {"fieldId": "process_end", "parentId": "table_process", "componentName": "DateField", "label": "工艺开发-原计划完成时间"},
         {"fieldId": "process_owner", "parentId": "table_process", "componentName": "EmployeeField", "label": "工艺开发-负责人"},
         {"fieldId": "process_note", "parentId": "table_process", "componentName": "TextField", "label": "工艺开发-备注"},
-        {"fieldId": "table_stability", "componentName": "TableField", "label": "稳定性研究"},
+        {"fieldId": "table_stability", "parentId": "form", "componentName": "TableField", "label": "稳定性研究"},
         {"fieldId": "stability_task", "parentId": "table_stability", "componentName": "TextField", "label": "稳定性研究-研究内容"},
         {"fieldId": "stability_start", "parentId": "table_stability", "componentName": "DateField", "label": "稳定性研究-预计开始时间"},
         {"fieldId": "stability_end", "parentId": "table_stability", "componentName": "DateField", "label": "稳定性研究-原计划完成时间"},
@@ -62,6 +63,43 @@ def _instance():
 
 
 class F7GanttTests(unittest.TestCase):
+    def test_preserves_yida_subtable_row_id_when_present(self):
+        instance = _instance()
+        fields = json.loads(instance["instanceValue"])
+        fields[2]["fieldData"]["value"][0][0]["rowId"] = "ROW-PROCESS-1"
+        instance["instanceValue"] = json.dumps(fields, ensure_ascii=False)
+
+        result = normalize_f7_instance(_schema(), instance)
+
+        self.assertEqual(result["tasks"][0]["source_row_id"], "ROW-PROCESS-1")
+
+    def test_normalizes_current_form_data_response_with_multiple_subtables(self):
+        form_data = {
+            "project_type": "仿制药",
+            "project_name": "PM-001",
+            "table_process": [{
+                "process_task": "处方工艺确认",
+                "process_start": "2026-08-01",
+                "process_end": "2026-08-15",
+                "process_owner": [{"name": "张三"}],
+                "process_note": "按计划推进",
+            }],
+            "table_stability": [{
+                "stability_task": "加速稳定性考察",
+                "stability_start": "2026-08-05",
+                "stability_end": "2026-09-05",
+                "stability_owner": [{"name": "李四"}],
+                "stability_note": "",
+            }],
+        }
+
+        result = normalize_f7_form_data(_schema(), form_data, "F7-001")
+
+        self.assertEqual(result["project_name"], "PM-001")
+        self.assertEqual(len(result["tasks"]), 2)
+        self.assertEqual(result["tasks"][0]["source_table_id"], "table_process")
+        self.assertEqual(result["tasks"][1]["task_name"], "加速稳定性考察")
+
     def test_normalizes_different_subtables_with_the_same_field_contract(self):
         result = normalize_f7_instance(_schema(), _instance())
 

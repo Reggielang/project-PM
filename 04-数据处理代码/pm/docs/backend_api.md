@@ -733,3 +733,16 @@ docker compose up -d --build api worker bot
 ## 七、已删除：F7 外部填报、私有浏览与 F7→F8 回写
 
 旧版页面、OAuth 会话、Excel 上传回写、F7→F8 同步验收接口及其路由已经删除，不能再按旧文档配置域名、Cookie 或 `F7_INTERNAL_*` 参数。F8 仍作为独立宜搭表单保留，但当前 F7 机器人功能只读 F7，生成单项目 Excel，不写入 F8。
+## F7 子表到 F8 明细同步
+
+旧版 F7 外部填报、OAuth 会话和 Excel 上传回写已经删除。当前 F7 由宜搭表单直接维护；宜搭“集成&自动化”监听 F7 的创建成功、编辑成功、删除成功事件，调用 `POST /api/v1/yida/f7-task-sync`。
+
+请求体由自动化节点映射为：
+
+```json
+{"formInstanceId":"<F7实例ID>","eventType":"edited"}
+```
+
+接口只写入持久化队列，worker 再读取 F7 当前实例并更新 F8。F8 使用隐藏字段 `F7任务唯一标识` 定位任务；F7 删除的行保留在 F8 中并将 `当前状态` 更新为 `已失效`，不删除记录，以保护 F2 历史关联。
+
+F8 表单为 `FORM-41003C02F136422FA1D230482F32F36AZJ4F`，F7 表单为 `FORM-06E99D8B4BC8495FA528F5001DCEC856SWP5`。部署前必须确认 `.env` 中 `PM_F8_ACTIVE_STATUS` 与 `PM_F8_INACTIVE_STATUS` 和 F8 实际选项值完全一致。

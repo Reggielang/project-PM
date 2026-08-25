@@ -144,6 +144,8 @@ CREATE TABLE IF NOT EXISTS `api_jobs` (
   `dry_run` TINYINT(1) NOT NULL DEFAULT 0,
   `project_code` VARCHAR(100) NULL,
   `source_job_id` CHAR(36) NULL,
+  `source_instance_id` VARCHAR(200) NULL,
+  `source_event` VARCHAR(20) NULL,
   `requested_by_user_id` VARCHAR(200) NULL,
   `idempotency_key` VARCHAR(100) NULL,
   `worker_id` VARCHAR(100) NULL,

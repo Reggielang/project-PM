@@ -49,6 +49,19 @@ class F7ExportRequest(BaseModel):
     project_code: str = Field(alias="projectCode", min_length=1, max_length=100)
 
 
+class F7TaskSyncRequest(BaseModel):
+    """Payload mapped by YiDa form-event automation to the source instance."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    form_instance_id: str = Field(alias="formInstanceId", min_length=1, max_length=200)
+    event_type: str = Field(
+        default="edited",
+        alias="eventType",
+        pattern="^(create|created|edit|edited|update|updated|delete|deleted|delete_success)$",
+    )
+
+
 class JobAccepted(BaseModel):
     """Response returned immediately after a durable queue write."""
 
@@ -347,6 +360,33 @@ def queue_f7_export(
         job_type="F7_EXPORT",
         project_code=project_code,
         idempotency_key=_validate_idempotency_key(idempotency_key),
+    )
+    return {"job_id": job["job_id"], "status": job["status"]}
+
+
+@app.post(
+    "/api/v1/yida/f7-task-sync",
+    response_model=JobAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_api_key)],
+)
+def queue_f7_task_sync(payload: F7TaskSyncRequest):
+    """Queue one F7 create/edit/delete event for F8 materialization."""
+    source_instance_id = payload.form_instance_id.strip()
+    if not source_instance_id:
+        raise HTTPException(status_code=422, detail="formInstanceId must not be blank.")
+    event = payload.event_type.lower()
+    if event in {"create", "created"}:
+        event = "created"
+    elif event in {"edit", "edited", "update", "updated"}:
+        event = "edited"
+    else:
+        event = "deleted"
+    job, _created = engine.create_api_job(
+        job_type="F7_TASK_SYNC",
+        source_instance_id=source_instance_id,
+        source_event=event,
+        idempotency_key=None,
     )
     return {"job_id": job["job_id"], "status": job["status"]}
 

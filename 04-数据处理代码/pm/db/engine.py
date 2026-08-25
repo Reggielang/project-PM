@@ -86,10 +86,22 @@ def _ensure_api_job_columns(cur):
             "AFTER `project_code`"
         )
         migrated += 1
+    if "source_instance_id" not in existing:
+        cur.execute(
+            "ALTER TABLE `api_jobs` ADD COLUMN `source_instance_id` VARCHAR(200) NULL "
+            "AFTER `source_job_id`"
+        )
+        migrated += 1
+    if "source_event" not in existing:
+        cur.execute(
+            "ALTER TABLE `api_jobs` ADD COLUMN `source_event` VARCHAR(20) NULL "
+            "AFTER `source_instance_id`"
+        )
+        migrated += 1
     if "requested_by_user_id" not in existing:
         cur.execute(
             "ALTER TABLE `api_jobs` ADD COLUMN `requested_by_user_id` VARCHAR(200) NULL "
-            "AFTER `source_job_id`"
+            "AFTER `source_event`"
         )
         migrated += 1
     return migrated
@@ -214,7 +226,8 @@ def save_ai_report_run(record):
 
 def create_api_job(
     *, job_type, period=None, dry_run=False, project_code=None, source_job_id=None,
-    requested_by_user_id=None, idempotency_key=None
+    source_instance_id=None, source_event=None, requested_by_user_id=None,
+    idempotency_key=None
 ):
     """Create a durable job, returning an existing one for a retried request key."""
     job_id = str(uuid4())
@@ -225,11 +238,12 @@ def create_api_job(
                 cur.execute(
                     """
                     INSERT INTO `api_jobs`
-                    (`job_id`, `job_type`, `status`, `period`, `dry_run`, `project_code`, `source_job_id`, `requested_by_user_id`, `idempotency_key`)
-                    VALUES (%s, %s, 'QUEUED', %s, %s, %s, %s, %s, %s)
+                    (`job_id`, `job_type`, `status`, `period`, `dry_run`, `project_code`, `source_job_id`,
+                     `source_instance_id`, `source_event`, `requested_by_user_id`, `idempotency_key`)
+                    VALUES (%s, %s, 'QUEUED', %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     [job_id, job_type, period, int(dry_run), project_code, source_job_id,
-                     requested_by_user_id, idempotency_key],
+                     source_instance_id, source_event, requested_by_user_id, idempotency_key],
                 )
                 return {"job_id": job_id, "status": "QUEUED"}, True
             except Exception as exc:
@@ -264,6 +278,7 @@ def get_api_job(job_id):
             cur.execute(
                 """
                 SELECT `job_id`, `job_type`, `status`, `period`, `dry_run`, `project_code`, `source_job_id`,
+                       `source_instance_id`, `source_event`,
                        `requested_by_user_id`, `report_id`, `result_json`,
                        `created_at`, `started_at`, `completed_at`
                 FROM `api_jobs` WHERE `job_id`=%s
