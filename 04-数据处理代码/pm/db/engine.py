@@ -18,6 +18,12 @@ DASHBOARD_TABLES = (
     "kpi_overview", "v1_stage_dist", "v2_yearly_target", "v2_lag_list",
     "v3_dept", "v4_cost", "v4_cost_yearly", "v_alert",
 )
+DASHBOARD_SNAPSHOT_TABLES = (
+    "kpi_overview", "v1_stage_dist", "v1_type_dist", "v1_category_top10",
+    "v2_yearly_target", "v2_lag_list", "v2_s_curve", "v2_heatmap",
+    "v2_roll_forecast", "v3_dept", "v3_project_team", "v4_cost",
+    "v4_cost_yearly", "v_alert",
+)
 
 
 def _migrate_column_names(cur):
@@ -78,6 +84,12 @@ def _ensure_api_job_columns(cur):
         cur.execute(
             "ALTER TABLE `api_jobs` ADD COLUMN `source_job_id` CHAR(36) NULL "
             "AFTER `project_code`"
+        )
+        migrated += 1
+    if "requested_by_user_id" not in existing:
+        cur.execute(
+            "ALTER TABLE `api_jobs` ADD COLUMN `requested_by_user_id` VARCHAR(200) NULL "
+            "AFTER `source_job_id`"
         )
         migrated += 1
     return migrated
@@ -151,10 +163,9 @@ def upsert_many(table, rows):
     return n
 
 
-def fetch_dashboard_tables(table_names=DASHBOARD_TABLES):
-    """只读 AI 报告所需的指标白名单，避免把明细或敏感数据发送到模型。"""
+def _fetch_dashboard_tables(table_names, allowed_names):
     names = tuple(table_names)
-    unknown = set(names) - set(DASHBOARD_TABLES)
+    unknown = set(names) - set(allowed_names)
     if unknown:
         raise ValueError(f"Unsupported dashboard tables: {sorted(unknown)}")
     conn = get_conn()
@@ -167,6 +178,16 @@ def fetch_dashboard_tables(table_names=DASHBOARD_TABLES):
             return result
     finally:
         conn.close()
+
+
+def fetch_dashboard_tables(table_names=DASHBOARD_TABLES):
+    """只读 AI 报告所需的指标白名单，避免把明细或敏感数据发送到模型。"""
+    return _fetch_dashboard_tables(table_names, DASHBOARD_TABLES)
+
+
+def fetch_dashboard_snapshot_tables():
+    """读取驾驶舱所需的 14 张已计算指标表，不读取宜达原始表单明细。"""
+    return _fetch_dashboard_tables(DASHBOARD_SNAPSHOT_TABLES, DASHBOARD_SNAPSHOT_TABLES)
 
 
 def save_ai_report_run(record):
@@ -192,7 +213,8 @@ def save_ai_report_run(record):
 
 
 def create_api_job(
-    *, job_type, period=None, dry_run=False, project_code=None, source_job_id=None, idempotency_key=None
+    *, job_type, period=None, dry_run=False, project_code=None, source_job_id=None,
+    requested_by_user_id=None, idempotency_key=None
 ):
     """Create a durable job, returning an existing one for a retried request key."""
     job_id = str(uuid4())
@@ -203,10 +225,11 @@ def create_api_job(
                 cur.execute(
                     """
                     INSERT INTO `api_jobs`
-                    (`job_id`, `job_type`, `status`, `period`, `dry_run`, `project_code`, `source_job_id`, `idempotency_key`)
-                    VALUES (%s, %s, 'QUEUED', %s, %s, %s, %s, %s)
+                    (`job_id`, `job_type`, `status`, `period`, `dry_run`, `project_code`, `source_job_id`, `requested_by_user_id`, `idempotency_key`)
+                    VALUES (%s, %s, 'QUEUED', %s, %s, %s, %s, %s, %s)
                     """,
-                    [job_id, job_type, period, int(dry_run), project_code, source_job_id, idempotency_key],
+                    [job_id, job_type, period, int(dry_run), project_code, source_job_id,
+                     requested_by_user_id, idempotency_key],
                 )
                 return {"job_id": job_id, "status": "QUEUED"}, True
             except Exception as exc:
@@ -240,7 +263,8 @@ def get_api_job(job_id):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT `job_id`, `job_type`, `status`, `period`, `dry_run`, `project_code`, `source_job_id`, `report_id`, `result_json`,
+                SELECT `job_id`, `job_type`, `status`, `period`, `dry_run`, `project_code`, `source_job_id`,
+                       `requested_by_user_id`, `report_id`, `result_json`,
                        `created_at`, `started_at`, `completed_at`
                 FROM `api_jobs` WHERE `job_id`=%s
                 """,
@@ -390,6 +414,62 @@ def save_gantt_chart_artifact(
         with conn.cursor() as cur:
             cur.execute(sql, values)
             return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def save_f7_export_artifact(
+    *, export_id, job_id, project_code, source_instance_id, file_name,
+    task_count, skipped_row_count, xlsx_blob
+):
+    """Persist one generated F7 Excel file with a checksum for delivery and audit."""
+    if not isinstance(xlsx_blob, bytes) or not xlsx_blob.startswith(b"PK\x03\x04"):
+        raise ValueError("F7 export must be non-empty XLSX bytes.")
+    sql = """
+        INSERT INTO `f7_export_artifacts`
+        (`export_id`, `job_id`, `project_code`, `source_instance_id`, `file_name`,
+         `task_count`, `skipped_row_count`, `xlsx_blob`, `xlsx_sha256`)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON DUPLICATE KEY UPDATE `export_id`=`export_id`
+    """
+    values = [
+        export_id, job_id, project_code, source_instance_id, file_name,
+        task_count, skipped_row_count, xlsx_blob, hashlib.sha256(xlsx_blob).hexdigest(),
+    ]
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, values)
+            return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def fetch_f7_export_artifact(export_id):
+    """Read one persisted F7 Excel artifact for an authenticated delivery route."""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT `export_id`, `job_id`, `project_code`, `source_instance_id`,
+                       `file_name`, `task_count`, `skipped_row_count`, `xlsx_blob`, `xlsx_sha256`
+                FROM `f7_export_artifacts` WHERE `export_id`=%s
+                """,
+                [export_id],
+            )
+            return cur.fetchone()
+    finally:
+        conn.close()
+
+
+def delete_f7_export_artifacts(job_id):
+    """Remove an export artifact if its worker job failed before completion."""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM `f7_export_artifacts` WHERE `job_id`=%s", [job_id])
+            return cur.rowcount
     finally:
         conn.close()
 

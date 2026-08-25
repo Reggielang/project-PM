@@ -51,6 +51,14 @@ DINGTALK_ROBOT = {
     "api_base": API_BASE,
 }
 
+# Optional command allowlist. An empty value means the installed DingTalk app
+# may receive the command from any authenticated Stream sender; the command
+# still requires one explicit project code and never accepts an all-project
+# export. Configure this list when the bot should be restricted further.
+DINGTALK_F7_COMMAND_USER_IDS = frozenset(
+    item.strip() for item in os.environ.get("DINGTALK_F7_COMMAND_USER_IDS", "").split(",") if item.strip()
+)
+
 
 def _optional_int_env(name, default):
     """读取可选整数配置；空值表示由下游服务决定上限。"""

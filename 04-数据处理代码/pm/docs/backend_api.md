@@ -17,8 +17,9 @@
 | `reportPushJobId` | 留空 | 创建“生成并推送报告”任务后填写 |
 | `ganttPushJobId` | 留空 | 创建“生成并推送甘特图”任务后填写 |
 | `deliveryRetryJobId` | 留空 | 创建钉钉失败投递重试任务后填写 |
+| `f7ExportJobId` | 留空 | 创建指定项目 F7 Excel 导出任务后填写 |
 
-后文 URL 中的 `{{baseUrl}}`、`{{apiKey}}`、`{{jobId}}`、`{{reportId}}`、`{{ganttJobId}}`、`{{chartId}}` 都是 Postman 环境变量。
+后文 URL 中的 `{{baseUrl}}`、`{{apiKey}}`、`{{jobId}}`、`{{reportId}}`、`{{ganttJobId}}`、`{{chartId}}`、`{{f7ExportJobId}}` 都是 Postman 环境变量。
 
 ## 二、接口总览
 
@@ -27,12 +28,15 @@
 | GET | `/healthz` | 无 | 无 | 检查 API 进程是否存活 |
 | GET | `/readyz` | 无 | 无 | 检查 API 配置和 MySQL 是否可用 |
 | POST | `/api/v1/dashboard/refresh` | 无 | `X-API-Key` | 异步刷新宜搭数据 |
+| GET | `/api/v1/dashboard/snapshot/rows` | 无 | `X-API-Key` | 一次返回驾驶舱快照行，供宜搭自动化写入本地表 |
 | POST | `/api/v1/reports` | JSON | `X-API-Key` | 先刷新数据，再生成报告 |
 | GET | `/api/v1/jobs/{jobId}` | 无 | `X-API-Key` | 查询异步任务状态 |
 | GET | `/api/v1/reports/{reportId}` | 无 | `X-API-Key` | 获取报告正文和钉钉载荷 |
 | POST | `/api/v1/gantt-charts` | 可选 JSON | `X-API-Key` | 异步生成全部或指定 F7 项目甘特图 |
 | GET | `/api/v1/gantt-charts/{ganttJobId}` | 无 | `X-API-Key` | 查询 F7 生成状态和图片清单 |
 | GET | `/api/v1/gantt-charts/{ganttJobId}/images/{chartId}` | 无 | `X-API-Key` | 下载一张 PNG 甘特图 |
+| POST | `/api/v1/f7/exports` | JSON：`projectCode` | `X-API-Key` | 只异步导出一个指定 F7 项目的模板 Excel；不支持全部 |
+| GET | `/api/v1/f7/exports/{jobId}/file` | 无 | `X-API-Key` | F7 导出任务成功后下载 Excel |
 | POST | `/api/v1/dingtalk/reports` | JSON | `X-API-Key` | 刷新、生成 AI 报告，并仅推送给报告收件人 |
 | POST | `/api/v1/dingtalk/gantt-charts` | 可选 JSON | `X-API-Key` | 生成 F7 甘特图，并仅推送给甘特图收件人 |
 | GET | `/api/v1/dingtalk/deliveries/{jobId}` | 无 | `X-API-Key` | 查询一条钉钉投递任务的安全汇总状态 |
@@ -118,6 +122,49 @@ Headers：
 {
   "jobId": "6c3b8a2a-4f44-4d70-bf14-3d7c0c9b9e01",
   "status": "QUEUED"
+}
+```
+
+### 3.2 读取驾驶舱快照行
+
+这个接口与刷新接口分开。宜搭自动化同步本地表时调用本接口，不要把
+`POST /api/v1/dashboard/refresh` 的 `202 QUEUED` 响应当作驾驶舱数据。
+
+Postman 设置：
+
+| 项目 | 内容 |
+| --- | --- |
+| Method | `GET` |
+| URL | `{{baseUrl}}/api/v1/dashboard/snapshot/rows` |
+| Authorization | `No Auth` |
+| Body | `none` |
+
+Headers：
+
+| Key | Value | 必填 |
+| --- | --- | --- |
+| `X-API-Key` | `{{apiKey}}` | 是 |
+
+成功返回 `200`。`rows` 中每一项可按 `snapshotKey` 在宜搭本地快照表中更新或新增：
+
+`servedAt` 是接口读取数据库的时间，不代表源宜搭表单最后修改时间；宜搭本地表可把
+`snapshotTime` 保存下来用于标识本次同步批次。
+
+```json
+{
+  "schemaVersion": 1,
+  "servedAt": "2026-08-25T10:00:00+08:00",
+  "rows": [
+    {
+      "snapshotKey": "kpi_overview:[1]:project_total",
+      "snapshotTime": "2026-08-25T10:00:00+08:00",
+      "dataset": "kpi_overview",
+      "recordKey": "[1]",
+      "metric": "project_total",
+      "value": 139,
+      "text": "139"
+    }
+  ]
 }
 ```
 
@@ -573,3 +620,116 @@ F7 甘特图查询/下载顺序：创建生成任务 → 查询 `ganttJobId` 状
 | `503` | API 密钥未配置或 MySQL 尚未就绪 |
 | `409` | F7 甘特图任务尚未完成，暂不能下载图片 |
 | `500` | F7 图片记录损坏或校验和不一致；需查看受限服务日志 |
+
+## 六、F7 指定项目模板 Excel 导出
+
+外部填报页面、OAuth 会话、Excel 回写和私有浏览已经下线。现在只读宜搭 F7，导出一个明确指定的项目，并把 Excel 作为产物保存到 MySQL；不支持导出全部项目。
+
+### 1. 创建指定项目导出任务
+
+Postman 设置：
+
+| 项目 | 内容 |
+| --- | --- |
+| Method | `POST` |
+| URL | `{{baseUrl}}/api/v1/f7/exports` |
+| Authorization | `No Auth` |
+| Headers | `X-API-Key: {{apiKey}}`、`Content-Type: application/json`、`Idempotency-Key: f7-export-AC051-001` |
+| Body | `raw` → `JSON` |
+
+请求体：
+
+```json
+{
+  "projectCode": "AC051"
+}
+```
+
+成功返回 `202`：
+
+```json
+{
+  "jobId": "11111111-2222-3333-4444-555555555555",
+  "status": "QUEUED"
+}
+```
+
+以下请求均返回 `422`，不会写入队列：
+
+```json
+{"projectCode":"全部"}
+```
+
+```json
+{"projectCode":"AC051,FC181"}
+```
+
+### 2. 查询任务状态
+
+```text
+GET {{baseUrl}}/api/v1/jobs/{{jobId}}
+Header: X-API-Key = {{apiKey}}
+```
+
+成功后返回 `jobType=F7_EXPORT`、`status=SUCCEEDED` 和安全的 `f7Export` 元数据：
+
+```json
+{
+  "jobId": "11111111-2222-3333-4444-555555555555",
+  "jobType": "F7_EXPORT",
+  "status": "SUCCEEDED",
+  "projectCode": "AC051",
+  "f7Export": {
+    "artifactId": "22222222-3333-4444-5555-666666666666",
+    "projectCode": "AC051",
+    "taskCount": 12,
+    "skippedRowCount": 1,
+    "fileName": "F7-AC051.xlsx"
+  }
+}
+```
+
+### 3. 下载 Excel 文件
+
+```text
+GET {{baseUrl}}/api/v1/f7/exports/{{jobId}}/file
+Header: X-API-Key = {{apiKey}}
+```
+
+任务未成功时返回 `409`；成功时返回 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` 文件流。文件内容套用已解密的 `assets/F7模板_1.xlsx`，只填充请求项目的 F7 子表任务；未排期行保留为空，不伪造日期。
+
+### 4. 钉钉机器人命令
+
+钉钉应用启用 Stream 消息接收后，向机器人发送：
+
+```text
+导出F7 AC051
+```
+
+也支持：
+
+```text
+F7导出 AC051
+```
+
+机器人立即回复任务编号；worker 完成后以 `sampleFile` 将 `F7-AC051.xlsx` 只发送给该命令发送人。普通聊天不触发任务；空项目、多项目和 `全部/所有/*` 会回复格式提示。Stream 不需要回调域名或 HTTPS。
+
+服务器 `.env` 至少配置：
+
+```dotenv
+DINGTALK_APP_KEY=<企业内部应用 AppKey>
+DINGTALK_APP_SECRET=<企业内部应用 AppSecret>
+DINGTALK_ROBOT_CODE=<应用内机器人 RobotCode>
+# 可选：逗号分隔的允许发起人 userid
+DINGTALK_F7_COMMAND_USER_IDS=
+```
+
+Compose 启动：
+
+```text
+docker compose up -d --build api worker bot
+```
+
+## 七、已删除：F7 外部填报、私有浏览与 F7→F8 回写
+
+旧版页面、OAuth 会话、Excel 上传回写、F7→F8 同步验收接口及其路由已经删除，不能再按旧文档配置域名、Cookie 或 `F7_INTERNAL_*` 参数。F8 仍作为独立宜搭表单保留，但当前 F7 机器人功能只读 F7，生成单项目 Excel，不写入 F8。

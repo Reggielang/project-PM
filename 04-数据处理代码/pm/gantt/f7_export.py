@@ -1,0 +1,187 @@
+"""Export one current F7 project into the business Excel layout."""
+from __future__ import annotations
+
+from copy import copy
+from datetime import date, datetime
+from io import BytesIO
+from pathlib import Path
+import re
+from typing import Any, Mapping
+
+from openpyxl import load_workbook
+
+from gantt.f7 import F7_FORM_UUID, normalize_f7_instance
+
+
+_PROJECT_CODE_PATTERN = re.compile(r"^[^\\/:*?\"<>|\r\n]{1,100}$")
+_TEMPLATE_NAMES = ("F7模板_1.xlsx", "F7_template.xlsx", "F7模板.xlsx")
+_SINGLE_PROJECT_ERROR = "A single valid F7 project code is required; exporting all or multiple projects is not supported."
+_HEADER_ROW = 1
+_SECTION_STYLE_ROW = 2
+_TASK_STYLE_ROW = 3
+
+
+def _template_path() -> Path:
+    """Resolve the checked-in decrypted F7 template, preferring the approved copy."""
+    roots = [Path(__file__).resolve().parents[3] / "assets", Path("/app/assets")]
+    for assets in roots:
+        for name in _TEMPLATE_NAMES:
+            candidate = assets / name
+            if candidate.is_file():
+                return candidate
+    raise FileNotFoundError("F7 Excel template is not available.")
+
+
+def _validate_project_code(project_code: str) -> str:
+    """Require one exact project code; all-project export is intentionally unsupported."""
+    value = str(project_code or "").strip()
+    if (
+        not value
+        or value.lower() in {"all", "*", "全部", "所有"}
+        or any(separator in value for separator in (",", "，", "、", "\n", "\r", "\t", " "))
+        or not _PROJECT_CODE_PATTERN.fullmatch(value)
+    ):
+        raise ValueError(_SINGLE_PROJECT_ERROR)
+    return value
+
+
+def _instance_payload(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Adapt the Yida client record to the F7 normalizer contract."""
+    return {
+        "formInstanceId": record.get("inst_id"),
+        "instanceValue": record.get("instance_value"),
+        "version": record.get("version"),
+        "createdTimeGMT": record.get("create_time"),
+        "modifiedTimeGMT": record.get("modified_time"),
+    }
+
+
+def fetch_f7_project_for_export(client: Any, project_code: str) -> dict[str, Any]:
+    """Read exactly one F7 instance by linked project code for export."""
+    selected = _validate_project_code(project_code)
+    schema_items = client.fetch_definition(F7_FORM_UUID).get("result") or []
+    matches: list[dict[str, Any]] = []
+    for record in client.fetch_all(F7_FORM_UUID):
+        if not record.get("instance_value"):
+            continue
+        normalized = normalize_f7_instance(schema_items, _instance_payload(record))
+        if str(normalized.get("project_name") or "").strip() == selected:
+            matches.append(normalized)
+    if not matches:
+        raise ValueError(f"F7 project not found: {selected}")
+    if len(matches) > 1:
+        raise ValueError(f"F7 project code is not unique: {selected}")
+    return matches[0]
+
+
+def _capture_row_style(sheet, source_row: int) -> dict[str, Any]:
+    """Capture a template row before data rows are removed from the sheet."""
+    return {
+        "height": sheet.row_dimensions[source_row].height,
+        "cells": [copy(sheet.cell(source_row, column)._style) for column in range(1, sheet.max_column + 1)],
+    }
+
+
+def _copy_row_style(
+    sheet, source_row: int, target_row: int, snapshot: Mapping[str, Any] | None = None
+) -> None:
+    """Copy the template's visual row style without copying values."""
+    if snapshot is None:
+        height = sheet.row_dimensions[source_row].height
+        styles = [sheet.cell(source_row, column)._style for column in range(1, sheet.max_column + 1)]
+    else:
+        height = snapshot["height"]
+        styles = snapshot["cells"]
+    sheet.row_dimensions[target_row].height = height
+    for column in range(1, sheet.max_column + 1):
+        target = sheet.cell(target_row, column)
+        target._style = copy(styles[column - 1])
+
+
+def _month_number(value: Any) -> float | None:
+    """Render an ISO date as the template's YYYY.MM numeric month value."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, datetime):
+        value = value.date()
+    if isinstance(value, date):
+        return value.year + value.month / 100
+    text = str(value).strip()
+    match = re.match(r"^(\d{4})-(\d{1,2})", text)
+    if not match:
+        return None
+    return int(match.group(1)) + int(match.group(2)) / 100
+
+
+def _write_task_row(sheet, row_number: int, task: Mapping[str, Any]) -> None:
+    """Write one F7 task into the template's merged-column layout."""
+    sheet.cell(row_number, 2).value = task.get("task_name") or ""
+    for column in (5, 8):
+        cell = sheet.cell(row_number, column)
+        cell.value = _month_number(task.get("planned_start" if column == 5 else "planned_end"))
+        cell.number_format = "0.00"
+    sheet.cell(row_number, 11).value = task.get("owner") or ""
+    sheet.cell(row_number, 12).value = task.get("note") or ""
+
+
+def build_f7_workbook(project: Mapping[str, Any], template_path: str | Path | None = None) -> bytes:
+    """Build one workbook while retaining the checked-in template's header and styling."""
+    project_name = _validate_project_code(str(project.get("project_name") or ""))
+    template = Path(template_path) if template_path else _template_path()
+    workbook = load_workbook(template)
+    sheet = workbook.active
+    section_style = _SECTION_STYLE_ROW
+    task_style = _TASK_STYLE_ROW
+    section_snapshot = _capture_row_style(sheet, section_style)
+    task_snapshot = _capture_row_style(sheet, task_style)
+    for merged in list(sheet.merged_cells.ranges):
+        if merged.min_row > _HEADER_ROW:
+            sheet.unmerge_cells(str(merged))
+    if sheet.max_row > _HEADER_ROW:
+        sheet.delete_rows(_HEADER_ROW + 1, sheet.max_row - _HEADER_ROW)
+
+    sections: dict[str, list[Mapping[str, Any]]] = {}
+    for task in project.get("all_tasks") or []:
+        group = str(task.get("task_group") or "未分组").strip() or "未分组"
+        sections.setdefault(group, []).append(task)
+    if not sections:
+        raise ValueError(f"F7 project has no task rows: {project_name}")
+
+    row_number = _HEADER_ROW + 1
+    for serial_number, (group, tasks) in enumerate(sections.items(), start=1):
+        _copy_row_style(sheet, section_style, row_number, section_snapshot)
+        sheet.cell(row_number, 1).value = serial_number
+        sheet.merge_cells(start_row=row_number, start_column=2, end_row=row_number, end_column=14)
+        sheet.cell(row_number, 2).value = group
+        row_number += 1
+        for task in tasks:
+            _copy_row_style(sheet, task_style, row_number, task_snapshot)
+            for start_column, end_column in ((2, 4), (5, 7), (8, 10), (12, 14)):
+                sheet.merge_cells(
+                    start_row=row_number,
+                    start_column=start_column,
+                    end_row=row_number,
+                    end_column=end_column,
+                )
+            _write_task_row(sheet, row_number, task)
+            row_number += 1
+
+    sheet.title = project_name[:31]
+    workbook.properties.title = f"F7项目任务进度表-{project_name}"
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+def export_f7_project_xlsx(client: Any, project_code: str, template_path: str | Path | None = None) -> dict[str, Any]:
+    """Return one auditable project export; this function never accepts an all-project request."""
+    project = fetch_f7_project_for_export(client, project_code)
+    data = build_f7_workbook(project, template_path)
+    return {
+        "projectCode": str(project["project_name"]),
+        "sourceInstanceId": str(project.get("source_instance_id") or ""),
+        "taskCount": len(project.get("all_tasks") or []),
+        "skippedRowCount": len(project.get("skipped_rows") or []),
+        "fileName": f"F7-{project['project_name']}.xlsx",
+        "xlsx": data,
+    }

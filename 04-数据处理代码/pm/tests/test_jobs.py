@@ -49,6 +49,50 @@ class JobExecutionTests(unittest.TestCase):
         self.assertEqual(result, {"gantt": {"chartCount": 1, "charts": []}})
         generate_gantt.assert_called_once_with("gantt-job-001", project_code="AC051")
 
+    @patch("api.jobs.f7_export_service.generate_f7_export")
+    def test_f7_export_generates_one_requested_project(self, generate_export):
+        generate_export.return_value = {
+            "artifactId": "export-001", "projectCode": "AC051", "taskCount": 2
+        }
+
+        result = execute_job({
+            "job_id": "f7-export-job-001", "job_type": "F7_EXPORT", "project_code": "AC051"
+        })
+
+        self.assertEqual(result, {"f7Export": generate_export.return_value})
+        generate_export.assert_called_once_with("f7-export-job-001", project_code="AC051")
+
+    @patch("api.jobs.f7_export_service.generate_f7_export")
+    def test_f7_export_never_allows_a_missing_project(self, generate_export):
+        generate_export.side_effect = ValueError("A single valid F7 project code is required")
+
+        with self.assertRaisesRegex(ValueError, "single valid F7 project code"):
+            execute_job({"job_id": "f7-export-job-001", "job_type": "F7_EXPORT", "project_code": None})
+
+        generate_export.assert_called_once_with("f7-export-job-001", project_code=None)
+
+    @patch("api.jobs.dingtalk_service.deliver_f7_export")
+    @patch("api.jobs.f7_export_service.generate_f7_export")
+    def test_f7_export_push_sends_the_workbook_to_the_requesting_user(
+        self, generate_export, deliver_export
+    ):
+        generate_export.return_value = {
+            "artifactId": "export-001", "projectCode": "AC051", "taskCount": 2
+        }
+        deliver_export.return_value = {"status": "SENT", "total": 1}
+
+        result = execute_job({
+            "job_id": "f7-export-push-001", "job_type": "F7_EXPORT_PUSH",
+            "project_code": "AC051", "requested_by_user_id": "user-001",
+        })
+
+        self.assertEqual(result["delivery"]["status"], "SENT")
+        generate_export.assert_called_once_with("f7-export-push-001", project_code="AC051")
+        deliver_export.assert_called_once_with(
+            "f7-export-push-001", export=generate_export.return_value,
+            recipient_user_id="user-001",
+        )
+
     @patch("api.jobs.dingtalk_service.deliver_report")
     @patch("api.jobs.report_service.generate_project_report")
     @patch("api.jobs.dashboard_service.refresh_dashboard")
@@ -116,3 +160,19 @@ class JobExecutionTests(unittest.TestCase):
 
         delete_artifacts.assert_called_once_with("gantt-job-001")
         fail_job.assert_called_once_with("gantt-job-001", error_message="Job execution failed.")
+
+    @patch("api.worker.engine.delete_f7_export_artifacts")
+    @patch("api.worker.engine.fail_api_job")
+    @patch("api.worker.execute_job", side_effect=RuntimeError("delivery failed"))
+    @patch("api.worker.engine.claim_next_api_job")
+    def test_failed_f7_export_push_removes_partial_excel(
+        self, claim_job, execute_job_mock, fail_job, delete_artifacts
+    ):
+        claim_job.return_value = {"job_id": "f7-export-push-001", "job_type": "F7_EXPORT_PUSH"}
+
+        self.assertTrue(run_once())
+
+        delete_artifacts.assert_called_once_with("f7-export-push-001")
+        fail_job.assert_called_once_with(
+            "f7-export-push-001", error_message="Job execution failed."
+        )

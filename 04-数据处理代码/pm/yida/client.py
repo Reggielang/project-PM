@@ -9,6 +9,7 @@ import json, os, time, urllib.request, urllib.error
 
 SEARCH_URL = "/yida/forms/instances/search"
 INST_URL = "/yida/forms/instances/{inst_id}"
+INST_COMPONENTS_URL = "/yida/forms/instances/components"
 FORM_DEFINITION_URL = "/yida/forms/definitions/{app_type}/{form_uuid}"
 
 
@@ -144,13 +145,23 @@ class YidaClient:
         q = f"?appType={self.app_type}&systemToken={self.system_token}&userId={self.user_id}&formUuid={form_uuid}"
         return self._api("GET", path + q)
 
-    def put(self, form_uuid, inst_id, update_data: dict):
-        """更新实例；返回 (status, body)。注意：200 也可能静默丢弃，需 fetch_inst 回读"""
-        return self._req("PUT", self.api_base() + INST_URL.format(inst_id=inst_id), {
+    def create(self, form_uuid, form_data: dict):
+        """Create one form instance; callers remain responsible for read-back validation."""
+        return self._req("POST", self.api_base() + "/yida/forms/instances", {
             "formUuid": form_uuid, "appType": self.app_type,
             "systemToken": self.system_token, "userId": self.user_id,
-            "formInstanceId": inst_id,
+            "formDataJson": json.dumps(form_data, ensure_ascii=False),
+        })
+
+    def put(self, form_uuid, inst_id, update_data: dict):
+        """更新实例；返回 (status, body)。注意：200 也可能静默丢弃，需 fetch_inst 回读"""
+        return self._req("PUT", self.api_base() + INST_COMPONENTS_URL, {
+            "formUuid": form_uuid, "appType": self.app_type,
+            "systemToken": self.system_token, "userId": self.user_id,
+            "formInstanceIdList": [inst_id],
             "updateFormDataJson": json.dumps(update_data, ensure_ascii=False),
+            "ignoreEmpty": False,
+            "useLatestFormSchemaVersion": True,
         })
 
     def put_and_verify(self, form_uuid, inst_id, update_data: dict, get_field, tolerate=1e-6):

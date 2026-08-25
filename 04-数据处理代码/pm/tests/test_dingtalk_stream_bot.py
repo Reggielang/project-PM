@@ -1,0 +1,47 @@
+"""Tests for Stream message handling without opening a network connection."""
+import asyncio
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from dingtalk.stream_bot import handle_incoming_message
+
+
+class _Handler:
+    def __init__(self):
+        self.replies = []
+
+    def reply_text(self, text, incoming):
+        self.replies.append((text, incoming))
+
+
+class DingTalkStreamBotTests(unittest.TestCase):
+    def test_accepts_one_project_and_replies_with_job_id(self):
+        handler = _Handler()
+        incoming = SimpleNamespace(
+            message_type="text", text=SimpleNamespace(content="导出F7 AC051"),
+            sender_staff_id="user-001", sender_id=None, message_id="message-001",
+        )
+        with patch(
+            "dingtalk.stream_bot.submit_f7_export_command",
+            return_value=(SimpleNamespace(project_code="AC051"), {
+                "jobId": "job-001", "created": True,
+            }),
+        ):
+            result = asyncio.run(handle_incoming_message(handler, incoming))
+        self.assertEqual(result, "accepted")
+        self.assertIn("job-001", handler.replies[0][0])
+
+    def test_replies_with_bounded_help_for_all_projects(self):
+        handler = _Handler()
+        incoming = SimpleNamespace(
+            message_type="text", text=SimpleNamespace(content="导出F7 全部"),
+            sender_staff_id="user-001", sender_id=None, message_id="message-001",
+        )
+        with patch(
+            "dingtalk.stream_bot.submit_f7_export_command",
+            side_effect=ValueError("all projects"),
+        ):
+            result = asyncio.run(handle_incoming_message(handler, incoming))
+        self.assertEqual(result, "invalid")
+        self.assertIn("不支持导出全部项目", handler.replies[0][0])

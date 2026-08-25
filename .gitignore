@@ -1,4 +1,6 @@
-assets/
+assets/*
+# The F7 exporter needs this decrypted business template in deployed images.
+!assets/F7模板_1.xlsx
 # Local secrets
 .env
 .env.local

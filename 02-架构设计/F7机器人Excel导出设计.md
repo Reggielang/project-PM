@@ -1,0 +1,80 @@
+# F7 机器人 Excel 导出设计
+
+## 结论
+
+F7 外部填报页面、钉钉 OAuth、上传人私有浏览和 Excel 回写已取消。当前只保留“按一个指定项目从宜搭读取 F7，并按已解密的 `assets/F7模板_1.xlsx` 生成 Excel，再发送给请求人”。不支持导出全部项目。
+
+## F7 与 F8 的真实关系
+
+| 对象 | 类型 | 标识 | 当前用途 |
+| --- | --- | --- | --- |
+| F7 | 宜搭表单 | `FORM-06E99D8B4BC8495FA528F5001DCEC856SWP5` | 原始项目任务进度；子表名称随项目类型变化，但列格式一致 |
+| F8 | 宜搭独立表单 | `FORM-41003C02F136422FA1D230482F32F36AZJ4F` | “F7项目进度明细表”；不是 F7 内嵌子表 |
+
+F7 导出直接读取 F7，不写 F8。F7 子表由 `gantt/f7.py` 按定义动态识别，并统一为项目、任务组、任务、开始月、结束月、负责人和备注等字段。
+
+## 命令与权限边界
+
+钉钉机器人 Stream 收到以下命令：
+
+```text
+导出F7 AC051
+```
+
+也支持 `F7导出 AC051`。以下输入拒绝：
+
+- `导出F7`（没有项目编码）；
+- `导出F7 全部`、`导出F7 所有`、`导出F7 *`；
+- 多个项目编码或空白项目编码。
+
+命令发送人的钉钉 `senderStaffId` 会写入 `api_jobs.requested_by_user_id`，文件只投递给该用户。可通过 `.env` 的 `DINGTALK_F7_COMMAND_USER_IDS` 配置允许发起命令的 userid 列表；留空表示由该企业内部应用收到的用户均可使用，但仍不能导出全部。
+
+## 异步数据流
+
+```mermaid
+sequenceDiagram
+    participant U as 钉钉用户
+    participant S as Stream bot
+    participant Q as MySQL api_jobs
+    participant W as worker
+    participant Y as 宜搭 F7
+    participant A as f7_export_artifacts
+    participant D as 钉钉机器人
+
+    U->>S: 导出F7 AC051
+    S->>S: 解析并拒绝全量/多项目
+    S->>Q: F7_EXPORT_PUSH（AC051、senderStaffId）
+    S-->>U: 已受理和任务编号
+    W->>Q: 领取任务
+    W->>Y: 读取 F7 定义和实例
+    W->>A: 生成模板 xlsx、保存 SHA256
+    W->>D: 上传 type=file，发送 sampleFile
+    D-->>U: F7-AC051.xlsx
+```
+
+生成文件只存 MySQL `f7_export_artifacts`，不写容器临时目录。文件投递写入 `dingtalk_delivery_logs`，异常不会把宜搭原始响应写入任务结果。
+
+## 代码职责
+
+| 文件 | 作用 |
+| --- | --- |
+| `gantt/f7.py` | 读取 F7 动态子表，保留有效与未排期任务 |
+| `gantt/f7_export.py` | 读取模板、填充指定项目任务、拒绝全量导出 |
+| `gantt/f7_export_service.py` | 生成并保存 Excel 产物 |
+| `dingtalk/commands.py` | 解析 `导出F7 项目编码` |
+| `dingtalk/command_service.py` | 写入 `F7_EXPORT_PUSH` 并使用消息 ID 幂等 |
+| `dingtalk/stream_bot.py` | Stream 收消息和即时回执 |
+| `dingtalk/robot.py` | 上传 xlsx 并发送 `sampleFile` |
+| `dingtalk/service.py` | 仅向命令发送人投递和记录状态 |
+
+## 部署配置
+
+```dotenv
+DINGTALK_APP_KEY=<企业内部应用AppKey>
+DINGTALK_APP_SECRET=<企业内部应用AppSecret>
+DINGTALK_ROBOT_CODE=<应用内机器人RobotCode>
+# 可选：逗号分隔的允许发起人 userid
+DINGTALK_F7_COMMAND_USER_IDS=
+```
+
+Compose 中的 `bot` 服务运行 `python -m dingtalk.stream_bot`；`api` 和 `worker` 仍分别运行 HTTP 接口和持久化任务队列。Stream 不需要公网回调域名或 HTTPS。

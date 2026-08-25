@@ -30,6 +30,8 @@ def run_once():
             # Image rows are meaningful only with a SUCCEEDED job result. Remove
             # a partial batch so a retried request cannot inherit stale charts.
             engine.delete_gantt_chart_artifacts(job["job_id"])
+        elif job["job_type"] in {"F7_EXPORT", "F7_EXPORT_PUSH"}:
+            engine.delete_f7_export_artifacts(job["job_id"])
         engine.fail_api_job(job["job_id"], error_message="Job execution failed.")
     return True
 
