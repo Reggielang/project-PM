@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PM 服务部署脚本：在服务器仓库根目录执行。
-# 只更新代码、构建镜像并重建 api/worker，不启动或重建 MySQL。
+# 只更新代码、构建镜像并重建 api/worker/bot，不启动或重建 MySQL。
 set -Eeuo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,8 +46,8 @@ printf '[2/6] 当前版本：%s\n' "$(git rev-parse --short HEAD)"
 printf '[3/6] 校验 Compose 配置\n'
 docker compose config --quiet
 
-printf '[4/6] 构建 api 和 worker 镜像\n'
-docker compose build api worker
+printf '[4/6] 构建 api、worker 和 bot 镜像\n'
+docker compose build api worker bot
 
 if [[ "$MIGRATE" != "1" ]]; then
     printf '[5/6] 执行幂等数据库迁移\n'
@@ -57,8 +57,8 @@ else
     printf '[5/6] 已跳过数据库迁移（SKIP_DB_MIGRATION=1）\n'
 fi
 
-printf '[6/6] 只重建 api 和 worker\n'
-docker compose up -d --no-deps --force-recreate api worker
+printf '[6/6] 只重建 api、worker 和 bot\n'
+docker compose up -d --no-deps --force-recreate api worker bot
 docker compose ps
 
 printf '部署完成：%s\n' "$(git rev-parse --short HEAD)"

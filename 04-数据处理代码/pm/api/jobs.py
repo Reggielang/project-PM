@@ -4,6 +4,7 @@ from __future__ import annotations
 from dashboard import service as dashboard_service
 from dingtalk import service as dingtalk_service
 from gantt import service as gantt_service
+from gantt import f7_export_service
 from reporting import service as report_service
 
 
@@ -29,6 +30,23 @@ def execute_job(job):
             "gantt": gantt_service.generate_f7_gantt_charts(
                 job["job_id"], project_code=job.get("project_code")
             )
+        }
+    if job_type == "F7_EXPORT":
+        return {
+            "f7Export": f7_export_service.generate_f7_export(
+                job["job_id"], project_code=job.get("project_code")
+            )
+        }
+    if job_type == "F7_EXPORT_PUSH":
+        export = f7_export_service.generate_f7_export(
+            job["job_id"], project_code=job.get("project_code")
+        )
+        return {
+            "f7Export": export,
+            "delivery": dingtalk_service.deliver_f7_export(
+                job["job_id"], export=export,
+                recipient_user_id=job.get("requested_by_user_id"),
+            ),
         }
     if job_type == "REPORT_PUSH":
         # Report delivery owns a distinct audience and never generates F7 charts.

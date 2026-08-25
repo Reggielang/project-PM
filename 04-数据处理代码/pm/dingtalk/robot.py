@@ -1,4 +1,4 @@
-"""Minimal DingTalk enterprise-robot client for one-to-one Markdown and PNG messages."""
+"""Minimal DingTalk enterprise-robot client for Markdown, PNG and XLSX messages."""
 from __future__ import annotations
 
 import json
@@ -14,6 +14,7 @@ TOKEN_PATH = "/oauth2/accessToken"
 OTO_MESSAGE_PATH = "/robot/oToMessages/batchSend"
 MEDIA_UPLOAD_URL = "https://oapi.dingtalk.com/media/upload"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+XLSX_SIGNATURE = b"PK\x03\x04"
 
 
 class DingTalkRobotError(RuntimeError):
@@ -170,4 +171,48 @@ class DingTalkRobotClient:
         """Upload a generated PNG directly from memory, then send it to configured users."""
         return self._post_message(
             "sampleImageMsg", {"photoURL": self._upload_png(file_name, image_png)}, recipients
+        )
+
+    def _upload_file(self, file_name: str, file_bytes: bytes) -> str:
+        """Upload one XLSX from memory; no temporary file is retained locally."""
+        if not file_name.strip() or not isinstance(file_bytes, bytes) or not file_bytes.startswith(XLSX_SIGNATURE):
+            raise DingTalkRobotError("F7 export artifact is not a valid XLSX file.")
+        boundary = f"----pm-dingtalk-{uuid4().hex}"
+        body = b"".join((
+            f"--{boundary}\r\n".encode("ascii"),
+            f'Content-Disposition: form-data; name="media"; filename="{file_name}"\r\n'.encode("utf-8"),
+            b"Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n",
+            file_bytes,
+            f"\r\n--{boundary}--\r\n".encode("ascii"),
+        ))
+        query = urlencode({"access_token": self._get_access_token(), "type": "file"})
+        request = Request(
+            f"{MEDIA_UPLOAD_URL}?{query}",
+            data=body,
+            method="POST",
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+        try:
+            with urlopen(request, timeout=60) as response:
+                payload = self._read_json(response)
+        except DingTalkRobotError:
+            raise
+        except HTTPError as exc:
+            raise self._http_error("file upload", exc) from exc
+        except Exception as exc:
+            raise DingTalkRobotError("DingTalk file upload failed.") from exc
+        media_id = payload.get("media_id") or payload.get("mediaId")
+        if not isinstance(media_id, str) or not media_id:
+            raise DingTalkRobotError("DingTalk file upload response is invalid.")
+        return media_id
+
+    def send_file(
+        self, file_name: str, file_bytes: bytes, *, recipients: tuple[str, ...] | None = None
+    ) -> str:
+        """Upload and send one XLSX as a documented ``sampleFile`` message."""
+        media_id = self._upload_file(file_name, file_bytes)
+        return self._post_message(
+            "sampleFile",
+            {"mediaId": media_id, "fileName": file_name, "fileType": "xlsx"},
+            recipients,
         )

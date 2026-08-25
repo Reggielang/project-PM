@@ -25,10 +25,89 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "ok")
 
+    def test_dashboard_iframe_test_page_is_public_html(self):
+        response = self.client.get("/dashboard/iframe-test")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/html", response.headers["content-type"])
+        self.assertIn('data-iframe-test="true"', response.text)
+        self.assertIn("iFrame", response.text)
+        self.assertNotIn("X-Frame-Options", response.headers)
+
+    @patch("api.main.engine.fetch_dashboard_snapshot_tables")
+    def test_dashboard_page_renders_live_kpi_and_tabs(self, fetch_tables):
+        fetch_tables.return_value = {
+            "kpi_overview": [{
+                "id": 1,
+                "project_total": 139,
+                "stage_completion_rate": 0.3309,
+                "cost_risk_project_count": 14,
+                "alert_total": 14,
+                "lag_project_ratio": 0,
+                "avg_lag_days": 0,
+            }],
+            "v1_stage_dist": [],
+            "v1_type_dist": [],
+            "v1_category_top10": [],
+            "v2_yearly_target": [],
+            "v2_lag_list": [],
+            "v2_s_curve": [],
+            "v2_heatmap": [],
+            "v2_roll_forecast": [],
+            "v3_dept": [],
+            "v3_project_team": [],
+            "v4_cost": [],
+            "v4_cost_yearly": [],
+            "v_alert": [],
+        }
+
+        response = self.client.get("/dashboard")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('data-page="pm-dashboard"', response.text)
+        self.assertIn('"project_total":139', response.text)
+        self.assertNotIn("window.{", response.text)
+        for tab in ("项目版块", "进度版块", "人员版块", "成本版块"):
+            self.assertIn(tab, response.text)
+
     def test_refresh_requires_api_key(self):
         response = self.client.post("/api/v1/dashboard/refresh")
 
         self.assertEqual(response.status_code, 401)
+
+    @patch("api.main.engine.fetch_dashboard_snapshot_tables")
+    def test_dashboard_snapshot_rows_returns_flat_rows(self, fetch_tables):
+        fetch_tables.return_value = {
+            "kpi_overview": [{"id": 1, "project_total": 139}],
+        }
+
+        response = self.client.get(
+            "/api/v1/dashboard/snapshot/rows", headers=self.headers
+        )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["schemaVersion"], 1)
+        self.assertEqual(len(payload["rows"]), 1)
+        self.assertEqual(payload["rows"][0]["dataset"], "kpi_overview")
+        self.assertEqual(payload["rows"][0]["metric"], "project_total")
+        self.assertEqual(payload["rows"][0]["value"], 139)
+
+    def test_dashboard_snapshot_rows_requires_api_key(self):
+        response = self.client.get("/api/v1/dashboard/snapshot/rows")
+
+        self.assertEqual(response.status_code, 401)
+
+    @patch("api.main.engine.fetch_dashboard_snapshot_tables")
+    def test_dashboard_snapshot_rows_hides_database_errors(self, fetch_tables):
+        fetch_tables.side_effect = RuntimeError("database password must not leak")
+
+        response = self.client.get(
+            "/api/v1/dashboard/snapshot/rows", headers=self.headers
+        )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"detail": "Dashboard snapshot is unavailable."})
 
     @patch("api.main.engine.create_api_job")
     def test_gantt_endpoint_enqueues_durable_job(self, create_api_job):
@@ -57,6 +136,31 @@ class ApiContractTests(unittest.TestCase):
             job_type="GANTT", project_code=None, idempotency_key=None
         )
 
+    @patch("api.main.engine.create_api_job")
+    def test_f7_export_endpoint_requires_one_project_code(self, create_api_job):
+        create_api_job.return_value = ({"job_id": "f7-export-job-001", "status": "QUEUED"}, True)
+
+        response = self.client.post(
+            "/api/v1/f7/exports",
+            headers=self.headers,
+            json={"projectCode": "AC051"},
+        )
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json(), {"jobId": "f7-export-job-001", "status": "QUEUED"})
+        create_api_job.assert_called_once_with(
+            job_type="F7_EXPORT", project_code="AC051", idempotency_key=None
+        )
+
+    def test_f7_export_endpoint_rejects_all_projects(self):
+        response = self.client.post(
+            "/api/v1/f7/exports",
+            headers=self.headers,
+            json={"projectCode": "全部"},
+        )
+
+        self.assertEqual(response.status_code, 422)
+
     @patch("api.main.engine.fetch_gantt_chart_artifact")
     @patch("api.main.engine.get_api_job")
     def test_gantt_image_is_returned_from_database(self, get_api_job, fetch_artifact):
@@ -83,6 +187,31 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["content-type"], "image/png")
         self.assertEqual(response.content, b"\x89PNG\r\n\x1a\nmock-image")
+
+    @patch("api.main.engine.fetch_f7_export_artifact")
+    @patch("api.main.engine.get_api_job")
+    def test_f7_export_file_is_returned_only_after_success(self, get_api_job, fetch_artifact):
+        payload = b"PK\x03\x04mock-xlsx"
+        get_api_job.return_value = {
+            "job_id": "f7-export-job-001",
+            "job_type": "F7_EXPORT",
+            "status": "SUCCEEDED",
+            "result_json": json.dumps({"f7Export": {"artifactId": "export-001"}}),
+        }
+        fetch_artifact.return_value = {
+            "export_id": "export-001",
+            "file_name": "F7-AC051.xlsx",
+            "xlsx_blob": payload,
+            "xlsx_sha256": hashlib.sha256(payload).hexdigest(),
+        }
+
+        response = self.client.get(
+            "/api/v1/f7/exports/f7-export-job-001/file", headers=self.headers
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, payload)
+        self.assertIn("F7-AC051.xlsx", response.headers["content-disposition"])
 
     @patch("api.main.engine.create_api_job")
     def test_report_enqueues_durable_job(self, create_api_job):

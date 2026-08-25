@@ -156,6 +156,7 @@ def normalize_f7_instance(
     project_name = values_by_id.get(main_fields.get("关联项目", ""))
     instance_id = str(instance.get("formInstanceId") or "")
     tasks: list[dict[str, Any]] = []
+    all_tasks: list[dict[str, Any]] = []
     skipped_rows: list[dict[str, Any]] = []
 
     for table in fields:
@@ -193,6 +194,21 @@ def normalize_f7_instance(
                 reason = "end_before_start"
             else:
                 reason = None
+            export_task = {
+                "project_type": project_type,
+                "project_name": project_name,
+                "task_group": table_name,
+                "task_name": str(task_name or ""),
+                "planned_start": planned_start,
+                "planned_end": planned_end,
+                "owner": row_values.get(columns.get("owner", "")),
+                "note": row_values.get(columns.get("note", "")),
+                "source_instance_id": instance_id,
+                "source_table_id": table_id,
+                "source_row_number": row_number,
+                "validation_reason": reason,
+            }
+            all_tasks.append(export_task)
             if reason:
                 skipped_rows.append({
                     "task_group": table_name,
@@ -220,5 +236,6 @@ def normalize_f7_instance(
         "project_type": project_type,
         "project_name": project_name,
         "tasks": tasks,
+        "all_tasks": all_tasks,
         "skipped_rows": skipped_rows,
     }

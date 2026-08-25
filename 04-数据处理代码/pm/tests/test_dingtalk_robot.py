@@ -108,3 +108,32 @@ class DingTalkRobotTests(unittest.TestCase):
 
         with self.assertRaisesRegex(DingTalkRobotError, "message recipient was rejected"):
             client.send_markdown("test", "message")
+
+    @patch("dingtalk.robot.urlopen")
+    def test_sends_xlsx_as_sample_file_after_upload(self, urlopen):
+        urlopen.side_effect = [
+            _Response({"accessToken": "access-token"}),
+            _Response({"media_id": "@xlsx-media-id"}),
+            _Response({"processQueryKey": "file-message"}),
+        ]
+        client = DingTalkRobotClient({
+            "app_key": "app-key",
+            "app_secret": "app-secret",
+            "robot_code": "robot-code",
+            "recipient_user_ids": ("user-001",),
+        })
+
+        xlsx_bytes = b"PK" + bytes([3, 4]) + b"xlsx"
+        result = client.send_file("F7-AC051.xlsx", xlsx_bytes)
+
+        self.assertEqual(result, "file-message")
+        upload_request = urlopen.call_args_list[1].args[0]
+        self.assertIn(xlsx_bytes, upload_request.data)
+        self.assertIn(b'type=file', upload_request.full_url.encode("ascii"))
+        send_body = json.loads(urlopen.call_args_list[2].args[0].data.decode("utf-8"))
+        self.assertEqual(send_body["msgKey"], "sampleFile")
+        self.assertEqual(json.loads(send_body["msgParam"]), {
+            "mediaId": "@xlsx-media-id",
+            "fileName": "F7-AC051.xlsx",
+            "fileType": "xlsx",
+        })

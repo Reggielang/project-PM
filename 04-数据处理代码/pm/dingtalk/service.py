@@ -69,6 +69,18 @@ def _send_record(
             process_key = client.send_png(
                 f"gantt-{artifact['chart_id']}.png", artifact["image_png"], recipients=recipient
             )
+        elif record["delivery_type"] == "F7_EXPORT":
+            artifact = engine.fetch_f7_export_artifact(record["artifact_key"])
+            if artifact is None:
+                raise DingTalkRobotError("F7 export artifact is unavailable.")
+            xlsx_blob = artifact.get("xlsx_blob")
+            if not isinstance(xlsx_blob, bytes) or hashlib.sha256(xlsx_blob).hexdigest() != artifact.get("xlsx_sha256"):
+                raise DingTalkRobotError("F7 export artifact integrity check failed.")
+            process_key = client.send_file(
+                str(artifact.get("file_name") or "F7-export.xlsx"),
+                xlsx_blob,
+                recipients=recipient,
+            )
         else:
             raise DingTalkRobotError("Unsupported DingTalk delivery type.")
     except DingTalkRobotError as exc:
@@ -146,6 +158,26 @@ def deliver_gantt(job_id: str, *, gantt: dict[str, Any]) -> dict[str, Any]:
             ))
     for record in prepared:
         _send_record(client, record, report_title="", report_markdown="")
+    return _delivery_summary(job_id)
+
+
+def deliver_f7_export(
+    job_id: str, *, export: dict[str, Any], recipient_user_id: str | None
+) -> dict[str, Any]:
+    """Send one persisted F7 workbook only to the command sender."""
+    recipient = str(recipient_user_id or "").strip()
+    artifact_id = str(export.get("artifactId") or "").strip()
+    project_code = str(export.get("projectCode") or "").strip()
+    if not recipient or not artifact_id or not project_code:
+        raise ValueError("F7 export delivery result is invalid.")
+    client = _new_client(())
+    record = engine.create_dingtalk_delivery_log(
+        job_id=job_id,
+        recipient_user_id=recipient,
+        delivery_type="F7_EXPORT",
+        artifact_key=artifact_id,
+    )
+    _send_record(client, record, report_title="", report_markdown="")
     return _delivery_summary(job_id)
 
 

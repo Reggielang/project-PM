@@ -1,0 +1,263 @@
+﻿<!doctype html>
+<html lang="zh-CN" data-page="pm-dashboard">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>化药所 PM 驾驶舱</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #eef7ff;
+      --surface: #ffffff;
+      --surface-soft: #f7fbff;
+      --line: #d9eaf7;
+      --line-strong: #c5def0;
+      --text: #18324d;
+      --muted: #6b8299;
+      --blue: #1687e8;
+      --blue-dark: #1265a7;
+      --cyan: #18b6d9;
+      --green: #20a86b;
+      --orange: #f39a38;
+      --red: #e96369;
+      --shadow: 0 8px 24px rgba(42, 100, 145, .08);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { min-height: 100%; }
+    body { margin: 0; color: var(--text); background: var(--bg); }
+    button { font: inherit; }
+    .shell { max-width: 1600px; margin: 0 auto; padding: 18px 22px 32px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-mark { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid #9ddaf3; border-radius: 11px; color: #fff; background: var(--blue); font-weight: 800; box-shadow: 0 5px 14px rgba(22, 135, 232, .22); }
+    h1 { margin: 0; font-size: clamp(20px, 3vw, 28px); letter-spacing: .02em; }
+    .subtitle { margin-top: 4px; color: var(--muted); font-size: 12px; }
+    .toolbar { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+    .refresh { padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; color: var(--blue-dark); background: var(--surface); cursor: pointer; }
+    .refresh:hover, .refresh:focus-visible { border-color: var(--blue); color: var(--blue); outline: none; }
+    .kpi-section, .workspace { border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .88); box-shadow: var(--shadow); }
+    .kpi-section { padding: 16px; }
+    .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .section-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; }
+    .section-title::before { content: ""; width: 3px; height: 16px; border-radius: 3px; background: var(--cyan); }
+    .kpi-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+    .kpi { min-height: 94px; padding: 16px 17px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+    .kpi:nth-child(1) { border-top: 3px solid var(--blue); }
+    .kpi:nth-child(2) { border-top: 3px solid var(--green); }
+    .kpi:nth-child(3) { border-top: 3px solid var(--orange); }
+    .kpi:nth-child(4) { border-top: 3px solid #5977c6; }
+    .kpi:nth-child(5) { border-top: 3px solid #8b65d6; }
+    .kpi:nth-child(6) { border-top: 3px solid var(--cyan); }
+    .kpi-label { color: var(--muted); font-size: 12px; }
+    .kpi-value { margin-top: 8px; color: var(--blue-dark); font-size: 26px; font-weight: 750; line-height: 1; }
+    .workspace { margin-top: 14px; overflow: hidden; }
+    .tabs { display: flex; gap: 2px; padding: 8px 10px 0; border-bottom: 1px solid var(--line); background: var(--surface-soft); }
+    .tab { padding: 12px 18px; border: 0; border-bottom: 3px solid transparent; color: var(--muted); background: transparent; cursor: pointer; }
+    .tab:hover, .tab:focus-visible { color: var(--blue-dark); outline: none; }
+    .tab.active { border-bottom-color: var(--blue); color: var(--blue-dark); background: #e9f5ff; font-weight: 650; }
+    .tab-panel { display: none; padding: 16px; }
+    .tab-panel.active { display: block; }
+    .panel-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .panel-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .panel { min-width: 0; min-height: 250px; padding: 16px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+    .panel.wide { grid-column: 1 / -1; }
+    .panel-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 14px; font-size: 14px; }
+    .panel-title::after { content: ""; width: 28px; height: 2px; background: var(--line-strong); }
+    .empty { min-height: 178px; display: grid; place-items: center; align-content: center; gap: 8px; color: #a1b4c5; font-size: 13px; }
+    .empty-icon { width: 34px; height: 34px; display: grid; place-items: center; border: 2px solid #bfd1df; border-radius: 10px; font-size: 19px; }
+    .bars { display: grid; gap: 10px; }
+    .bar-row { display: grid; grid-template-columns: minmax(90px, 150px) 1fr 52px; align-items: center; gap: 9px; font-size: 12px; }
+    .bar-label { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+    .bar-track { height: 9px; overflow: hidden; border-radius: 6px; background: #e7f1f8; }
+    .bar-fill { height: 100%; min-width: 2px; border-radius: inherit; background: var(--blue); }
+    .bar-value { color: var(--blue-dark); text-align: right; font-variant-numeric: tabular-nums; }
+    .donut-wrap { min-height: 180px; display: flex; align-items: center; justify-content: center; gap: 28px; }
+    .donut { width: 150px; height: 150px; position: relative; flex: 0 0 auto; border-radius: 50%; background: #e7f1f8; }
+    .donut::after { content: ""; position: absolute; inset: 32px; border-radius: 50%; background: #fff; }
+    .legend { display: grid; gap: 9px; font-size: 12px; }
+    .legend-item { display: flex; align-items: center; gap: 7px; color: var(--muted); }
+    .legend-dot { width: 9px; height: 9px; border-radius: 50%; }
+    .line-chart { width: 100%; height: 215px; }
+    .line-chart svg { width: 100%; height: 100%; overflow: visible; }
+    .axis { stroke: #dcebf5; stroke-width: 1; }
+    .line-plan { fill: none; stroke: #55a9e8; stroke-width: 3; }
+    .line-actual { fill: none; stroke: #20a86b; stroke-width: 3; }
+    .line-label { fill: #7990a5; font-size: 10px; }
+    .heatmap { width: 100%; border-collapse: separate; border-spacing: 4px; font-size: 11px; }
+    .heatmap th { color: var(--muted); font-weight: 500; text-align: left; }
+    .heat-cell { padding: 7px 5px; border-radius: 5px; color: #fff; text-align: center; }
+    .data-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .data-table th, .data-table td { padding: 10px 9px; border-bottom: 1px solid #edf3f8; text-align: left; vertical-align: top; }
+    .data-table th { color: var(--muted); background: #f7fbff; font-weight: 600; white-space: nowrap; }
+    .data-table td { color: #38546d; }
+    .data-table tr:last-child td { border-bottom: 0; }
+    .pill { display: inline-block; padding: 3px 8px; border-radius: 99px; background: #e8f4ff; color: var(--blue-dark); }
+    .pill.warn { background: #fff3df; color: #a96813; }
+    .pill.danger { background: #ffebed; color: #b3454c; }
+    .footer-note { margin-top: 12px; color: var(--muted); font-size: 11px; text-align: right; }
+    @media (max-width: 1100px) { .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .panel-grid.three { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 700px) { .shell { padding: 12px; } .topbar { align-items: flex-start; flex-direction: column; } .kpi-grid, .panel-grid, .panel-grid.three { grid-template-columns: 1fr; } .tabs { overflow-x: auto; } .tab { flex: 0 0 auto; padding-inline: 13px; } .donut-wrap { flex-direction: column; gap: 16px; } }
+  </style>
+</head>
+<body>
+  <main class="shell" data-page="pm-dashboard">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">PM</div>
+        <div><h1>化药所 PM 驾驶舱</h1><div class="subtitle">项目全周期 · 进度 · 人员 · 成本</div></div>
+      </div>
+      <div class="toolbar"><span id="served-at">数据读取中</span><button class="refresh" type="button" id="refresh">刷新页面</button></div>
+    </header>
+
+    <section class="kpi-section" aria-labelledby="kpi-title">
+      <div class="section-head"><h2 class="section-title" id="kpi-title">各大 KPI</h2><span class="subtitle">数据来自已计算指标表</span></div>
+      <div class="kpi-grid" id="kpi-grid"></div>
+    </section>
+
+    <section class="workspace" aria-label="驾驶舱版块">
+      <nav class="tabs" role="tablist" aria-label="驾驶舱版块切换">
+        <button class="tab active" role="tab" aria-selected="true" aria-controls="project-panel" data-tab="project-panel">项目版块</button>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="progress-panel" data-tab="progress-panel">进度版块</button>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="people-panel" data-tab="people-panel">人员版块</button>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="cost-panel" data-tab="cost-panel">成本版块</button>
+      </nav>
+
+      <section class="tab-panel active" id="project-panel" role="tabpanel">
+        <div class="panel-grid">
+          <article class="panel"><h3 class="panel-title">各阶段项目数</h3><div id="stage-chart"></div></article>
+          <article class="panel"><h3 class="panel-title">项目类型分布</h3><div id="type-chart"></div></article>
+          <article class="panel wide"><h3 class="panel-title">产品类别分布</h3><div id="category-chart"></div></article>
+        </div>
+      </section>
+
+      <section class="tab-panel" id="progress-panel" role="tabpanel">
+        <div class="panel-grid">
+          <article class="panel"><h3 class="panel-title">年度目标 vs 完成</h3><div id="yearly-chart"></div></article>
+          <article class="panel"><h3 class="panel-title">S 曲线（组合达成率）</h3><div id="scurve-chart"></div></article>
+          <article class="panel"><h3 class="panel-title">偏差热力图</h3><div id="heatmap-chart"></div></article>
+          <article class="panel"><h3 class="panel-title">顺延 / 获批预测</h3><div id="forecast-table"></div></article>
+          <article class="panel wide"><h3 class="panel-title">滞后预警清单</h3><div id="lag-table"></div></article>
+        </div>
+      </section>
+
+      <section class="tab-panel" id="people-panel" role="tabpanel">
+        <div class="panel-grid">
+          <article class="panel"><h3 class="panel-title">科室项目数分布</h3><div id="dept-chart"></div></article>
+          <article class="panel"><h3 class="panel-title">人均项目数</h3><div id="per-owner-chart"></div></article>
+          <article class="panel"><h3 class="panel-title">每项目人数分布</h3><div id="team-chart"></div></article>
+          <article class="panel"><h3 class="panel-title">科室饱和度</h3><div id="saturation-table"></div></article>
+        </div>
+      </section>
+
+      <section class="tab-panel" id="cost-panel" role="tabpanel">
+        <div class="panel-grid">
+          <article class="panel"><h3 class="panel-title">阶段 - 成本使用率</h3><div id="stage-cost-chart"></div></article>
+          <article class="panel"><h3 class="panel-title">预算使用率</h3><div id="budget-chart"></div></article>
+          <article class="panel wide"><h3 class="panel-title">年度预算 vs 累计使用</h3><div id="yearly-cost-chart"></div></article>
+          <article class="panel"><h3 class="panel-title">超支风险 Top 清单</h3><div id="risk-table"></div></article>
+          <article class="panel"><h3 class="panel-title">预警清单</h3><div id="alert-table"></div></article>
+        </div>
+      </section>
+    </section>
+    <div class="footer-note">页面由 PM 后端直接读取指标快照；刷新页面不会触发宜搭数据准备。</div>
+  </main>
+
+  <script>
+    window.__DASHBOARD_DATA__ = {"servedAt":"2026-08-25T11:53:26.374329+08:00","kpi":{"id":1,"project_total":139,"stage_completion_rate":0.3309,"cost_risk_project_count":14,"alert_total":14,"lag_project_ratio":0.0,"avg_lag_days":0.0},"project":{"stage":[{"project_stage":"专业审评中","project_count":3},{"project_stage":"原料药审计","project_count":1},{"project_stage":"处方工艺开发中","project_count":4},{"project_stage":"完成PV","project_count":8},{"project_stage":"小试处方工艺开发","project_count":1},{"project_stage":"小试处方工艺开发研究","project_count":2},{"project_stage":"小试处方工艺研究","project_count":2},{"project_stage":"已完成PV","project_count":3},{"project_stage":"已获批","project_count":46},{"project_stage":"待启动","project_count":3},{"project_stage":"待有客户后启动","project_count":1},{"project_stage":"技术转移进行中","project_count":3},{"project_stage":"技术转移阶段","project_count":1},{"project_stage":"未填写","project_count":41},{"project_stage":"注册审评","project_count":5},{"project_stage":"申报资料撰写及稳定性考察","project_count":11},{"project_stage":"研发中","project_count":4}],"type":[{"project_type":"API","project_count":48},{"project_type":"普通制剂","project_count":91}],"category":[{"product_category":"其他","project_count":3},{"product_category":"内分泌","project_count":1},{"product_category":"心血管系统","project_count":6},{"product_category":"抗感染","project_count":7},{"product_category":"抗肿瘤及肿瘤相关","project_count":48},{"product_category":"消化系统及代谢","project_count":8},{"product_category":"神经系统用药","project_count":3},{"product_category":"精神神经","project_count":2},{"product_category":"血液","project_count":4},{"product_category":"骨骼与肌肉","project_count":3}]},"progress":{"yearlyTarget":[],"lagList":[],"sCurve":[],"heatmap":[],"forecast":[]},"people":{"department":[{"department":"化学研究一室","project_count":16,"unique_owner_count":0,"projects_per_owner":null,"saturation":"正常"},{"department":"化学研究三室","project_count":8,"unique_owner_count":0,"projects_per_owner":null,"saturation":"正常"},{"department":"化学研究二室","project_count":8,"unique_owner_count":0,"projects_per_owner":null,"saturation":"正常"},{"department":"化学研究四室","project_count":10,"unique_owner_count":0,"projects_per_owner":null,"saturation":"正常"},{"department":"药物研究院-化学药物研究所-化学研究一室","project_count":16,"unique_owner_count":0,"projects_per_owner":null,"saturation":"正常"},{"department":"药物研究院-化学药物研究所-化学研究三室","project_count":8,"unique_owner_count":0,"projects_per_owner":null,"saturation":"正常"},{"department":"药物研究院-化学药物研究所-化学研究二室","project_count":8,"unique_owner_count":0,"projects_per_owner":null,"saturation":"正常"},{"department":"药物研究院-化学药物研究所-化学研究四室","project_count":10,"unique_owner_count":0,"projects_per_owner":null,"saturation":"正常"}],"projectTeam":[]},"cost":{"project":[{"project_code":"AB300","project_stage":"处方工艺开发中","approved_budget":11200500.0,"cumulative_actual_usage":931901.67,"budget_usage_rate":0.0832,"cost_risk":"无","overspend_amount":0.0},{"project_code":"AC051","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":14932597.15,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"AC051-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":1600674.64,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"AM059","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":13464504.61,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"AM059-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"AM161","project_stage":"已完成PV","approved_budget":31890000.0,"cumulative_actual_usage":29800619.1,"budget_usage_rate":0.9345,"cost_risk":"无","overspend_amount":0.0},{"project_code":"AV319","project_stage":"待启动","approved_budget":null,"cumulative_actual_usage":41363.1,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"AV319-A","project_stage":null,"approved_budget":18000000.0,"cumulative_actual_usage":490113.11,"budget_usage_rate":0.0272,"cost_risk":"无","overspend_amount":0.0},{"project_code":"AZ004","project_stage":null,"approved_budget":null,"cumulative_actual_usage":15465299.6,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"AZ004-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"BE006","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":20399048.25,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"BL302","project_stage":"小试处方工艺开发研究","approved_budget":7998600.0,"cumulative_actual_usage":1659816.05,"budget_usage_rate":0.2075,"cost_risk":"无","overspend_amount":0.0},{"project_code":"BO008","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":17220495.2,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"BO008-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"BU094-1","project_stage":"完成PV","approved_budget":10200000.0,"cumulative_actual_usage":0.0,"budget_usage_rate":0.0,"cost_risk":"无","overspend_amount":0.0},{"project_code":"BU094-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"BU275","project_stage":"小试处方工艺研究","approved_budget":11074700.0,"cumulative_actual_usage":4198668.64,"budget_usage_rate":0.3791,"cost_risk":"无","overspend_amount":0.0},{"project_code":"CA026","project_stage":"已获批","approved_budget":23213000.0,"cumulative_actual_usage":10611066.41,"budget_usage_rate":0.4571,"cost_risk":"无","overspend_amount":0.0},{"project_code":"CA026-A","project_stage":"注册审评","approved_budget":8974000.0,"cumulative_actual_usage":7300072.06,"budget_usage_rate":0.8135,"cost_risk":"无","overspend_amount":0.0},{"project_code":"CA060","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"CA060-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":11831414.19,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"CA214","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":10027000.26,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"CA214-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":12282286.73,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"CA218","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":4020922.45,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"CA288","project_stage":"研发中","approved_budget":97880600.0,"cumulative_actual_usage":700221.63,"budget_usage_rate":0.0072,"cost_risk":"无","overspend_amount":0.0},{"project_code":"CI042","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"CI257","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"CL167","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":3219272.87,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"CL167-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":4534476.01,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"CR287","project_stage":"待启动","approved_budget":139761700.0,"cumulative_actual_usage":456754.93,"budget_usage_rate":0.0033,"cost_risk":"无","overspend_amount":0.0},{"project_code":"CY018","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":16736617.13,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"CY018-A","project_stage":"申报资料撰写及稳定性考察","approved_budget":2122600.0,"cumulative_actual_usage":2973306.0,"budget_usage_rate":1.4008,"cost_risk":"低","overspend_amount":850706.0},{"project_code":"CY062-1","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":1418543.55,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"CY062-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"DE097","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":6809354.25,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"DE097-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"DI217","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":2912978.13,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"DO011","project_stage":null,"approved_budget":null,"cumulative_actual_usage":25436267.4,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"EP036","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":10741574.87,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"ER175-A","project_stage":"申报资料撰写及稳定性考察","approved_budget":16390800.0,"cumulative_actual_usage":7878207.94,"budget_usage_rate":0.4806,"cost_risk":"无","overspend_amount":0.0},{"project_code":"ET142","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":10591306.64,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"ET142-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":9065803.59,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"ET301","project_stage":"研发中","approved_budget":116962300.0,"cumulative_actual_usage":230087.78,"budget_usage_rate":0.002,"cost_risk":"无","overspend_amount":0.0},{"project_code":"FA212","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":4342550.8,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"FC181","project_stage":"专业审评中","approved_budget":28010000.0,"cumulative_actual_usage":41619213.81,"budget_usage_rate":1.4859,"cost_risk":"低","overspend_amount":13609213.81},{"project_code":"FC181-A","project_stage":"注册审评","approved_budget":8010000.0,"cumulative_actual_usage":16721260.5,"budget_usage_rate":2.0875,"cost_risk":"高","overspend_amount":8711260.5},{"project_code":"FD242","project_stage":"研发中","approved_budget":15943400.0,"cumulative_actual_usage":8623297.23,"budget_usage_rate":0.5409,"cost_risk":"无","overspend_amount":0.0},{"project_code":"FD242-A","project_stage":null,"approved_budget":5924100.0,"cumulative_actual_usage":21407258.43,"budget_usage_rate":3.6136,"cost_risk":"高","overspend_amount":15483158.43},{"project_code":"FL058","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":7896580.69,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"FL058-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"FU021","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":25934254.72,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"GE035","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":11834303.63,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"GL299-1","project_stage":"待启动","approved_budget":null,"cumulative_actual_usage":26505.38,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"GL299-2","project_stage":"处方工艺开发中","approved_budget":7835100.0,"cumulative_actual_usage":566279.17,"budget_usage_rate":0.0723,"cost_risk":"无","overspend_amount":0.0},{"project_code":"GO086-1-F-1","project_stage":"申报资料撰写及稳定性考察","approved_budget":2411400.0,"cumulative_actual_usage":3108883.6,"budget_usage_rate":1.2892,"cost_risk":"低","overspend_amount":697483.6},{"project_code":"GO086-1-F-2","project_stage":"申报资料撰写及稳定性考察","approved_budget":1528300.0,"cumulative_actual_usage":1568180.55,"budget_usage_rate":1.0261,"cost_risk":"无","overspend_amount":39880.55},{"project_code":"GO086-1（中英加）","project_stage":null,"approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"GO086-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":17292670.17,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"GO086-F","project_stage":"申报资料撰写及稳定性考察","approved_budget":1694000.0,"cumulative_actual_usage":6074862.4,"budget_usage_rate":3.5861,"cost_risk":"高","overspend_amount":4380862.4},{"project_code":"GO086（中美英加）","project_stage":null,"approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"HY-1016","project_stage":"技术转移阶段","approved_budget":84640000.0,"cumulative_actual_usage":12848986.5,"budget_usage_rate":0.1518,"cost_risk":"无","overspend_amount":0.0},{"project_code":"HY-1022","project_stage":null,"approved_budget":24254600.0,"cumulative_actual_usage":2679889.5,"budget_usage_rate":0.1105,"cost_risk":"无","overspend_amount":0.0},{"project_code":"HY-1024","project_stage":"研发中","approved_budget":21521400.0,"cumulative_actual_usage":926330.3,"budget_usage_rate":0.043,"cost_risk":"无","overspend_amount":0.0},{"project_code":"HY-1029-TA","project_stage":"处方工艺开发中","approved_budget":21521400.0,"cumulative_actual_usage":451331.33,"budget_usage_rate":0.021,"cost_risk":"无","overspend_amount":0.0},{"project_code":"HY-1030-TA","project_stage":"待有客户后启动","approved_budget":null,"cumulative_actual_usage":52341.84,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"HY-2003-A","project_stage":null,"approved_budget":22000000.0,"cumulative_actual_usage":17982188.48,"budget_usage_rate":0.8174,"cost_risk":"无","overspend_amount":0.0},{"project_code":"HY-2003-X1","project_stage":null,"approved_budget":null,"cumulative_actual_usage":5395506.55,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"IF145","project_stage":"完成PV","approved_budget":13714800.0,"cumulative_actual_usage":5096290.73,"budget_usage_rate":0.3716,"cost_risk":"无","overspend_amount":0.0},{"project_code":"IF145-A","project_stage":"申报资料撰写及稳定性考察","approved_budget":3500000.0,"cumulative_actual_usage":6401427.27,"budget_usage_rate":1.829,"cost_risk":"高","overspend_amount":2901427.27},{"project_code":"IN323","project_stage":"原料药审计","approved_budget":null,"cumulative_actual_usage":97390.34,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"IN323-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":27053.27,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"IR012","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":19737615.58,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"IR012-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"IX239-A","project_stage":"申报资料撰写及稳定性考察","approved_budget":4740000.0,"cumulative_actual_usage":9268310.72,"budget_usage_rate":1.9553,"cost_risk":"高","overspend_amount":4528310.72},{"project_code":"LA114","project_stage":null,"approved_budget":35000000.0,"cumulative_actual_usage":28646214.39,"budget_usage_rate":0.8185,"cost_risk":"无","overspend_amount":0.0},{"project_code":"LA114-A","project_stage":"注册审评","approved_budget":null,"cumulative_actual_usage":12633058.43,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"LA231","project_stage":"专业审评中","approved_budget":10083400.0,"cumulative_actual_usage":5922012.88,"budget_usage_rate":0.5873,"cost_risk":"无","overspend_amount":0.0},{"project_code":"LA231-A","project_stage":"注册审评","approved_budget":7821000.0,"cumulative_actual_usage":8696325.3,"budget_usage_rate":1.1119,"cost_risk":"无","overspend_amount":875325.3},{"project_code":"LE049","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":4588802.6,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"LO141","project_stage":"完成PV","approved_budget":8808920.0,"cumulative_actual_usage":3469828.02,"budget_usage_rate":0.3939,"cost_risk":"无","overspend_amount":0.0},{"project_code":"LO141-A","project_stage":"申报资料撰写及稳定性考察","approved_budget":8278850.0,"cumulative_actual_usage":11000795.25,"budget_usage_rate":1.3288,"cost_risk":"低","overspend_amount":2721945.25},{"project_code":"LU172","project_stage":"完成PV","approved_budget":18675800.0,"cumulative_actual_usage":10234146.54,"budget_usage_rate":0.548,"cost_risk":"无","overspend_amount":0.0},{"project_code":"ME093-A","project_stage":"申报资料撰写及稳定性考察","approved_budget":5734000.0,"cumulative_actual_usage":6836810.03,"budget_usage_rate":1.1923,"cost_risk":"无","overspend_amount":1102810.03},{"project_code":"ME187","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":5620477.4,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"ME187-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"ME220","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":8262722.72,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"ME220-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"MI067","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":6402554.87,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"MI067-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"MI283","project_stage":"技术转移进行中","approved_budget":11000000.0,"cumulative_actual_usage":1822171.5,"budget_usage_rate":0.1657,"cost_risk":"无","overspend_amount":0.0},{"project_code":"MO156","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"MO156-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":4676711.48,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"MT002","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":22855668.41,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"MT002-1","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":4601199.9,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"MT002-2","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":2485085.96,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"MT002-3","project_stage":"已完成PV","approved_budget":null,"cumulative_actual_usage":5009506.21,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"MT002-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":14295228.27,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"NE284","project_stage":"完成PV","approved_budget":4110000.0,"cumulative_actual_usage":3881248.38,"budget_usage_rate":0.9443,"cost_risk":"无","overspend_amount":0.0},{"project_code":"NI215","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":3164723.94,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"NI225","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":2290020.66,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"NI225-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":4624275.7,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"NU243","project_stage":null,"approved_budget":14138500.0,"cumulative_actual_usage":7246004.17,"budget_usage_rate":0.5125,"cost_risk":"无","overspend_amount":0.0},{"project_code":"NU243-A","project_stage":"申报资料撰写及稳定性考察","approved_budget":21800000.0,"cumulative_actual_usage":15345696.81,"budget_usage_rate":0.7039,"cost_risk":"无","overspend_amount":0.0},{"project_code":"OC034","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":16331916.76,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"OL293","project_stage":"小试处方工艺开发研究","approved_budget":64545300.0,"cumulative_actual_usage":883559.95,"budget_usage_rate":0.0137,"cost_risk":"无","overspend_amount":0.0},{"project_code":"OL293-A","project_stage":null,"approved_budget":6751519.5,"cumulative_actual_usage":889914.7,"budget_usage_rate":0.1318,"cost_risk":"无","overspend_amount":0.0},{"project_code":"OL311","project_stage":"完成PV","approved_budget":5646900.0,"cumulative_actual_usage":1001821.36,"budget_usage_rate":0.1774,"cost_risk":"无","overspend_amount":0.0},{"project_code":"OR200-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":11385468.42,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"OX013","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":16699650.09,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"OZ278","project_stage":"技术转移进行中","approved_budget":11100000.0,"cumulative_actual_usage":3415990.04,"budget_usage_rate":0.3077,"cost_risk":"无","overspend_amount":0.0},{"project_code":"PA015","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":14303953.74,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"PA020","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":5987553.53,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"PA023","project_stage":"专业审评中","approved_budget":36220000.0,"cumulative_actual_usage":45109592.35,"budget_usage_rate":1.2454,"cost_risk":"低","overspend_amount":8889592.35},{"project_code":"PA280","project_stage":"技术转移进行中","approved_budget":9360000.0,"cumulative_actual_usage":933825.09,"budget_usage_rate":0.0998,"cost_risk":"无","overspend_amount":0.0},{"project_code":"PA280-A","project_stage":null,"approved_budget":5829480.0,"cumulative_actual_usage":5644647.44,"budget_usage_rate":0.9683,"cost_risk":"无","overspend_amount":0.0},{"project_code":"PB154","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":10518061.31,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"PE003","project_stage":null,"approved_budget":null,"cumulative_actual_usage":29262599.21,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"PL019","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":15034177.36,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"RE315","project_stage":"处方工艺开发中","approved_budget":5690300.0,"cumulative_actual_usage":688334.02,"budget_usage_rate":0.121,"cost_risk":"无","overspend_amount":0.0},{"project_code":"RO170","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":3530934.32,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"RO170-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":6873816.18,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"SE322","project_stage":"小试处方工艺开发","approved_budget":null,"cumulative_actual_usage":62192.15,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"SO048","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":10264940.6,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"SO053","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":10393723.76,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"SO053-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":630273.73,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"SU083","project_stage":"已完成PV","approved_budget":18329600.0,"cumulative_actual_usage":23897848.13,"budget_usage_rate":1.3038,"cost_risk":"低","overspend_amount":5568248.13},{"project_code":"SU083-A","project_stage":"注册审评","approved_budget":4000000.0,"cumulative_actual_usage":13754324.7,"budget_usage_rate":3.4386,"cost_risk":"高","overspend_amount":9754324.7},{"project_code":"SZ273","project_stage":"完成PV","approved_budget":2191600.0,"cumulative_actual_usage":1609557.72,"budget_usage_rate":0.7344,"cost_risk":"无","overspend_amount":0.0},{"project_code":"SZ273-A","project_stage":null,"approved_budget":5753600.0,"cumulative_actual_usage":9842896.22,"budget_usage_rate":1.7107,"cost_risk":"高","overspend_amount":4089296.22},{"project_code":"TE069","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":11619205.88,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"TH075","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":10666842.2,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"TH075-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"TR144","project_stage":"完成PV","approved_budget":20431100.0,"cumulative_actual_usage":12581561.54,"budget_usage_rate":0.6158,"cost_risk":"无","overspend_amount":0.0},{"project_code":"TR285","project_stage":"小试处方工艺研究","approved_budget":8100000.0,"cumulative_actual_usage":1520705.87,"budget_usage_rate":0.1877,"cost_risk":"无","overspend_amount":0.0},{"project_code":"TR285-A","project_stage":"申报资料撰写及稳定性考察","approved_budget":4919800.0,"cumulative_actual_usage":6183032.77,"budget_usage_rate":1.2568,"cost_risk":"低","overspend_amount":1263232.77},{"project_code":"VO052","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":6770175.93,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"ZO014-1","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"ZO014-2","project_stage":"已获批","approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null},{"project_code":"ZO014-A","project_stage":null,"approved_budget":null,"cumulative_actual_usage":0.0,"budget_usage_rate":null,"cost_risk":null,"overspend_amount":null}],"yearly":[{"year":2025,"annual_budget":0.0,"cumulative_actual_usage":1113924823.67},{"year":2026,"annual_budget":134423930.2567,"cumulative_actual_usage":79396165.0},{"year":2027,"annual_budget":0.0,"cumulative_actual_usage":0.0},{"year":2028,"annual_budget":0.0,"cumulative_actual_usage":0.0}],"alerts":[{"project_code":"CY018-A","alert_type":"成本超支","severity":"黄","alert_message":"预算使用率 140%，注意控制","generated_at":"2026-08-24T00:00:00"},{"project_code":"FC181","alert_type":"成本超支","severity":"黄","alert_message":"预算使用率 149%，注意控制","generated_at":"2026-08-24T00:00:00"},{"project_code":"FC181-A","alert_type":"成本超支","severity":"红","alert_message":"预算使用率 209%，超支风险","generated_at":"2026-08-24T00:00:00"},{"project_code":"FD242-A","alert_type":"成本超支","severity":"红","alert_message":"预算使用率 361%，超支风险","generated_at":"2026-08-24T00:00:00"},{"project_code":"GO086-1-F-1","alert_type":"成本超支","severity":"黄","alert_message":"预算使用率 129%，注意控制","generated_at":"2026-08-24T00:00:00"},{"project_code":"GO086-F","alert_type":"成本超支","severity":"红","alert_message":"预算使用率 359%，超支风险","generated_at":"2026-08-24T00:00:00"},{"project_code":"IF145-A","alert_type":"成本超支","severity":"红","alert_message":"预算使用率 183%，超支风险","generated_at":"2026-08-24T00:00:00"},{"project_code":"IX239-A","alert_type":"成本超支","severity":"红","alert_message":"预算使用率 196%，超支风险","generated_at":"2026-08-24T00:00:00"},{"project_code":"LO141-A","alert_type":"成本超支","severity":"黄","alert_message":"预算使用率 133%，注意控制","generated_at":"2026-08-24T00:00:00"},{"project_code":"PA023","alert_type":"成本超支","severity":"黄","alert_message":"预算使用率 125%，注意控制","generated_at":"2026-08-24T00:00:00"},{"project_code":"SU083","alert_type":"成本超支","severity":"黄","alert_message":"预算使用率 130%，注意控制","generated_at":"2026-08-24T00:00:00"},{"project_code":"SU083-A","alert_type":"成本超支","severity":"红","alert_message":"预算使用率 344%，超支风险","generated_at":"2026-08-24T00:00:00"},{"project_code":"SZ273-A","alert_type":"成本超支","severity":"红","alert_message":"预算使用率 171%，超支风险","generated_at":"2026-08-24T00:00:00"},{"project_code":"TR285-A","alert_type":"成本超支","severity":"黄","alert_message":"预算使用率 126%，注意控制","generated_at":"2026-08-24T00:00:00"}]}};
+  </script>
+  <script>
+    (() => {
+      const data = window.__DASHBOARD_DATA__ || {};
+      const $ = (id) => document.getElementById(id);
+      const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+      const num = (value, digits = 0) => value === null || value === undefined || value === '' ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: digits });
+      const pct = (value) => value === null || value === undefined || value === '' ? '—' : `${(Number(value) * 100).toFixed(2)}%`;
+      const empty = () => '<div class="empty"><span class="empty-icon" aria-hidden="true">⌁</span><span>暂无数据</span></div>';
+      const set = (id, html) => { if ($(id)) $(id).innerHTML = html; };
+      const rows = (value) => Array.isArray(value) ? value : [];
+
+      function bars(items, labelKey, valueKey, formatter = num, color = 'var(--blue)') {
+        if (!items.length) return empty();
+        const max = Math.max(...items.map((item) => Number(item[valueKey]) || 0), 1);
+        return `<div class="bars">${items.slice(0, 12).map((item) => {
+          const value = Number(item[valueKey]) || 0;
+          return `<div class="bar-row"><span class="bar-label" title="${esc(item[labelKey])}">${esc(item[labelKey] || '未填写')}</span><span class="bar-track"><span class="bar-fill" style="width:${Math.max(value / max * 100, value ? 2 : 0)}%;background:${color}"></span></span><span class="bar-value">${esc(formatter(value))}</span></div>`;
+        }).join('')}</div>`;
+      }
+
+      function donut(items) {
+        if (!items.length) return empty();
+        const total = items.reduce((sum, item) => sum + (Number(item.project_count) || 0), 0) || 1;
+        const colors = ['#1687e8', '#f39a38', '#20a86b', '#8b65d6', '#18b6d9', '#e96369'];
+        let cursor = 0;
+        const stops = items.slice(0, 8).map((item, index) => {
+          const start = cursor; cursor += (Number(item.project_count) || 0) / total * 360;
+          return `${colors[index % colors.length]} ${start}deg ${cursor}deg`;
+        }).join(',');
+        return `<div class="donut-wrap"><div class="donut" style="background:conic-gradient(${stops})"></div><div class="legend">${items.slice(0, 8).map((item, index) => `<div class="legend-item"><span class="legend-dot" style="background:${colors[index % colors.length]}"></span><span>${esc(item.project_type || '未填写')}</span><strong>${pct((Number(item.project_count) || 0) / total)}</strong></div>`).join('')}</div></div>`;
+      }
+
+      function groupedBars(items, labelKey, firstKey, secondKey, firstName, secondName) {
+        if (!items.length) return empty();
+        const max = Math.max(...items.flatMap((item) => [Number(item[firstKey]) || 0, Number(item[secondKey]) || 0]), 1);
+        return `<div class="bars">${items.slice(0, 10).map((item) => `<div><div class="bar-label" title="${esc(item[labelKey])}">${esc(item[labelKey])}</div><div class="bar-row"><span class="bar-label">${esc(firstName)}</span><span class="bar-track"><span class="bar-fill" style="width:${(Number(item[firstKey]) || 0) / max * 100}%;background:#55a9e8"></span></span><span class="bar-value">${num(item[firstKey])}</span></div><div class="bar-row"><span class="bar-label">${esc(secondName)}</span><span class="bar-track"><span class="bar-fill" style="width:${(Number(item[secondKey]) || 0) / max * 100}%;background:#20a86b"></span></span><span class="bar-value">${num(item[secondKey])}</span></div></div>`).join('')}</div><div class="footer-note">${esc(firstName)} / ${esc(secondName)}</div>`;
+      }
+
+      function lineChart(items) {
+        if (!items.length) return empty();
+        const width = 720, height = 210, pad = 30;
+        const max = Math.max(...items.flatMap((item) => [Number(item.planned_cumulative_milestones) || 0, Number(item.actual_cumulative_milestones) || 0]), 1);
+        const point = (item, key, index) => `${pad + index * (width - pad * 2) / Math.max(items.length - 1, 1)},${height - pad - (Number(item[key]) || 0) / max * (height - pad * 2)}`;
+        const plan = items.map((item, index) => point(item, 'planned_cumulative_milestones', index)).join(' ');
+        const actual = items.map((item, index) => point(item, 'actual_cumulative_milestones', index)).join(' ');
+        return `<div class="line-chart"><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="S曲线"><line class="axis" x1="${pad}" y1="${height-pad}" x2="${width-pad}" y2="${height-pad}"/><line class="axis" x1="${pad}" y1="${pad}" x2="${pad}" y2="${height-pad}"/><polyline class="line-plan" points="${plan}"/><polyline class="line-actual" points="${actual}"/><text class="line-label" x="${pad}" y="${height - 6}">${esc(items[0].date || '')}</text><text class="line-label" x="${width - pad - 70}" y="${height - 6}">${esc(items[items.length - 1].date || '')}</text></svg></div><div class="footer-note"><span style="color:#55a9e8">● 计划</span>&nbsp;&nbsp;<span style="color:#20a86b">● 实际</span></div>`;
+      }
+
+      function heatmap(items) {
+        if (!items.length) return empty();
+        return `<table class="heatmap"><thead><tr><th>项目</th><th>阶段</th><th>偏差天数</th><th>RAG</th></tr></thead><tbody>${items.slice(0, 14).map((item) => { const delay = Number(item.deviation_days) || 0; const color = delay > 30 ? '#d9535b' : delay > 14 ? '#ec9340' : '#62b68d'; return `<tr><td>${esc(item.project_code)}</td><td>${esc(item.stage)}</td><td class="heat-cell" style="background:${color}">${num(delay)}</td><td>${esc(item.rag || item.risk_level || '—')}</td></tr>`; }).join('')}</tbody></table>`;
+      }
+
+      function table(headers, items, renderers = {}) {
+        if (!items.length) return empty();
+        return `<div style="overflow:auto"><table class="data-table"><thead><tr>${headers.map(([key, label]) => `<th>${esc(label)}</th>`).join('')}</tr></thead><tbody>${items.slice(0, 12).map((item) => `<tr>${headers.map(([key]) => `<td>${renderers[key] ? renderers[key](item[key], item) : esc(item[key] ?? '—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+      }
+
+      const kpi = data.kpi || {};
+      const kpis = [
+        ['项目总数', num(kpi.project_total)], ['阶段完成率', pct(kpi.stage_completion_rate)], ['成本风险项目数', num(kpi.cost_risk_project_count)],
+        ['预警总数', num(kpi.alert_total)], ['滞后项目占比', pct(kpi.lag_project_ratio)], ['平均滞后天数', `${num(kpi.avg_lag_days, 1)} 天`],
+      ];
+      set('kpi-grid', kpis.map(([label, value]) => `<div class="kpi"><div class="kpi-label">${label}</div><div class="kpi-value">${value}</div></div>`).join(''));
+      set('served-at', `数据读取：${data.servedAt || '—'}`);
+
+      set('stage-chart', bars(rows(data.project?.stage), 'project_stage', 'project_count'));
+      set('type-chart', donut(rows(data.project?.type)));
+      set('category-chart', bars(rows(data.project?.category), 'product_category', 'project_count', num, 'var(--cyan)'));
+      set('yearly-chart', groupedBars(rows(data.progress?.yearlyTarget), 'stage', 'target_count', 'completed_count', '目标', '完成'));
+      set('scurve-chart', lineChart(rows(data.progress?.sCurve)));
+      set('heatmap-chart', heatmap(rows(data.progress?.heatmap)));
+      set('forecast-table', table([['project_code','项目代码'],['approval_target_date','目标日期'],['estimated_approval_date','预计日期'],['estimated_delay_days','延迟天数']], rows(data.progress?.forecast), { estimated_delay_days: (v) => `<span class="pill ${Number(v) > 30 ? 'danger' : 'warn'}">${num(v)} 天</span>` }));
+      set('lag-table', table([['project_code','项目代码'],['stage','阶段'],['deviation_days','偏差天数'],['risk_level','风险等级'],['rag','RAG']], rows(data.progress?.lagList), { deviation_days: (v) => `<span class="pill ${Number(v) > 30 ? 'danger' : 'warn'}">${num(v)} 天</span>` }));
+      set('dept-chart', bars(rows(data.people?.department), 'department', 'project_count'));
+      set('per-owner-chart', bars(rows(data.people?.department), 'department', 'projects_per_owner', (v) => num(v, 1), 'var(--cyan)'));
+      set('team-chart', bars(rows(data.people?.projectTeam), 'project_code', 'team_size', num, 'var(--green)'));
+      set('saturation-table', table([['department','科室'],['unique_owner_count','负责人数'],['projects_per_owner','人均项目数'],['saturation','饱和度']], rows(data.people?.department), { saturation: (v) => `<span class="pill ${v === '饱和' ? 'danger' : ''}">${esc(v || '—')}</span>` }));
+      set('stage-cost-chart', bars(rows(data.cost?.project), 'project_stage', 'budget_usage_rate', pct, 'var(--orange)'));
+      set('budget-chart', bars(rows(data.cost?.project), 'project_code', 'budget_usage_rate', pct, 'var(--red)'));
+      set('yearly-cost-chart', groupedBars(rows(data.cost?.yearly), 'year', 'annual_budget', 'cumulative_actual_usage', '年度预算', '累计使用'));
+      set('risk-table', table([['project_code','项目代码'],['budget_usage_rate','预算使用率'],['overspend_amount','超支金额'],['cost_risk','成本风险']], rows(data.cost?.project).filter((item) => item.cost_risk === '高' || Number(item.budget_usage_rate) > 1), { budget_usage_rate: (v) => `<span class="pill danger">${pct(v)}</span>`, overspend_amount: (v) => num(v, 2) }));
+      set('alert-table', table([['project_code','项目代码'],['alert_type','预警类型'],['severity','预警级别'],['alert_message','预警文案']], rows(data.cost?.alerts), { severity: (v) => `<span class="pill ${v === '红' ? 'danger' : 'warn'}">${esc(v || '—')}</span>` }));
+
+      document.querySelectorAll('.tab').forEach((tab) => tab.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach((item) => { item.classList.remove('active'); item.setAttribute('aria-selected', 'false'); });
+        document.querySelectorAll('.tab-panel').forEach((panel) => panel.classList.remove('active'));
+        tab.classList.add('active'); tab.setAttribute('aria-selected', 'true'); $(tab.dataset.tab).classList.add('active');
+      }));
+      $('refresh').addEventListener('click', () => window.location.reload());
+    })();
+  </script>
+</body>
+</html>
+

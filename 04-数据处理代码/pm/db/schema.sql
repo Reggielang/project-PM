@@ -144,6 +144,7 @@ CREATE TABLE IF NOT EXISTS `api_jobs` (
   `dry_run` TINYINT(1) NOT NULL DEFAULT 0,
   `project_code` VARCHAR(100) NULL,
   `source_job_id` CHAR(36) NULL,
+  `requested_by_user_id` VARCHAR(200) NULL,
   `idempotency_key` VARCHAR(100) NULL,
   `worker_id` VARCHAR(100) NULL,
   `report_id` CHAR(36) NULL,
@@ -171,6 +172,24 @@ CREATE TABLE IF NOT EXISTS `gantt_chart_artifacts` (
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`chart_id`),
   KEY `idx_gantt_job_created` (`job_id`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Immutable F7 business-template Excel artifacts generated for one project.
+-- The file stays in MySQL so a worker/container restart cannot lose it.
+CREATE TABLE IF NOT EXISTS `f7_export_artifacts` (
+  `export_id` CHAR(36) NOT NULL,
+  `job_id` CHAR(36) NOT NULL,
+  `project_code` VARCHAR(100) NOT NULL,
+  `source_instance_id` VARCHAR(100) NOT NULL,
+  `file_name` VARCHAR(255) NOT NULL,
+  `task_count` INT NOT NULL,
+  `skipped_row_count` INT NOT NULL,
+  `xlsx_blob` LONGBLOB NOT NULL,
+  `xlsx_sha256` CHAR(64) NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`export_id`),
+  UNIQUE KEY `uq_f7_export_job` (`job_id`),
+  KEY `idx_f7_export_project_created` (`project_code`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- Delivery audit rows retain only outbound metadata and never duplicate the

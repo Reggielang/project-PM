@@ -34,3 +34,19 @@ services:
         "-m",
         "api.worker"
       ]
+
+  # Stream 长连接只接收机器人命令并写入 MySQL 队列；Excel 查询、生成和
+  # 文件发送仍由 worker 执行，因此重连不会重复执行耗时任务。
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      TZ: Asia/Shanghai
+    command:
+      [
+        "python",
+        "-m",
+        "dingtalk.stream_bot"
+      ]
