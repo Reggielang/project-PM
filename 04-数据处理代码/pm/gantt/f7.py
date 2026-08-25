@@ -98,6 +98,76 @@ def _instance_fields(instance: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [field for field in raw if isinstance(field, Mapping)]
 
 
+def normalize_f7_form_data(
+    schema_items: Sequence[Mapping[str, Any]],
+    form_data: Mapping[str, Any],
+    instance_id: str,
+) -> dict[str, Any]:
+    """Normalize the current OpenAPI ``formData`` shape into F7 task rows.
+
+    ``GET /yida/forms/instances/{id}`` returns table rows as dictionaries,
+    while the list endpoint exposes the older ``instanceValue`` field list.
+    Converting the current response to the existing normalizer keeps one
+    field-contract implementation for both read paths.
+    """
+    if not isinstance(form_data, Mapping):
+        raise ValueError("F7 formData must be a mapping")
+
+    children_by_parent: dict[str, list[Mapping[str, Any]]] = {}
+    table_ids = {
+        str(item.get("fieldId") or "")
+        for item in schema_items
+        if item.get("componentName") == "TableField" and item.get("fieldId")
+    }
+    for item in schema_items:
+        parent_id = str(item.get("parentId") or "")
+        field_id = str(item.get("fieldId") or "")
+        if parent_id and field_id:
+            children_by_parent.setdefault(parent_id, []).append(item)
+
+    fields: list[dict[str, Any]] = []
+    for item in schema_items:
+        field_id = str(item.get("fieldId") or "")
+        parent_id = str(item.get("parentId") or "")
+        if not field_id or parent_id in table_ids:
+            continue
+        component = item.get("componentName")
+        if component == "TableField":
+            rows = form_data.get(field_id) or []
+            if not isinstance(rows, list):
+                rows = []
+            child_items = children_by_parent.get(field_id, [])
+            table_rows = []
+            for row in rows:
+                if not isinstance(row, Mapping):
+                    continue
+                table_rows.append([
+                    {
+                        "fieldId": str(child.get("fieldId") or ""),
+                        "componentName": child.get("componentName"),
+                        "fieldData": {"value": row.get(str(child.get("fieldId") or ""))},
+                    }
+                    for child in child_items
+                    if child.get("fieldId")
+                ])
+            fields.append({
+                "fieldId": field_id,
+                "componentName": component,
+                "fieldData": {"value": table_rows},
+            })
+            continue
+        fields.append({
+            "fieldId": field_id,
+            "componentName": component,
+            "fieldData": {"value": form_data.get(field_id)},
+        })
+
+    return normalize_f7_instance(schema_items, {
+        "formInstanceId": instance_id,
+        "instanceValue": fields,
+    })
+
+
 def fetch_f7_gantt_tasks(client: Any) -> dict[str, Any]:
     """Fetch current F7 data and combine all project instances into Gantt task rows."""
     definition = client.fetch_definition(F7_FORM_UUID)
@@ -170,6 +240,11 @@ def normalize_f7_instance(
         for row_number, row in enumerate(rows, start=1):
             if not isinstance(row, list):
                 continue
+            row_id = next(
+                (str(cell.get("rowId") or "").strip() for cell in row
+                 if isinstance(cell, Mapping) and cell.get("rowId")),
+                "",
+            )
             if not table_name:
                 skipped_rows.append({
                     "task_group": None,
@@ -194,6 +269,13 @@ def normalize_f7_instance(
                 reason = "end_before_start"
             else:
                 reason = None
+            row_metadata = {
+                "source_instance_id": instance_id,
+                "source_table_id": table_id,
+                "source_row_number": row_number,
+            }
+            if row_id:
+                row_metadata["source_row_id"] = row_id
             export_task = {
                 "project_type": project_type,
                 "project_name": project_name,
@@ -203,9 +285,7 @@ def normalize_f7_instance(
                 "planned_end": planned_end,
                 "owner": row_values.get(columns.get("owner", "")),
                 "note": row_values.get(columns.get("note", "")),
-                "source_instance_id": instance_id,
-                "source_table_id": table_id,
-                "source_row_number": row_number,
+                **row_metadata,
                 "validation_reason": reason,
             }
             all_tasks.append(export_task)
@@ -225,9 +305,7 @@ def normalize_f7_instance(
                 "planned_end": planned_end,
                 "owner": row_values.get(columns.get("owner", "")),
                 "note": row_values.get(columns.get("note", "")),
-                "source_instance_id": instance_id,
-                "source_table_id": table_id,
-                "source_row_number": row_number,
+                **row_metadata,
             })
 
     tasks.sort(key=lambda task: (task["planned_start"], task["task_group"], task["source_row_number"]))

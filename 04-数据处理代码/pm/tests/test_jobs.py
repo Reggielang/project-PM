@@ -71,6 +71,26 @@ class JobExecutionTests(unittest.TestCase):
 
         generate_export.assert_called_once_with("f7-export-job-001", project_code=None)
 
+    @patch("api.jobs.f7_task_sync.sync_f7_task_job")
+    def test_f7_task_sync_job_reads_the_source_instance_and_event(self, sync_task):
+        sync_task.return_value = {
+            "sourceInstanceId": "F7-001",
+            "taskCount": 2,
+            "created": 1,
+            "updated": 1,
+            "invalidated": 0,
+        }
+
+        result = execute_job({
+            "job_id": "f7-sync-job-001",
+            "job_type": "F7_TASK_SYNC",
+            "source_instance_id": "F7-001",
+            "source_event": "edited",
+        })
+
+        self.assertEqual(result, {"f7TaskSync": sync_task.return_value})
+        sync_task.assert_called_once_with("F7-001", "edited")
+
     @patch("api.jobs.dingtalk_service.deliver_f7_export")
     @patch("api.jobs.f7_export_service.generate_f7_export")
     def test_f7_export_push_sends_the_workbook_to_the_requesting_user(

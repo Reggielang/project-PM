@@ -5,6 +5,7 @@ from dashboard import service as dashboard_service
 from dingtalk import service as dingtalk_service
 from gantt import service as gantt_service
 from gantt import f7_export_service
+from gantt import f7_task_sync
 from reporting import service as report_service
 
 
@@ -47,6 +48,12 @@ def execute_job(job):
                 job["job_id"], export=export,
                 recipient_user_id=job.get("requested_by_user_id"),
             ),
+        }
+    if job_type == "F7_TASK_SYNC":
+        return {
+            "f7TaskSync": f7_task_sync.sync_f7_task_job(
+                job["source_instance_id"], job.get("source_event") or "edited"
+            )
         }
     if job_type == "REPORT_PUSH":
         # Report delivery owns a distinct audience and never generates F7 charts.

@@ -161,6 +161,43 @@ class ApiContractTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 422)
 
+    @patch("api.main.engine.create_api_job")
+    def test_f7_task_sync_event_enqueues_the_source_instance(self, create_api_job):
+        create_api_job.return_value = ({"job_id": "f7-sync-job-001", "status": "QUEUED"}, True)
+
+        response = self.client.post(
+            "/api/v1/yida/f7-task-sync",
+            headers=self.headers,
+            json={"formInstanceId": "F7-001", "eventType": "edited"},
+        )
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json(), {"jobId": "f7-sync-job-001", "status": "QUEUED"})
+        create_api_job.assert_called_once_with(
+            job_type="F7_TASK_SYNC",
+            source_instance_id="F7-001",
+            source_event="edited",
+            idempotency_key=None,
+        )
+
+    def test_f7_task_sync_event_requires_a_source_instance(self):
+        response = self.client.post(
+            "/api/v1/yida/f7-task-sync",
+            headers=self.headers,
+            json={"eventType": "edited"},
+        )
+
+        self.assertEqual(response.status_code, 422)
+
+    def test_f7_task_sync_event_rejects_a_blank_source_instance(self):
+        response = self.client.post(
+            "/api/v1/yida/f7-task-sync",
+            headers=self.headers,
+            json={"formInstanceId": "   ", "eventType": "edited"},
+        )
+
+        self.assertEqual(response.status_code, 422)
+
     @patch("api.main.engine.fetch_gantt_chart_artifact")
     @patch("api.main.engine.get_api_job")
     def test_gantt_image_is_returned_from_database(self, get_api_job, fetch_artifact):
