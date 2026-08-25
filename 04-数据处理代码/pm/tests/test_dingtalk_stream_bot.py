@@ -45,3 +45,33 @@ class DingTalkStreamBotTests(unittest.TestCase):
             result = asyncio.run(handle_incoming_message(handler, incoming))
         self.assertEqual(result, "invalid")
         self.assertIn("不支持导出全部项目", handler.replies[0][0])
+
+    def test_replies_when_permission_source_is_unavailable(self):
+        from dingtalk.command_service import F7PermissionUnavailableError
+
+        handler = _Handler()
+        incoming = SimpleNamespace(
+            message_type="text", text=SimpleNamespace(content="导出F7 AC051"),
+            sender_staff_id="user-001", sender_id=None, message_id="message-001",
+        )
+        with patch(
+            "dingtalk.stream_bot.submit_f7_export_command",
+            side_effect=F7PermissionUnavailableError(),
+        ):
+            result = asyncio.run(handle_incoming_message(handler, incoming))
+        self.assertEqual(result, "permission_unavailable")
+        self.assertIn("权限暂时无法校验", handler.replies[0][0])
+
+    def test_replies_with_project_permission_forbidden(self):
+        handler = _Handler()
+        incoming = SimpleNamespace(
+            message_type="text", text=SimpleNamespace(content="导出F7 AC051"),
+            sender_staff_id="user-001", sender_id=None, message_id="message-001",
+        )
+        with patch(
+            "dingtalk.stream_bot.submit_f7_export_command",
+            side_effect=PermissionError("no project permission"),
+        ):
+            result = asyncio.run(handle_incoming_message(handler, incoming))
+        self.assertEqual(result, "forbidden")
+        self.assertIn("没有该项目的导出F7权限", handler.replies[0][0])

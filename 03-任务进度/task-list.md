@@ -265,4 +265,5 @@
 | P0 | 指定项目模板 Excel 生成 | 已完成；`F7_EXPORT` 只接受一个项目编码，使用已解密的 `assets/F7模板_1.xlsx` 样式，Excel 产物保存到 MySQL 并校验 SHA-256。 |
 | P0 | 禁止全量 Excel 导出 | 已完成；API、命令解析和生成服务均拒绝 `全部`、`所有`、`*`、空值和多项目参数。 |
 | P0 | 钉钉 Stream 命令入队与文件投递 | 已完成代码和单元测试；需在生产启用机器人消息接收、配置 `DINGTALK_APP_KEY/SECRET/ROBOT_CODE`，启动 Compose `bot` 服务后用真实项目验收。 |
+| P0 | F7 机器人项目级权限校验 | 已完成代码和单元测试；命令入队前校验“后台推送人ID”表单中的“导出F7 + 项目名称 + senderStaffId”，无权限不创建任务。 |
 | P1 | F7 导出真实端到端验收 | 待做：发送 `导出F7 <项目编码>`，核对回执、`F7_EXPORT_PUSH`、Excel 内容、`f7_export_artifacts` 和钉钉文件接收。 |

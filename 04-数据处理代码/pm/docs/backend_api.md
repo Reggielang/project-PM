@@ -712,7 +712,7 @@ Header: X-API-Key = {{apiKey}}
 F7导出 AC051
 ```
 
-机器人立即回复任务编号；worker 完成后以 `sampleFile` 将 `F7-AC051.xlsx` 只发送给该命令发送人。普通聊天不触发任务；空项目、多项目和 `全部/所有/*` 会回复格式提示。Stream 不需要回调域名或 HTTPS。
+机器人立即回复任务编号；worker 完成后以 `sampleFile` 将 `F7-AC051.xlsx` 只发送给该命令发送人。入队前必须在宜搭“后台推送人ID”表单中具备“单选=导出F7、项目名称=AC051”的权限；没有该项目权限不会创建任务。普通聊天不触发任务；空项目、多项目和 `全部/所有/*` 会回复格式提示。Stream 不需要回调域名或 HTTPS。
 
 服务器 `.env` 至少配置：
 
@@ -720,7 +720,7 @@ F7导出 AC051
 DINGTALK_APP_KEY=<企业内部应用 AppKey>
 DINGTALK_APP_SECRET=<企业内部应用 AppSecret>
 DINGTALK_ROBOT_CODE=<应用内机器人 RobotCode>
-# 可选：逗号分隔的允许发起人 userid
+# 可选：在宜搭项目级导出F7权限之外追加的 userid 白名单
 DINGTALK_F7_COMMAND_USER_IDS=
 ```
 

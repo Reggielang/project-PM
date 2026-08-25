@@ -27,7 +27,7 @@ F7 导出直接读取 F7，不写 F8。F7 子表由 `gantt/f7.py` 按定义动�
 - `导出F7 全部`、`导出F7 所有`、`导出F7 *`；
 - 多个项目编码或空白项目编码。
 
-命令发送人的钉钉 `senderStaffId` 会写入 `api_jobs.requested_by_user_id`，文件只投递给该用户。可通过 `.env` 的 `DINGTALK_F7_COMMAND_USER_IDS` 配置允许发起命令的 userid 列表；留空表示由该企业内部应用收到的用户均可使用，但仍不能导出全部。
+命令发送人的钉钉 `senderStaffId` 会写入 `api_jobs.requested_by_user_id`，文件只投递给该用户。入队前必须在宜搭“后台推送人ID”表单中找到“单选=导出F7、项目名称=当前项目、推送人=当前 senderStaffId”的记录；没有项目级导出F7权限不会创建任务。`.env` 的 `DINGTALK_F7_COMMAND_USER_IDS` 只能作为额外的全局白名单，不能替代表单权限。
 
 ## 异步数据流
 
@@ -43,7 +43,8 @@ sequenceDiagram
 
     U->>S: 导出F7 AC051
     S->>S: 解析并拒绝全量/多项目
-    S->>Q: F7_EXPORT_PUSH（AC051、senderStaffId）
+    S->>Y: 校验导出F7权限（项目 + senderStaffId）
+    S->>Q: 仅授权后写入 F7_EXPORT_PUSH
     S-->>U: 已受理和任务编号
     W->>Q: 领取任务
     W->>Y: 读取 F7 定义和实例
@@ -62,7 +63,7 @@ sequenceDiagram
 | `gantt/f7_export.py` | 读取模板、填充指定项目任务、拒绝全量导出 |
 | `gantt/f7_export_service.py` | 生成并保存 Excel 产物 |
 | `dingtalk/commands.py` | 解析 `导出F7 项目编码` |
-| `dingtalk/command_service.py` | 写入 `F7_EXPORT_PUSH` 并使用消息 ID 幂等 |
+| `dingtalk/command_service.py` | 校验项目级导出F7权限，授权后写入 `F7_EXPORT_PUSH` 并使用消息 ID 幂等 |
 | `dingtalk/stream_bot.py` | Stream 收消息和即时回执 |
 | `dingtalk/robot.py` | 上传 xlsx 并发送 `sampleFile` |
 | `dingtalk/service.py` | 仅向命令发送人投递和记录状态 |
@@ -73,7 +74,7 @@ sequenceDiagram
 DINGTALK_APP_KEY=<企业内部应用AppKey>
 DINGTALK_APP_SECRET=<企业内部应用AppSecret>
 DINGTALK_ROBOT_CODE=<应用内机器人RobotCode>
-# 可选：逗号分隔的允许发起人 userid
+# 可选：在宜搭项目级导出F7权限之外追加的 userid 白名单
 DINGTALK_F7_COMMAND_USER_IDS=
 ```
 
