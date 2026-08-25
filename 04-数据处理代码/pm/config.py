@@ -51,10 +51,9 @@ DINGTALK_ROBOT = {
     "api_base": API_BASE,
 }
 
-# Optional command allowlist. An empty value means the installed DingTalk app
-# may receive the command from any authenticated Stream sender; the command
-# still requires one explicit project code and never accepts an all-project
-# export. Configure this list when the bot should be restricted further.
+# Optional additional command allowlist. The project-level permission always
+# comes from the YiDa "导出F7 + 项目" recipient route; this list narrows it
+# further when operations wants a separate global allowlist.
 DINGTALK_F7_COMMAND_USER_IDS = frozenset(
     item.strip() for item in os.environ.get("DINGTALK_F7_COMMAND_USER_IDS", "").split(",") if item.strip()
 )

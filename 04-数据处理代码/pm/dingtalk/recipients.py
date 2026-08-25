@@ -1,7 +1,7 @@
-"""Read report and project-bound Gantt audiences from the YiDa recipient form."""
+"""Read report, Gantt, and F7-export audiences from the YiDa recipient form."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from etl import build_client
@@ -14,6 +14,7 @@ PROJECT_FIELD_ID = "selectField_mt6s9n3w"
 DELIVERY_TYPE_FIELD_ID = "radioField_mt6s9n3x"
 REPORT_DELIVERY_TYPE = "AI-report"
 GANTT_DELIVERY_TYPE = "甘特图"
+F7_EXPORT_DELIVERY_TYPE = "导出F7"
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,9 @@ class RecipientRoutes:
 
     report_recipient_user_ids: tuple[str, ...]
     gantt_recipient_user_ids_by_project: dict[str, tuple[str, ...]]
+    f7_export_recipient_user_ids_by_project: dict[str, tuple[str, ...]] = field(
+        default_factory=dict
+    )
 
 
 def _value(value: Any) -> str:
@@ -50,9 +54,10 @@ def _append_unique(current: tuple[str, ...], added: tuple[str, ...]) -> tuple[st
 
 
 def resolve_recipient_routes(client: Any | None = None) -> RecipientRoutes:
-    """Load the current recipient form once for a report or Gantt delivery job."""
+    """Load the current recipient form for report, Gantt, and F7 export routes."""
     report_recipients: tuple[str, ...] = ()
     gantt_recipients: dict[str, tuple[str, ...]] = {}
+    f7_export_recipients: dict[str, tuple[str, ...]] = {}
     for instance in (client or build_client()).fetch_all(PUSH_RECIPIENT_FORM_UUID):
         data = instance.get("data") or {}
         # YiDa EmployeeField stores display text in the base field and the
@@ -62,10 +67,15 @@ def resolve_recipient_routes(client: Any | None = None) -> RecipientRoutes:
         delivery_type = _value(data.get(DELIVERY_TYPE_FIELD_ID))
         if delivery_type == REPORT_DELIVERY_TYPE:
             report_recipients = _append_unique(report_recipients, recipients)
-        elif delivery_type == GANTT_DELIVERY_TYPE:
+        elif delivery_type in {GANTT_DELIVERY_TYPE, F7_EXPORT_DELIVERY_TYPE}:
             project_code = _value(data.get(PROJECT_FIELD_ID))
             if project_code:
-                gantt_recipients[project_code] = _append_unique(
-                    gantt_recipients.get(project_code, ()), recipients
+                target = (
+                    gantt_recipients
+                    if delivery_type == GANTT_DELIVERY_TYPE
+                    else f7_export_recipients
                 )
-    return RecipientRoutes(report_recipients, gantt_recipients)
+                target[project_code] = _append_unique(
+                    target.get(project_code, ()), recipients
+                )
+    return RecipientRoutes(report_recipients, gantt_recipients, f7_export_recipients)

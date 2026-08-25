@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import logging
 
-from dingtalk.command_service import HELP_TEXT, submit_f7_export_command
+from dingtalk.command_service import (
+    F7PermissionUnavailableError,
+    HELP_TEXT,
+    submit_f7_export_command,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -25,8 +29,11 @@ async def handle_incoming_message(handler, incoming_message):
             message_id=getattr(incoming_message, "message_id", None),
         )
     except PermissionError:
-        handler.reply_text("当前账号没有发起 F7 导出的权限。", incoming_message)
+        handler.reply_text("当前账号没有该项目的导出F7权限，无法导出 F7。", incoming_message)
         return "forbidden"
+    except F7PermissionUnavailableError:
+        handler.reply_text("项目权限暂时无法校验，请稍后重试。", incoming_message)
+        return "permission_unavailable"
     except ValueError:
         handler.reply_text(HELP_TEXT, incoming_message)
         return "invalid"

@@ -247,6 +247,31 @@ class ModelReportValidationTests(unittest.TestCase):
         self.assertEqual(len(parsed["risk_analysis"]), 1)
         self.assertEqual(parsed["risk_analysis"][0]["project_codes"], ["PM-001"])
 
+    def test_model_report_skips_risk_item_with_invalid_project_codes(self):
+        content = json.dumps({
+            "management_summary": "保留可核对的风险分析。",
+            "key_observations": ["成本风险需要及时处置。"],
+            "risk_analysis": [
+                {
+                    "severity": "HIGH",
+                    "analysis": "这条风险缺少项目代码，不能归属到快照。",
+                },
+                {
+                    "severity": "MEDIUM",
+                    "project_codes": ["PM-001"],
+                    "analysis": "这条风险可以归属到当前快照。",
+                },
+            ],
+            "recommended_actions": [],
+        }, ensure_ascii=False)
+
+        with self.assertLogs("reporting.kimi", level="WARNING") as logs:
+            parsed = parse_model_report(content, allowed_project_codes={"PM-001"})
+
+        self.assertEqual(len(parsed["risk_analysis"]), 1)
+        self.assertEqual(parsed["risk_analysis"][0]["project_codes"], ["PM-001"])
+        self.assertIn("reason=invalid_project_codes", "\n".join(logs.output))
+
     def test_model_report_keeps_all_model_list_items(self):
         content = json.dumps({
             "management_summary": "Review the available risk signals.",

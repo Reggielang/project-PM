@@ -243,17 +243,21 @@
           const first = Number(item[firstKey]) || 0;
           const second = Number(item[secondKey]) || 0;
           const total = first + second;
-          return `<div class="stacked-group"><span class="stacked-total">${num(total)}</span><div class="stacked-column" role="img" aria-label="${esc(item[labelKey])} ${esc(firstName)} ${num(first)}，${esc(secondName)} ${num(second)}"><span class="stacked-segment" style="height:${first / max * 100}%;background:#55a9e8"></span><span class="stacked-segment" style="height:${second / max * 100}%;background:#20a86b"></span></div><span class="stacked-label">${esc(item[labelKey])}</span></div>`;
+          return `<div class="stacked-group"><span class="stacked-total">${num(total)}</span><div class="stacked-column" role="img" aria-label="${esc(item[labelKey])} ${esc(firstName)} ${num(first)}，${esc(secondName)} ${num(second)}"><span class="stacked-segment" style="height:${first / max * 100}%;background:#55a9e8"></span><span class="stacked-segment" style="height:${second / max * 100}%;background:#20a86b"></span></div><div class="stacked-values"><span><i style="background:#55a9e8"></i>${esc(firstName)} ${num(first)}</span><span><i style="background:#20a86b"></i>${esc(secondName)} ${num(second)}</span></div><span class="stacked-label">${esc(item[labelKey])}</span></div>`;
         }).join('')}</div></div>`;
       }
 
-      function saturationDonut(items) {
-        const counts = {};
-        items.forEach((item) => {
-          const label = item.saturation || '未填写';
-          counts[label] = (counts[label] || 0) + 1;
-        });
-        return donut(Object.entries(counts).map(([saturation, count]) => ({ saturation, count })), 'saturation', 'count');
+      function rateColumns(items, labelKey, valueKey) {
+        if (!items.length) return empty();
+        const ordered = sortRows(items, valueKey);
+        const max = Math.max(...ordered.map((item) => Number(item[valueKey]) || 0), 1);
+        return `<div class="rate-chart"><div class="rate-columns">${ordered.slice(0, 8).map((item) => {
+          const hasRate = item[valueKey] !== null && item[valueKey] !== undefined && item[valueKey] !== '';
+          const rate = hasRate ? Number(item[valueKey]) || 0 : null;
+          const height = rate ? Math.max(rate / max * 100, 4) : 0;
+          const color = rate > 1.5 ? '#ff3d4f' : rate > 1.2 ? '#f39a38' : rate > 1 ? '#e96369' : '#1687e8';
+          return `<div class="rate-group"><span class="rate-value">${pct(rate)}</span><div class="rate-column" role="img" aria-label="${esc(item[labelKey])} 使用率 ${pct(rate)}，预算 ${num(item.approved_budget)}，累计使用 ${num(item.cumulative_actual_usage)}" style="height:${height}%;background:${color}"></div><span class="rate-label" title="${esc(item[labelKey])}">${esc(item[labelKey] || '未填写')}</span></div>`;
+        }).join('')}</div></div>`;
       }
 
       function lineChart(items) {
@@ -296,8 +300,8 @@
       set('dept-chart', bars(rows(data.people?.department), 'department', 'project_count'));
       set('per-owner-chart', bars(rows(data.people?.department), 'department', 'projects_per_owner', (v) => num(v, 1)));
       set('team-chart', bars(rows(data.people?.projectTeam), 'project_code', 'team_size', num));
-      set('saturation-chart', saturationDonut(rows(data.people?.department)));
-      set('stage-cost-chart', bars(rows(data.cost?.project), 'project_stage', 'budget_usage_rate', pct));
+      set('saturation-chart', donut(rows(data.people?.department), 'department', 'project_count'));
+      set('stage-cost-chart', rateColumns(rows(data.cost?.stage), 'project_stage', 'budget_usage_rate'));
       set('budget-chart', bars(rows(data.cost?.project), 'project_code', 'budget_usage_rate', pct));
       set('yearly-cost-chart', stackedColumns(rows(data.cost?.yearly), 'year', 'annual_budget', 'cumulative_actual_usage', '年度预算', '累计使用'));
       set('risk-table', table([['project_code','项目代码'],['budget_usage_rate','预算使用率'],['overspend_amount','超支金额'],['cost_risk','成本风险']], sortRows(rows(data.cost?.project).filter((item) => item.cost_risk === '高' || Number(item.budget_usage_rate) > 1), 'budget_usage_rate'), { budget_usage_rate: (v) => `<span class="pill danger">${pct(v)}</span>`, overspend_amount: (v) => num(v, 2) }));
