@@ -38,7 +38,7 @@
 | POST | `/api/v1/f7/exports` | JSON：`projectCode` | `X-API-Key` | 只异步导出一个指定 F7 项目的模板 Excel；不支持全部 |
 | GET | `/api/v1/f7/exports/{jobId}/file` | 无 | `X-API-Key` | F7 导出任务成功后下载 Excel |
 | POST | `/api/v1/yida/f7-task-sync` | JSON：`formInstanceId`、`eventType` | `X-API-Key` | 接收 F7 表单事件并异步同步 F8 明细 |
-| POST | `/api/v1/dingtalk/reports` | JSON | `X-API-Key` | 刷新、生成 AI 报告，并仅推送给报告收件人 |
+| POST | `/api/v1/dingtalk/reports` | JSON | `X-API-Key` | 按 `period` 刷新、生成 AI 报告，并仅推送给对应周报/月报收件人 |
 | POST | `/api/v1/dingtalk/gantt-charts` | 可选 JSON | `X-API-Key` | 生成 F7 甘特图，并仅推送给甘特图收件人 |
 | GET | `/api/v1/dingtalk/deliveries/{jobId}` | 无 | `X-API-Key` | 查询一条钉钉投递任务的安全汇总状态 |
 | POST | `/api/v1/dingtalk/deliveries/{jobId}/retry` | 无 | `X-API-Key` | 仅重试该任务中明确失败的投递行 |
@@ -215,6 +215,15 @@ Body → **raw** → **JSON**：
 ```json
 {
   "period": "weekly",
+  "dryRun": false
+}
+```
+
+月报请求只需将 `period` 改为 `monthly`；worker 会自动改用宜搭 `AI-month-report` 收件人，不会发送给 `AI-week-report` 名单：
+
+```json
+{
+  "period": "monthly",
   "dryRun": false
 }
 ```
@@ -478,7 +487,7 @@ Body 示例：
 }
 ```
 
-将 `jobId` 保存到 `reportPushJobId`。worker 会读取宜搭“后台推送人ID”表单（`FORM-83D030CFDE59496E92E0A916E2B5CF37NK7L`）中 `单选=AI-week-report` 的“推送人”；它不使用宜搭上下文的 `DINGTALK_USER_ID`，也不读取甘特图配置。
+将 `jobId` 保存到 `reportPushJobId`。worker 会根据报告周期读取宜搭“后台推送人ID”表单（`FORM-83D030CFDE59496E92E0A916E2B5CF37NK7L`）：周报使用 `单选=AI-week-report`，月报使用 `单选=AI-month-report`。它不使用宜搭上下文的 `DINGTALK_USER_ID`，也不读取甘特图配置。
 
 ### 11. 生成并推送 F7 甘特图
 
@@ -598,7 +607,7 @@ Headers：
 | `DINGTALK_ROBOT_CODE` | 该应用机器人代码 |
 | 宜搭“后台推送人ID”表单 | 报告与甘特图收件人来源；表单 ID 为 `FORM-83D030CFDE59496E92E0A916E2B5CF37NK7L` |
 
-`AI-week-report` 行用于整体报告；`甘特图` 行必须配置项目名称，仅用于该项目图片。两类名单完全独立；报告接口不会向甘特图名单发送，反之亦然。
+`AI-week-report` 行用于周报，`AI-month-report` 行用于月报；两类报告名单彼此独立。`甘特图` 行必须配置项目名称，仅用于该项目图片。三类名单完全独立；报告接口不会向甘特图名单发送，反之亦然。
 
 ## 四、Postman 调用顺序
 

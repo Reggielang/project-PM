@@ -108,16 +108,21 @@ def _new_client(recipients: tuple[str, ...]) -> DingTalkRobotClient:
 
 
 def deliver_report(job_id: str, *, report: dict[str, Any]) -> dict[str, Any]:
-    """Send only the AI report to recipients configured by the YiDa AI-week-report route."""
-    routes = resolve_recipient_routes()
-    client = _new_client(routes.report_recipient_user_ids)
-    if not client.recipients:
-        raise DingTalkRobotError("DingTalk report recipients are not configured in YiDa.")
+    """Send a weekly or monthly AI report to its independent YiDa audience."""
     report_id = str(report.get("report_id") or "")
     markdown = str(report.get("markdown") or "")
     period = str(report.get("period") or "")
     if not report_id or not markdown or period not in {"weekly", "monthly"}:
         raise ValueError("Publication report result is invalid.")
+    routes = resolve_recipient_routes()
+    recipients = (
+        routes.monthly_report_recipient_user_ids
+        if period == "monthly"
+        else routes.report_recipient_user_ids
+    )
+    client = _new_client(recipients)
+    if not client.recipients:
+        raise DingTalkRobotError("DingTalk report recipients are not configured in YiDa.")
 
     prepared: list[dict[str, Any]] = []
     for recipient in client.recipients:
@@ -197,7 +202,11 @@ def retry_delivery(source_job_id: str) -> dict[str, Any]:
     failed = [row for row in engine.fetch_dingtalk_delivery_logs(source_job_id) if row["status"] == "FAILED"]
     for record in failed:
         if source["job_type"] == "REPORT_PUSH":
-            recipients = routes.report_recipient_user_ids
+            recipients = (
+                routes.monthly_report_recipient_user_ids
+                if str(report.get("period") or "") == "monthly"
+                else routes.report_recipient_user_ids
+            )
         else:
             artifact = engine.fetch_gantt_chart_artifact(record["artifact_key"])
             project_name = str((artifact or {}).get("project_name") or "").strip()
