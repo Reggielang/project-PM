@@ -101,8 +101,10 @@ def _project_codes(value: Any, allowed_codes: set[str]) -> list[str]:
         codes = [code.strip() for code in re.split(r"[，、,;/]", value) if code.strip()]
     else:
         codes = _list(value, "risk_analysis[].project_codes")
-    if not codes or any(not isinstance(code, str) for code in codes):
-        raise ReportValidationError("risk_analysis contains an unknown project code")
+    if not codes:
+        raise ReportValidationError("risk_analysis[].project_codes must contain at least one code")
+    if any(not isinstance(code, str) for code in codes):
+        raise ReportValidationError("risk_analysis[].project_codes must contain only strings")
     unknown_codes = [code for code in codes if code not in allowed_codes]
     if unknown_codes:
         raise UnknownProjectCodeError(unknown_codes)
@@ -155,7 +157,7 @@ def parse_model_report(
         if observation:
             observations.append(observation)
     risks = []
-    for item in _list(raw.get("risk_analysis", []), "risk_analysis"):
+    for risk_index, item in enumerate(_list(raw.get("risk_analysis", []), "risk_analysis")):
         if not isinstance(item, dict):
             raise ReportValidationError("risk_analysis[] must be an object")
         severity = _severity(item.get("severity"))
@@ -163,8 +165,16 @@ def parse_model_report(
             codes = _project_codes(item.get("project_codes", item.get("project_code")), allowed_codes)
         except UnknownProjectCodeError as error:
             LOGGER.warning(
-                "kimi_risk_item_skipped reason=unknown_project_code project_codes=%s",
+                "kimi_risk_item_skipped reason=unknown_project_code risk_index=%s project_codes=%s",
+                risk_index,
                 json.dumps(error.codes, ensure_ascii=False, separators=(",", ":")),
+            )
+            continue
+        except ReportValidationError as error:
+            LOGGER.warning(
+                "kimi_risk_item_skipped reason=invalid_project_codes risk_index=%s detail=%s",
+                risk_index,
+                error,
             )
             continue
         analysis = _model_text(
