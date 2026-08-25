@@ -478,7 +478,7 @@ Body 示例：
 }
 ```
 
-将 `jobId` 保存到 `reportPushJobId`。worker 会读取宜搭“后台推送人ID”表单（`FORM-83D030CFDE59496E92E0A916E2B5CF37NK7L`）中 `单选=AI-report` 的“推送人”；它不使用宜搭上下文的 `DINGTALK_USER_ID`，也不读取甘特图配置。
+将 `jobId` 保存到 `reportPushJobId`。worker 会读取宜搭“后台推送人ID”表单（`FORM-83D030CFDE59496E92E0A916E2B5CF37NK7L`）中 `单选=AI-week-report` 的“推送人”；它不使用宜搭上下文的 `DINGTALK_USER_ID`，也不读取甘特图配置。
 
 ### 11. 生成并推送 F7 甘特图
 
@@ -598,7 +598,7 @@ Headers：
 | `DINGTALK_ROBOT_CODE` | 该应用机器人代码 |
 | 宜搭“后台推送人ID”表单 | 报告与甘特图收件人来源；表单 ID 为 `FORM-83D030CFDE59496E92E0A916E2B5CF37NK7L` |
 
-`AI-report` 行用于整体报告；`甘特图` 行必须配置项目名称，仅用于该项目图片。两类名单完全独立；报告接口不会向甘特图名单发送，反之亦然。
+`AI-week-report` 行用于整体报告；`甘特图` 行必须配置项目名称，仅用于该项目图片。两类名单完全独立；报告接口不会向甘特图名单发送，反之亦然。
 
 ## 四、Postman 调用顺序
 

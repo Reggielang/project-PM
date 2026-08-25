@@ -78,6 +78,15 @@ def sample_tables():
 
 
 class ReportSnapshotTests(unittest.TestCase):
+    def test_snapshot_converts_source_amounts_from_yuan_to_wan(self):
+        snapshot = build_report_snapshot(sample_tables(), period="weekly")
+
+        self.assertEqual(snapshot["amount_unit"], "万元")
+        self.assertEqual(snapshot["cost"]["approved_budget_total"], 0.02)
+        self.assertEqual(snapshot["cost"]["actual_usage_total"], 0.021)
+        self.assertEqual(snapshot["cost"]["overspend_total"], 0.006)
+        self.assertEqual(snapshot["cost"]["risk_projects"][0]["overspend_amount"], 0.006)
+
     def test_snapshot_marks_missing_progress_milestones_as_data_quality_issue(self):
         snapshot = build_report_snapshot(
             sample_tables(), period="weekly", generated_at=datetime(2026, 8, 20, 10, 0, 0)
@@ -169,8 +178,49 @@ class ReportSnapshotTests(unittest.TestCase):
         self.assertIn("PM-001", markdown)
         self.assertIn("进度里程碑目标日期", markdown)
 
+    def test_rendered_report_contains_required_sections_tables_and_mermaid(self):
+        snapshot = build_report_snapshot(sample_tables(), period="weekly")
+
+        markdown = render_markdown(snapshot, fallback_insights(snapshot))
+
+        for heading in (
+            "## 📋 一、管理摘要",
+            "## 📊 二、项目经营全景",
+            "## ⚠️ 三、重点风险清单",
+            "## 🧠 四、AI 深度研判",
+            "## 🎯 五、建议行动",
+            "## 📝 六、数据质量说明",
+        ):
+            self.assertIn(heading, markdown)
+        self.assertGreaterEqual(markdown.count("```mermaid"), 2)
+        self.assertIn("| 项目编号 | 风险类型 | 预算使用率 | 超支金额（万元） | 预警等级 |", markdown)
+        self.assertIn("| 优先级 | 行动事项 | 责任角色 | 完成时限 | 预期产出 |", markdown)
+        self.assertIn("🔴 HIGH", markdown)
+        self.assertIn("万元", markdown)
+
 
 class ModelReportValidationTests(unittest.TestCase):
+    def test_model_report_keeps_expected_output_for_action_plan(self):
+        content = json.dumps({
+            "management_summary": "请优先关注成本风险。",
+            "key_observations": [],
+            "risk_analysis": [],
+            "recommended_actions": [{
+                "priority": "P0",
+                "action": "核查成本明细并制定纠偏计划。",
+                "owner_role": "项目负责人",
+                "due_window": "下一报告周期前",
+                "expected_output": "形成经负责人确认的纠偏计划。",
+            }],
+        }, ensure_ascii=False)
+
+        parsed = parse_model_report(content, allowed_project_codes={"PM-001"})
+
+        self.assertEqual(
+            parsed["recommended_actions"][0]["expected_output"],
+            "形成经负责人确认的纠偏计划。",
+        )
+
     def test_kimi_failure_message_keeps_a_safe_validation_detail(self):
         self.assertEqual(
             _kimi_failure_message(ReportValidationError("key_observations must be a list")),

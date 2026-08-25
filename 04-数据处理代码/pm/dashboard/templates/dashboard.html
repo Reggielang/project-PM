@@ -190,6 +190,18 @@
       const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
       const num = (value, digits = 0) => value === null || value === undefined || value === '' ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: digits });
       const pct = (value) => value === null || value === undefined || value === '' ? '—' : `${(Number(value) * 100).toFixed(2)}%`;
+      // Keep the display in Shanghai time and show a readable Chinese date-time.
+      const formatDateTime = (value) => {
+        if (!value) return '—';
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return String(value);
+        const parts = new Intl.DateTimeFormat('zh-CN', {
+          timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+        }).formatToParts(date);
+        const part = (type) => parts.find((item) => item.type === type)?.value || '';
+        return `${part('year')}年${part('month')}月${part('day')}日 ${part('hour')}:${part('minute')}:${part('second')}`;
+      };
       const empty = () => '<div class="empty"><span class="empty-icon" aria-hidden="true">⌁</span><span>暂无数据</span></div>';
       const set = (id, html) => { if ($(id)) $(id).innerHTML = html; };
       const rows = (value) => Array.isArray(value) ? value : [];
@@ -287,7 +299,7 @@
         ['预警总数', num(kpi.alert_total)], ['滞后项目占比', pct(kpi.lag_project_ratio)], ['平均滞后天数', `${num(kpi.avg_lag_days, 1)} 天`],
       ];
       set('kpi-grid', kpis.map(([label, value]) => `<div class="kpi"><div class="kpi-label">${label}</div><div class="kpi-value">${value}</div></div>`).join(''));
-      set('served-at', `数据读取：${data.servedAt || '—'}`);
+      set('served-at', `数据读取：${formatDateTime(data.servedAt)}`);
 
       set('stage-chart', bars(rows(data.project?.stage), 'project_stage', 'project_count'));
       set('type-chart', donut(rows(data.project?.type)));
