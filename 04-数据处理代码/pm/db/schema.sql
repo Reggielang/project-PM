@@ -117,7 +117,7 @@ CREATE TABLE IF NOT EXISTS `v_alert` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- Immutable display snapshots for the interactive R&D pipeline dashboard.
--- YiDa remains the source of truth; the dashboard reads only the latest
+-- YiDa remains the source of truth, and the dashboard reads only the latest
 -- completely published snapshot so a failed refresh never shows partial data.
 CREATE TABLE IF NOT EXISTS `pipeline_sync_runs` (
   `sync_id` CHAR(36) NOT NULL,
