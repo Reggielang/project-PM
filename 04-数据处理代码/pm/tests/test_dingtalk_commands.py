@@ -1,7 +1,7 @@
 """Tests for the narrow DingTalk command surface."""
 import unittest
 
-from dingtalk.commands import F7ExportCommand, parse_f7_export_command
+from dingtalk.commands import F7ExportCommand, is_f7_export_attempt, parse_f7_export_command
 
 
 class DingTalkCommandTests(unittest.TestCase):
@@ -12,6 +12,11 @@ class DingTalkCommandTests(unittest.TestCase):
     def test_non_command_is_ignored(self):
         self.assertIsNone(parse_f7_export_command("你好"))
         self.assertIsNone(parse_f7_export_command("导出报告"))
+
+    def test_marks_malformed_f7_export_text_as_an_export_attempt(self):
+        self.assertTrue(is_f7_export_attempt("导出 F7 AC051"))
+        self.assertTrue(is_f7_export_attempt("F7 导出 AC051"))
+        self.assertFalse(is_f7_export_attempt("导出报告"))
 
     def test_missing_or_all_projects_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "one project"):

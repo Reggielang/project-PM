@@ -46,6 +46,35 @@ class DingTalkStreamBotTests(unittest.TestCase):
         self.assertEqual(result, "invalid")
         self.assertIn("不支持导出全部项目", handler.replies[0][0])
 
+    def test_replies_when_an_f7_export_command_has_the_wrong_format(self):
+        handler = _Handler()
+        incoming = SimpleNamespace(
+            message_type="text", text=SimpleNamespace(content="导出 F7 AC051"),
+            sender_staff_id="user-001", sender_id=None, message_id="message-001",
+        )
+
+        result = asyncio.run(handle_incoming_message(handler, incoming))
+
+        self.assertEqual(result, "invalid")
+        self.assertIn("关联项目", handler.replies[0][0])
+
+    def test_replies_when_the_project_has_no_export_configuration(self):
+        from dingtalk.command_service import F7ProjectRouteUnavailableError
+
+        handler = _Handler()
+        incoming = SimpleNamespace(
+            message_type="text", text=SimpleNamespace(content="导出F7 UNKNOWN"),
+            sender_staff_id="user-001", sender_id=None, message_id="message-001",
+        )
+        with patch(
+            "dingtalk.stream_bot.submit_f7_export_command",
+            side_effect=F7ProjectRouteUnavailableError(),
+        ):
+            result = asyncio.run(handle_incoming_message(handler, incoming))
+
+        self.assertEqual(result, "project_not_configured")
+        self.assertIn("导出F7", handler.replies[0][0])
+
     def test_replies_when_permission_source_is_unavailable(self):
         from dingtalk.command_service import F7PermissionUnavailableError
 

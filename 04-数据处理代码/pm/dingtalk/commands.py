@@ -17,6 +17,12 @@ class F7ExportCommand:
 _COMMAND_PATTERN = re.compile(r"^(?:导出F7|F7导出)(?:\s+(.+))?$", re.IGNORECASE)
 
 
+def is_f7_export_attempt(text: str) -> bool:
+    """Identify likely F7 export input so malformed commands receive help."""
+    value = str(text or "").strip().upper()
+    return "F7" in value and "导出" in value
+
+
 def parse_f7_export_command(text: str) -> F7ExportCommand | None:
     """Parse ``导出F7 PROJECT`` and reject all-project or multi-project input."""
     match = _COMMAND_PATTERN.fullmatch(str(text or "").strip())

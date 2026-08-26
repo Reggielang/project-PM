@@ -10,12 +10,25 @@ from dingtalk.commands import F7ExportCommand, parse_f7_export_command
 from dingtalk.recipients import resolve_recipient_routes
 
 
-HELP_TEXT = "格式：导出F7 项目编码\n不支持导出全部项目，请指定一个项目编码。"
+HELP_TEXT = (
+    "未识别到有效的 F7 导出指令。\n"
+    "格式：导出F7 <关联项目>\n"
+    "示例：导出F7 AC051\n"
+    "“关联项目”须与 F7 表单中已保存的值完全一致；不支持导出全部项目，且一次只能导出一个项目。"
+)
+PROJECT_ROUTE_UNAVAILABLE_TEXT = (
+    "未找到该“关联项目”的“导出F7”配置。请确认项目名称或编码与 F7 的“关联项目”完全一致；"
+    "如一致，请联系管理员在“后台推送人ID”中补充该项目的“导出F7”配置。"
+)
 LOGGER = logging.getLogger(__name__)
 
 
 class F7PermissionUnavailableError(RuntimeError):
     """Raised when the YiDa permission source cannot be read safely."""
+
+
+class F7ProjectRouteUnavailableError(RuntimeError):
+    """Raised when a project has no configured F7 export route."""
 
 
 def submit_f7_export_command(
@@ -44,9 +57,11 @@ def submit_f7_export_command(
         raise F7PermissionUnavailableError(
             "F7 project permission lookup is temporarily unavailable."
         ) from exc
-    allowed_users = routes.f7_export_recipient_user_ids_by_project.get(
-        command.project_code, ()
-    )
+    allowed_users = routes.f7_export_recipient_user_ids_by_project.get(command.project_code)
+    if allowed_users is None:
+        raise F7ProjectRouteUnavailableError(
+            "F7 export route is not configured for this project."
+        )
     if sender not in allowed_users:
         raise PermissionError("This DingTalk user has no F7 export permission for this project.")
     idempotency_key = None
