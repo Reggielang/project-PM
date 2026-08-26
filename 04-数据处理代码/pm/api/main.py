@@ -19,6 +19,7 @@ from db import engine
 from dashboard.snapshot import build_snapshot_rows
 from dashboard.web import render_dashboard_page
 from gantt.f7_export import _validate_project_code
+from pipeline.web import render_pipeline_page
 
 app = FastAPI(title="PM Dashboard API", version="1.0.0", docs_url=None, redoc_url=None)
 LOGGER = logging.getLogger(__name__)
@@ -245,6 +246,26 @@ def dashboard_page():
         headers={
             "Cache-Control": "no-store",
             "Content-Type": "text/html; charset=utf-8",
+        },
+    )
+
+
+@app.get("/pipeline", response_class=HTMLResponse, include_in_schema=False)
+def pipeline_page():
+    """Render the interactive R&D pipeline from the latest complete MySQL snapshot."""
+    served_at = datetime.now().astimezone().isoformat()
+    try:
+        snapshot = engine.fetch_latest_pipeline_snapshot()
+    except Exception as exc:
+        LOGGER.error("pipeline_page_data_unavailable error_type=%s", type(exc).__name__)
+        snapshot = None
+    return HTMLResponse(
+        content=render_pipeline_page(snapshot, served_at),
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Type": "text/html; charset=utf-8",
+            "Referrer-Policy": "same-origin",
+            "X-Content-Type-Options": "nosniff",
         },
     )
 

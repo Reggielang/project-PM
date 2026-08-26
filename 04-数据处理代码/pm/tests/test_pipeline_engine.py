@@ -1,0 +1,101 @@
+"""Persistence invariants for pipeline snapshots."""
+import unittest
+from unittest.mock import patch
+
+from db import engine
+
+
+class _Cursor:
+    def __init__(self):
+        self.calls = []
+        self.rowcount = 1
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def execute(self, sql, values=None):
+        self.calls.append(("execute", sql, values))
+        self.rowcount = 1
+
+    def executemany(self, sql, values):
+        self.calls.append(("executemany", sql, values))
+        self.rowcount = len(values)
+
+
+class _Connection:
+    def __init__(self):
+        self.cursor_value = _Cursor()
+        self.began = self.committed = self.rolled_back = self.closed = False
+
+    def begin(self):
+        self.began = True
+
+    def cursor(self):
+        return self.cursor_value
+
+    def commit(self):
+        self.committed = True
+
+    def rollback(self):
+        self.rolled_back = True
+
+    def close(self):
+        self.closed = True
+
+
+class PipelineSnapshotPersistenceTests(unittest.TestCase):
+    @patch("db.engine.get_conn")
+    def test_snapshot_is_published_only_after_project_and_milestone_inserts(self, get_conn):
+        conn = _Connection()
+        get_conn.return_value = conn
+        project = {column: None for column in engine.PIPELINE_PROJECT_COLUMNS}
+        project.update({
+            "sync_id": "sync-001",
+            "project_code": "FORM-001",
+            "project_name": "制剂项目",
+            "project_type": "普通制剂",
+            "project_status": "注册审评",
+            "status_source": "F1.项目阶段",
+            "health": "GREEN",
+            "health_reason": "成本执行正常",
+        })
+        milestones = []
+        for index in range(7):
+            row = {column: None for column in engine.PIPELINE_MILESTONE_COLUMNS}
+            row.update({
+                "sync_id": "sync-001", "project_code": "FORM-001",
+                "milestone_code": f"m{index}", "milestone_name": f"节点{index}",
+                "is_completed": 0, "is_current": int(index == 0),
+            })
+            milestones.append(row)
+
+        engine.save_pipeline_snapshot(
+            sync_id="sync-001",
+            source_rows={"F1": 1, "F2": 0, "F3": 1, "F5": 0},
+            projects=[project], milestones=milestones, quality={"api_stage_missing_count": 0},
+        )
+
+        self.assertTrue(conn.began)
+        self.assertTrue(conn.committed)
+        self.assertFalse(conn.rolled_back)
+        self.assertTrue(conn.closed)
+        statements = [call[1] for call in conn.cursor_value.calls]
+        self.assertIn("INSERT INTO `pipeline_sync_runs`", statements[0])
+        self.assertIn("INSERT INTO `pipeline_project_snapshots`", statements[1])
+        self.assertIn("INSERT INTO `pipeline_milestone_snapshots`", statements[2])
+        self.assertIn("SET `status`='PUBLISHED'", statements[3])
+
+    @patch("db.engine.get_conn")
+    def test_empty_project_snapshot_is_rejected_before_opening_a_connection(self, get_conn):
+        with self.assertRaisesRegex(ValueError, "at least one project"):
+            engine.save_pipeline_snapshot(
+                sync_id="sync-001", source_rows={}, projects=[], milestones=[], quality={},
+            )
+        get_conn.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

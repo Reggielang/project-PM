@@ -116,6 +116,76 @@ CREATE TABLE IF NOT EXISTS `v_alert` (
   KEY `idx_level` (`severity`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- Immutable display snapshots for the interactive R&D pipeline dashboard.
+-- YiDa remains the source of truth; the dashboard reads only the latest
+-- completely published snapshot so a failed refresh never shows partial data.
+CREATE TABLE IF NOT EXISTS `pipeline_sync_runs` (
+  `sync_id` CHAR(36) NOT NULL,
+  `status` VARCHAR(20) NOT NULL,
+  `f1_row_count` INT NOT NULL,
+  `f2_row_count` INT NOT NULL,
+  `f3_row_count` INT NOT NULL,
+  `f5_row_count` INT NOT NULL,
+  `project_count` INT NOT NULL,
+  `milestone_count` INT NOT NULL,
+  `quality_json` LONGTEXT NOT NULL,
+  `source_read_at` DATETIME NOT NULL,
+  `published_at` DATETIME NULL,
+  PRIMARY KEY (`sync_id`),
+  KEY `idx_pipeline_sync_status_published` (`status`, `published_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `pipeline_project_snapshots` (
+  `sync_id` CHAR(36) NOT NULL,
+  `project_code` VARCHAR(100) NOT NULL,
+  `source_f1_instance_id` VARCHAR(200) NULL,
+  `source_f5_instance_id` VARCHAR(200) NULL,
+  `project_name` VARCHAR(500) NOT NULL,
+  `english_name` VARCHAR(500) NULL,
+  `dosage_form` VARCHAR(200) NULL,
+  `treatment_area` VARCHAR(500) NULL,
+  `project_type` VARCHAR(100) NOT NULL,
+  `project_status` VARCHAR(200) NOT NULL,
+  `status_source` VARCHAR(100) NOT NULL,
+  `formulation_stage` VARCHAR(200) NULL,
+  `api_stage` VARCHAR(200) NULL,
+  `pipeline_type` VARCHAR(100) NULL,
+  `owner_name` VARCHAR(200) NULL,
+  `department_name` VARCHAR(1000) NULL,
+  `team_member_names` TEXT NULL,
+  `team_size` INT NULL,
+  `project_started_at` DATETIME NULL,
+  `approved_budget_yuan` DECIMAL(20,4) NULL,
+  `actual_usage_yuan` DECIMAL(20,4) NULL,
+  `budget_usage_rate` DECIMAL(12,4) NULL,
+  `overspend_yuan` DECIMAL(20,4) NULL,
+  `health` VARCHAR(20) NOT NULL,
+  `health_reason` VARCHAR(500) NOT NULL,
+  `latest_update_period` VARCHAR(100) NULL,
+  `latest_stage_update` TEXT NULL,
+  `latest_next_milestone` TEXT NULL,
+  `latest_corrective_action` TEXT NULL,
+  `source_f1_modified_at` DATETIME NULL,
+  `source_f2_modified_at` DATETIME NULL,
+  `source_f5_modified_at` DATETIME NULL,
+  PRIMARY KEY (`sync_id`, `project_code`),
+  KEY `idx_pipeline_project_status` (`sync_id`, `project_status`),
+  KEY `idx_pipeline_project_type` (`sync_id`, `project_type`),
+  KEY `idx_pipeline_project_health` (`sync_id`, `health`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `pipeline_milestone_snapshots` (
+  `sync_id` CHAR(36) NOT NULL,
+  `project_code` VARCHAR(100) NOT NULL,
+  `milestone_code` VARCHAR(50) NOT NULL,
+  `milestone_name` VARCHAR(100) NOT NULL,
+  `target_date` DATETIME NULL,
+  `is_completed` TINYINT(1) NOT NULL DEFAULT 0,
+  `is_current` TINYINT(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`sync_id`, `project_code`, `milestone_code`),
+  KEY `idx_pipeline_milestone_project` (`sync_id`, `project_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS `ai_report_runs` (
   `id` BIGINT NOT NULL AUTO_INCREMENT,
   `report_id` CHAR(36) NOT NULL,

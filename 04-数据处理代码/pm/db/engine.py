@@ -24,6 +24,20 @@ DASHBOARD_SNAPSHOT_TABLES = (
     "v2_roll_forecast", "v3_dept", "v3_project_team", "v4_cost",
     "v4_cost_yearly", "v_alert",
 )
+PIPELINE_PROJECT_COLUMNS = (
+    "sync_id", "project_code", "source_f1_instance_id", "source_f5_instance_id",
+    "project_name", "english_name", "dosage_form", "treatment_area", "project_type",
+    "project_status", "status_source", "formulation_stage", "api_stage", "pipeline_type",
+    "owner_name", "department_name", "team_member_names", "team_size", "project_started_at",
+    "approved_budget_yuan", "actual_usage_yuan", "budget_usage_rate", "overspend_yuan",
+    "health", "health_reason", "latest_update_period", "latest_stage_update",
+    "latest_next_milestone", "latest_corrective_action", "source_f1_modified_at",
+    "source_f2_modified_at", "source_f5_modified_at",
+)
+PIPELINE_MILESTONE_COLUMNS = (
+    "sync_id", "project_code", "milestone_code", "milestone_name", "target_date",
+    "is_completed", "is_current",
+)
 
 
 def _migrate_column_names(cur):
@@ -200,6 +214,105 @@ def fetch_dashboard_tables(table_names=DASHBOARD_TABLES):
 def fetch_dashboard_snapshot_tables():
     """读取驾驶舱所需的 14 张已计算指标表，不读取宜达原始表单明细。"""
     return _fetch_dashboard_tables(DASHBOARD_SNAPSHOT_TABLES, DASHBOARD_SNAPSHOT_TABLES)
+
+
+def _insert_rows(cur, table, columns, rows):
+    """Insert read-model rows inside the caller-owned transaction."""
+    if not rows:
+        return
+    placeholders = ",".join(["%s"] * len(columns))
+    sql = f"INSERT INTO `{table}` (`{'`,`'.join(columns)}`) VALUES ({placeholders})"
+    cur.executemany(
+        sql,
+        [[_to_native(row.get(column)) for column in columns] for row in rows],
+    )
+
+
+def save_pipeline_snapshot(*, sync_id, source_rows, projects, milestones, quality):
+    """Publish one pipeline snapshot atomically after all detail rows are stored.
+
+    A run becomes visible to the page only after the project and milestone rows
+    have both been inserted.  If any insert fails, rollback leaves the prior
+    published snapshot intact.
+    """
+    if not sync_id:
+        raise ValueError("Pipeline sync_id is required.")
+    if not projects:
+        raise ValueError("Pipeline snapshot requires at least one project.")
+    if len(milestones) != len(projects) * 7:
+        raise ValueError("Pipeline snapshot must contain seven milestones per project.")
+
+    conn = get_conn()
+    try:
+        conn.begin()
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO `pipeline_sync_runs`
+                (`sync_id`, `status`, `f1_row_count`, `f2_row_count`, `f3_row_count`, `f5_row_count`,
+                 `project_count`, `milestone_count`, `quality_json`, `source_read_at`)
+                VALUES (%s, 'BUILDING', %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                """,
+                [
+                    sync_id, int(source_rows.get("F1", 0)), int(source_rows.get("F2", 0)),
+                    int(source_rows.get("F3", 0)), int(source_rows.get("F5", 0)),
+                    len(projects), len(milestones),
+                    json.dumps(quality, ensure_ascii=False, separators=(",", ":")),
+                ],
+            )
+            _insert_rows(cur, "pipeline_project_snapshots", PIPELINE_PROJECT_COLUMNS, projects)
+            _insert_rows(cur, "pipeline_milestone_snapshots", PIPELINE_MILESTONE_COLUMNS, milestones)
+            cur.execute(
+                """
+                UPDATE `pipeline_sync_runs`
+                SET `status`='PUBLISHED', `published_at`=CURRENT_TIMESTAMP
+                WHERE `sync_id`=%s AND `status`='BUILDING'
+                """,
+                [sync_id],
+            )
+            if cur.rowcount != 1:
+                raise RuntimeError("Pipeline snapshot publication failed.")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def fetch_latest_pipeline_snapshot():
+    """Return the latest complete pipeline snapshot, or None before first refresh."""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT * FROM `pipeline_sync_runs`
+                WHERE `status`='PUBLISHED'
+                ORDER BY `published_at` DESC, `sync_id` DESC LIMIT 1
+                """
+            )
+            run = cur.fetchone()
+            if run is None:
+                return None
+            cur.execute(
+                """
+                SELECT * FROM `pipeline_project_snapshots`
+                WHERE `sync_id`=%s ORDER BY `project_code`
+                """,
+                [run["sync_id"]],
+            )
+            projects = cur.fetchall()
+            cur.execute(
+                """
+                SELECT * FROM `pipeline_milestone_snapshots`
+                WHERE `sync_id`=%s ORDER BY `project_code`, `milestone_code`
+                """,
+                [run["sync_id"]],
+            )
+            return {"run": run, "projects": projects, "milestones": cur.fetchall()}
+    finally:
+        conn.close()
 
 
 def save_ai_report_run(record):
