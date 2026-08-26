@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from io import BytesIO
 import unittest
+from unittest.mock import patch
 
 from openpyxl import load_workbook
 
-from gantt.f7_export import _template_path, build_f7_workbook, export_f7_project_xlsx, fetch_f7_project_for_export
+from gantt.f7_export import build_f7_workbook, export_f7_project_xlsx, fetch_f7_project_for_export
 
 
 def _project(name="AC051"):
@@ -36,13 +37,34 @@ def _project(name="AC051"):
 
 
 class F7ExportTests(unittest.TestCase):
-    def test_builds_a_template_shaped_workbook_and_keeps_unscheduled_rows(self):
-        template = _template_path()
-        data = build_f7_workbook(_project(), template)
+    def test_builds_a_fixed_layout_without_a_template_file_and_keeps_unscheduled_rows(self):
+        with patch(
+            "gantt.f7_export._template_path",
+            side_effect=FileNotFoundError("template must not be read"),
+            create=True,
+        ):
+            data = build_f7_workbook(_project())
         workbook = load_workbook(BytesIO(data), data_only=False)
         sheet = workbook.active
 
         self.assertEqual(sheet.title, "AC051")
+        self.assertEqual(
+            [sheet.cell(1, column).value for column in (1, 2, 5, 8, 11, 12)],
+            ["序号", "任务内容", "计划开始时间", "计划完成时间", "负责人", "备注"],
+        )
+        self.assertEqual(sheet.freeze_panes, "A2")
+        self.assertEqual(
+            {str(item) for item in sheet.merged_cells.ranges},
+            {"B1:D1", "E1:G1", "H1:J1", "L1:N1", "B2:N2", "B3:D3", "E3:G3", "H3:J3", "L3:N3", "B4:D4", "E4:G4", "H4:J4", "L4:N4"},
+        )
+        self.assertTrue(sheet.cell(1, 1).font.bold)
+        self.assertEqual(sheet.cell(1, 1).fill.fgColor.rgb[-6:], "1F4E78")
+        self.assertEqual(sheet.cell(2, 2).fill.fgColor.rgb[-6:], "D9EAF7")
+        self.assertEqual(sheet.cell(3, 2).alignment.horizontal, "left")
+        self.assertEqual(sheet.cell(3, 5).alignment.horizontal, "center")
+        self.assertTrue(all(sheet.cell(row, 1).border.left.style == "thin" for row in (1, 2, 3, 4)))
+        self.assertEqual(sheet.column_dimensions["A"].width, 8)
+        self.assertEqual(sheet.column_dimensions["K"].width, 12)
         self.assertEqual(sheet.cell(2, 1).value, 1)
         self.assertEqual(sheet.cell(2, 2).value, "工艺开发")
         self.assertEqual(sheet.cell(3, 2).value, "处方工艺确认")
@@ -52,6 +74,12 @@ class F7ExportTests(unittest.TestCase):
         self.assertIn("B2:N2", {str(item) for item in sheet.merged_cells.ranges})
         self.assertIn("B3:D3", {str(item) for item in sheet.merged_cells.ranges})
         self.assertEqual(sheet.cell(3, 5).number_format, "0.00")
+
+    def test_legacy_template_path_is_ignored(self):
+        data = build_f7_workbook(_project(), "C:/missing/F7模板_1.xlsx")
+        workbook = load_workbook(BytesIO(data), data_only=False)
+
+        self.assertEqual(workbook.active.cell(1, 1).value, "序号")
 
     def test_orders_export_sections_by_f7_subtable_order(self):
         project = {

@@ -35,7 +35,7 @@
 | POST | `/api/v1/gantt-charts` | 可选 JSON | `X-API-Key` | 异步生成全部或指定 F7 项目甘特图 |
 | GET | `/api/v1/gantt-charts/{ganttJobId}` | 无 | `X-API-Key` | 查询 F7 生成状态和图片清单 |
 | GET | `/api/v1/gantt-charts/{ganttJobId}/images/{chartId}` | 无 | `X-API-Key` | 下载一张 PNG 甘特图 |
-| POST | `/api/v1/f7/exports` | JSON：`projectCode` | `X-API-Key` | 只异步导出一个指定 F7 项目的模板 Excel；不支持全部 |
+| POST | `/api/v1/f7/exports` | JSON：`projectCode` | `X-API-Key` | 只异步导出一个指定 F7 项目的固定格式 Excel；不支持全部 |
 | GET | `/api/v1/f7/exports/{jobId}/file` | 无 | `X-API-Key` | F7 导出任务成功后下载 Excel |
 | POST | `/api/v1/yida/f7-task-sync` | JSON：`formInstanceId`、`eventType` | `X-API-Key` | 接收 F7 表单事件并异步同步 F8 明细 |
 | POST | `/api/v1/dingtalk/reports` | JSON | `X-API-Key` | 按 `period` 刷新、生成 AI 报告，并仅推送给对应周报/月报收件人 |
@@ -631,7 +631,7 @@ F7 甘特图查询/下载顺序：创建生成任务 → 查询 `ganttJobId` 状
 | `409` | F7 甘特图任务尚未完成，暂不能下载图片 |
 | `500` | F7 图片记录损坏或校验和不一致；需查看受限服务日志 |
 
-## 六、F7 指定项目模板 Excel 导出
+## 六、F7 指定项目固定格式 Excel 导出
 
 外部填报页面、OAuth 会话、Excel 回写和私有浏览已经下线。现在只读宜搭 F7，导出一个明确指定的项目，并把 Excel 作为产物保存到 MySQL；不支持导出全部项目。
 
@@ -706,7 +706,7 @@ GET {{baseUrl}}/api/v1/f7/exports/{{jobId}}/file
 Header: X-API-Key = {{apiKey}}
 ```
 
-任务未成功时返回 `409`；成功时返回 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` 文件流。文件内容套用已解密的 `assets/F7模板_1.xlsx`，只填充请求项目的 F7 子表任务；未排期行保留为空，不伪造日期。
+任务未成功时返回 `409`；成功时返回 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` 文件流。文件由代码按固定的 F7 表头、分组行、任务行与合并列格式生成，只填充请求项目的 F7 子表任务；未排期行保留为空，不伪造日期。
 
 ### 4. 钉钉机器人命令
 
