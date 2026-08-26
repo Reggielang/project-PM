@@ -18,14 +18,18 @@ F7 外部填报页面、钉钉 OAuth、上传人私有浏览和 Excel 回写已�
 钉钉机器人 Stream 收到以下命令：
 
 ```text
-导出F7 AC051
+导出F7 <关联项目>
 ```
 
-也支持 `F7导出 AC051`。以下输入拒绝：
+例如：`导出F7 AC051`。也支持 `F7导出 AC051`。“关联项目”必须与 F7 表单中的已保存值完全一致。以下输入拒绝：
 
-- `导出F7`（没有项目编码）；
+- `导出F7`（没有关联项目）；
 - `导出F7 全部`、`导出F7 所有`、`导出F7 *`；
-- 多个项目编码或空白项目编码。
+- 多个关联项目或空白关联项目。
+
+机器人会区分提示：命令格式错误、关联项目未配置“导出F7”、当前账号没有该项目权限、以及权限源暂不可用。任务入队后若 F7 文件生成失败，会只通知原命令发送人“F7导出未完成”和任务编号，不回传底层异常详情。
+
+Excel 中的任务组顺序严格采用 F7 表单定义里的子表顺序，组内任务严格采用该子表的行顺序；计划日期和接口返回字段顺序均不参与排序。
 
 命令发送人的钉钉 `senderStaffId` 会写入 `api_jobs.requested_by_user_id`，文件只投递给该用户。入队前必须在宜搭“后台推送人ID”表单中找到“单选=导出F7、项目名称=当前项目、推送人=当前 senderStaffId”的记录；没有项目级导出F7权限不会创建任务。`.env` 的 `DINGTALK_F7_COMMAND_USER_IDS` 只能作为额外的全局白名单，不能替代表单权限。
 
@@ -62,7 +66,7 @@ sequenceDiagram
 | `gantt/f7.py` | 读取 F7 动态子表，保留有效与未排期任务 |
 | `gantt/f7_export.py` | 读取模板、填充指定项目任务、拒绝全量导出 |
 | `gantt/f7_export_service.py` | 生成并保存 Excel 产物 |
-| `dingtalk/commands.py` | 解析 `导出F7 项目编码` |
+| `dingtalk/commands.py` | 解析 `导出F7 <关联项目>` |
 | `dingtalk/command_service.py` | 校验项目级导出F7权限，授权后写入 `F7_EXPORT_PUSH` 并使用消息 ID 幂等 |
 | `dingtalk/stream_bot.py` | Stream 收消息和即时回执 |
 | `dingtalk/robot.py` | 上传 xlsx 并发送 `sampleFile` |

@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from dingtalk.command_service import submit_f7_export_command
+from dingtalk.command_service import F7ProjectRouteUnavailableError, submit_f7_export_command
 from dingtalk.recipients import RecipientRoutes
 
 
@@ -36,6 +36,18 @@ class DingTalkCommandServiceTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(PermissionError, "no F7 export permission"):
             submit_f7_export_command("导出F7 AC051", sender_user_id="user-001")
+        create_job.assert_not_called()
+
+    @patch("dingtalk.command_service.resolve_recipient_routes")
+    @patch("dingtalk.command_service.engine.create_api_job")
+    def test_explains_when_the_requested_project_has_no_export_configuration(
+        self, create_job, resolve_routes
+    ):
+        resolve_routes.return_value = RecipientRoutes((), {"AC051": ("chart-user",)}, {})
+
+        with self.assertRaises(F7ProjectRouteUnavailableError):
+            submit_f7_export_command("导出F7 UNKNOWN", sender_user_id="user-001")
+
         create_job.assert_not_called()
 
     @patch("dingtalk.command_service.resolve_recipient_routes", side_effect=RuntimeError("YiDa down"))

@@ -62,15 +62,19 @@ def _date(value: Any) -> str | None:
         return text[:10] if len(text) >= 10 else None
 
 
-def _schema_contract(schema_items: Sequence[Mapping[str, Any]]) -> tuple[dict[str, str], dict[str, dict[str, str]], dict[str, str]]:
-    """Build table names, child-column roles, and main-field labels from F7 schema."""
+def _schema_contract(
+    schema_items: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, str], dict[str, dict[str, str]], dict[str, str], dict[str, int]]:
+    """Build table names, their definition order, child-column roles, and main-field labels."""
     table_names: dict[str, str] = {}
+    table_order: dict[str, int] = {}
     main_fields: dict[str, str] = {}
     for item in schema_items:
         field_id = str(item.get("fieldId") or "")
         label = _label(item)
         if item.get("componentName") == "TableField" and field_id:
             table_names[field_id] = label
+            table_order[field_id] = len(table_order) + 1
         if label in {"项目类型", "关联项目"} and field_id:
             main_fields[label] = field_id
 
@@ -85,7 +89,7 @@ def _schema_contract(schema_items: Sequence[Mapping[str, Any]]) -> tuple[dict[st
             if label.endswith(suffix):
                 table_columns[parent_id][role] = field_id
                 break
-    return table_names, table_columns, main_fields
+    return table_names, table_columns, main_fields, table_order
 
 
 def _instance_fields(instance: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -215,7 +219,7 @@ def normalize_f7_instance(
     schema_items: Sequence[Mapping[str, Any]], instance: Mapping[str, Any]
 ) -> dict[str, Any]:
     """Convert one current-version F7 instance into Gantt rows and explicit diagnostics."""
-    table_names, table_columns, main_fields = _schema_contract(schema_items)
+    table_names, table_columns, main_fields, table_order = _schema_contract(schema_items)
     fields = _instance_fields(instance)
     values_by_id = {
         str(field.get("fieldId") or ""): _field_value(field)
@@ -272,6 +276,7 @@ def normalize_f7_instance(
             row_metadata = {
                 "source_instance_id": instance_id,
                 "source_table_id": table_id,
+                "source_table_number": table_order[table_id],
                 "source_row_number": row_number,
             }
             if row_id:
@@ -308,7 +313,8 @@ def normalize_f7_instance(
                 **row_metadata,
             })
 
-    tasks.sort(key=lambda task: (task["planned_start"], task["task_group"], task["source_row_number"]))
+    tasks.sort(key=lambda task: (task["source_table_number"], task["source_row_number"]))
+    all_tasks.sort(key=lambda task: (task["source_table_number"], task["source_row_number"]))
     return {
         "source_instance_id": instance_id,
         "project_type": project_type,

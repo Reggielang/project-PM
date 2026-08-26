@@ -5,9 +5,12 @@ import logging
 
 from dingtalk.command_service import (
     F7PermissionUnavailableError,
+    F7ProjectRouteUnavailableError,
     HELP_TEXT,
+    PROJECT_ROUTE_UNAVAILABLE_TEXT,
     submit_f7_export_command,
 )
+from dingtalk.commands import is_f7_export_attempt
 
 LOGGER = logging.getLogger(__name__)
 
@@ -22,12 +25,20 @@ async def handle_incoming_message(handler, incoming_message):
         or getattr(incoming_message, "sender_id", None)
         or ""
     ).strip()
+    if not sender:
+        if is_f7_export_attempt(text):
+            handler.reply_text("无法识别发送人，暂时无法受理 F7 导出。请从钉钉会话重新发送指令。", incoming_message)
+            return "sender_unavailable"
+        return "ignored"
     try:
         command, accepted = submit_f7_export_command(
             text,
             sender_user_id=sender,
             message_id=getattr(incoming_message, "message_id", None),
         )
+    except F7ProjectRouteUnavailableError:
+        handler.reply_text(PROJECT_ROUTE_UNAVAILABLE_TEXT, incoming_message)
+        return "project_not_configured"
     except PermissionError:
         handler.reply_text("当前账号没有该项目的导出F7权限，无法导出 F7。", incoming_message)
         return "forbidden"
@@ -38,6 +49,9 @@ async def handle_incoming_message(handler, incoming_message):
         handler.reply_text(HELP_TEXT, incoming_message)
         return "invalid"
     if command is None:
+        if is_f7_export_attempt(text):
+            handler.reply_text(HELP_TEXT, incoming_message)
+            return "invalid"
         return "ignored"
     state = "已受理" if accepted.get("created") else "已存在，继续处理"
     handler.reply_text(

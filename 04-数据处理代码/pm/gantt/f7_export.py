@@ -124,6 +124,22 @@ def _write_task_row(sheet, row_number: int, task: Mapping[str, Any]) -> None:
     sheet.cell(row_number, 12).value = task.get("note") or ""
 
 
+def _source_position(value: Any) -> int:
+    """Sort F7 source metadata numerically while keeping legacy input stable."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 10 ** 9
+
+
+def _task_source_order(task: Mapping[str, Any]) -> tuple[int, int]:
+    """Keep exported sections in F7 definition order, then in their row order."""
+    return (
+        _source_position(task.get("source_table_number")),
+        _source_position(task.get("source_row_number")),
+    )
+
+
 def build_f7_workbook(project: Mapping[str, Any], template_path: str | Path | None = None) -> bytes:
     """Build one workbook while retaining the checked-in template's header and styling."""
     project_name = _validate_project_code(str(project.get("project_name") or ""))
@@ -140,15 +156,19 @@ def build_f7_workbook(project: Mapping[str, Any], template_path: str | Path | No
     if sheet.max_row > _HEADER_ROW:
         sheet.delete_rows(_HEADER_ROW + 1, sheet.max_row - _HEADER_ROW)
 
-    sections: dict[str, list[Mapping[str, Any]]] = {}
-    for task in project.get("all_tasks") or []:
+    sections: dict[str, dict[str, Any]] = {}
+    for task in sorted(project.get("all_tasks") or [], key=_task_source_order):
         group = str(task.get("task_group") or "未分组").strip() or "未分组"
-        sections.setdefault(group, []).append(task)
+        section_key = str(task.get("source_table_id") or group)
+        section = sections.setdefault(section_key, {"group": group, "tasks": []})
+        section["tasks"].append(task)
     if not sections:
         raise ValueError(f"F7 project has no task rows: {project_name}")
 
     row_number = _HEADER_ROW + 1
-    for serial_number, (group, tasks) in enumerate(sections.items(), start=1):
+    for serial_number, section in enumerate(sections.values(), start=1):
+        group = section["group"]
+        tasks = section["tasks"]
         _copy_row_style(sheet, section_style, row_number, section_snapshot)
         sheet.cell(row_number, 1).value = serial_number
         sheet.merge_cells(start_row=row_number, start_column=2, end_row=row_number, end_column=14)
