@@ -4,9 +4,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
-from gantt.render import _end_of_month, _fit_month_label_x, _month_starts, render_gantt_png
+from gantt.render import (
+    _end_of_month,
+    _fit_month_label_x,
+    _format_task_date_range,
+    _month_starts,
+    _font,
+    _shorten_to_width,
+    render_gantt_png,
+)
 
 
 MOCK_TASKS = [
@@ -62,6 +70,24 @@ class F7GanttRenderTests(unittest.TestCase):
         self.assertGreaterEqual(label_x, 528)
         self.assertLessEqual(label_x + 52, 1544)
 
+    def test_task_date_range_keeps_the_year_for_cross_year_tasks(self):
+        self.assertEqual(
+            _format_task_date_range(date(2026, 9, 3), date(2026, 9, 8)),
+            "2026.09.03 — 09.08",
+        )
+        self.assertEqual(
+            _format_task_date_range(date(2026, 9, 3), date(2027, 8, 28)),
+            "2026.09.03 — 2027.08.28",
+        )
+
+    def test_task_name_is_trimmed_to_avoid_overlapping_the_owner_column(self):
+        image = Image.new("RGB", (400, 80), "#FFFFFF")
+        draw = ImageDraw.Draw(image)
+        text = _shorten_to_width(draw, "这是一个用于验证列宽的超长任务名称", _font(17), 120)
+
+        self.assertTrue(text.endswith("…"))
+        self.assertLessEqual(draw.textlength(text, font=_font(17)), 120)
+
     def test_renders_a_readable_png(self):
         with TemporaryDirectory() as temp_dir:
             output_path = Path(temp_dir) / "f7-gantt.png"
@@ -73,7 +99,7 @@ class F7GanttRenderTests(unittest.TestCase):
             with Image.open(output_path) as image:
                 self.assertEqual(image.format, "PNG")
                 self.assertGreaterEqual(image.width, 1200)
-                self.assertGreaterEqual(image.height, 400)
+                self.assertGreaterEqual(image.height, 540)
 
 
 if __name__ == "__main__":
