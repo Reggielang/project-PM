@@ -132,17 +132,31 @@ def get_conn():
     return pymysql.connect(**MYSQL, autocommit=True, cursorclass=pymysql.cursors.DictCursor)
 
 
+def _schema_statements(schema_text):
+    """Split this DDL-only schema after removing full-line SQL comments.
+
+    ``schema.sql`` uses only ordinary CREATE TABLE statements.  Removing its
+    full-line ``--`` comments before splitting prevents a prose semicolon in a
+    comment from becoming a standalone statement sent to MySQL.
+    """
+    executable_text = "\n".join(
+        line for line in schema_text.splitlines()
+        if not line.lstrip().startswith("--")
+    )
+    return [
+        statement.strip()
+        for statement in executable_text.split(";")
+        if statement.strip()
+    ]
+
+
 def init_db(verbose=True):
     """执行 db/schema.sql（CREATE TABLE IF NOT EXISTS，幂等）"""
     conn = get_conn()
     try:
         # PyMySQL 默认不允许在一次 execute 中发送多条语句；按分号拆分后
         # 逐条执行，避免依赖 CLIENT.MULTI_STATEMENTS 连接选项。
-        statements = [
-            statement.strip()
-            for statement in SCHEMA_SQL.read_text(encoding="utf-8").split(";")
-            if statement.strip()
-        ]
+        statements = _schema_statements(SCHEMA_SQL.read_text(encoding="utf-8"))
         with conn.cursor() as cur:
             for statement in statements:
                 cur.execute(statement)
