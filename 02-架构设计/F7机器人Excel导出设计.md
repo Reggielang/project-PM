@@ -2,7 +2,7 @@
 
 ## 结论
 
-F7 外部填报页面、钉钉 OAuth、上传人私有浏览和 Excel 回写已取消。当前只保留“按一个指定项目从宜搭读取 F7，并按已解密的 `assets/F7模板_1.xlsx` 生成 Excel，再发送给请求人”。不支持导出全部项目。
+F7 外部填报页面、钉钉 OAuth、上传人私有浏览和 Excel 回写已取消。当前只保留“按一个指定项目从宜搭读取 F7，并由代码按固定业务格式生成 Excel，再发送给请求人”。不支持导出全部项目。
 
 ## F7 与 F8 的真实关系
 
@@ -52,7 +52,7 @@ sequenceDiagram
     S-->>U: 已受理和任务编号
     W->>Q: 领取任务
     W->>Y: 读取 F7 定义和实例
-    W->>A: 生成模板 xlsx、保存 SHA256
+    W->>A: 生成固定格式 xlsx、保存 SHA256
     W->>D: 上传 type=file，发送 sampleFile
     D-->>U: F7-AC051.xlsx
 ```
@@ -64,7 +64,7 @@ sequenceDiagram
 | 文件 | 作用 |
 | --- | --- |
 | `gantt/f7.py` | 读取 F7 动态子表，保留有效与未排期任务 |
-| `gantt/f7_export.py` | 读取模板、填充指定项目任务、拒绝全量导出 |
+| `gantt/f7_export.py` | 代码生成固定格式 Excel、填充指定项目任务、拒绝全量导出 |
 | `gantt/f7_export_service.py` | 生成并保存 Excel 产物 |
 | `dingtalk/commands.py` | 解析 `导出F7 <关联项目>` |
 | `dingtalk/command_service.py` | 校验项目级导出F7权限，授权后写入 `F7_EXPORT_PUSH` 并使用消息 ID 幂等 |

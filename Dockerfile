@@ -10,8 +10,6 @@ RUN apt-get update \
 
 # .dockerignore excludes local credentials and Python cache files.
 COPY 04-数据处理代码/pm/ ./
-# F7 Excel exporter reads the decrypted business template at runtime.
-COPY assets/F7模板_1.xlsx /app/assets/F7模板_1.xlsx
 
 ENV PYTHONUNBUFFERED=1 \
     TZ=Asia/Shanghai
