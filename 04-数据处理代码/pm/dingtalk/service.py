@@ -81,6 +81,8 @@ def _send_record(
                 xlsx_blob,
                 recipients=recipient,
             )
+        elif record["delivery_type"] == "F7_EXPORT_NOTICE":
+            process_key = client.send_markdown(report_title, report_markdown, recipients=recipient)
         else:
             raise DingTalkRobotError("Unsupported DingTalk delivery type.")
     except DingTalkRobotError as exc:
@@ -183,6 +185,32 @@ def deliver_f7_export(
         artifact_key=artifact_id,
     )
     _send_record(client, record, report_title="", report_markdown="")
+    return _delivery_summary(job_id)
+
+
+def deliver_f7_export_failure(job_id: str, *, recipient_user_id: str | None) -> dict[str, Any]:
+    """Tell the command sender that a queued F7 export could not complete."""
+    recipient = str(recipient_user_id or "").strip()
+    if not recipient:
+        raise ValueError("F7 export failure recipient is missing.")
+    client = _new_client(())
+    record = engine.create_dingtalk_delivery_log(
+        job_id=job_id,
+        recipient_user_id=recipient,
+        delivery_type="F7_EXPORT_NOTICE",
+        artifact_key=job_id,
+    )
+    _send_record(
+        client,
+        record,
+        report_title="F7导出未完成",
+        report_markdown=(
+            "F7 导出未完成。\n"
+            "请确认“关联项目”与 F7 表单中已保存的值完全一致，且该项目已保存任务子表数据；"
+            "如仍失败，请将任务编号提供给管理员。\n"
+            f"任务编号：{job_id}"
+        ),
+    )
     return _delivery_summary(job_id)
 
 

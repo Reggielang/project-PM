@@ -184,11 +184,19 @@ class JobExecutionTests(unittest.TestCase):
     @patch("api.worker.engine.delete_f7_export_artifacts")
     @patch("api.worker.engine.fail_api_job")
     @patch("api.worker.execute_job", side_effect=RuntimeError("delivery failed"))
+    @patch("api.worker.dingtalk_service.deliver_f7_export_failure")
     @patch("api.worker.engine.claim_next_api_job")
     def test_failed_f7_export_push_removes_partial_excel(
-        self, claim_job, execute_job_mock, fail_job, delete_artifacts
+        self, claim_job, notify_failure, execute_job_mock, fail_job, delete_artifacts
     ):
-        claim_job.return_value = {"job_id": "f7-export-push-001", "job_type": "F7_EXPORT_PUSH"}
+        claim_job.return_value = {
+            "job_id": "f7-export-push-001", "job_type": "F7_EXPORT_PUSH",
+            "requested_by_user_id": "user-001",
+        }
+        events = []
+        delete_artifacts.side_effect = lambda _job_id: events.append("artifact_deleted")
+        fail_job.side_effect = lambda _job_id, **_kwargs: events.append("job_failed")
+        notify_failure.side_effect = lambda _job_id, **_kwargs: events.append("sender_notified")
 
         self.assertTrue(run_once())
 
@@ -196,3 +204,7 @@ class JobExecutionTests(unittest.TestCase):
         fail_job.assert_called_once_with(
             "f7-export-push-001", error_message="Job execution failed."
         )
+        notify_failure.assert_called_once_with(
+            "f7-export-push-001", recipient_user_id="user-001"
+        )
+        self.assertEqual(events, ["artifact_deleted", "job_failed", "sender_notified"])

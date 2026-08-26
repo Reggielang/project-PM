@@ -25,6 +25,11 @@ async def handle_incoming_message(handler, incoming_message):
         or getattr(incoming_message, "sender_id", None)
         or ""
     ).strip()
+    if not sender:
+        if is_f7_export_attempt(text):
+            handler.reply_text("无法识别发送人，暂时无法受理 F7 导出。请从钉钉会话重新发送指令。", incoming_message)
+            return "sender_unavailable"
+        return "ignored"
     try:
         command, accepted = submit_f7_export_command(
             text,

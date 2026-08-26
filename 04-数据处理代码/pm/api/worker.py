@@ -7,6 +7,7 @@ import time
 from config import WORKER_ID, WORKER_POLL_SECONDS
 from db import engine
 from api.jobs import execute_job
+from dingtalk import service as dingtalk_service
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 LOGGER = logging.getLogger(__name__)
@@ -33,6 +34,13 @@ def run_once():
         elif job["job_type"] in {"F7_EXPORT", "F7_EXPORT_PUSH"}:
             engine.delete_f7_export_artifacts(job["job_id"])
         engine.fail_api_job(job["job_id"], error_message="Job execution failed.")
+        if job["job_type"] == "F7_EXPORT_PUSH":
+            try:
+                dingtalk_service.deliver_f7_export_failure(
+                    job["job_id"], recipient_user_id=job.get("requested_by_user_id")
+                )
+            except Exception:
+                LOGGER.exception("f7_export_failure_notice_failed job_id=%s", job["job_id"])
     return True
 
 

@@ -58,6 +58,30 @@ class DingTalkStreamBotTests(unittest.TestCase):
         self.assertEqual(result, "invalid")
         self.assertIn("关联项目", handler.replies[0][0])
 
+    def test_ignores_ordinary_chat_when_the_sender_identity_is_missing(self):
+        handler = _Handler()
+        incoming = SimpleNamespace(
+            message_type="text", text=SimpleNamespace(content="你好"),
+            sender_staff_id=None, sender_id=None, message_id="message-001",
+        )
+
+        result = asyncio.run(handle_incoming_message(handler, incoming))
+
+        self.assertEqual(result, "ignored")
+        self.assertEqual(handler.replies, [])
+
+    def test_explains_when_an_f7_export_attempt_has_no_sender_identity(self):
+        handler = _Handler()
+        incoming = SimpleNamespace(
+            message_type="text", text=SimpleNamespace(content="导出F7 AC051"),
+            sender_staff_id=None, sender_id=None, message_id="message-001",
+        )
+
+        result = asyncio.run(handle_incoming_message(handler, incoming))
+
+        self.assertEqual(result, "sender_unavailable")
+        self.assertIn("发送人", handler.replies[0][0])
+
     def test_replies_when_the_project_has_no_export_configuration(self):
         from dingtalk.command_service import F7ProjectRouteUnavailableError
 
