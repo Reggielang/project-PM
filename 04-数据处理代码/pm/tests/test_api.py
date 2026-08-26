@@ -34,6 +34,27 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn("iFrame", response.text)
         self.assertNotIn("X-Frame-Options", response.headers)
 
+    @patch("api.main.engine.fetch_latest_pipeline_snapshot")
+    def test_pipeline_page_renders_latest_complete_snapshot_without_api_key(self, fetch_snapshot):
+        fetch_snapshot.return_value = {
+            "run": {"sync_id": "sync-001", "quality_json": "{}"},
+            "projects": [{
+                "project_code": "API-001",
+                "project_name": "原料药项目",
+                "project_type": "API",
+                "project_status": "PV中",
+                "health": "GREEN",
+            }],
+            "milestones": [],
+        }
+
+        response = self.client.get("/pipeline")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('data-page="pipeline-dashboard"', response.text)
+        self.assertIn('"project_code":"API-001"', response.text)
+        self.assertIn("Cache-Control", response.headers)
+
     @patch("api.main.engine.fetch_dashboard_snapshot_tables")
     def test_dashboard_page_renders_live_kpi_and_tabs(self, fetch_tables):
         fetch_tables.return_value = {

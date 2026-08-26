@@ -1,0 +1,100 @@
+import unittest
+
+import pandas as pd
+
+from pipeline.service import build_pipeline_snapshot
+
+
+class PipelineSnapshotTests(unittest.TestCase):
+    def test_builds_real_statuses_and_costs_from_f1_f3_and_f5(self):
+        f1 = pd.DataFrame([
+            {
+                "inst_id": "F1-FORM-001",
+                "项目代码": "FORM-001",
+                "产品名称": "制剂项目",
+                "项目类型": "普通制剂",
+                "项目阶段": "注册审评",
+                "项目负责人": "张三",
+                "团队成员": "张三、李四",
+                "项目负责科室": "药物研究院-化学药物研究所-化学研究四室",
+                "立项总预算": 100.0,
+                "立项通过时间": "2026-01-01 00:00:00",
+                "_modified_time": "2026-01-02T03:04:05Z",
+                "总体进度目标-处方工艺": "2026-02-01 00:00:00",
+            },
+            {
+                "inst_id": "F1-API-001",
+                "项目代码": "API-001",
+                "产品名称": "原料药项目",
+                "项目类型": "API",
+                "项目阶段": "申报资料撰写及稳定性考察",
+                "立项总预算": 80.0,
+            },
+        ])
+        f3 = pd.DataFrame([
+            {"关联项目": "FORM-001", "实际使用金额": 120.0},
+            {"关联项目": "API-001", "实际使用金额": 40.0},
+            {"关联项目": "UNKNOWN", "实际使用金额": 999.0},
+        ])
+        f5 = pd.DataFrame([
+            {
+                "inst_id": "F5-API-001",
+                "产品代码": "API-001",
+                "制剂项目阶段": "申报资料撰写及稳定性考察",
+                "原料药项目阶段": "",
+                "原料药研发阶段": "PV中",
+                "管线类型": "研发阶段",
+            }
+        ])
+        f2 = pd.DataFrame([
+            {
+                "inst_id": "F2-OLD",
+                "关联项目": "FORM-001",
+                "填报周期-周": "2026-02-01 00:00:00",
+                "阶段进度": "旧进展",
+            },
+            {
+                "inst_id": "F2-NEW",
+                "关联项目": "FORM-001",
+                "填报周期-周": "2026-02-08 00:00:00",
+                "阶段进度": "最新进展",
+                "下一里程碑": "注册申报",
+            },
+        ])
+
+        projects, milestones, quality = build_pipeline_snapshot(f1, f2, f3, f5)
+        by_code = {row["project_code"]: row for row in projects}
+
+        self.assertEqual(by_code["FORM-001"]["project_status"], "注册审评")
+        self.assertEqual(by_code["FORM-001"]["status_source"], "F1.项目阶段")
+        self.assertEqual(by_code["FORM-001"]["actual_usage_yuan"], 120.0)
+        self.assertEqual(by_code["FORM-001"]["team_size"], 2)
+        self.assertEqual(by_code["FORM-001"]["source_f1_modified_at"], "2026-01-02 11:04:05")
+        self.assertEqual(by_code["FORM-001"]["latest_stage_update"], "最新进展")
+        self.assertEqual(by_code["API-001"]["project_status"], "PV中")
+        self.assertEqual(by_code["API-001"]["status_source"], "F5.原料药研发阶段")
+        self.assertEqual(by_code["API-001"]["pipeline_type"], "研发阶段")
+        self.assertEqual(by_code["API-001"]["budget_usage_rate"], 0.5)
+        self.assertEqual(quality["f3_unmatched_project_count"], 1)
+        self.assertEqual(len(milestones), 14)
+
+    def test_marks_api_rows_without_raw_material_stage_as_missing(self):
+        f1 = pd.DataFrame([{
+            "项目代码": "API-EMPTY",
+            "产品名称": "待补充原料药阶段项目",
+            "项目类型": "API",
+            "项目阶段": "注册审评",
+        }])
+        f5 = pd.DataFrame([{"产品代码": "API-EMPTY"}])
+
+        projects, _milestones, quality = build_pipeline_snapshot(
+            f1, pd.DataFrame(), pd.DataFrame(), f5
+        )
+
+        self.assertEqual(projects[0]["project_status"], "原料药阶段未配置")
+        self.assertEqual(projects[0]["status_source"], "F5.原料药阶段缺失")
+        self.assertEqual(quality["api_stage_missing_count"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
