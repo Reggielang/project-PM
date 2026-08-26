@@ -183,7 +183,7 @@
 
 - [x] **5.6.6 FastAPI 后端服务与持久化异步任务**：新增 `api/`、`dashboard/service.py`、MySQL `api_jobs` 队列表和独立 worker；`REFRESH` 刷新 F1/F3 指标，`REPORT` 固定“先刷新、再生成报告”，`GANTT` 读取 F7 并生成 PNG，`REPORT_PUSH` 与 `GANTT_PUSH` 分别完成报告/甘特图的钉钉个人推送，`DINGTALK_RETRY` 只重试明确失败投递。
 - [x] **5.6.7 报告 Prompt 改为 Markdown 维护**（2026-08-20）：`reporting/prompts/project_report_system.md`，程序直接读取完整 Markdown，Python 保留输出校验
-- [x] **5.6.7.1 周报格式与金额口径统一**（2026-08-25）：源金额按元读取，报告快照统一换算为万元；程序生成六段式 Markdown、风险/行动表格和两个 Mermaid 图，KIMI 继续只返回 JSON 研判。
+- [x] **5.6.7.1 周报格式与金额口径统一**（2026-08-25）：源金额按元读取，报告快照统一换算为万元；程序生成六段式 Markdown、风险/行动表格和两个钉钉兼容的纯文本图表，KIMI 继续只返回 JSON 研判。
 - [x] **5.6.8 代码架构与数据流文档**（2026-08-20）：详见 [项目代码整体架构与数据流](../02-架构设计/项目代码整体架构与数据流.md)
 - [x] **5.6.9 F7 项目甘特图**：解析当前 F7 子表字段合同，按关联项目生成 PNG；图片正文和 SHA-256 校验值持久化至 `gantt_chart_artifacts`。接口支持全量或 `projectCode` 单项目任务，失败时清理部分图片。
   - [x] 真实 F7 实例 AC051 读取与渲染验证：3 条有效任务成功绘图；1 条“申报资料撰写”计划日期倒置，已计入诊断，不会误绘图。

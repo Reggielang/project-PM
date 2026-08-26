@@ -1,11 +1,11 @@
 """Render validated report facts and insights as deterministic Markdown.
 
-The model supplies narrative insights only. Numeric facts, tables and Mermaid
-source are rendered here so the delivered report remains auditable.
+The model supplies narrative insights only. Numeric facts, tables and
+DingTalk-compatible text charts are rendered here so the delivered report
+remains auditable across clients.
 """
 from __future__ import annotations
 
-import re
 from datetime import datetime
 from typing import Any, Mapping
 
@@ -123,14 +123,8 @@ def _warning_counts(snapshot: Mapping[str, Any]) -> dict[str, int]:
     return {level: sum(value == level for value in by_code.values()) for level in ("HIGH", "MEDIUM", "LOW")}
 
 
-def _mermaid_label(value: Any) -> str:
-    """Make a project code safe inside a Mermaid quoted label."""
-    text = _safe_text(value, 80).replace('"', "'")
-    text = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff ._/-]", "", text)
-    return text or "未命名项目"
-
-
 def _top5_cost_chart(snapshot: Mapping[str, Any]) -> list[str]:
+    """Render a plain-text bar chart that DingTalk Markdown can display."""
     rows = [
         row for row in snapshot.get("cost", {}).get("risk_projects", [])
         if float(row.get("overspend_amount") or 0) > 0
@@ -139,29 +133,40 @@ def _top5_cost_chart(snapshot: Mapping[str, Any]) -> list[str]:
     if not rows:
         return ["数据待补全：没有可用于绘制超支占比的正数金额。"]
     top = rows[:5]
-    top_total = sum(float(row.get("overspend_amount") or 0) for row in top)
     total = float(snapshot.get("cost", {}).get("overspend_total") or 0)
+    top_total = sum(float(row.get("overspend_amount") or 0) for row in top)
     other = max(total - top_total, 0)
-    lines = ["```mermaid", "pie showData", "    title Top 5超支金额占比（万元）"]
+    max_amount = max(float(row.get("overspend_amount") or 0) for row in top) or 1
+    lines = [
+        "### 成本风险 Top 5（超支金额，万元）",
+        "（每格代表相对金额；括号内为占全部超支金额比例）",
+    ]
     for row in top:
-        lines.append(f'    "{_mermaid_label(row.get("project_code"))}" : {float(row.get("overspend_amount") or 0):.2f}')
+        amount = float(row.get("overspend_amount") or 0)
+        ratio = amount / total * 100 if total > 0 else 0
+        width = max(1, min(12, round(amount / max_amount * 12)))
+        bar = "█" * width + "░" * (12 - width)
+        lines.append(
+            f"- {_table_text(row.get('project_code'), 80)}：{bar} "
+            f"{amount:,.2f} 万元（{ratio:.1f}%）"
+        )
     if other > 0:
-        lines.append(f'    "其他项目" : {other:.2f}')
-    lines.append("```")
+        ratio = other / total * 100 if total > 0 else 0
+        width = max(1, min(12, round(other / max_amount * 12)))
+        bar = "█" * width + "░" * (12 - width)
+        lines.append(f"- 其他项目：{bar} {other:,.2f} 万元（{ratio:.1f}%）")
     return lines
 
 
 def _warning_chart(snapshot: Mapping[str, Any]) -> list[str]:
+    """Render warning levels as a compact text matrix for DingTalk."""
     counts = _warning_counts(snapshot)
     if not snapshot.get("alerts"):
         return ["数据待补全：没有预警记录，无法绘制预警等级矩阵。"]
     return [
-        "```mermaid",
-        "flowchart LR",
-        f"    A[预警项目] --> B[HIGH 红色预警：{counts['HIGH']}个]",
-        f"    A --> C[MEDIUM 黄色预警：{counts['MEDIUM']}个]",
-        f"    A --> D[LOW 绿色预警：{counts['LOW']}个]",
-        "```",
+        f"- 🔴 HIGH 红色预警：**{counts['HIGH']}** 个",
+        f"- 🟡 MEDIUM 黄色预警：**{counts['MEDIUM']}** 个",
+        f"- 🟢 LOW 绿色预警：**{counts['LOW']}** 个",
     ]
 
 
