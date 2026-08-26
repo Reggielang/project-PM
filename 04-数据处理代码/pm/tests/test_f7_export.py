@@ -53,6 +53,39 @@ class F7ExportTests(unittest.TestCase):
         self.assertIn("B3:D3", {str(item) for item in sheet.merged_cells.ranges})
         self.assertEqual(sheet.cell(3, 5).number_format, "0.00")
 
+    def test_orders_export_sections_by_f7_subtable_order(self):
+        project = {
+            "project_name": "AC051",
+            "source_instance_id": "FINST-001",
+            "all_tasks": [
+                {
+                    "source_table_id": "table_excipient", "source_table_number": 4,
+                    "source_row_number": 1, "task_group": "辅料", "task_name": "辅料研究",
+                },
+                {
+                    "source_table_id": "table_research", "source_table_number": 1,
+                    "source_row_number": 1, "task_group": "项目调研", "task_name": "调研任务",
+                },
+                {
+                    "source_table_id": "table_start", "source_table_number": 2,
+                    "source_row_number": 1, "task_group": "项目启动准备", "task_name": "启动任务",
+                },
+                {
+                    "source_table_id": "table_material", "source_table_number": 3,
+                    "source_row_number": 1, "task_group": "原料", "task_name": "原料研究",
+                },
+            ],
+            "skipped_rows": [],
+        }
+
+        workbook = load_workbook(BytesIO(build_f7_workbook(project)), data_only=False)
+        sheet = workbook.active
+
+        self.assertEqual(
+            [sheet.cell(row, 2).value for row in (2, 4, 6, 8)],
+            ["项目调研", "项目启动准备", "原料", "辅料"],
+        )
+
     def test_rejects_all_project_export(self):
         with self.assertRaisesRegex(ValueError, "all or multiple projects"):
             build_f7_workbook(_project("全部"))

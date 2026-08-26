@@ -119,6 +119,7 @@ class F7GanttTests(unittest.TestCase):
                 "note": "按计划推进",
                 "source_instance_id": "F7-001",
                 "source_table_id": "table_process",
+                "source_table_number": 1,
                 "source_row_number": 1,
             },
             {
@@ -132,9 +133,31 @@ class F7GanttTests(unittest.TestCase):
                 "note": None,
                 "source_instance_id": "F7-001",
                 "source_table_id": "table_stability",
+                "source_table_number": 2,
                 "source_row_number": 1,
             },
         ])
+
+    def test_orders_tasks_by_f7_subtable_definition_not_dates_or_response_order(self):
+        instance = _instance()
+        fields = json.loads(instance["instanceValue"])
+        fields[2]["fieldData"]["value"][0][1]["fieldData"]["value"] = "2026-08-10"
+        fields[2]["fieldData"]["value"][0][2]["fieldData"]["value"] = "2026-08-20"
+        fields[3]["fieldData"]["value"][0][1]["fieldData"]["value"] = "2026-08-01"
+        fields[3]["fieldData"]["value"][0][2]["fieldData"]["value"] = "2026-08-05"
+        instance["instanceValue"] = json.dumps(
+            [fields[0], fields[1], fields[3], fields[2]], ensure_ascii=False
+        )
+
+        result = normalize_f7_instance(_schema(), instance)
+
+        self.assertEqual(
+            [task["source_table_id"] for task in result["tasks"]],
+            ["table_process", "table_stability"],
+        )
+        self.assertEqual(
+            [task["source_table_number"] for task in result["tasks"]], [1, 2]
+        )
 
     def test_keeps_invalid_rows_in_diagnostics_instead_of_silently_dropping_them(self):
         instance = _instance()
