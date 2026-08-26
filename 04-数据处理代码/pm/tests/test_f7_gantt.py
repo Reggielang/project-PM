@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from gantt.f7 import fetch_f7_gantt_tasks, normalize_f7_form_data, normalize_f7_instance
+from gantt.f7 import _schema_contract, fetch_f7_gantt_tasks, normalize_f7_form_data, normalize_f7_instance
 from yida.client import YidaClient
 
 
@@ -20,18 +20,18 @@ def _schema():
         {"fieldId": "form", "componentName": "FormContainer"},
         {"fieldId": "project_type", "parentId": "form", "componentName": "SelectField", "label": "项目类型"},
         {"fieldId": "project_name", "parentId": "form", "componentName": "SelectField", "label": "关联项目"},
-        {"fieldId": "table_process", "parentId": "form", "componentName": "TableField", "label": "工艺开发"},
-        {"fieldId": "process_task", "parentId": "table_process", "componentName": "TextField", "label": "工艺开发-研究内容"},
-        {"fieldId": "process_start", "parentId": "table_process", "componentName": "DateField", "label": "工艺开发-预计开始时间"},
-        {"fieldId": "process_end", "parentId": "table_process", "componentName": "DateField", "label": "工艺开发-原计划完成时间"},
-        {"fieldId": "process_owner", "parentId": "table_process", "componentName": "EmployeeField", "label": "工艺开发-负责人"},
-        {"fieldId": "process_note", "parentId": "table_process", "componentName": "TextField", "label": "工艺开发-备注"},
         {"fieldId": "table_stability", "parentId": "form", "componentName": "TableField", "label": "稳定性研究"},
         {"fieldId": "stability_task", "parentId": "table_stability", "componentName": "TextField", "label": "稳定性研究-研究内容"},
         {"fieldId": "stability_start", "parentId": "table_stability", "componentName": "DateField", "label": "稳定性研究-预计开始时间"},
         {"fieldId": "stability_end", "parentId": "table_stability", "componentName": "DateField", "label": "稳定性研究-原计划完成时间"},
         {"fieldId": "stability_owner", "parentId": "table_stability", "componentName": "EmployeeField", "label": "稳定性研究-负责人"},
         {"fieldId": "stability_note", "parentId": "table_stability", "componentName": "TextField", "label": "稳定性研究-备注"},
+        {"fieldId": "table_process", "parentId": "form", "componentName": "TableField", "label": "工艺开发"},
+        {"fieldId": "process_task", "parentId": "table_process", "componentName": "TextField", "label": "工艺开发-研究内容"},
+        {"fieldId": "process_start", "parentId": "table_process", "componentName": "DateField", "label": "工艺开发-预计开始时间"},
+        {"fieldId": "process_end", "parentId": "table_process", "componentName": "DateField", "label": "工艺开发-原计划完成时间"},
+        {"fieldId": "process_owner", "parentId": "table_process", "componentName": "EmployeeField", "label": "工艺开发-负责人"},
+        {"fieldId": "process_note", "parentId": "table_process", "componentName": "TextField", "label": "工艺开发-备注"},
     ]
 
 
@@ -63,6 +63,18 @@ def _instance():
 
 
 class F7GanttTests(unittest.TestCase):
+    def test_f7_visual_order_anchors_handle_both_definition_directions(self):
+        visual_order = [
+            {"fieldId": "table_research", "componentName": "TableField", "label": "项目调研"},
+            {"fieldId": "table_submission", "componentName": "TableField", "label": "申报资料撰写"},
+        ]
+
+        visual_contract = _schema_contract(visual_order)
+        reversed_contract = _schema_contract(list(reversed(visual_order)))
+
+        self.assertEqual(visual_contract[3], {"table_research": 1, "table_submission": 2})
+        self.assertEqual(reversed_contract[3], {"table_research": 1, "table_submission": 2})
+
     def test_preserves_yida_subtable_row_id_when_present(self):
         instance = _instance()
         fields = json.loads(instance["instanceValue"])
@@ -230,6 +242,34 @@ class F7GanttTests(unittest.TestCase):
         self.assertEqual(len(result["tasks"]), 2)
         self.assertEqual(result["skipped_rows"], [])
         self.assertEqual(result["tasks"][0]["project_name"], "PM-001")
+
+    def test_fetch_keeps_f7_subtable_order_when_dates_are_out_of_order(self):
+        class FakeClient:
+            def fetch_definition(self, form_uuid):
+                return {"result": _schema()}
+
+            def fetch_all(self, form_uuid):
+                instance = _instance()
+                fields = json.loads(instance["instanceValue"])
+                fields[2]["fieldData"]["value"][0][1]["fieldData"]["value"] = "2026-08-10"
+                fields[2]["fieldData"]["value"][0][2]["fieldData"]["value"] = "2026-08-20"
+                fields[3]["fieldData"]["value"][0][1]["fieldData"]["value"] = "2026-08-01"
+                fields[3]["fieldData"]["value"][0][2]["fieldData"]["value"] = "2026-08-05"
+                return [{
+                    "inst_id": instance["formInstanceId"],
+                    "instance_value": json.dumps(fields, ensure_ascii=False),
+                    "version": instance["version"],
+                    "create_time": instance["createdTimeGMT"],
+                    "modified_time": instance["modifiedTimeGMT"],
+                    "data": {},
+                }]
+
+        result = fetch_f7_gantt_tasks(FakeClient())
+
+        self.assertEqual(
+            [task["source_table_id"] for task in result["tasks"]],
+            ["table_process", "table_stability"],
+        )
 
     def test_keeps_instances_without_raw_payload_in_diagnostics(self):
         class FakeClient:

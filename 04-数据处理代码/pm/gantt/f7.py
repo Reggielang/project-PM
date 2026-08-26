@@ -15,6 +15,8 @@ _TASK_FIELD_SUFFIXES = {
     "备注": "note",
 }
 F7_FORM_UUID = "FORM-06E99D8B4BC8495FA528F5001DCEC856SWP5"
+_VISUAL_FIRST_TABLE_LABEL = "项目调研"
+_VISUAL_LAST_TABLE_LABEL = "申报资料撰写"
 
 
 def _label(item: Mapping[str, Any]) -> str:
@@ -67,16 +69,48 @@ def _schema_contract(
 ) -> tuple[dict[str, str], dict[str, dict[str, str]], dict[str, str], dict[str, int]]:
     """Build table names, their definition order, child-column roles, and main-field labels."""
     table_names: dict[str, str] = {}
-    table_order: dict[str, int] = {}
     main_fields: dict[str, str] = {}
+    all_table_ids = {
+        str(item.get("fieldId") or "")
+        for item in schema_items
+        if item.get("componentName") == "TableField" and item.get("fieldId")
+    }
+    table_fields = [
+        item
+        for item in schema_items
+        if (
+            item.get("componentName") == "TableField"
+            and item.get("fieldId")
+            and str(item.get("parentId") or "") not in all_table_ids
+        )
+    ]
     for item in schema_items:
         field_id = str(item.get("fieldId") or "")
         label = _label(item)
         if item.get("componentName") == "TableField" and field_id:
             table_names[field_id] = label
-            table_order[field_id] = len(table_order) + 1
         if label in {"项目类型", "关联项目"} and field_id:
             main_fields[label] = field_id
+
+    table_labels = [_label(item) for item in table_fields]
+    first_visual_index = table_labels.index(_VISUAL_FIRST_TABLE_LABEL) if _VISUAL_FIRST_TABLE_LABEL in table_labels else None
+    last_visual_index = table_labels.index(_VISUAL_LAST_TABLE_LABEL) if _VISUAL_LAST_TABLE_LABEL in table_labels else None
+    if (first_visual_index is None) != (last_visual_index is None):
+        raise ValueError("F7 definition is missing one of the visual-order anchor subtables")
+    if first_visual_index is not None and last_visual_index is not None:
+        ordered_table_fields = (
+            table_fields
+            if first_visual_index < last_visual_index
+            else list(reversed(table_fields))
+        )
+    else:
+        # Legacy/synthetic definitions without the live F7 anchors retain the
+        # historical YiDa response convention: top-level tables are reversed.
+        ordered_table_fields = list(reversed(table_fields))
+    table_order = {
+        str(item["fieldId"]): order
+        for order, item in enumerate(ordered_table_fields, start=1)
+    }
 
     table_columns: dict[str, dict[str, str]] = {field_id: {} for field_id in table_names}
     for item in schema_items:
@@ -202,12 +236,9 @@ def fetch_f7_gantt_tasks(client: Any) -> dict[str, Any]:
             **row,
         } for row in normalized["skipped_rows"])
 
-    tasks.sort(key=lambda task: (
-        str(task.get("project_name") or ""),
-        task["planned_start"],
-        task["task_group"],
-        task["source_row_number"],
-    ))
+    # ``normalize_f7_instance`` has already restored the F7 schema's subtable
+    # order and each subtable's row order. Keep that business order for the
+    # Gantt rows instead of reordering them by planned start date.
     return {
         "source_form_uuid": F7_FORM_UUID,
         "tasks": tasks,
