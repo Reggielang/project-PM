@@ -14,7 +14,7 @@ from reporting.kimi import (
     load_system_prompt,
     parse_model_report,
 )
-from reporting.render import fallback_insights, render_markdown
+from reporting.render import build_dingtalk_payload, fallback_insights, render_markdown
 from reporting.service import _kimi_failure_message
 from reporting.snapshot import build_report_snapshot
 
@@ -178,7 +178,7 @@ class ReportSnapshotTests(unittest.TestCase):
         self.assertIn("PM-001", markdown)
         self.assertIn("进度里程碑目标日期", markdown)
 
-    def test_rendered_report_contains_required_sections_tables_and_mermaid(self):
+    def test_rendered_report_contains_required_sections_tables_and_text_charts(self):
         snapshot = build_report_snapshot(sample_tables(), period="weekly")
 
         markdown = render_markdown(snapshot, fallback_insights(snapshot))
@@ -192,11 +192,17 @@ class ReportSnapshotTests(unittest.TestCase):
             "## 📝 六、数据质量说明",
         ):
             self.assertIn(heading, markdown)
-        self.assertGreaterEqual(markdown.count("```mermaid"), 2)
+        self.assertNotIn("```mermaid", markdown)
+        self.assertIn("### 成本风险 Top 5（超支金额，万元）", markdown)
+        self.assertIn("### 预警等级矩阵", markdown)
+        self.assertIn("🔴 HIGH 红色预警", markdown)
         self.assertIn("| 项目编号 | 风险类型 | 预算使用率 | 超支金额（万元） | 预警等级 |", markdown)
         self.assertIn("| 优先级 | 行动事项 | 责任角色 | 完成时限 | 预期产出 |", markdown)
         self.assertIn("🔴 HIGH", markdown)
         self.assertIn("万元", markdown)
+
+        payload = build_dingtalk_payload(markdown, "weekly")
+        self.assertNotIn("```mermaid", payload["markdown"]["text"])
 
     def test_rendered_report_formats_data_as_of_as_local_datetime(self):
         snapshot = build_report_snapshot(sample_tables(), period="weekly")
