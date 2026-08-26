@@ -12,7 +12,9 @@ from gantt.render import (
     _format_task_date_range,
     _month_starts,
     _font,
+    _prepare_rows,
     _shorten_to_width,
+    _year_segments,
     render_gantt_png,
 )
 
@@ -87,6 +89,36 @@ class F7GanttRenderTests(unittest.TestCase):
 
         self.assertTrue(text.endswith("…"))
         self.assertLessEqual(draw.textlength(text, font=_font(17)), 120)
+
+    def test_renderer_keeps_the_task_order_supplied_by_f7(self):
+        rows = _prepare_rows([
+            {
+                "task_group": "第一子表单",
+                "task_name": "先填报但日期较晚",
+                "planned_start": "2026-09-10",
+                "planned_end": "2026-09-20",
+            },
+            {
+                "task_group": "第二子表单",
+                "task_name": "后填报但日期较早",
+                "planned_start": "2026-08-01",
+                "planned_end": "2026-08-05",
+            },
+        ])
+
+        self.assertEqual(
+            [row[0]["task_name"] for row in rows],
+            ["先填报但日期较晚", "后填报但日期较早"],
+        )
+
+    def test_year_segments_split_the_timeline_at_each_new_year(self):
+        self.assertEqual(
+            _year_segments(date(2026, 8, 5), date(2027, 9, 30)),
+            [
+                (2026, date(2026, 8, 5), date(2027, 1, 1)),
+                (2027, date(2027, 1, 1), date(2027, 10, 1)),
+            ],
+        )
 
     def test_renders_a_readable_png(self):
         with TemporaryDirectory() as temp_dir:

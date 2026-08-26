@@ -15,6 +15,7 @@ _FONT_PATHS = (
     Path("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"),
 )
 _PALETTE = ("#2563EB", "#059669", "#7C3AED", "#D97706", "#DC2626", "#0F766E")
+_YEAR_HEADER_COLORS = ("#1E3A8A", "#0F766E", "#6D28D9", "#B45309")
 _CANVAS_WIDTH = 1600
 _LABEL_WIDTH = 540
 _ROW_HEIGHT = 68
@@ -70,6 +71,33 @@ def _format_task_date_range(start: date, end: date) -> str:
     return f"{start:%Y.%m.%d} — {end:%Y.%m.%d}"
 
 
+def _prepare_rows(
+    tasks: Sequence[Mapping[str, object]],
+) -> list[tuple[Mapping[str, object], date, date]]:
+    """Validate task dates while preserving the supplied F7 subtable order."""
+    rows: list[tuple[Mapping[str, object], date, date]] = []
+    for task in tasks:
+        start = _parse_date(task.get("planned_start"), "planned_start")
+        end = _parse_date(task.get("planned_end"), "planned_end")
+        if end < start:
+            raise ValueError(f"planned_end must not precede planned_start: {task!r}")
+        rows.append((task, start, end))
+    return rows
+
+
+def _year_segments(timeline_start: date, timeline_end: date) -> list[tuple[int, date, date]]:
+    """Return inclusive timeline years as adjacent, end-exclusive segments."""
+    segments: list[tuple[int, date, date]] = []
+    segment_start = timeline_start
+    final_end = timeline_end + timedelta(days=1)
+    while segment_start < final_end:
+        next_year = date(segment_start.year + 1, 1, 1)
+        segment_end = min(next_year, final_end)
+        segments.append((segment_start.year, segment_start, segment_end))
+        segment_start = segment_end
+    return segments
+
+
 def _month_starts(first_day: date, last_day: date) -> list[date]:
     """Return the first day of every month intersecting the rendered timeline."""
     current = first_day.replace(day=1)
@@ -115,14 +143,7 @@ def _render_gantt_image(
     if not tasks:
         raise ValueError("cannot render a Gantt chart without tasks")
 
-    rows = []
-    for task in tasks:
-        start = _parse_date(task.get("planned_start"), "planned_start")
-        end = _parse_date(task.get("planned_end"), "planned_end")
-        if end < start:
-            raise ValueError(f"planned_end must not precede planned_start: {task!r}")
-        rows.append((task, start, end))
-    rows.sort(key=lambda row: (row[1], str(row[0].get("task_group") or ""), str(row[0].get("task_name") or "")))
+    rows = _prepare_rows(tasks)
 
     plan_start = min(row[1] for row in rows)
     plan_end = max(row[2] for row in rows)
@@ -170,7 +191,7 @@ def _render_gantt_image(
     grid_bottom = rows_top + len(rows) * _ROW_HEIGHT
     draw.rounded_rectangle((52, grid_top, timeline_right, grid_bottom), radius=10, fill="#FFFFFF", outline="#E2E8F0")
     draw.rectangle((52, grid_top, timeline_left, rows_top), fill="#F8FAFC")
-    draw.rectangle((timeline_left, grid_top, timeline_right, grid_top + year_header_height), fill="#0F172A")
+    draw.rectangle((timeline_left, grid_top, timeline_right, grid_top + year_header_height), fill="#E2E8F0")
     draw.rectangle((timeline_left, grid_top + year_header_height, timeline_right, rows_top), fill="#EEF3F9")
     draw.text((70, grid_top + 25), "任务分组 / 任务名称", fill="#334155", font=header_font)
     draw.text((440, grid_top + 25), "负责人", fill="#334155", font=header_font)
@@ -197,17 +218,17 @@ def _render_gantt_image(
         draw.text((label_x, grid_top + year_header_height + 13), label, fill="#475569", font=small_font)
     draw.line((timeline_right, grid_top, timeline_right, grid_bottom), fill="#DCE5EF", width=1)
 
-    year_start_index = 0
-    for index in range(1, len(month_positions) + 1):
-        if index < len(month_positions) and month_positions[index][0].year == month_positions[year_start_index][0].year:
-            continue
-        start_x = month_positions[year_start_index][1]
-        end_x = month_positions[index][1] if index < len(month_positions) else timeline_right
-        year_text = str(month_positions[year_start_index][0].year)
+    for index, (year, segment_start, segment_end) in enumerate(_year_segments(timeline_start, timeline_end)):
+        start_x = x_for(segment_start)
+        end_x = x_for(segment_end)
+        year_color = _YEAR_HEADER_COLORS[index % len(_YEAR_HEADER_COLORS)]
+        draw.rectangle((start_x, grid_top, end_x, grid_top + year_header_height), fill=year_color)
+        if start_x > timeline_left:
+            draw.line((start_x, grid_top, start_x, grid_top + year_header_height), fill="#FFFFFF", width=1)
+        year_text = str(year)
         year_box = draw.textbbox((0, 0), year_text, font=meta_font)
         year_x = max(start_x + 8, (start_x + end_x - (year_box[2] - year_box[0])) // 2)
-        draw.text((year_x, grid_top + 4), year_text, fill="#E2E8F0", font=meta_font)
-        year_start_index = index
+        draw.text((year_x, grid_top + 4), year_text, fill="#FFFFFF", font=meta_font)
 
     colors: dict[str, str] = {}
     for index, (task, start, end) in enumerate(rows):
