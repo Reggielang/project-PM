@@ -142,7 +142,8 @@
 
       <section class="tab-panel active" id="project-panel" role="tabpanel">
         <div class="panel-grid">
-          <article class="panel"><h3 class="panel-title">各阶段项目数</h3><div id="stage-chart"></div></article>
+          <article class="panel"><h3 class="panel-title">制剂项目阶段分布</h3><div id="stage-chart"></div></article>
+          <article class="panel"><h3 class="panel-title">原料药/辅料项目阶段分布</h3><div id="raw-stage-chart"></div></article>
           <article class="panel"><h3 class="panel-title">项目类型分布</h3><div id="type-chart"></div></article>
           <article class="panel wide"><h3 class="panel-title">产品类别分布</h3><div id="category-chart"></div></article>
         </div>
@@ -161,7 +162,7 @@
       <section class="tab-panel" id="people-panel" role="tabpanel">
         <div class="panel-grid">
           <article class="panel"><h3 class="panel-title">科室项目数分布</h3><div id="dept-chart"></div></article>
-          <article class="panel"><h3 class="panel-title">人均项目数</h3><div id="per-owner-chart"></div></article>
+          <article class="panel"><h3 class="panel-title">成员人均项目数</h3><div id="per-owner-chart"></div></article>
           <article class="panel"><h3 class="panel-title">每项目人数分布</h3><div id="team-chart"></div></article>
           <article class="panel"><h3 class="panel-title">科室饱和度</h3><div id="saturation-chart"></div></article>
         </div>
@@ -295,13 +296,14 @@
 
       const kpi = data.kpi || {};
       const kpis = [
-        ['项目总数', num(kpi.project_total)], ['阶段完成率', pct(kpi.stage_completion_rate)], ['成本风险项目数', num(kpi.cost_risk_project_count)],
+        ['项目总数', num(kpi.project_total)], ['制剂阶段完成率（' + num(kpi.formulation_project_count) + ' 项）', pct(kpi.stage_completion_rate)], ['成本风险项目数', num(kpi.cost_risk_project_count)],
         ['预警总数', num(kpi.alert_total)], ['滞后项目占比', pct(kpi.lag_project_ratio)], ['平均滞后天数', `${num(kpi.avg_lag_days, 1)} 天`],
       ];
       set('kpi-grid', kpis.map(([label, value]) => `<div class="kpi"><div class="kpi-label">${label}</div><div class="kpi-value">${value}</div></div>`).join(''));
       set('served-at', `数据读取：${formatDateTime(data.servedAt)}`);
 
       set('stage-chart', bars(rows(data.project?.stage), 'project_stage', 'project_count'));
+      set('raw-stage-chart', bars(rows(data.project?.rawStage), 'raw_material_stage', 'project_count'));
       set('type-chart', donut(rows(data.project?.type)));
       set('category-chart', bars(rows(data.project?.category), 'product_category', 'project_count', num));
       set('yearly-chart', groupedBars(rows(data.progress?.yearlyTarget), 'stage', 'target_count', 'completed_count', '目标', '完成'));

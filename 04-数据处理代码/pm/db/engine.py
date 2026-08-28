@@ -15,11 +15,11 @@ from db.columns import DB_COLUMN_MAP
 
 SCHEMA_SQL = Path(__file__).parent / "schema.sql"
 DASHBOARD_TABLES = (
-    "kpi_overview", "v1_stage_dist", "v2_yearly_target", "v2_lag_list",
+    "kpi_overview", "v1_stage_dist", "v1_raw_stage_dist", "v2_yearly_target", "v2_lag_list",
     "v3_dept", "v4_cost", "v4_cost_yearly", "v_alert",
 )
 DASHBOARD_SNAPSHOT_TABLES = (
-    "kpi_overview", "v1_stage_dist", "v1_type_dist", "v1_category_top10",
+    "kpi_overview", "v1_stage_dist", "v1_raw_stage_dist", "v1_type_dist", "v1_category_top10",
     "v2_yearly_target", "v2_lag_list", "v2_s_curve", "v2_heatmap",
     "v2_roll_forecast", "v3_dept", "v3_project_team", "v4_cost",
     "v4_cost_yearly", "v_alert",
@@ -74,6 +74,28 @@ def _ensure_ai_report_columns(cur):
             "ADD COLUMN `report_markdown` LONGTEXT NULL AFTER `report_json`"
         )
         migrated += 1
+    return migrated
+
+
+def _ensure_dashboard_columns(cur):
+    """Add stage-domain fields without rewriting existing derived metrics."""
+    required = {
+        "kpi_overview": {
+            "formulation_project_count": "INT NULL AFTER `stage_completion_rate`",
+            "formulation_completed_project_count": "INT NULL AFTER `formulation_project_count`",
+        },
+        "v4_cost": {
+            "stage_domain": "VARCHAR(30) NULL AFTER `project_stage`",
+        },
+    }
+    migrated = 0
+    for table, columns in required.items():
+        cur.execute(f"SHOW COLUMNS FROM `{table}`")
+        existing = {row["Field"] for row in cur.fetchall()}
+        for column, definition in columns.items():
+            if column not in existing:
+                cur.execute(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {definition}")
+                migrated += 1
     return migrated
 
 
@@ -165,6 +187,7 @@ def init_db(verbose=True):
                 _migrate_column_names(cur)
                 + _ensure_ai_report_columns(cur)
                 + _ensure_api_job_columns(cur)
+                + _ensure_dashboard_columns(cur)
             )
     finally:
         conn.close()

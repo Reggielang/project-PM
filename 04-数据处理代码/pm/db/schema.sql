@@ -5,6 +5,8 @@ CREATE TABLE IF NOT EXISTS `kpi_overview` (
   `id` INT NOT NULL DEFAULT 1,
   `project_total` INT NULL,
   `stage_completion_rate` DECIMAL(10,4) NULL,
+  `formulation_project_count` INT NULL,
+  `formulation_completed_project_count` INT NULL,
   `cost_risk_project_count` INT NULL,
   `alert_total` INT NULL,
   `lag_project_ratio` DECIMAL(10,4) NULL,
@@ -16,6 +18,12 @@ CREATE TABLE IF NOT EXISTS `v1_stage_dist` (
   `project_stage` VARCHAR(50) NOT NULL,
   `project_count` INT NOT NULL,
   PRIMARY KEY (`project_stage`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `v1_raw_stage_dist` (
+  `raw_material_stage` VARCHAR(100) NOT NULL,
+  `project_count` INT NOT NULL,
+  PRIMARY KEY (`raw_material_stage`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `v1_type_dist` (
@@ -90,6 +98,7 @@ CREATE TABLE IF NOT EXISTS `v3_project_team` (
 CREATE TABLE IF NOT EXISTS `v4_cost` (
   `project_code` VARCHAR(50) NOT NULL,
   `project_stage` VARCHAR(50) NULL,
+  `stage_domain` VARCHAR(30) NULL,
   `approved_budget` DECIMAL(20,4) NULL,
   `cumulative_actual_usage` DECIMAL(20,4) NULL,
   `budget_usage_rate` DECIMAL(10,4) NULL,

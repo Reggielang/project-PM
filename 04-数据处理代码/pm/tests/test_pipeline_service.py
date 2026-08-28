@@ -13,14 +13,16 @@ class PipelineSnapshotTests(unittest.TestCase):
                 "项目代码": "FORM-001",
                 "产品名称": "制剂项目",
                 "项目类型": "普通制剂",
-                "项目阶段": "注册审评",
-                "项目负责人": "张三",
-                "团队成员": "张三、李四",
+                "制剂项目阶段": "注册审评",
+                "项目负责人": "孙七",
+                "工艺/合成/发酵人员": "张三、李四",
+                "质量人员": "李四、王五",
+                "其他/药理人员": "赵六",
                 "项目负责科室": "药物研究院-化学药物研究所-化学研究四室",
                 "立项总预算": 100.0,
                 "立项通过时间": "2026-01-01 00:00:00",
                 "_modified_time": "2026-01-02T03:04:05Z",
-                "总体进度目标-处方工艺": "2026-02-01 00:00:00",
+                "总体进度目标时间-处方工艺": "2026-02-01 00:00:00",
             },
             {
                 "inst_id": "F1-API-001",
@@ -66,9 +68,11 @@ class PipelineSnapshotTests(unittest.TestCase):
         by_code = {row["project_code"]: row for row in projects}
 
         self.assertEqual(by_code["FORM-001"]["project_status"], "注册审评")
-        self.assertEqual(by_code["FORM-001"]["status_source"], "F1.项目阶段")
+        self.assertEqual(by_code["FORM-001"]["status_source"], "F1.制剂项目阶段")
         self.assertEqual(by_code["FORM-001"]["actual_usage_yuan"], 120.0)
-        self.assertEqual(by_code["FORM-001"]["team_size"], 2)
+        self.assertEqual(by_code["FORM-001"]["owner_name"], "孙七")
+        self.assertEqual(by_code["FORM-001"]["team_member_names"], "张三、李四、王五、赵六")
+        self.assertEqual(by_code["FORM-001"]["team_size"], 4)
         self.assertEqual(by_code["FORM-001"]["source_f1_modified_at"], "2026-01-02 11:04:05")
         self.assertEqual(by_code["FORM-001"]["latest_stage_update"], "最新进展")
         self.assertEqual(by_code["API-001"]["project_status"], "PV中")
@@ -91,8 +95,8 @@ class PipelineSnapshotTests(unittest.TestCase):
             f1, pd.DataFrame(), pd.DataFrame(), f5
         )
 
-        self.assertEqual(projects[0]["project_status"], "原料药阶段未配置")
-        self.assertEqual(projects[0]["status_source"], "F5.原料药阶段缺失")
+        self.assertEqual(projects[0]["project_status"], "原料药项目阶段未配置")
+        self.assertEqual(projects[0]["status_source"], "原料药项目阶段未配置")
         self.assertEqual(quality["api_stage_missing_count"], 1)
 
 

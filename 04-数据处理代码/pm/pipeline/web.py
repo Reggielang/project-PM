@@ -183,63 +183,70 @@ def _cost_summary(projects):
 
 
 def _people_summary(projects):
-    """Measure workload as actual project counts; no staffing capacity is invented."""
-    owners = {}
+    """按 F1 三类专业人员统计项目覆盖，不虚构人员产能或工时。"""
+    members = {}
     departments = {}
     missing_owner_count = 0
+    missing_personnel_count = 0
     missing_department_count = 0
     for project in projects:
         owner_name = _text(project.get("owner_name"))
         department_name = _text(project.get("department_name"))
         if not owner_name:
             missing_owner_count += 1
-            owner_name = "负责人未配置"
         if not department_name:
             missing_department_count += 1
             department_name = "负责科室未配置"
-        owner = owners.setdefault(owner_name, {
-            "ownerName": owner_name,
-            "departments": set(),
-            "projectCount": 0,
-            "activeProjectCount": 0,
-            "riskProjectCount": 0,
-        })
-        owner["departments"].add(department_name)
-        owner["projectCount"] += 1
-        owner["activeProjectCount"] += int(not project["planningStage"]["isCompleted"])
-        owner["riskProjectCount"] += int(project.get("health") in {"YELLOW", "RED"})
+        member_names = {
+            name.strip() for name in (_text(project.get("team_member_names")) or "").split("、")
+            if name.strip()
+        }
+        if not member_names:
+            missing_personnel_count += 1
+        for member_name in member_names:
+            member = members.setdefault(member_name, {
+                "memberName": member_name,
+                "departments": set(),
+                "projectCount": 0,
+                "activeProjectCount": 0,
+                "riskProjectCount": 0,
+            })
+            member["departments"].add(department_name)
+            member["projectCount"] += 1
+            member["activeProjectCount"] += int(not project["planningStage"]["isCompleted"])
+            member["riskProjectCount"] += int(project.get("health") in {"YELLOW", "RED"})
         department = departments.setdefault(department_name, {
             "departmentName": department_name,
-            "owners": set(),
+            "members": set(),
             "projectCount": 0,
             "activeProjectCount": 0,
             "riskProjectCount": 0,
         })
-        if owner_name != "负责人未配置":
-            department["owners"].add(owner_name)
+        department["members"].update(member_names)
         department["projectCount"] += 1
         department["activeProjectCount"] += int(not project["planningStage"]["isCompleted"])
         department["riskProjectCount"] += int(project.get("health") in {"YELLOW", "RED"})
-    owner_rows = [{
-        "ownerName": row["ownerName"],
+    member_rows = [{
+        "memberName": row["memberName"],
         "departmentName": "、".join(sorted(row["departments"])),
         "projectCount": row["projectCount"],
         "activeProjectCount": row["activeProjectCount"],
         "riskProjectCount": row["riskProjectCount"],
-    } for row in owners.values()]
-    owner_rows.sort(key=lambda row: (-row["projectCount"], -row["riskProjectCount"], row["ownerName"]))
+    } for row in members.values()]
+    member_rows.sort(key=lambda row: (-row["projectCount"], -row["riskProjectCount"], row["memberName"]))
     department_rows = [{
         "departmentName": row["departmentName"],
-        "ownerCount": len(row["owners"]),
+        "memberCount": len(row["members"]),
         "projectCount": row["projectCount"],
         "activeProjectCount": row["activeProjectCount"],
         "riskProjectCount": row["riskProjectCount"],
     } for row in departments.values()]
     department_rows.sort(key=lambda row: (-row["projectCount"], row["departmentName"]))
     return {
-        "ownerRows": owner_rows,
+        "memberRows": member_rows,
         "departmentRows": department_rows,
         "missingOwnerProjectCount": missing_owner_count,
+        "missingPersonnelProjectCount": missing_personnel_count,
         "missingDepartmentProjectCount": missing_department_count,
     }
 

@@ -41,11 +41,20 @@ def main():
         d = S[k]
         lines.append(f'    "{k}": {{')
         lines.append(f'        "uuid": "{UUID[k]}",')
+        lines.append(f'        "name": {json.dumps(d.get("name", ""))},')
         lines.append('        "fields": [')
+        seen_labels = set()
         for f in d["fields"]:
+            label = zh(f.get("label"))
+            # A flattened YiDa definition contains layout containers and, in
+            # F1, several historical duplicate date labels.  ETL uses labels
+            # as DataFrame columns, so retain the first real field only.
+            if not label or f["type"] == "FormContainer" or label in seen_labels:
+                continue
+            seen_labels.add(label)
             lines.append(f'            {{"id": {json.dumps(f["fieldId"])}, '
                          f'"type": {json.dumps(f["type"])}, '
-                         f'"label": {json.dumps(zh(f.get("label")))} }},')
+                         f'"label": {json.dumps(label)}}},')
         lines.append("        ],")
         lines.append("    },")
     lines.append("}")

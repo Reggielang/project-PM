@@ -9,17 +9,22 @@ from datetime import date, datetime
 
 import pandas as pd
 
-from calc.build import MILESTONE_PASS, STAGE_IDX
+from calc.build import MILESTONE_PASS, PERSONNEL_FIELDS, STAGE_IDX
+from stage_resolution import (
+    FORMULATION_STAGE_FIELD,
+    is_raw_material_project,
+    resolve_project_stage,
+)
 
 
 MILESTONES = (
-    ("formulation", "处方工艺", "总体进度目标-处方工艺"),
-    ("nonclinical", "非临床研究", "总体进度目标-非临床研究"),
-    ("clinical", "临床研究", "总体进度目标-临床研究"),
-    ("validation", "工艺验证", "总体进度目标-工艺验证"),
-    ("registration", "注册申报", "总体进度目标-注册申报"),
-    ("supplement", "发补回复", "总体进度目标-发补回复"),
-    ("approval", "产品获批", "总体进度目标-产品获批"),
+    ("formulation", "处方工艺", "总体进度目标时间-处方工艺"),
+    ("nonclinical", "非临床研究", "总体进度目标时间-非临床研究"),
+    ("clinical", "临床研究", "总体进度目标时间-临床研究/BE"),
+    ("validation", "工艺验证", "总体进度目标时间-工艺验证"),
+    ("registration", "注册申报", "总体进度目标时间-中国注册申报"),
+    ("supplement", "发补回复", "总体进度目标时间-中国发补回复"),
+    ("approval", "产品获批", "总体进度目标时间-中国产品获批"),
 )
 RAW_MATERIAL_PROJECT_TYPES = {"API", "原料药", "辅料"}
 
@@ -63,9 +68,17 @@ def _rows(frame):
     return [] if frame is None or frame.empty else frame.to_dict("records")
 
 
-def _team_size(value):
-    names = {name.strip() for name in (_text(value) or "").split("、") if name.strip()}
-    return len(names) if names else None
+def _personnel_names(source):
+    """合并 F1 工艺、质量、药理人员；同一人跨角色仅保留一次。"""
+    people = []
+    seen = set()
+    for field in PERSONNEL_FIELDS:
+        for name in (_text(source.get(field)) or "").split("、"):
+            name = name.strip()
+            if name and name not in seen:
+                seen.add(name)
+                people.append(name)
+    return tuple(people)
 
 
 def _latest_by_project(rows):
@@ -146,7 +159,7 @@ def _health(budget_usage_rate):
 
 def _milestone_rows(project, sync_id):
     """Materialize all seven F1 planning milestones for a project detail view."""
-    formulation_stage = _text(project.get("项目阶段"))
+    formulation_stage = _text(project.get(FORMULATION_STAGE_FIELD)) or _text(project.get("项目阶段"))
     stage_index = STAGE_IDX.get(formulation_stage)
     completed = []
     for code, name, field in MILESTONES:
@@ -190,13 +203,14 @@ def build_pipeline_snapshot(f1, f2, f3, f5, sync_id=""):
             continue
         project_type = _text(source.get("项目类型")) or "未填写"
         f5_row = f5_by_code.get(project_code)
-        if _is_raw_material_project(project_type):
-            project_status, status_source = _api_stage(f5_row)
-            if status_source == "F5.原料药阶段缺失":
+        if is_raw_material_project(project_type):
+            project_status, status_source = resolve_project_stage(source, f5_row)
+            if project_status is None:
                 api_stage_missing_count += 1
+                project_status = "原料药项目阶段未配置"
         else:
-            project_status = _text(source.get("项目阶段")) or "项目阶段未配置"
-            status_source = "F1.项目阶段"
+            project_status, status_source = resolve_project_stage(source, f5_row)
+            project_status = project_status or "制剂项目阶段未配置"
 
         budget = _number(source.get("立项总预算"))
         actual_usage = cost_by_project.get(project_code, 0.0)
@@ -205,6 +219,7 @@ def build_pipeline_snapshot(f1, f2, f3, f5, sync_id=""):
         health, health_reason = _health(usage_rate)
         latest = f2_by_project.get(project_code, {})
         latest_period = _text(latest.get("填报周期-周")) or _text(latest.get("填报周期-月"))
+        people = _personnel_names(source)
 
         row = {
             "sync_id": sync_id,
@@ -218,13 +233,13 @@ def build_pipeline_snapshot(f1, f2, f3, f5, sync_id=""):
             "project_type": project_type,
             "project_status": project_status,
             "status_source": status_source,
-            "formulation_stage": _text(source.get("项目阶段")),
-            "api_stage": _text((f5_row or {}).get("原料药项目阶段")) or _text((f5_row or {}).get("原料药研发阶段")),
+            "formulation_stage": _text(source.get(FORMULATION_STAGE_FIELD)) or _text(source.get("项目阶段")),
+            "api_stage": project_status if is_raw_material_project(project_type) else None,
             "pipeline_type": _text((f5_row or {}).get("管线类型")),
             "owner_name": _text(source.get("项目负责人")),
             "department_name": _text(source.get("项目负责科室")),
-            "team_member_names": _text(source.get("团队成员")),
-            "team_size": _team_size(source.get("团队成员")),
+            "team_member_names": "、".join(people) if people else None,
+            "team_size": len(people) if people else None,
             "project_started_at": _datetime_text(source.get("立项通过时间")),
             "approved_budget_yuan": budget,
             "actual_usage_yuan": round(actual_usage, 4),
@@ -233,7 +248,7 @@ def build_pipeline_snapshot(f1, f2, f3, f5, sync_id=""):
             "health": health,
             "health_reason": health_reason,
             "latest_update_period": latest_period,
-            "latest_stage_update": _text(latest.get("阶段进度")),
+            "latest_stage_update": _text(latest.get("项目任务进度")) or _text(latest.get("阶段进度")),
             "latest_next_milestone": _text(latest.get("下一里程碑")),
             "latest_corrective_action": _text(latest.get("纠偏措施")),
             "source_f1_modified_at": _datetime_text(source.get("_modified_time")),
