@@ -96,10 +96,17 @@ def _passed_count(stage):
 
 
 def _plan_date(r, s):
+    """将宜搭里程碑日期统一为 ``date``，供偏差天数计算使用。"""
     v = r.get(f"总体进度目标-{s}")
-    if pd.isna(v):
+    if v is None:
         return None
-    return v.date() if isinstance(v, pd.Timestamp) else v
+    try:
+        parsed = pd.to_datetime(v, errors="coerce")
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not isinstance(parsed, pd.Timestamp) or pd.isna(parsed):
+        return None
+    return parsed.date()
 
 
 def _dev_df(f1, with_done=False):
