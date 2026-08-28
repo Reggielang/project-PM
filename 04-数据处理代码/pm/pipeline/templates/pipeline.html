@@ -47,7 +47,7 @@
       <div class="content">
         <div id="empty-banner" class="empty-banner hidden" role="status">尚无已发布的研发管线快照。请先执行一次“驾驶舱刷新”，页面不会直接读取宜搭，也不会展示不完整数据。</div>
         <section class="view is-active" id="overview" aria-labelledby="overview-heading">
-          <div class="page-head"><div><div class="eyebrow">Portfolio overview</div><h1 id="overview-heading">研发管线项目管理驾驶舱</h1><p>以 F1 计划里程碑、预算执行与项目负责人覆盖为主线，辅助 PMO 快速定位需要决策与介入的项目组合风险。</p></div><span class="view-chip" id="overview-chip">生产数据快照</span></div>
+          <div class="page-head"><div><div class="eyebrow">Portfolio overview</div><h1 id="overview-heading">研发管线项目管理驾驶舱</h1><p>以 F1 计划里程碑、预算执行与项目成员覆盖为主线，辅助 PMO 快速定位需要决策与介入的项目组合风险。</p></div><span class="view-chip" id="overview-chip">生产数据快照</span></div>
           <section class="pipeline-rail" aria-labelledby="rail-heading"><div class="rail-title"><h2 id="rail-heading">研发阶段光轨</h2><span id="rail-note" class="rail-note">基于 F1 的 7 个计划里程碑</span></div><div class="rail-scroll"><div id="stage-orbit" class="stages"></div></div></section>
           <section class="metric-grid" aria-label="核心指标">
             <article class="card metric"><div class="metric-label">项目组合总数</div><div id="metric-total" class="metric-value">0<small>项</small></div><div id="metric-active-sub" class="metric-sub">F1 项目主数据</div></article>
@@ -100,9 +100,9 @@
           <section class="card card-elevated" style="margin:18px 8px 0"><div class="card-header"><div><h2 class="card-title">超支项目清单</h2><p>按超支金额降序，点击项目查看预算和里程碑明细。</p></div></div><div class="table-wrap"><table><thead><tr><th>项目</th><th>类型</th><th>当前业务状态</th><th>负责人</th><th>成本健康度</th><th class="align-right">预算执行</th><th class="align-right">超支（万元）</th></tr></thead><tbody id="cost-risk-rows"></tbody></table></div></section>
         </section>
         <section class="view" id="people" aria-labelledby="people-heading">
-          <div class="page-head"><div><div class="eyebrow">Resource load</div><h1 id="people-heading">人员负载</h1><p>以 F1 的项目负责人和负责科室汇总实际项目数与在研项目数。当前没有人员产能或工时数据，因此不展示虚假的负荷百分比。</p></div><span class="view-chip">项目数量口径</span></div>
+          <div class="page-head"><div><div class="eyebrow">Resource load</div><h1 id="people-heading">人员负载</h1><p>按 F1 的工艺、质量、药理人员去重汇总实际项目数与在研项目数。当前没有人员产能或工时数据，因此不展示虚假的负荷百分比。</p></div><span class="view-chip">项目数量口径</span></div>
           <div class="people-grid">
-            <section class="card card-elevated"><div class="card-header"><div><h2 class="card-title">项目负责人负载</h2><p>按负责人覆盖项目数排序。</p></div></div><div class="table-wrap"><table><thead><tr><th>负责人</th><th>所属科室</th><th>在研项目数</th><th class="align-right">全部项目</th><th class="align-right">成本风险项目</th></tr></thead><tbody id="owner-load"></tbody></table></div></section>
+            <section class="card card-elevated"><div class="card-header"><div><h2 class="card-title">项目成员负载</h2><p>按工艺、质量、药理人员覆盖项目数排序，同一项目同一人仅计一次。</p></div></div><div class="table-wrap"><table><thead><tr><th>项目成员</th><th>所属科室</th><th>在研项目数</th><th class="align-right">全部项目</th><th class="align-right">成本风险项目</th></tr></thead><tbody id="owner-load"></tbody></table></div></section>
             <aside class="stack"><section class="card"><div class="card-header"><div><h2 class="card-title">科室覆盖</h2><p>以项目数量识别资源集中度。</p></div></div><div id="department-load" class="distribution"></div></section><div class="inline-alert"><div class="alert-icon" aria-hidden="true">!</div><div><strong>人员数据质量</strong><ul id="people-quality" class="quality-list"></ul></div></div></aside>
           </div>
         </section>
@@ -118,7 +118,7 @@
   <script>
     const data = __PIPELINE_PAYLOAD__;
     const state = { view: 'overview', type: '', planStage: '', status: '', health: '', search: '' };
-    const titles = { overview: '组合健康度与阶段分布', projects: '项目查询与穿透查看', stages: '研发计划里程碑与项目聚合', cost: '预算执行与成本风险', people: '负责人覆盖与项目负载' };
+    const titles = { overview: '组合健康度与阶段分布', projects: '项目查询与穿透查看', stages: '研发计划里程碑与项目聚合', cost: '预算执行与成本风险', people: '项目成员覆盖与项目负载' };
     const healthMeta = {
       GREEN: { label: '成本正常', className: 'tag-green', color: '#109c72', description: '预算使用率不超过 120%' },
       YELLOW: { label: '需要关注', className: 'tag-amber', color: '#dd900d', description: '预算使用率超过 120%' },
@@ -187,7 +187,7 @@
         detail('项目编码', project.project_code) + detail('项目类型', project.project_type) +
         detail('当前业务状态', project.project_status) + detail('状态来源', sourceLabel(project)) +
         detail('负责人', project.owner_name) + detail('负责科室', project.department_name) +
-        detail('团队人数', project.team_size === null || project.team_size === undefined ? '未配置' : project.team_size + ' 人') +
+        detail('项目成员', project.team_member_names) + detail('团队人数', project.team_size === null || project.team_size === undefined ? '未配置' : project.team_size + ' 人') +
         detail('立项通过时间', displayDate(project.project_started_at)) + '</div>' +
         '<h3 class="modal-section">成本执行</h3><div class="cost-grid">' +
         cost('累计预算（万元）', money(project.approved_budget_yuan)) +
@@ -308,15 +308,16 @@
     }
     function renderPeople() {
       const people = data.people || {};
-      const owners = people.ownerRows || [];
+      const members = people.memberRows || [];
       const departments = people.departmentRows || [];
-      $('owner-load').innerHTML = owners.length ? owners.map(item => '<tr><td><span class="person"><i class="avatar">' + esc(String(item.ownerName || '未').slice(0, 1)) + '</i><span><b>' + esc(item.ownerName) + '</b><span>项目负责人</span></span></span></td><td>' + esc(item.departmentName) + '</td><td class="load-count">' + number(item.activeProjectCount) + ' 项</td><td class="align-right">' + number(item.projectCount) + '</td><td class="align-right ' + (number(item.riskProjectCount) ? 'usage-risk' : '') + '">' + number(item.riskProjectCount) + '</td></tr>').join('') : '<tr><td colspan="5" class="data-note">当前快照没有负责人数据。</td></tr>';
+      $('owner-load').innerHTML = members.length ? members.map(item => '<tr><td><span class="person"><i class="avatar">' + esc(String(item.memberName || '未').slice(0, 1)) + '</i><span><b>' + esc(item.memberName) + '</b><span>工艺 / 质量 / 药理人员</span></span></span></td><td>' + esc(item.departmentName) + '</td><td class="load-count">' + number(item.activeProjectCount) + ' 项</td><td class="align-right">' + number(item.projectCount) + '</td><td class="align-right ' + (number(item.riskProjectCount) ? 'usage-risk' : '') + '">' + number(item.riskProjectCount) + '</td></tr>').join('') : '<tr><td colspan="5" class="data-note">当前快照没有项目成员数据。</td></tr>';
       const max = Math.max(1, ...departments.map(item => number(item.projectCount)));
       $('department-load').innerHTML = departments.length ? departments.map(item => '<div class="distribution-row"><span>' + esc(item.departmentName) + '</span><div class="track"><i style="width:' + limitedPercent(number(item.projectCount) / max * 100) + '%"></i></div><b>' + number(item.projectCount) + '</b></div>').join('') : '<p class="data-note">当前快照没有科室数据。</p>';
       const notes = [];
-      if (number(people.missingOwnerProjectCount)) notes.push('<li><b>' + number(people.missingOwnerProjectCount) + '</b> 项未配置项目负责人，已单列为“负责人未配置”。</li>');
+      if (number(people.missingPersonnelProjectCount)) notes.push('<li><b>' + number(people.missingPersonnelProjectCount) + '</b> 项未配置工艺、质量、药理人员。</li>');
+      if (number(people.missingOwnerProjectCount)) notes.push('<li><b>' + number(people.missingOwnerProjectCount) + '</b> 项未配置项目负责人。</li>');
       if (number(people.missingDepartmentProjectCount)) notes.push('<li><b>' + number(people.missingDepartmentProjectCount) + '</b> 项未配置负责科室，已单列为“负责科室未配置”。</li>');
-      if (!notes.length) notes.push('<li>负责人和负责科室字段在当前快照中均已配置。</li>');
+      if (!notes.length) notes.push('<li>三类项目成员、项目负责人和负责科室字段在当前快照中均已配置。</li>');
       notes.push('<li>当前仅可计算项目数量；没有人员产能或工时来源，不展示负荷百分比。</li>');
       $('people-quality').innerHTML = notes.join('');
     }
@@ -328,6 +329,7 @@
       if (number(quality.f2_unmatched_project_count)) notes.push(number(quality.f2_unmatched_project_count) + ' 个 F2 更新未匹配 F1 项目编码');
       if (number(quality.f5_duplicate_product_code_count)) notes.push(number(quality.f5_duplicate_product_code_count) + ' 个 F5 产品编码存在重复记录，已保留最新记录');
       const people = data.people || {};
+      if (number(people.missingPersonnelProjectCount)) notes.push(number(people.missingPersonnelProjectCount) + ' 项未配置工艺、质量、药理人员');
       if (number(people.missingOwnerProjectCount)) notes.push(number(people.missingOwnerProjectCount) + ' 项未配置负责人');
       if (number(people.missingDepartmentProjectCount)) notes.push(number(people.missingDepartmentProjectCount) + ' 项未配置负责科室');
       $('quality-summary').textContent = notes.length ? notes.join('；') + '。' : '当前快照未发现已记录的数据关联或人员字段缺失问题。';

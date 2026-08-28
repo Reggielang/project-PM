@@ -10,6 +10,7 @@ from decimal import Decimal
 SNAPSHOT_KEY_COLUMNS = {
     "kpi_overview": ("id",),
     "v1_stage_dist": ("project_stage",),
+    "v1_raw_stage_dist": ("raw_material_stage",),
     "v1_type_dist": ("project_type",),
     "v1_category_top10": ("product_category",),
     "v2_yearly_target": ("year", "stage"),

@@ -16,12 +16,15 @@ DB_COLUMN_MAP = {
         "id": "id",
         "项目总数": "project_total",
         "阶段完成率": "stage_completion_rate",
+        "制剂阶段项目数": "formulation_project_count",
+        "制剂阶段已完成项目数": "formulation_completed_project_count",
         "超支风险项目数": "cost_risk_project_count",
         "预警总数": "alert_total",
         "滞后项目占比": "lag_project_ratio",
         "平均滞后天数": "avg_lag_days",
     },
     "v1_stage_dist": {"项目阶段": "project_stage", "项目数": "project_count"},
+    "v1_raw_stage_dist": {"原料药项目阶段": "raw_material_stage", "项目数": "project_count"},
     "v1_type_dist": {"项目类型": "project_type", "项目数": "project_count"},
     "v1_category_top10": {"产品类别": "product_category", "项目数": "project_count"},
     "v2_yearly_target": {
@@ -67,6 +70,7 @@ DB_COLUMN_MAP = {
     "v4_cost": {
         "项目代码": "project_code",
         "项目阶段": "project_stage",
+        "阶段类型": "stage_domain",
         "立项总预算": "approved_budget",
         "累计实际使用": "cumulative_actual_usage",
         "预算使用率": "budget_usage_rate",

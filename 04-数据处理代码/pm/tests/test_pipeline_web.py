@@ -54,6 +54,7 @@ class PipelineWebTests(unittest.TestCase):
                 "actual_usage_yuan": 200000,
                 "overspend_yuan": 0,
                 "owner_name": "张三",
+                "team_member_names": "张三、李四",
                 "department_name": "化学研究一室",
             },
             {
@@ -66,6 +67,7 @@ class PipelineWebTests(unittest.TestCase):
                 "actual_usage_yuan": 2500000,
                 "overspend_yuan": 500000,
                 "owner_name": "李四",
+                "team_member_names": "李四、王五",
                 "department_name": "化学研究二室",
             },
             {
@@ -78,6 +80,7 @@ class PipelineWebTests(unittest.TestCase):
                 "actual_usage_yuan": 500000,
                 "overspend_yuan": 0,
                 "owner_name": "张三",
+                "team_member_names": "张三、赵六",
                 "department_name": "化学研究一室",
             },
         ]
@@ -131,8 +134,8 @@ class PipelineWebTests(unittest.TestCase):
         self.assertEqual(payload["cost"]["actualYuan"], 3200000)
         self.assertEqual(payload["cost"]["overspendYuan"], 500000)
         self.assertEqual(payload["cost"]["topOverspend"][0]["project_code"], "P-002")
-        self.assertEqual(payload["people"]["ownerRows"][0]["ownerName"], "张三")
-        self.assertEqual(payload["people"]["ownerRows"][0]["projectCount"], 2)
+        self.assertEqual(payload["people"]["memberRows"][0]["memberName"], "张三")
+        self.assertEqual(payload["people"]["memberRows"][0]["projectCount"], 2)
         self.assertEqual(payload["people"]["departmentRows"][0]["departmentName"], "化学研究一室")
 
     def test_render_escapes_database_text_before_embedding_inline_json(self):

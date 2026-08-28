@@ -28,11 +28,13 @@ class DepartmentNormalizationTests(unittest.TestCase):
         f1 = pd.DataFrame([
             {
                 "项目负责科室": "药物研究院-化学药物研究所-化学研究四室",
-                "项目负责人": "张三",
+                "工艺人员": "张三",
+                "质量人员": "李四",
             },
             {
                 "项目负责科室": "药物研究院-其他研究所-化学研究四室",
-                "项目负责人": "李四",
+                "工艺人员": "张三",
+                "药理人员": "王五",
             },
         ])
 
@@ -41,8 +43,8 @@ class DepartmentNormalizationTests(unittest.TestCase):
         self.assertEqual(result.to_dict("records"), [{
             "科室": "化学研究四室",
             "项目数": 2,
-            "去重负责人数": 2,
-            "人均项目数": 1.0,
+            "去重负责人数": 3,
+            "人均项目数": round(2 / 3, 4),
             "饱和度": "正常",
         }])
 

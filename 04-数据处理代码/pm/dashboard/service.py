@@ -19,7 +19,7 @@ def build_dashboard_tables():
     projects, milestones, quality = build_pipeline_snapshot(f1, f2, f3, f5, sync_id)
     return (
         {"F1": len(f1), "F2": len(f2), "F3": len(f3), "F5": len(f5)},
-        build.build_all(f1, f3),
+        build.build_all(f1, f3, f5),
         {"syncId": sync_id, "projects": projects, "milestones": milestones, "quality": quality},
     )
 

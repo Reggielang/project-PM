@@ -71,10 +71,12 @@ def _stage_cost_rows(tables):
     grouped = {}
     for row in _rows(tables, "v4_cost"):
         stage = str(row.get("project_stage") or "未填写").strip() or "未填写"
+        domain = str(row.get("stage_domain") or "").strip()
+        display_stage = f"{domain}｜{stage}" if domain else stage
         bucket = grouped.setdefault(
-            stage,
+            display_stage,
             {
-                "project_stage": stage,
+                "project_stage": display_stage,
                 "approved_budget": 0.0,
                 "cumulative_actual_usage": 0.0,
                 "project_count": 0,
@@ -101,6 +103,7 @@ def build_dashboard_payload(tables, served_at):
         "kpi": kpi_rows[0] if kpi_rows else {},
         "project": {
             "stage": _rows(tables, "v1_stage_dist"),
+            "rawStage": _rows(tables, "v1_raw_stage_dist"),
             "type": _rows(tables, "v1_type_dist"),
             "category": _rows(tables, "v1_category_top10"),
         },
