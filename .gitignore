@@ -1,5 +1,6 @@
 assets/*
-# F7 template files may stay only as local offline references; never deploy or commit them.
+# The released F7 workbook is a read-only layout master packaged with the image.
+!assets/新版F7模板.xlsx
 # Local secrets
 .env
 .env.local
