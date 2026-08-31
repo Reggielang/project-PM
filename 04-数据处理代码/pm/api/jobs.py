@@ -55,6 +55,8 @@ def execute_job(job):
                 job["source_instance_id"], job.get("source_event") or "edited"
             )
         }
+    if job_type == "F7_TASK_BACKFILL":
+        return {"f7TaskBackfill": f7_task_sync.sync_all_current_f7_tasks()}
     if job_type == "REPORT_PUSH":
         # Report delivery owns a distinct audience and never generates F7 charts.
         refresh_result = dashboard_service.refresh_dashboard()

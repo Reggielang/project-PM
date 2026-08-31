@@ -39,6 +39,7 @@
 | POST | `/api/v1/f7/exports` | JSON：`projectCode` | `X-API-Key` | 只异步导出一个指定 F7 项目的固定格式 Excel；不支持全部 |
 | GET | `/api/v1/f7/exports/{jobId}/file` | 无 | `X-API-Key` | F7 导出任务成功后下载 Excel |
 | POST | `/api/v1/yida/f7-task-sync` | JSON：`formInstanceId`、`eventType` | `X-API-Key` | 接收 F7 表单事件并异步同步 F8 明细 |
+| POST | `/api/v1/yida/f7-task-sync/backfill` | JSON：`confirm=true` | `X-API-Key` | 受确认保护地全量回灌当前新版 F7 到 F8 |
 | POST | `/api/v1/dingtalk/reports` | JSON | `X-API-Key` | 按 `period` 刷新、生成 AI 报告，并仅推送给对应周报/月报收件人 |
 | POST | `/api/v1/dingtalk/gantt-charts` | 可选 JSON | `X-API-Key` | 生成 F7 甘特图，并仅推送给甘特图收件人 |
 | GET | `/api/v1/dingtalk/deliveries/{jobId}` | 无 | `X-API-Key` | 查询一条钉钉投递任务的安全汇总状态 |
@@ -778,3 +779,36 @@ only read this MySQL cache and do not call DingTalk directly.
 接口只写入持久化队列，worker 再读取 F7 当前实例并更新 F8。F8 使用隐藏字段 `F7任务唯一标识` 定位任务；F7 删除的行保留在 F8 中并将 `当前状态` 更新为 `已失效`，不删除记录，以保护 F2 历史关联。
 
 F8 表单为 `FORM-41003C02F136422FA1D230482F32F36AZJ4F`，F7 表单为 `FORM-7B5478F211FA4EE69A4B29F5EA71B2BAM89E`。部署前必须确认 `.env` 中 `PM_F8_ACTIVE_STATUS` 与 `PM_F8_INACTIVE_STATUS` 和 F8 实际选项值完全一致。
+
+F8 当前仅保留 `F7项目工作内容`（`textField_mt6znzzo`）作为 F2 的业务下拉源。worker 写入 `M1｜1.1｜项目调研` 这类带阶段和序号的完整值；F2 只保留一个“F7项目工作内容”下拉，并按 `关联项目` 与 F8 `当前状态=有效` 过滤。
+
+### 全量回灌新版 F7 到 F8
+
+当 F7 已切换为新版平面表单、但 F8 仍保留旧任务时，使用本接口执行一次受控回灌。接口只创建异步任务，所有当前新版 F7 写入 F8 成功后，worker 才会把旧任务标记为“已失效”；任一写入失败不会批量隐藏旧任务。
+
+Postman 设置：
+
+| 项目 | 值 |
+| --- | --- |
+| Method | `POST` |
+| URL | `{{baseUrl}}/api/v1/yida/f7-task-sync/backfill` |
+| Header | `X-API-Key: {{apiKey}}` |
+| Header | `Idempotency-Key: f7-f8-backfill-20260831`（推荐） |
+| Body | raw / JSON |
+
+```json
+{
+  "confirm": true
+}
+```
+
+成功立即返回：
+
+```json
+{
+  "jobId": "11111111-2222-3333-4444-555555555555",
+  "status": "QUEUED"
+}
+```
+
+用 `GET {{baseUrl}}/api/v1/jobs/{{jobId}}` 查询。成功时结果中的 `f7TaskBackfill` 包含 `sourceInstanceCount`、`taskCount`、`created`、`updated` 与 `invalidated`；`status=FAILED` 时查看 worker 日志后重试，不需要人工删除 F8 数据。
