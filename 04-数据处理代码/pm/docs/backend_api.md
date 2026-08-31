@@ -38,8 +38,8 @@
 | GET | `/api/v1/gantt-charts/{ganttJobId}/images/{chartId}` | 无 | `X-API-Key` | 下载一张 PNG 甘特图 |
 | POST | `/api/v1/f7/exports` | JSON：`projectCode` | `X-API-Key` | 只异步导出一个指定 F7 项目的固定格式 Excel；不支持全部 |
 | GET | `/api/v1/f7/exports/{jobId}/file` | 无 | `X-API-Key` | F7 导出任务成功后下载 Excel |
-| POST | `/api/v1/yida/f7-task-sync` | JSON：`formInstanceId`、`eventType` | `X-API-Key` | 接收 F7 表单事件并异步同步 F8 明细 |
-| POST | `/api/v1/yida/f7-task-sync/backfill` | JSON：`confirm=true` | `X-API-Key` | 受确认保护地全量回灌当前新版 F7 到 F8 |
+| POST | `/api/v1/yida/f7-task-sync` | legacy JSON payload | `X-API-Key` | 已废弃，返回 `410 Gone`；F7/F8 由独立 `f7-sync` 服务定时对账 |
+| POST | `/api/v1/yida/f7-task-sync/backfill` | JSON：`confirm=true` | `X-API-Key` | 受确认保护的全量回灌；与定时对账共用 MySQL 并发锁 |
 | POST | `/api/v1/dingtalk/reports` | JSON | `X-API-Key` | 按 `period` 刷新、生成 AI 报告，并仅推送给对应周报/月报收件人 |
 | POST | `/api/v1/dingtalk/gantt-charts` | 可选 JSON | `X-API-Key` | 生成 F7 甘特图，并仅推送给甘特图收件人 |
 | GET | `/api/v1/dingtalk/deliveries/{jobId}` | 无 | `X-API-Key` | 查询一条钉钉投递任务的安全汇总状态 |
@@ -765,10 +765,10 @@ only read this MySQL cache and do not call DingTalk directly.
 
 ## 七、已删除：F7 外部填报、私有浏览与旧版 Excel 回写
 
-旧版页面、OAuth 会话、Excel 上传回写以及旧版 F7→F8 同步验收接口已经删除，不能再按旧文档配置域名、Cookie 或 `F7_INTERNAL_*` 参数。F8 仍作为独立宜搭表单保留；当前机器人 Excel 功能只读 F7、生成单项目 Excel，不写入 F8。当前使用的 F7→F8 事件同步接口在下一节单独说明。
+旧版页面、OAuth 会话、Excel 上传回写以及旧版 F7→F8 同步验收接口已经删除，不能再按旧文档配置域名、Cookie 或 `F7_INTERNAL_*` 参数。F8 仍作为独立宜搭表单保留；当前机器人 Excel 功能只读 F7、生成单项目 Excel，不写入 F8。F7→F8 现在由独立 `f7-sync` 服务定时同步，旧事件接口返回 410。
 ## F7 子表到 F8 明细同步
 
-旧版 F7 外部填报、OAuth 会话和 Excel 上传回写已经删除。当前 F7 由宜搭表单直接维护；宜搭“集成&自动化”监听 F7 的创建成功、编辑成功、删除成功事件，调用 `POST /api/v1/yida/f7-task-sync`。
+旧版 F7 外部填报、OAuth 会话和 Excel 上传回写已经删除。当前 F7 由宜搭表单直接维护；请停用旧的创建成功、编辑成功、删除成功事件流，改由 Compose `f7-sync` 服务定时读取 F7 并对账写入 F8。
 
 请求体由自动化节点映射为：
 
@@ -776,15 +776,15 @@ only read this MySQL cache and do not call DingTalk directly.
 {"formInstanceId":"<F7实例ID>","eventType":"edited"}
 ```
 
-接口只写入持久化队列，worker 再读取 F7 当前实例并更新 F8。F8 使用隐藏字段 `F7任务唯一标识` 定位任务；F7 删除的行保留在 F8 中并将 `当前状态` 更新为 `已失效`，不删除记录，以保护 F2 历史关联。
+F8 表单为 `FORM-41003C02F136422FA1D230482F32F36AZJ4F`，F7 表单为 `FORM-7B5478F211FA4EE69A4B29F5EA71B2BAM89E`。部署前必须确认 `.env` 中 `PM_F8_ACTIVE_STATUS` 与 `PM_F8_INACTIVE_STATUS` 与 F8 实际选项值完全一致。F7/F8 由独立 `f7-sync` 服务定时对账，旧事件入口已经废弃。
 
 F8 表单为 `FORM-41003C02F136422FA1D230482F32F36AZJ4F`，F7 表单为 `FORM-7B5478F211FA4EE69A4B29F5EA71B2BAM89E`。部署前必须确认 `.env` 中 `PM_F8_ACTIVE_STATUS` 与 `PM_F8_INACTIVE_STATUS` 和 F8 实际选项值完全一致。
 
-F8 当前仅保留 `F7项目工作内容`（`textField_mt6znzzo`）作为 F2 的业务下拉源。worker 写入 `M1｜1.1｜项目调研` 这类带阶段和序号的完整值；F2 只保留一个“F7项目工作内容”下拉，并按 `关联项目` 与 F8 `当前状态=有效` 过滤。
+F8 当前仅保留 `F7项目工作内容`（`textField_mt6znzzo`）作为 F2 的业务下拉源。worker 写入 `M1｜1.1｜项目调研` 这类带阶段和序号的完整值；F2 只保留一个“F7项目工作内容”下拉，并按 `关联项目` 过滤。由于宜搭不能把 F8 的“当前状态”作为关系过滤条件，失效同步会清空 F8 的关联项目和工作内容。
 
 ### 全量回灌新版 F7 到 F8
 
-当 F7 已切换为新版平面表单、但 F8 仍保留旧任务时，使用本接口执行一次受控回灌。接口只创建异步任务，所有当前新版 F7 写入 F8 成功后，worker 才会把旧任务标记为“已失效”；任一写入失败不会批量隐藏旧任务。
+当 F7 已切换为新版平面表单、但 F8 仍保留旧任务时，使用本接口执行一次受控回灌。接口只创建异步任务，所有当前新版 F7 写入 F8 成功后，worker 才会把旧任务标记为“已失效”并清空其关联项目和工作内容；任一写入失败不会批量隐藏旧任务。
 
 Postman 设置：
 
@@ -811,4 +811,23 @@ Postman 设置：
 }
 ```
 
-用 `GET {{baseUrl}}/api/v1/jobs/{{jobId}}` 查询。成功时结果中的 `f7TaskBackfill` 包含 `sourceInstanceCount`、`taskCount`、`created`、`updated` 与 `invalidated`；`status=FAILED` 时查看 worker 日志后重试，不需要人工删除 F8 数据。
+用 `GET {{baseUrl}}/api/v1/jobs/{{jobId}}` 查询。成功时结果中的 `f7TaskBackfill` 包含 `sourceInstanceCount`、`taskCount`、`created`、`updated`、`unchanged` 与 `invalidated`；`status=FAILED` 时查看 worker 日志后重试，不需要人工删除 F8 数据。
+
+### F7/F8 独立同步服务
+
+Compose 服务名为 `f7-sync`，默认每 1800 秒（30 分钟）读取当前新版 F7 并将任务差异同步到 F8。它独立于报告、驾驶舱和 DingTalk worker，不会拖慢页面刷新。
+
+生产环境在 `.env` 配置：
+
+```dotenv
+PM_F7_SYNC_INTERVAL_SECONDS=1800
+PM_F7_SYNC_ON_START=false
+```
+
+首次部署建议保持 `PM_F7_SYNC_ON_START=false`，先调用上面的 backfill 接口验收；确认 F2 下拉只显示有效任务后，再按需要重启 `f7-sync` 开始周期运行。查看日志：
+
+```text
+docker compose logs -f f7-sync
+```
+
+F2 不能按 F8 的“当前状态”做关系过滤，因此失效任务会保留状态、同步时间和任务键，同时清空 F8 的“关联项目”和“F7项目工作内容”，从源头排除出 F2 的项目下拉。

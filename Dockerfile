@@ -1,4 +1,5 @@
-# Runtime image shared by the HTTP API, queue worker, bot, and daily directory worker.
+# Runtime image shared by the HTTP API, queue worker, bot, daily directory
+# worker, and independent F7-to-F8 synchronization worker.
 FROM python:3.12-slim
 
 WORKDIR /app/pm

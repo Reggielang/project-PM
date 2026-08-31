@@ -52,6 +52,14 @@ YEARLY_BUDGET = {2026: "年度预算-2026", 2027: "年度预算-2027",
                  2028: "年度预算-2028", 2029: "年度预算-2029"}
 # F1 当前以三类专业人员维护项目成员；同一人跨角色仅按一人计算。
 PERSONNEL_FIELDS = ("工艺/合成/发酵人员", "质量人员", "其他/药理人员")
+# Older offline extracts used shortened labels.  Keep them as read-only
+# aliases so historical snapshots/tests remain usable without merging the
+# three business roles into one field.
+PERSONNEL_FIELD_ALIASES = {
+    "工艺/合成/发酵人员": ("工艺/合成/发酵人员", "工艺人员"),
+    "质量人员": ("质量人员",),
+    "其他/药理人员": ("其他/药理人员", "药理人员"),
+}
 
 TODAY = date.today()
 
@@ -109,10 +117,11 @@ def _project_people(row):
     people = []
     seen = set()
     for field in PERSONNEL_FIELDS:
-        for name in _person_names(row.get(field)):
-            if name not in seen:
-                seen.add(name)
-                people.append(name)
+        for alias in PERSONNEL_FIELD_ALIASES.get(field, (field,)):
+            for name in _person_names(row.get(alias)):
+                if name not in seen:
+                    seen.add(name)
+                    people.append(name)
     return tuple(people)
 
 
