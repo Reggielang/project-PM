@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Sequence
 
@@ -14,9 +15,196 @@ _TASK_FIELD_SUFFIXES = {
     "负责人": "owner",
     "备注": "note",
 }
-F7_FORM_UUID = "FORM-06E99D8B4BC8495FA528F5001DCEC856SWP5"
+# The released F7 form is now a flat, one-instance-per-task form.  The
+# legacy parser below remains available for old synthetic tests and historical
+# payloads, but all live reads use this UUID.
+F7_FORM_UUID = "FORM-7B5478F211FA4EE69A4B29F5EA71B2BAM89E"
+LEGACY_F7_FORM_UUID = "FORM-06E99D8B4BC8495FA528F5001DCEC856SWP5"
+_FLAT_F7_FIELDS = {
+    "project_code": "selectField_mt2lm5uo",
+    "milestone": "selectField_mtcrac0h",
+    "formulation_first": "selectField_mtcrac0i",
+    "formulation_second": "textField_mtcrac0j",
+    "formulation_third": "textField_mtcrac0k",
+    "formulation_work": "selectField_mtcrac0m",
+    "api_first": "selectField_mtcs3gpr",
+    "api_second": "textField_mtcs3gps",
+    "api_third": "textField_mtcs3gpt",
+    "api_work": "selectField_mtcrac0o",
+    "extra_work": "textField_mtcrac0n",
+    "anchor": "textField_mtgjy18w",
+    "start": "dateField_mtgjy18x",
+    "original_end": "dateField_mtgjy18y",
+    "actual_end": "dateField_mtgjy18z",
+    "owner": "employeeField_mtgjy190",
+    "completion": "textareaField_mtgjy192",
+    "delay_reason": "textareaField_mtgjy195",
+    "note": "textField_mtgjy196",
+    "deliverable": "textareaField_mtgjy18u",
+}
+_OTHER_WORK = "其他"
 _VISUAL_FIRST_TABLE_LABEL = "项目调研"
 _VISUAL_LAST_TABLE_LABEL = "申报资料撰写"
+
+
+def _is_flat_f7_schema(schema_items: Sequence[Mapping[str, Any]]) -> bool:
+    """Identify the released one-instance-per-task F7 schema by stable IDs."""
+    ids = {str(item.get("fieldId") or "") for item in schema_items}
+    return _FLAT_F7_FIELDS["project_code"] in ids and not any(
+        item.get("componentName") == "TableField" for item in schema_items
+    )
+
+
+def _flat_scalar(value: Any) -> Any:
+    """Collapse YiDa select/employee values to a display scalar."""
+    if value in (None, "", [], {}):
+        return None
+    if isinstance(value, Mapping):
+        return (
+            value.get("name")
+            or value.get("label")
+            or value.get("text")
+            or value.get("value")
+        )
+    if isinstance(value, list):
+        values = [_flat_scalar(item) for item in value]
+        return "、".join(str(item) for item in values if item not in (None, "")) or None
+    return value
+
+
+def _flat_instance_values(instance: Mapping[str, Any]) -> dict[str, Any]:
+    """Read flat fields from either list-style instanceValue or formData."""
+    raw = instance.get("instanceValue")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            raw = None
+    if isinstance(raw, list):
+        values: dict[str, Any] = {}
+        for field in raw:
+            if not isinstance(field, Mapping):
+                continue
+            field_id = str(field.get("fieldId") or "")
+            if not field_id:
+                continue
+            data = field.get("fieldData") or {}
+            values[field_id] = _flat_scalar(data.get("value") if isinstance(data, Mapping) else data)
+        return values
+    form_data = instance.get("formData")
+    if isinstance(form_data, Mapping):
+        return {str(key): _flat_scalar(value) for key, value in form_data.items()}
+    return {}
+
+
+def _flat_date(value: Any) -> str | None:
+    """Normalize flat-form dates, including YiDa millisecond timestamps."""
+    return _date(_flat_scalar(value))
+
+
+def _sequence_key(value: Any) -> tuple[int, tuple[int, ...], str]:
+    """Return a deterministic natural-order key for dotted task sequences."""
+    text = str(value or "").strip()
+    numbers = tuple(int(item) for item in re.findall(r"\d+", text))
+    return (0 if numbers else 1, numbers, text)
+
+
+def _milestone_key(value: Any) -> tuple[int, str]:
+    """Sort M1..M6 before non-standard milestone values."""
+    text = str(value or "").strip()
+    match = re.fullmatch(r"[Mm](\d+)", text)
+    return (int(match.group(1)), text) if match else (10**9, text)
+
+
+def _is_other_work(value: Any) -> bool:
+    """Accept the YiDa label and historical mojibake variants for 'other'."""
+    text = str(_flat_scalar(value) or "").strip()
+    return text in {"其他", "鍏朵粬", "����"}
+
+
+def _normalize_flat_f7_instance(instance: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalize one released F7 row; no subtable expansion is involved."""
+    values = _flat_instance_values(instance)
+    field = _FLAT_F7_FIELDS
+    project_code = str(values.get(field["project_code"]) or "").strip()
+    milestone = str(values.get(field["milestone"]) or "").strip()
+    formulation_sequence = next(
+        (str(values.get(field[key])).strip() for key in ("formulation_third", "formulation_second", "formulation_first")
+         if values.get(field[key]) not in (None, "")),
+        "",
+    )
+    api_sequence = next(
+        (str(values.get(field[key])).strip() for key in ("api_third", "api_second", "api_first")
+         if values.get(field[key]) not in (None, "")),
+        "",
+    )
+    sequence = formulation_sequence or api_sequence
+    work = values.get(field["formulation_work"]) or values.get(field["api_work"])
+    custom_work = str(values.get(field["extra_work"]) or "").strip()
+    task_name = custom_work if _is_other_work(work) or not work else str(work).strip()
+    planned_start = _flat_date(values.get(field["start"]))
+    original_end = _flat_date(values.get(field["original_end"]))
+    actual_end = _flat_date(values.get(field["actual_end"]))
+    planned_end = actual_end or original_end
+    instance_id = str(instance.get("formInstanceId") or instance.get("inst_id") or "")
+
+    if not project_code:
+        reason = "missing_project_code"
+    elif not milestone:
+        reason = "missing_milestone"
+    elif not sequence:
+        reason = "missing_sequence"
+    elif not task_name:
+        reason = "missing_task_name"
+    elif not planned_start or not planned_end:
+        reason = "missing_schedule"
+    elif planned_end < planned_start:
+        reason = "end_before_start"
+    else:
+        reason = None
+
+    task = {
+        "project_type": None,
+        "project_name": project_code,
+        "project_code": project_code,
+        "milestone": milestone,
+        "task_group": milestone,
+        "task_name": task_name,
+        "sequence": sequence,
+        "deliverable": str(values.get(field["deliverable"]) or "").strip(),
+        "anchor": str(values.get(field["anchor"]) or "").strip(),
+        "planned_start": planned_start,
+        "original_planned_end": original_end,
+        "actual_end": actual_end,
+        "planned_end": planned_end,
+        "owner": str(values.get(field["owner"]) or "").strip(),
+        "completion": str(values.get(field["completion"]) or "").strip(),
+        "delay_reason": str(values.get(field["delay_reason"]) or "").strip(),
+        "note": str(values.get(field["note"]) or "").strip(),
+        "source_instance_id": instance_id,
+        "source_table_id": milestone,
+        "source_table_number": _milestone_key(milestone)[0],
+        "source_row_number": 1,
+        "validation_reason": reason,
+    }
+    skipped = []
+    if reason:
+        skipped.append({
+            "source_instance_id": instance_id,
+            "project_name": project_code,
+            "task_group": milestone or None,
+            "source_row_number": 1,
+            "reason": reason,
+        })
+    return {
+        "source_instance_id": instance_id,
+        "project_type": None,
+        "project_name": project_code,
+        "project_code": project_code,
+        "tasks": [] if reason else [task],
+        "all_tasks": [task],
+        "skipped_rows": skipped,
+    }
 
 
 def _label(item: Mapping[str, Any]) -> str:
@@ -150,6 +338,11 @@ def normalize_f7_form_data(
     """
     if not isinstance(form_data, Mapping):
         raise ValueError("F7 formData must be a mapping")
+    if _is_flat_f7_schema(schema_items):
+        return _normalize_flat_f7_instance({
+            "formInstanceId": instance_id,
+            "formData": form_data,
+        })
 
     children_by_parent: dict[str, list[Mapping[str, Any]]] = {}
     table_ids = {
@@ -214,7 +407,8 @@ def fetch_f7_gantt_tasks(client: Any) -> dict[str, Any]:
     skipped_rows: list[dict[str, Any]] = []
 
     for record in client.fetch_all(F7_FORM_UUID):
-        if not record.get("instance_value"):
+        raw_instance = record.get("instance_value") or record.get("data")
+        if not raw_instance:
             skipped_rows.append({
                 "source_instance_id": str(record.get("inst_id") or ""),
                 "task_group": None,
@@ -225,6 +419,7 @@ def fetch_f7_gantt_tasks(client: Any) -> dict[str, Any]:
         normalized = normalize_f7_instance(schema_items, {
             "formInstanceId": record.get("inst_id"),
             "instanceValue": record.get("instance_value"),
+            "formData": record.get("data"),
             "version": record.get("version"),
             "createdTimeGMT": record.get("create_time"),
             "modifiedTimeGMT": record.get("modified_time"),
@@ -236,9 +431,9 @@ def fetch_f7_gantt_tasks(client: Any) -> dict[str, Any]:
             **row,
         } for row in normalized["skipped_rows"])
 
-    # ``normalize_f7_instance`` has already restored the F7 schema's subtable
-    # order and each subtable's row order. Keep that business order for the
-    # Gantt rows instead of reordering them by planned start date.
+    # Flat F7 rows are returned by YiDa in reverse creation order.  Explicitly
+    # restore the business order: M1..M6, then the dotted sequence naturally.
+    tasks.sort(key=lambda task: (_milestone_key(task.get("milestone")), _sequence_key(task.get("sequence"))))
     return {
         "source_form_uuid": F7_FORM_UUID,
         "tasks": tasks,
@@ -250,6 +445,8 @@ def normalize_f7_instance(
     schema_items: Sequence[Mapping[str, Any]], instance: Mapping[str, Any]
 ) -> dict[str, Any]:
     """Convert one current-version F7 instance into Gantt rows and explicit diagnostics."""
+    if _is_flat_f7_schema(schema_items):
+        return _normalize_flat_f7_instance(instance)
     table_names, table_columns, main_fields, table_order = _schema_contract(schema_items)
     fields = _instance_fields(instance)
     values_by_id = {

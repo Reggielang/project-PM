@@ -37,6 +37,39 @@ def _project(name="AC051"):
 
 
 class F7ExportTests(unittest.TestCase):
+    def test_released_template_keeps_header_rows_and_inserts_custom_task(self):
+        project = {
+            "project_code": "WT2206",
+            "display_name": "测试产品",
+            "template_sheet": "制剂项目",
+            "team": ["张三", "李四"],
+            "all_tasks": [
+                {
+                    "milestone": "M1", "sequence": sequence, "task_name": f"任务{sequence}",
+                    "deliverable": "交付物", "anchor": "锚点", "planned_start": "2026-01-01",
+                    "original_planned_end": "2026-01-10", "actual_end": "2026-01-11",
+                    "owner": "张三", "completion": "已完成",
+                }
+                for sequence in ("1.3.2", "11", "12", "24", "31", "7.12")
+            ],
+        }
+        data = build_f7_workbook(project, "../../assets/新版F7模板.xlsx")
+        workbook = load_workbook(BytesIO(data), data_only=False)
+        sheet = workbook.active
+
+        self.assertEqual(workbook.sheetnames, ["WT2206"])
+        self.assertIn("测试产品", str(sheet.cell(1, 1).value))
+        self.assertEqual(sheet.cell(2, 2).value, "张三、李四")
+        self.assertEqual(sheet.cell(3, 2).value, "2026-01-11 00:00:00")
+        self.assertEqual(sheet.cell(6, 2).value, "2026-01-01 00:00:00 - 2026-01-10 00:00:00")
+        custom_rows = [row for row in range(9, sheet.max_row + 1) if str(sheet.cell(row, 2).value) == "7.12"]
+        self.assertEqual(len(custom_rows), 1)
+        custom_row = custom_rows[0]
+        m2_headers = [row for row in range(9, sheet.max_row + 1) if "M2" in str(sheet.cell(row, 1).value or "") and sheet.cell(row, 2).value is None]
+        self.assertTrue(m2_headers and custom_row < m2_headers[0])
+        self.assertEqual(sheet.cell(custom_row, 3).value, "任务7.12")
+        self.assertEqual(sheet.cell(custom_row, 8).value, "2026-01-11")
+
     def test_builds_a_fixed_layout_without_a_template_file_and_keeps_unscheduled_rows(self):
         with patch(
             "gantt.f7_export._template_path",

@@ -8,6 +8,50 @@ from calc import build
 
 
 class MilestoneDateTests(unittest.TestCase):
+    def test_dashboard_tables_ignore_f1_rows_without_project_code(self):
+        f1 = pd.DataFrame([
+            {
+                "项目代码": "VALID-001",
+                "项目类型": "普通制剂",
+                "制剂项目阶段": "已获批",
+                "项目阶段": "已获批",
+                "立项总预算": 100,
+                "项目负责科室": "化学研究一室",
+                "产品类别": "测试",
+                "年度预算-2026": 100,
+            },
+            {
+                "项目代码": None,
+                "项目类型": "普通制剂",
+                "制剂项目阶段": "已获批",
+                "项目阶段": "已获批",
+                "立项总预算": 200,
+                "项目负责科室": "化学研究一室",
+                "产品类别": "测试",
+                "年度预算-2026": 200,
+            },
+            {
+                "项目代码": "   ",
+                "项目类型": "普通制剂",
+                "制剂项目阶段": "已获批",
+                "项目阶段": "已获批",
+                "立项总预算": 300,
+                "项目负责科室": "化学研究一室",
+                "产品类别": "测试",
+                "年度预算-2026": 300,
+            },
+        ])
+        f3 = pd.DataFrame(columns=["关联项目", "实际使用金额", "费用截止月份"])
+
+        tables = build.build_all(f1, f3)
+
+        self.assertEqual(tables["kpi_overview"].iloc[0]["project_total"], 1)
+        self.assertEqual(len(tables["v4_cost"]), 1)
+        for name, frame in tables.items():
+            if "project_code" in frame.columns:
+                self.assertFalse(frame["project_code"].isna().any(), name)
+                self.assertFalse(frame["project_code"].astype(str).str.strip().eq("").any(), name)
+
     def test_deviation_calculation_accepts_yida_datetime_text(self):
         f1 = pd.DataFrame([{
             "项目代码": "AC051",

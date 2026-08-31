@@ -58,6 +58,23 @@ TODAY = date.today()
 _EMPTY = lambda cols: pd.DataFrame(columns=cols)  # noqa: E731
 
 
+def _valid_project_frame(f1):
+    """Keep only F1 rows with a usable project code for derived metrics.
+
+    Project code is the identity of every project-level dashboard row and is
+    therefore a database-required value.  YiDa can still contain an
+    unfinished F1 row while it is being filled in; that row is retained by
+    the source row count/quality diagnostics, but must not become a derived
+    metric record with a null primary key.
+    """
+    if f1 is None:
+        return pd.DataFrame()
+    if f1.empty or "项目代码" not in f1.columns:
+        return f1.copy()
+    codes = f1["项目代码"].fillna("").astype(str).str.strip()
+    return f1.loc[codes.ne("")].copy()
+
+
 def _dev_risk(dev_days):
     """偏差天数 → 风险等级（口径 7.9）"""
     if dev_days is None or dev_days <= 0:
@@ -395,6 +412,8 @@ def _formulation_frame(f1):
 
 def build_all(f1, f3, f5=None):
     """返回 {表名: DataFrame}，制剂与原料药阶段按独立口径计算。"""
+    # Do not let an incomplete YiDa F1 row violate project-level DB keys.
+    f1 = _valid_project_frame(f1)
     resolved = resolve_stage_frame(f1, f5)
     formulation = _formulation_frame(f1)
     dev_done = _dev_df(formulation, with_done=True)

@@ -5,10 +5,10 @@
 处理对象为宜搭表单 `F7-项目任务进度表`：
 
 ```text
-FORM-06E99D8B4BC8495FA528F5001DCEC856SWP5
+FORM-7B5478F211FA4EE69A4B29F5EA71B2BAM89E
 ```
 
-当前新版 F7 主表包含“项目类型”和“关联项目”。不同项目类型显示的子表名称、任务内容可以不同，但每个子表按照相同字段合同解析：
+当前新版 F7 是一实例一任务的平面表单，包含项目编码、M1-M6、制剂/API 两套序号字段、实际完成时间等字段；不同项目类型使用不同字段分支，但统一归一化为任务行：
 
 | 子表字段 | 甘特任务字段 |
 | --- | --- |
@@ -41,7 +41,7 @@ dataset = fetch_f7_gantt_tasks(build_client())
 
 ```json
 {
-  "source_form_uuid": "FORM-06E99D8B4BC8495FA528F5001DCEC856SWP5",
+  "source_form_uuid": "FORM-7B5478F211FA4EE69A4B29F5EA71B2BAM89E",
   "tasks": [
     {
       "project_type": "仿制药",

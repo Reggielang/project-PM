@@ -5,7 +5,13 @@ import os
 import time
 from typing import Any, Mapping
 
-from gantt.f7 import F7_FORM_UUID, normalize_f7_form_data, normalize_f7_instance
+from gantt.f7 import (
+    F7_FORM_UUID,
+    LEGACY_F7_FORM_UUID,
+    _FLAT_F7_FIELDS,
+    normalize_f7_form_data,
+    normalize_f7_instance,
+)
 from yida.client import YidaClient, YidaError
 
 
@@ -101,9 +107,17 @@ def sync_f7_instance(
     if not source_id:
         raise ValueError("F7 instance ID is required")
     sync_time_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
-    schema_items = client.fetch_definition(F7_FORM_UUID).get("result") or []
+    form_uuid = F7_FORM_UUID
+    schema_items = client.fetch_definition(form_uuid).get("result") or []
+    # Keep old event-flow fixtures and historical instances readable while
+    # the released form uses the flat project-code field contract.
+    if _FLAT_F7_FIELDS["project_code"] not in {
+        str(item.get("fieldId") or "") for item in schema_items
+    }:
+        form_uuid = LEGACY_F7_FORM_UUID
+        schema_items = client.fetch_definition(form_uuid).get("result") or []
     normalized = None
-    for record in client.fetch_all(F7_FORM_UUID):
+    for record in client.fetch_all(form_uuid):
         if str(record.get("inst_id") or "").strip() != source_id:
             continue
         if record.get("instance_value"):
@@ -113,7 +127,7 @@ def sync_f7_instance(
             })
         break
     if normalized is None:
-        response = client.fetch_inst(F7_FORM_UUID, source_id)
+        response = client.fetch_inst(form_uuid, source_id)
         normalized = normalize_f7_form_data(
             schema_items, response.get("formData") or {}, source_id
         )

@@ -432,7 +432,7 @@ Headers：
   "jobId": "f87a4ea5-c214-4cbd-a609-e33333333333",
   "status": "SUCCEEDED",
   "projectCode": "AC051",
-  "sourceFormUuid": "FORM-06E99D8B4BC8495FA528F5001DCEC856SWP5",
+  "sourceFormUuid": "FORM-7B5478F211FA4EE69A4B29F5EA71B2BAM89E",
   "chartCount": 1,
   "skippedRowCount": 1,
   "charts": [
@@ -722,7 +722,7 @@ GET {{baseUrl}}/api/v1/f7/exports/{{jobId}}/file
 Header: X-API-Key = {{apiKey}}
 ```
 
-任务未成功时返回 `409`；成功时返回 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` 文件流。文件由代码按固定的 F7 表头、分组行、任务行与合并列格式生成，只填充请求项目的 F7 子表任务；未排期行保留为空，不伪造日期。
+任务未成功时返回 `409`；成功时返回 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` 文件流。文件以 `assets/新版F7模板.xlsx` 为布局母版，按 F1 项目类型选择制剂项目或原料药工作表，保留顶部 1–8 行和 M1-M6 顺序，实际完成时间写入实际完成列；模板外的自定义序号按自然顺序插入，不追加到错误位置。未排期行保留为空，不伪造日期。
 
 ### 4. 钉钉机器人命令
 
@@ -771,4 +771,4 @@ docker compose up -d --build api worker bot
 
 接口只写入持久化队列，worker 再读取 F7 当前实例并更新 F8。F8 使用隐藏字段 `F7任务唯一标识` 定位任务；F7 删除的行保留在 F8 中并将 `当前状态` 更新为 `已失效`，不删除记录，以保护 F2 历史关联。
 
-F8 表单为 `FORM-41003C02F136422FA1D230482F32F36AZJ4F`，F7 表单为 `FORM-06E99D8B4BC8495FA528F5001DCEC856SWP5`。部署前必须确认 `.env` 中 `PM_F8_ACTIVE_STATUS` 与 `PM_F8_INACTIVE_STATUS` 和 F8 实际选项值完全一致。
+F8 表单为 `FORM-41003C02F136422FA1D230482F32F36AZJ4F`，F7 表单为 `FORM-7B5478F211FA4EE69A4B29F5EA71B2BAM89E`。部署前必须确认 `.env` 中 `PM_F8_ACTIVE_STATUS` 与 `PM_F8_INACTIVE_STATUS` 和 F8 实际选项值完全一致。
