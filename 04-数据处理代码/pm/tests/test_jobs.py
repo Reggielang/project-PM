@@ -91,6 +91,15 @@ class JobExecutionTests(unittest.TestCase):
         self.assertEqual(result, {"f7TaskSync": sync_task.return_value})
         sync_task.assert_called_once_with("F7-001", "edited")
 
+    @patch("api.jobs.f7_task_sync.sync_all_current_f7_tasks")
+    def test_f7_task_backfill_job_uses_the_released_f7_source(self, sync_all):
+        sync_all.return_value = {"sourceInstanceCount": 373, "created": 373}
+
+        result = execute_job({"job_id": "f7-backfill-job-001", "job_type": "F7_TASK_BACKFILL"})
+
+        self.assertEqual(result, {"f7TaskBackfill": sync_all.return_value})
+        sync_all.assert_called_once_with()
+
     @patch("api.jobs.dingtalk_service.deliver_f7_export")
     @patch("api.jobs.f7_export_service.generate_f7_export")
     def test_f7_export_push_sends_the_workbook_to_the_requesting_user(

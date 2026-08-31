@@ -219,6 +219,31 @@ class ApiContractTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 422)
 
+    @patch("api.main.engine.create_api_job")
+    def test_f7_task_backfill_requires_explicit_confirmation_and_only_enqueues(self, create_api_job):
+        create_api_job.return_value = ({"job_id": "f7-backfill-job-001", "status": "QUEUED"}, True)
+
+        response = self.client.post(
+            "/api/v1/yida/f7-task-sync/backfill",
+            headers=self.headers,
+            json={"confirm": True},
+        )
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json(), {"jobId": "f7-backfill-job-001", "status": "QUEUED"})
+        create_api_job.assert_called_once_with(
+            job_type="F7_TASK_BACKFILL", idempotency_key=None
+        )
+
+    def test_f7_task_backfill_rejects_missing_confirmation(self):
+        response = self.client.post(
+            "/api/v1/yida/f7-task-sync/backfill",
+            headers=self.headers,
+            json={"confirm": False},
+        )
+
+        self.assertEqual(response.status_code, 422)
+
     @patch("api.main.engine.fetch_gantt_chart_artifact")
     @patch("api.main.engine.get_api_job")
     def test_gantt_image_is_returned_from_database(self, get_api_job, fetch_artifact):

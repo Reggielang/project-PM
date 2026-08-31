@@ -63,6 +63,12 @@ class F7TaskSyncRequest(BaseModel):
     )
 
 
+class F7TaskBackfillRequest(BaseModel):
+    """Explicit confirmation is required before a full F7-to-F8 materialization."""
+
+    confirm: bool = False
+
+
 class JobAccepted(BaseModel):
     """Response returned immediately after a durable queue write."""
 
@@ -413,6 +419,29 @@ def queue_f7_task_sync(payload: F7TaskSyncRequest):
         source_instance_id=source_instance_id,
         source_event=event,
         idempotency_key=None,
+    )
+    return {"job_id": job["job_id"], "status": job["status"]}
+
+
+@app.post(
+    "/api/v1/yida/f7-task-sync/backfill",
+    response_model=JobAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_api_key)],
+)
+def queue_f7_task_backfill(
+    payload: F7TaskBackfillRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    """Queue the controlled one-time backfill from the released F7 form to F8."""
+    if not payload.confirm:
+        raise HTTPException(
+            status_code=422,
+            detail="confirm must be true to start F7 task backfill.",
+        )
+    job, _created = engine.create_api_job(
+        job_type="F7_TASK_BACKFILL",
+        idempotency_key=_validate_idempotency_key(idempotency_key),
     )
     return {"job_id": job["job_id"], "status": job["status"]}
 

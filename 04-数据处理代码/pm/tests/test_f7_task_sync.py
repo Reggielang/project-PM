@@ -8,8 +8,10 @@ from gantt.f7_task_sync import (
     F8_INACTIVE_STATUS,
     F8_ACTIVE_STATUS,
     deactivate_f7_instance,
+    sync_all_current_f7_tasks,
     sync_f7_instance,
 )
+from gantt.f7 import F7_FORM_UUID, _FLAT_F7_FIELDS
 
 
 def _schema():
@@ -47,8 +49,7 @@ class FakeYidaClient:
                 "inst_id": "F8-001",
                 "data": {
                     F8_FIELDS["task_key"]: "F7-001|table_process|1",
-                    F8_FIELDS["task_progress"]: "旧节点",
-                    F8_FIELDS["research_content"]: "旧内容",
+                    F8_FIELDS["work_content"]: "旧任务内容",
                     F8_FIELDS["status"]: F8_ACTIVE_STATUS,
                 },
             },
@@ -114,6 +115,93 @@ class FakeYidaClient:
         return 200, json.dumps({"result": self.f8_rows[-1]["inst_id"]})
 
 
+def _flat_schema():
+    """Minimal released F7 contract used by the bulk-backfill test."""
+    return [
+        {"fieldId": field_id, "componentName": "SelectField"}
+        for field_id in _FLAT_F7_FIELDS.values()
+    ]
+
+
+class FlatBackfillClient:
+    """In-memory current F7 and historical F8 state; never calls YiDa."""
+
+    def __init__(self, *, fail_create=False):
+        self.fail_create = fail_create
+        self.created = []
+        self.updated = []
+        self.f7_rows = [
+            {
+                "inst_id": "F7-NEW-1",
+                "data": {
+                    _FLAT_F7_FIELDS["project_code"]: "AC051",
+                    _FLAT_F7_FIELDS["milestone"]: "M1",
+                    _FLAT_F7_FIELDS["formulation_first"]: "1.1",
+                    _FLAT_F7_FIELDS["formulation_work"]: "项目调研",
+                    _FLAT_F7_FIELDS["start"]: "2026-08-01",
+                    _FLAT_F7_FIELDS["original_end"]: "2026-08-10",
+                },
+            },
+            {
+                "inst_id": "F7-NEW-2",
+                "data": {
+                    _FLAT_F7_FIELDS["project_code"]: "AC051",
+                    _FLAT_F7_FIELDS["milestone"]: "M2",
+                    _FLAT_F7_FIELDS["formulation_first"]: "2.1",
+                    _FLAT_F7_FIELDS["formulation_work"]: "处方工艺开发",
+                    _FLAT_F7_FIELDS["start"]: "2026-08-11",
+                    _FLAT_F7_FIELDS["actual_end"]: "2026-08-20",
+                },
+            },
+        ]
+        self.f8_rows = [
+            {
+                "inst_id": "F8-CURRENT",
+                "data": {
+                    F8_FIELDS["task_key"]: "F7-NEW-1|M1|1",
+                    F8_FIELDS["work_content"]: "旧任务内容",
+                    F8_FIELDS["status"]: F8_ACTIVE_STATUS,
+                },
+            },
+            {
+                "inst_id": "F8-LEGACY",
+                "data": {
+                    F8_FIELDS["task_key"]: "F7-OLD-1|old-table|1",
+                    F8_FIELDS["status"]: F8_ACTIVE_STATUS,
+                },
+            },
+        ]
+
+    def fetch_definition(self, form_uuid):
+        self.assert_form_uuid = form_uuid
+        if form_uuid == F7_FORM_UUID:
+            return {"result": _flat_schema()}
+        raise AssertionError(f"Unexpected definition read: {form_uuid}")
+
+    def fetch_all(self, form_uuid):
+        if form_uuid == F7_FORM_UUID:
+            return list(self.f7_rows)
+        if form_uuid == F8_FORM_UUID:
+            return list(self.f8_rows)
+        raise AssertionError(f"Unexpected list read: {form_uuid}")
+
+    def put(self, form_uuid, inst_id, update_data):
+        self.updated.append((form_uuid, inst_id, update_data))
+        row = next(row for row in self.f8_rows if row["inst_id"] == inst_id)
+        row["data"].update(update_data)
+        return 200, "{}"
+
+    def create(self, form_uuid, form_data):
+        if self.fail_create:
+            return 500, "create failed"
+        self.created.append((form_uuid, form_data))
+        self.f8_rows.append({
+            "inst_id": f"F8-CREATED-{len(self.created)}",
+            "data": dict(form_data),
+        })
+        return 200, json.dumps({"result": self.f8_rows[-1]["inst_id"]})
+
+
 class F7TaskSyncTests(unittest.TestCase):
     def test_updates_creates_and_invalidates_rows_from_one_current_f7_instance(self):
         client = FakeYidaClient()
@@ -129,12 +217,17 @@ class F7TaskSyncTests(unittest.TestCase):
         })
         self.assertEqual(client.assert_form_uuid, "FORM-06E99D8B4BC8495FA528F5001DCEC856SWP5")
         self.assertEqual(client.assert_f8_uuid, F8_FORM_UUID)
-        self.assertEqual(client.f8_rows[0]["data"][F8_FIELDS["task_progress"]], "工艺开发")
-        self.assertEqual(client.f8_rows[0]["data"][F8_FIELDS["research_content"]], "处方工艺确认")
+        self.assertEqual(
+            client.f8_rows[0]["data"][F8_FIELDS["work_content"]],
+            "工艺开发｜处方工艺确认",
+        )
         self.assertEqual(
             client.f8_rows[1]["data"][F8_FIELDS["status"]], F8_INACTIVE_STATUS
         )
-        self.assertEqual(client.created[0][1][F8_FIELDS["research_content"]], "工艺参数复核")
+        self.assertEqual(
+            client.created[0][1][F8_FIELDS["work_content"]],
+            "工艺开发｜工艺参数复核",
+        )
 
     def test_deleted_f7_instance_only_invalidates_its_materialized_rows(self):
         client = FakeYidaClient()
@@ -146,6 +239,39 @@ class F7TaskSyncTests(unittest.TestCase):
             row["data"][F8_FIELDS["status"]] == F8_INACTIVE_STATUS
             for row in client.f8_rows
         ))
+
+    def test_bulk_backfill_upserts_new_f7_and_retires_legacy_f8_rows(self):
+        client = FlatBackfillClient()
+
+        result = sync_all_current_f7_tasks(client, now_ms=1770000000000)
+
+        self.assertEqual(result, {
+            "sourceFormUuid": F7_FORM_UUID,
+            "sourceInstanceCount": 2,
+            "taskCount": 2,
+            "created": 1,
+            "updated": 1,
+            "invalidated": 1,
+        })
+        current = next(row for row in client.f8_rows if row["inst_id"] == "F8-CURRENT")
+        legacy = next(row for row in client.f8_rows if row["inst_id"] == "F8-LEGACY")
+        self.assertEqual(current["data"][F8_FIELDS["project_name"]], "AC051")
+        self.assertEqual(
+            current["data"][F8_FIELDS["work_content"]],
+            "M1｜1.1｜项目调研",
+        )
+        self.assertNotIn("textField_mt6znzzp", current["data"])
+        self.assertNotIn(F8_FIELDS["project_type"], current["data"])
+        self.assertEqual(legacy["data"][F8_FIELDS["status"]], F8_INACTIVE_STATUS)
+
+    def test_bulk_backfill_does_not_retire_legacy_rows_when_upsert_fails(self):
+        client = FlatBackfillClient(fail_create=True)
+
+        with self.assertRaisesRegex(Exception, "F8 create failed"):
+            sync_all_current_f7_tasks(client, now_ms=1770000000000)
+
+        legacy = next(row for row in client.f8_rows if row["inst_id"] == "F8-LEGACY")
+        self.assertEqual(legacy["data"][F8_FIELDS["status"]], F8_ACTIVE_STATUS)
 
 
 if __name__ == "__main__":
