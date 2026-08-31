@@ -398,29 +398,21 @@ def queue_f7_export(
 
 @app.post(
     "/api/v1/yida/f7-task-sync",
-    response_model=JobAccepted,
-    status_code=status.HTTP_202_ACCEPTED,
+    status_code=status.HTTP_410_GONE,
     dependencies=[Depends(require_api_key)],
 )
 def queue_f7_task_sync(payload: F7TaskSyncRequest):
-    """Queue one F7 create/edit/delete event for F8 materialization."""
-    source_instance_id = payload.form_instance_id.strip()
-    if not source_instance_id:
-        raise HTTPException(status_code=422, detail="formInstanceId must not be blank.")
-    event = payload.event_type.lower()
-    if event in {"create", "created"}:
-        event = "created"
-    elif event in {"edit", "edited", "update", "updated"}:
-        event = "edited"
-    else:
-        event = "deleted"
-    job, _created = engine.create_api_job(
-        job_type="F7_TASK_SYNC",
-        source_instance_id=source_instance_id,
-        source_event=event,
-        idempotency_key=None,
+    """Reject the retired YiDa event-flow trigger.
+
+    F7-to-F8 reconciliation is now owned by the standalone ``f7-sync``
+    container. Keeping this route as an explicit 410 prevents old YiDa event
+    flows from silently creating duplicate writes after deployment.
+    """
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="F7 event sync is retired; use the scheduled f7-sync service "
+        "or the confirmed backfill endpoint.",
     )
-    return {"job_id": job["job_id"], "status": job["status"]}
 
 
 @app.post(

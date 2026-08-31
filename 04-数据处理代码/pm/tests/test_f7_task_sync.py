@@ -1,12 +1,14 @@
 """Tests for materializing editable F7 subtable rows into F8."""
 import json
 import unittest
+from unittest.mock import MagicMock, patch
 
 from gantt.f7_task_sync import (
     F8_FIELDS,
     F8_FORM_UUID,
     F8_INACTIVE_STATUS,
     F8_ACTIVE_STATUS,
+    _mysql_sync_lock,
     deactivate_f7_instance,
     sync_all_current_f7_tasks,
     sync_f7_instance,
@@ -203,6 +205,37 @@ class FlatBackfillClient:
 
 
 class F7TaskSyncTests(unittest.TestCase):
+    @patch("gantt.f7_task_sync.engine.get_conn")
+    def test_mysql_sync_lock_releases_after_success(self, get_conn):
+        conn = MagicMock()
+        get_conn.return_value = conn
+        cursor = conn.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = {"acquired": 1}
+
+        with _mysql_sync_lock():
+            pass
+
+        statements = [call.args[0] for call in cursor.execute.call_args_list]
+        self.assertIn("SELECT GET_LOCK(%s, 0) AS acquired", statements)
+        self.assertIn("SELECT RELEASE_LOCK(%s)", statements)
+        conn.close.assert_called_once_with()
+
+    @patch("gantt.f7_task_sync.engine.get_conn")
+    def test_mysql_sync_lock_fails_fast_when_another_run_holds_it(self, get_conn):
+        conn = MagicMock()
+        get_conn.return_value = conn
+        cursor = conn.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = {"acquired": 0}
+
+        with self.assertRaisesRegex(RuntimeError, "already running"):
+            with _mysql_sync_lock():
+                pass
+
+        statements = [call.args[0] for call in cursor.execute.call_args_list]
+        self.assertIn("SELECT GET_LOCK(%s, 0) AS acquired", statements)
+        self.assertNotIn("SELECT RELEASE_LOCK(%s)", statements)
+        conn.close.assert_called_once_with()
+
     def test_updates_creates_and_invalidates_rows_from_one_current_f7_instance(self):
         client = FakeYidaClient()
 
@@ -224,6 +257,8 @@ class F7TaskSyncTests(unittest.TestCase):
         self.assertEqual(
             client.f8_rows[1]["data"][F8_FIELDS["status"]], F8_INACTIVE_STATUS
         )
+        self.assertEqual(client.f8_rows[1]["data"][F8_FIELDS["project_name"]], "")
+        self.assertEqual(client.f8_rows[1]["data"][F8_FIELDS["work_content"]], "")
         self.assertEqual(
             client.created[0][1][F8_FIELDS["work_content"]],
             "工艺开发｜工艺参数复核",
@@ -251,6 +286,7 @@ class F7TaskSyncTests(unittest.TestCase):
             "taskCount": 2,
             "created": 1,
             "updated": 1,
+            "unchanged": 0,
             "invalidated": 1,
         })
         current = next(row for row in client.f8_rows if row["inst_id"] == "F8-CURRENT")
@@ -263,6 +299,14 @@ class F7TaskSyncTests(unittest.TestCase):
         self.assertNotIn("textField_mt6znzzp", current["data"])
         self.assertNotIn(F8_FIELDS["project_type"], current["data"])
         self.assertEqual(legacy["data"][F8_FIELDS["status"]], F8_INACTIVE_STATUS)
+        self.assertEqual(legacy["data"][F8_FIELDS["project_name"]], "")
+        self.assertEqual(legacy["data"][F8_FIELDS["work_content"]], "")
+
+        second = sync_all_current_f7_tasks(client, now_ms=1770000000000)
+        self.assertEqual(second["created"], 0)
+        self.assertEqual(second["updated"], 0)
+        self.assertEqual(second["unchanged"], 2)
+        self.assertEqual(second["invalidated"], 0)
 
     def test_bulk_backfill_does_not_retire_legacy_rows_when_upsert_fails(self):
         client = FlatBackfillClient(fail_create=True)

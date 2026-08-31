@@ -105,6 +105,15 @@ DIRECTORY_SYNC_ON_START = os.environ.get(
     "PM_DIRECTORY_SYNC_ON_START", "true"
 ).strip().lower() in {"1", "true", "yes", "on"}
 
+# F7/F8 is reconciled by its own container so dashboard/report workers stay
+# responsive while YiDa rows are read and updated.
+F7_SYNC_INTERVAL_SECONDS = max(
+    60, int(os.environ.get("PM_F7_SYNC_INTERVAL_SECONDS", "1800"))
+)
+F7_SYNC_ON_START = os.environ.get(
+    "PM_F7_SYNC_ON_START", "false"
+).strip().lower() in {"1", "true", "yes", "on"}
+
 def mysql_configured() -> bool:
     return bool(MYSQL["host"] and MYSQL["user"])
 

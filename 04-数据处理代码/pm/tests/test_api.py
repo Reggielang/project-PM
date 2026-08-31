@@ -182,24 +182,15 @@ class ApiContractTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 422)
 
-    @patch("api.main.engine.create_api_job")
-    def test_f7_task_sync_event_enqueues_the_source_instance(self, create_api_job):
-        create_api_job.return_value = ({"job_id": "f7-sync-job-001", "status": "QUEUED"}, True)
-
+    def test_f7_task_sync_event_endpoint_is_retired(self):
         response = self.client.post(
             "/api/v1/yida/f7-task-sync",
             headers=self.headers,
             json={"formInstanceId": "F7-001", "eventType": "edited"},
         )
 
-        self.assertEqual(response.status_code, 202)
-        self.assertEqual(response.json(), {"jobId": "f7-sync-job-001", "status": "QUEUED"})
-        create_api_job.assert_called_once_with(
-            job_type="F7_TASK_SYNC",
-            source_instance_id="F7-001",
-            source_event="edited",
-            idempotency_key=None,
-        )
+        self.assertEqual(response.status_code, 410)
+        self.assertIn("retired", response.json()["detail"])
 
     def test_f7_task_sync_event_requires_a_source_instance(self):
         response = self.client.post(
@@ -208,6 +199,8 @@ class ApiContractTests(unittest.TestCase):
             json={"eventType": "edited"},
         )
 
+        # FastAPI validates the required legacy payload before reaching the
+        # retired endpoint body.
         self.assertEqual(response.status_code, 422)
 
     def test_f7_task_sync_event_rejects_a_blank_source_instance(self):
@@ -217,7 +210,7 @@ class ApiContractTests(unittest.TestCase):
             json={"formInstanceId": "   ", "eventType": "edited"},
         )
 
-        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.status_code, 410)
 
     @patch("api.main.engine.create_api_job")
     def test_f7_task_backfill_requires_explicit_confirmation_and_only_enqueues(self, create_api_job):
