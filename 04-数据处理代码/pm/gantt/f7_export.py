@@ -8,7 +8,7 @@ from copy import copy
 import re
 from typing import Any, Mapping
 
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 from openpyxl.cell.cell import MergedCell
 from openpyxl.worksheet.cell_range import CellRange
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -22,6 +22,7 @@ from gantt.f7 import (
     _sequence_key,
     normalize_f7_instance,
 )
+from gantt.f7_template import build_f7_template_workbook
 
 
 _PROJECT_CODE_PATTERN = re.compile(r"^[^\\/:*?\"<>|\r\n]{1,100}$")
@@ -122,22 +123,6 @@ def _names(value: Any) -> list[str]:
         if text and text not in output:
             output.append(text)
     return output
-
-
-def _template_path(template_path: str | Path | None = None) -> Path:
-    """Resolve the read-only workbook master from env, source tree, or image."""
-    if template_path:
-        return Path(template_path)
-    import os
-
-    configured = os.environ.get("F7_TEMPLATE_PATH", "").strip()
-    candidates = [Path(configured)] if configured else []
-    root = Path(__file__).resolve().parents[3]
-    candidates.extend((root / "assets" / "新版F7模板.xlsx", Path("/app/assets/新版F7模板.xlsx")))
-    for candidate in candidates:
-        if candidate and candidate.is_file():
-            return candidate
-    raise FileNotFoundError("F7 template workbook not found; set F7_TEMPLATE_PATH")
 
 
 def _fetch_flat_project_for_export(client: Any, selected: str, schema_items: list[Mapping[str, Any]]) -> dict[str, Any]:
@@ -397,9 +382,13 @@ def _top_date(tasks: list[Mapping[str, Any]], sequence: str, field: str, label: 
 
 
 def _build_template_f7_workbook(project: Mapping[str, Any], template_path: str | Path | None = None) -> bytes:
-    """Fill the released F7 workbook master, retaining layout and custom rows."""
+    """Fill the code-embedded F7 workbook master, retaining layout and custom rows."""
     project_code = _validate_project_code(str(project.get("project_code") or project.get("project_name") or ""))
-    workbook = load_workbook(_template_path(template_path))
+    # ``template_path`` remains accepted for API compatibility only.  The
+    # released workbook is embedded in ``gantt.f7_template`` and loaded from
+    # code, so deployments have no external template-file dependency.
+    del template_path
+    workbook = build_f7_template_workbook()
     sheet_name = str(project.get("template_sheet") or "").strip()
     if sheet_name not in workbook.sheetnames:
         raise ValueError(f"F7 template sheet not found: {sheet_name}")

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from io import BytesIO
 import unittest
-from unittest.mock import patch
 
 from openpyxl import load_workbook
 
@@ -53,7 +52,7 @@ class F7ExportTests(unittest.TestCase):
                 for sequence in ("1.3.2", "11", "12", "24", "31", "7.12")
             ],
         }
-        data = build_f7_workbook(project, "../../assets/新版F7模板.xlsx")
+        data = build_f7_workbook(project, "C:/missing/F7-template.xlsx")
         workbook = load_workbook(BytesIO(data), data_only=False)
         sheet = workbook.active
 
@@ -71,12 +70,7 @@ class F7ExportTests(unittest.TestCase):
         self.assertEqual(sheet.cell(custom_row, 8).value, "2026-01-11")
 
     def test_builds_a_fixed_layout_without_a_template_file_and_keeps_unscheduled_rows(self):
-        with patch(
-            "gantt.f7_export._template_path",
-            side_effect=FileNotFoundError("template must not be read"),
-            create=True,
-        ):
-            data = build_f7_workbook(_project())
+        data = build_f7_workbook(_project())
         workbook = load_workbook(BytesIO(data), data_only=False)
         sheet = workbook.active
 

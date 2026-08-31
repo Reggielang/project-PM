@@ -66,7 +66,8 @@ sequenceDiagram
 | 文件 | 作用 |
 | --- | --- |
 | `gantt/f7.py` | 读取新版 F7 平面任务实例，按 M1-M6 与序号排序并保留未排期诊断 |
-| `gantt/f7_export.py` | 代码生成固定格式 Excel、填充指定项目任务、拒绝全量导出 |
+| `gantt/f7_export.py` | 调用内置布局、填充指定项目任务、拒绝全量导出 |
+| `gantt/f7_template.py` | 内置制剂和原料药两个工作表的布局母版，不依赖外部 Excel 文件 |
 | `gantt/f7_export_service.py` | 生成并保存 Excel 产物 |
 | `dingtalk/commands.py` | 解析 `导出F7 <关联项目>` |
 | `dingtalk/command_service.py` | 校验项目级导出F7权限，授权后写入 `F7_EXPORT_PUSH` 并使用消息 ID 幂等 |

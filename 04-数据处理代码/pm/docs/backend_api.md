@@ -722,7 +722,7 @@ GET {{baseUrl}}/api/v1/f7/exports/{{jobId}}/file
 Header: X-API-Key = {{apiKey}}
 ```
 
-任务未成功时返回 `409`；成功时返回 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` 文件流。文件以 `assets/新版F7模板.xlsx` 为布局母版，按 F1 项目类型选择制剂项目或原料药工作表，保留顶部 1–8 行和 M1-M6 顺序，实际完成时间写入实际完成列；模板外的自定义序号按自然顺序插入，不追加到错误位置。未排期行保留为空，不伪造日期。
+任务未成功时返回 `409`；成功时返回 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` 文件流。两个工作表的布局母版已内置在 `gantt.f7_template` Python 模块中，部署时不需要挂载 Excel 文件；系统按 F1 项目类型选择制剂项目或原料药工作表，保留顶部 1–8 行和 M1-M6 顺序，实际完成时间写入实际完成列；模板外的自定义序号按自然顺序插入，不追加到错误位置。未排期行保留为空，不伪造日期。
 
 ### 4. 钉钉机器人命令
 
