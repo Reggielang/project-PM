@@ -95,6 +95,16 @@ WORKER_POLL_SECONDS = max(1, int(os.environ.get("PM_WORKER_POLL_SECONDS", "2")))
 # requeue only that worker's abandoned RUNNING jobs.
 WORKER_ID = os.environ.get("PM_WORKER_ID", "pm-worker-1")
 
+# DingTalk directory lookups run in a separate worker.  A daily interval is
+# enough for department changes and keeps dashboard refreshes independent of
+# the remote directory API.
+DIRECTORY_SYNC_INTERVAL_SECONDS = max(
+    60, int(os.environ.get("PM_DIRECTORY_SYNC_INTERVAL_SECONDS", "86400"))
+)
+DIRECTORY_SYNC_ON_START = os.environ.get(
+    "PM_DIRECTORY_SYNC_ON_START", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
+
 def mysql_configured() -> bool:
     return bool(MYSQL["host"] and MYSQL["user"])
 

@@ -37,6 +37,22 @@ services:
 
   # Stream 长连接只接收机器人命令并写入 MySQL 队列；Excel 查询、生成和
   # 文件发送仍由 worker 执行，因此重连不会重复执行耗时任务。
+  # Keep slow DingTalk directory lookups out of API/worker refreshes.
+  # The cache is refreshed once per day by default.
+  directory-sync:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      TZ: Asia/Shanghai
+    command:
+      [
+        "python",
+        "-m",
+        "api.directory_worker"
+      ]
+
   bot:
     build: .
     restart: unless-stopped

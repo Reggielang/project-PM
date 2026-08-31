@@ -12,10 +12,19 @@ class PipelineRefreshTests(unittest.TestCase):
     @patch("dashboard.service.engine.save_pipeline_snapshot")
     @patch("dashboard.service.engine.init_db")
     @patch("dashboard.service.build.build_all", return_value={"kpi_overview": pd.DataFrame([{"id": 1}])})
+    @patch("dashboard.service.extract_person_user_ids", return_value={"user-1": "成员甲"})
+    @patch("dashboard.service.engine.fetch_person_directory", return_value=[{
+        "user_id": "user-1",
+        "user_name": "成员甲",
+        "department_name": "化学研究一室",
+        "department_path": "药物研究院-化学药物研究所-化学研究一室",
+        "lookup_status": "OK",
+    }])
     @patch("dashboard.service.etl.fetch_df")
     @patch("dashboard.service.etl.build_client")
     def test_refresh_persists_one_complete_pipeline_snapshot(
-        self, build_client, fetch_df, build_all, init_db, save_snapshot, upsert_many
+        self, build_client, fetch_df, fetch_directory, extract_people,
+        build_all, init_db, save_snapshot, upsert_many
     ):
         build_client.return_value = object()
         frames = {
@@ -41,13 +50,16 @@ class PipelineRefreshTests(unittest.TestCase):
         self.assertEqual(result["pipeline"]["projectCount"], 1)
         self.assertEqual(result["pipeline"]["milestoneCount"], 7)
         init_db.assert_called_once_with(verbose=False)
-        build_all.assert_called_once_with(frames["F1"], frames["F3"])
+        build_all.assert_called_once_with(frames["F1"], frames["F3"], frames["F5"])
         save_snapshot.assert_called_once()
         persisted = save_snapshot.call_args.kwargs
         self.assertEqual(len(persisted["projects"]), 1)
         self.assertEqual(len(persisted["milestones"]), 7)
         self.assertEqual(persisted["projects"][0]["project_status"], "注册审评")
         self.assertEqual(persisted["projects"][0]["actual_usage_yuan"], 80.0)
+        self.assertEqual(persisted["persons"][0]["sync_id"], persisted["sync_id"])
+        fetch_directory.assert_called_once_with({"user-1": "成员甲"})
+        extract_people.assert_called_once()
         upsert_many.assert_called_once()
 
 
