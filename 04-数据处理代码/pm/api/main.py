@@ -241,8 +241,13 @@ def dashboard_page():
     except Exception as exc:
         LOGGER.error("dashboard_page_data_unavailable error_type=%s", type(exc).__name__)
         tables = {}
+    try:
+        pipeline_snapshot = engine.fetch_latest_pipeline_snapshot()
+    except Exception as exc:
+        LOGGER.error("dashboard_pipeline_data_unavailable error_type=%s", type(exc).__name__)
+        pipeline_snapshot = None
     return HTMLResponse(
-        content=render_dashboard_page(tables, served_at),
+        content=render_dashboard_page(tables, served_at, pipeline_snapshot),
         headers={
             "Cache-Control": "no-store",
             "Content-Type": "text/html; charset=utf-8",

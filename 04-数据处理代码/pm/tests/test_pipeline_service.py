@@ -99,6 +99,39 @@ class PipelineSnapshotTests(unittest.TestCase):
         self.assertEqual(projects[0]["status_source"], "原料药项目阶段未配置")
         self.assertEqual(quality["api_stage_missing_count"], 1)
 
+    def test_persists_owner_and_team_userids_without_using_names_as_identity(self):
+        f1 = pd.DataFrame([{
+            "项目代码": "FORM-ID-001",
+            "产品名称": "带人员 ID 的项目",
+            "项目类型": "普通制剂",
+            "制剂项目阶段": "注册审评",
+            "项目负责人": "负责人甲",
+            "工艺/合成/发酵人员": "工艺甲、质量兼任",
+            "质量人员": "质量兼任",
+            "其他/药理人员": "药理甲",
+            "_raw": {
+                "employeeField_msypobk8": ["负责人甲"],
+                "employeeField_msypobk8_id": ["owner-user-1"],
+                "employeeField_mss9egan": ["工艺甲", "质量兼任"],
+                "employeeField_mss9egan_id": ["process-user-1", "shared-user-1"],
+                "employeeField_mtbeup5e": ["质量兼任"],
+                "employeeField_mtbeup5e_id": ["shared-user-1"],
+                "employeeField_mtbeup5f": ["药理甲"],
+                "employeeField_mtbeup5f_id": ["pharm-user-1"],
+            },
+        }])
+
+        projects, _milestones, _quality = build_pipeline_snapshot(
+            f1, pd.DataFrame(), pd.DataFrame(), pd.DataFrame(),
+            directory={"owner-user-1": {"department_name": "化学研究四室"}},
+        )
+
+        project = projects[0]
+        self.assertEqual(project["owner_user_id"], "owner-user-1")
+        self.assertEqual(project["owner_department_name"], "化学研究四室")
+        self.assertEqual(project["team_member_names"], "工艺甲、质量兼任、药理甲")
+        self.assertEqual(project["team_member_user_ids_json"], '["process-user-1","shared-user-1","pharm-user-1"]')
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -147,6 +147,88 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn("\\u003c/script\\u003e", html)
         self.assertNotIn("</script><img", html)
 
+    def test_people_use_persisted_dingtalk_departments_not_project_department(self):
+        self.snapshot["projects"] = [{
+            "project_code": "P-USER-001",
+            "project_name": "人员科室项目",
+            "project_type": "普通制剂",
+            "project_status": "研发中",
+            "health": "GREEN",
+            "approved_budget_yuan": 100,
+            "actual_usage_yuan": 10,
+            "overspend_yuan": 0,
+            "owner_name": "负责人甲",
+            "owner_user_id": "owner-user-1",
+            "owner_department_name": "化学研究四室",
+            "department_name": "化学研究一室",
+            "team_member_names": "成员甲、成员乙",
+            "team_member_user_ids_json": '["member-user-1","member-user-2"]',
+            "milestones": [],
+        }]
+        self.snapshot["milestones"] = []
+        self.snapshot["persons"] = [
+            {"user_id": "member-user-1", "user_name": "成员甲", "department_name": "化学研究二室", "lookup_status": "OK"},
+            {"user_id": "member-user-2", "user_name": "成员乙", "department_name": "化学研究二室", "lookup_status": "OK"},
+            {"user_id": "owner-user-1", "user_name": "负责人甲", "department_name": "化学研究四室", "lookup_status": "OK"},
+        ]
+
+        payload = build_pipeline_payload(self.snapshot, "2026-08-26T10:01:00+08:00")
+
+        self.assertEqual(payload["people"]["memberRows"][0]["departmentName"], "化学研究二室")
+        self.assertEqual(payload["people"]["departmentRows"][0]["departmentName"], "化学研究二室")
+        self.assertNotIn("化学研究一室", [row["departmentName"] for row in payload["people"]["departmentRows"]])
+
+    def test_people_use_userid_identity_when_names_are_shared(self):
+        self.snapshot["projects"] = [{
+            "project_code": "P-SAME-NAME",
+            "project_name": "同名人员项目",
+            "project_type": "普通制剂",
+            "project_status": "研发中",
+            "health": "GREEN",
+            "approved_budget_yuan": 100,
+            "actual_usage_yuan": 10,
+            "overspend_yuan": 0,
+            "owner_name": "负责人甲",
+            "team_member_names": "张伟、张伟",
+            "team_member_user_ids_json": '["user-a","user-b"]',
+            "milestones": [],
+        }]
+        self.snapshot["milestones"] = []
+        self.snapshot["persons"] = [
+            {"user_id": "user-a", "user_name": "张伟", "department_name": "化学研究一室", "lookup_status": "OK"},
+            {"user_id": "user-b", "user_name": "张伟", "department_name": "化学研究二室", "lookup_status": "OK"},
+        ]
+
+        payload = build_pipeline_payload(self.snapshot, "2026-08-26T10:01:00+08:00")
+
+        self.assertEqual(len(payload["people"]["memberRows"]), 2)
+        self.assertEqual(
+            {row["departmentName"] for row in payload["people"]["memberRows"]},
+            {"化学研究一室", "化学研究二室"},
+        )
+
+    def test_migrated_legacy_snapshot_keeps_department_fallback_until_refresh(self):
+        self.snapshot["run"]["quality_json"] = "{}"
+        self.snapshot["projects"] = [{
+            "project_code": "P-LEGACY",
+            "project_name": "历史快照",
+            "project_type": "普通制剂",
+            "project_status": "研发中",
+            "health": "GREEN",
+            "approved_budget_yuan": 100,
+            "actual_usage_yuan": 10,
+            "overspend_yuan": 0,
+            "owner_name": "负责人",
+            "team_member_names": "成员甲",
+            "department_name": "化学研究一室",
+        }]
+        self.snapshot["milestones"] = []
+        self.snapshot["persons"] = []
+
+        payload = build_pipeline_payload(self.snapshot, "2026-08-26T10:01:00+08:00")
+
+        self.assertEqual(payload["people"]["memberRows"][0]["departmentName"], "化学研究一室")
+
     def test_render_contains_all_approved_dashboard_views_and_drilldown_surface(self):
         html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
 

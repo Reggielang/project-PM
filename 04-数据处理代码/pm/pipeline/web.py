@@ -70,6 +70,29 @@ def _number(value):
         return 0.0
 
 
+def _person_directory_map(rows):
+    """Index the persisted DingTalk directory snapshot by opaque ``userid``."""
+    result = {}
+    for row in rows or []:
+        user_id = _text(row.get("user_id"))
+        if user_id:
+            result[user_id] = row
+    return result
+
+
+def _json_list(value):
+    """Read a JSON list from a snapshot column while tolerating old rows."""
+    if isinstance(value, list):
+        return value
+    if not isinstance(value, str) or not value.strip():
+        return []
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        return []
+    return parsed if isinstance(parsed, list) else []
+
+
 def _is_complete(project):
     """A project is complete only when all seven persisted F1 milestones are complete."""
     milestones = project["milestones"]
@@ -182,52 +205,94 @@ def _cost_summary(projects):
     }
 
 
-def _people_summary(projects):
-    """按 F1 三类专业人员统计项目覆盖，不虚构人员产能或工时。"""
+def _people_summary(projects, person_rows=None):
+    """按 F1 三类专业人员统计项目覆盖，并使用 DingTalk 实际所属科室。"""
     members = {}
     departments = {}
     missing_owner_count = 0
+    missing_owner_department_count = 0
     missing_personnel_count = 0
     missing_department_count = 0
+    directory = _person_directory_map(person_rows)
+    # A missing ``persons`` key means a historical snapshot from before userid
+    # persistence.  It may retain the old project-department fallback; new
+    # snapshots always pass a list and therefore never mix the two semantics.
+    legacy_department_fallback = person_rows is None
+    missing_member_department_keys = set()
+    missing_member_user_id_keys = set()
     for project in projects:
         owner_name = _text(project.get("owner_name"))
+        owner_user_id = _text(project.get("owner_user_id"))
+        owner_department_name = _text(project.get("owner_department_name"))
         department_name = _text(project.get("department_name"))
         if not owner_name:
             missing_owner_count += 1
+        if not legacy_department_fallback and (not owner_user_id or not owner_department_name):
+            missing_owner_department_count += 1
         if not department_name:
             missing_department_count += 1
             department_name = "负责科室未配置"
-        member_names = {
+        # Keep the normalized name order aligned with the persisted userid JSON.
+        # Deduplicating names here would shift IDs when two different DingTalk
+        # users happen to share the same display name.
+        member_names = [
             name.strip() for name in (_text(project.get("team_member_names")) or "").split("、")
             if name.strip()
-        }
+        ]
         if not member_names:
             missing_personnel_count += 1
-        for member_name in member_names:
-            member = members.setdefault(member_name, {
+        member_user_ids = _json_list(project.get("team_member_user_ids_json"))
+        member_pairs = list(zip(member_names, member_user_ids)) if member_user_ids else [
+            (name, None) for name in member_names
+        ]
+        # Preserve the source's names when IDs are aligned; legacy snapshots
+        # without IDs intentionally use the explicit "待匹配" label.
+        if member_user_ids and len(member_user_ids) != len(member_names):
+            member_pairs = [(name, None) for name in member_names]
+        project_departments = set()
+        project_members_by_department = {}
+        for member_name, user_id in member_pairs:
+            user_id = _text(user_id) or None
+            member_key = f"userid:{user_id}" if user_id else f"name:{member_name}"
+            member = members.setdefault(member_key, {
                 "memberName": member_name,
+                "memberUserId": user_id,
                 "departments": set(),
                 "projectCount": 0,
                 "activeProjectCount": 0,
                 "riskProjectCount": 0,
             })
-            member["departments"].add(department_name)
+            directory_row = directory.get(_text(user_id)) if user_id else None
+            if directory_row and _text(directory_row.get("department_name")):
+                member_department = _text(directory_row.get("department_name"))
+            elif legacy_department_fallback:
+                member_department = department_name
+            else:
+                member_department = "人员科室待匹配"
+                missing_member_department_keys.add(member_key)
+            if not user_id and not legacy_department_fallback:
+                missing_member_user_id_keys.add(member_key)
+            member["departments"].add(member_department)
+            project_departments.add(member_department)
+            project_members_by_department.setdefault(member_department, set()).add(member_name)
             member["projectCount"] += 1
             member["activeProjectCount"] += int(not project["planningStage"]["isCompleted"])
             member["riskProjectCount"] += int(project.get("health") in {"YELLOW", "RED"})
-        department = departments.setdefault(department_name, {
-            "departmentName": department_name,
-            "members": set(),
-            "projectCount": 0,
-            "activeProjectCount": 0,
-            "riskProjectCount": 0,
-        })
-        department["members"].update(member_names)
-        department["projectCount"] += 1
-        department["activeProjectCount"] += int(not project["planningStage"]["isCompleted"])
-        department["riskProjectCount"] += int(project.get("health") in {"YELLOW", "RED"})
+        for member_department in project_departments:
+            department = departments.setdefault(member_department, {
+                "departmentName": member_department,
+                "members": set(),
+                "projectCount": 0,
+                "activeProjectCount": 0,
+                "riskProjectCount": 0,
+            })
+            department["members"].update(project_members_by_department.get(member_department, set()))
+            department["projectCount"] += 1
+            department["activeProjectCount"] += int(not project["planningStage"]["isCompleted"])
+            department["riskProjectCount"] += int(project.get("health") in {"YELLOW", "RED"})
     member_rows = [{
         "memberName": row["memberName"],
+        "memberUserId": row["memberUserId"],
         "departmentName": "、".join(sorted(row["departments"])),
         "projectCount": row["projectCount"],
         "activeProjectCount": row["activeProjectCount"],
@@ -246,8 +311,12 @@ def _people_summary(projects):
         "memberRows": member_rows,
         "departmentRows": department_rows,
         "missingOwnerProjectCount": missing_owner_count,
+        "missingOwnerDepartmentProjectCount": missing_owner_department_count,
         "missingPersonnelProjectCount": missing_personnel_count,
         "missingDepartmentProjectCount": missing_department_count,
+        "missingMemberDepartmentCount": len(missing_member_department_keys),
+        "missingMemberUserIdCount": len(missing_member_user_id_keys),
+        "directoryUserCount": len(directory),
     }
 
 
@@ -297,6 +366,12 @@ def build_pipeline_payload(snapshot, served_at):
         health = project.get("health")
         health_counts[health if health in health_counts else "UNKNOWN"] += 1
     run = _json_row(snapshot.get("run") or {})
+    person_rows = snapshot.get("persons") if "persons" in snapshot else None
+    # A snapshot created before userid persistence has an empty person table
+    # after migration.  Keep its historical department fallback until the
+    # first refresh writes the new quality marker and directory rows.
+    if person_rows == [] and "person_user_id_count" not in _quality(run.get("quality_json")):
+        person_rows = None
     return {
         "available": True,
         "servedAt": served_at,
@@ -328,7 +403,7 @@ def build_pipeline_payload(snapshot, served_at):
             },
         },
         "cost": _cost_summary(projects),
-        "people": _people_summary(projects),
+        "people": _people_summary(projects, person_rows),
     }
 
 

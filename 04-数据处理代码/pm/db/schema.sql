@@ -160,8 +160,11 @@ CREATE TABLE IF NOT EXISTS `pipeline_project_snapshots` (
   `api_stage` VARCHAR(200) NULL,
   `pipeline_type` VARCHAR(100) NULL,
   `owner_name` VARCHAR(200) NULL,
+  `owner_user_id` VARCHAR(200) NULL,
+  `owner_department_name` VARCHAR(200) NULL,
   `department_name` VARCHAR(1000) NULL,
   `team_member_names` TEXT NULL,
+  `team_member_user_ids_json` TEXT NULL,
   `team_size` INT NULL,
   `project_started_at` DATETIME NULL,
   `approved_budget_yuan` DECIMAL(20,4) NULL,
@@ -181,6 +184,17 @@ CREATE TABLE IF NOT EXISTS `pipeline_project_snapshots` (
   KEY `idx_pipeline_project_status` (`sync_id`, `project_status`),
   KEY `idx_pipeline_project_type` (`sync_id`, `project_type`),
   KEY `idx_pipeline_project_health` (`sync_id`, `health`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `pipeline_person_snapshots` (
+  `sync_id` CHAR(36) NOT NULL,
+  `user_id` VARCHAR(200) NOT NULL,
+  `user_name` VARCHAR(200) NULL,
+  `department_name` VARCHAR(200) NULL,
+  `department_path` VARCHAR(2000) NULL,
+  `lookup_status` VARCHAR(40) NOT NULL,
+  PRIMARY KEY (`sync_id`, `user_id`),
+  KEY `idx_pipeline_person_user` (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `pipeline_milestone_snapshots` (

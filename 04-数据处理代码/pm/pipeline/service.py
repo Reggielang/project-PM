@@ -5,6 +5,7 @@ small, display-oriented read model instead of copying every source field.
 """
 from __future__ import annotations
 
+import json
 from datetime import date, datetime
 
 import pandas as pd
@@ -15,6 +16,7 @@ from stage_resolution import (
     is_raw_material_project,
     resolve_project_stage,
 )
+from yida.forms import TABLES
 
 
 MILESTONES = (
@@ -27,6 +29,7 @@ MILESTONES = (
     ("approval", "产品获批", "总体进度目标时间-中国产品获批"),
 )
 RAW_MATERIAL_PROJECT_TYPES = {"API", "原料药", "辅料"}
+F1_PERSON_LABELS = ("项目负责人", *PERSONNEL_FIELDS)
 
 
 def _text(value):
@@ -68,17 +71,76 @@ def _rows(frame):
     return [] if frame is None or frame.empty else frame.to_dict("records")
 
 
-def _personnel_names(source):
-    """合并 F1 工艺、质量、药理人员；同一人跨角色仅保留一次。"""
+def _raw_member_ids(source, label):
+    """Read the EmployeeField paired ``*_id`` values from one F1 source row."""
+    raw = source.get("_raw")
+    if not isinstance(raw, dict):
+        return ()
+    field = TABLES["F1"].by_label.get(label)
+    if field is None:
+        return ()
+    value = raw.get(field.fid + "_id")
+    if isinstance(value, dict):
+        value = value.get("userId") or value.get("userid") or value.get("id")
+    values = value if isinstance(value, list) else [value]
+    result = []
+    for item in values:
+        if isinstance(item, dict):
+            item = item.get("userId") or item.get("userid") or item.get("id")
+        item = _text(item)
+        if item and item not in result:
+            result.append(item)
+    return tuple(result)
+
+
+def _member_pairs(source, label):
+    """Return display-name/``userid`` pairs without using names as identity."""
+    names = [name.strip() for name in (_text(source.get(label)) or "").split("、") if name.strip()]
+    ids = list(_raw_member_ids(source, label))
+    pairs = []
+    for index, name in enumerate(names):
+        user_id = ids[index] if index < len(ids) else None
+        pairs.append((name, user_id))
+    # A malformed EmployeeField should still retain IDs for directory lookup;
+    # the unmatched ID is kept with an empty display name and never displayed.
+    for user_id in ids[len(names):]:
+        pairs.append((None, user_id))
+    return tuple(pairs)
+
+
+def extract_person_user_ids(f1):
+    """Collect all F1 owner/member IDs and their display names for lookup."""
+    users = {}
+    for source in _rows(f1):
+        for label in F1_PERSON_LABELS:
+            for name, user_id in _member_pairs(source, label):
+                if user_id:
+                    users.setdefault(user_id, name or "")
+    return users
+
+
+def _project_people_pairs(source):
+    """Merge the three specialist fields by user ID, preserving F1 field order."""
     people = []
-    seen = set()
-    for field in PERSONNEL_FIELDS:
-        for name in (_text(source.get(field)) or "").split("、"):
-            name = name.strip()
-            if name and name not in seen:
-                seen.add(name)
-                people.append(name)
+    seen_ids = set()
+    seen_names_without_id = set()
+    for label in PERSONNEL_FIELDS:
+        for name, user_id in _member_pairs(source, label):
+            key = ("id", user_id) if user_id else ("name", name)
+            if (user_id and user_id in seen_ids) or (not user_id and name in seen_names_without_id):
+                continue
+            if user_id:
+                seen_ids.add(user_id)
+            elif name:
+                seen_names_without_id.add(name)
+            if name:
+                people.append((name, user_id))
     return tuple(people)
+
+
+def _json_text(value):
+    """Serialize a small list for the MySQL snapshot while keeping NULL for empty."""
+    return json.dumps(list(value), ensure_ascii=False, separators=(",", ":")) if value else None
 
 
 def _latest_by_project(rows):
@@ -179,7 +241,7 @@ def _milestone_rows(project, sync_id):
     return rows
 
 
-def build_pipeline_snapshot(f1, f2, f3, f5, sync_id=""):
+def build_pipeline_snapshot(f1, f2, f3, f5, sync_id="", directory=None):
     """Return normalized project rows, milestone rows, and source-data diagnostics.
 
     Status selection follows the confirmed business rule: 普通制剂 reads F1
@@ -219,7 +281,15 @@ def build_pipeline_snapshot(f1, f2, f3, f5, sync_id=""):
         health, health_reason = _health(usage_rate)
         latest = f2_by_project.get(project_code, {})
         latest_period = _text(latest.get("填报周期-周")) or _text(latest.get("填报周期-月"))
-        people = _personnel_names(source)
+        people_pairs = _project_people_pairs(source)
+        people = tuple(name for name, _user_id in people_pairs)
+        # Keep the list aligned with ``team_member_names``; null placeholders
+        # make a malformed/missing EmployeeField visible instead of shifting
+        # the next person's userid onto the wrong name.
+        people_user_ids = tuple(user_id for _name, user_id in people_pairs)
+        owner_pairs = _member_pairs(source, "项目负责人")
+        owner_user_id = next((user_id for _name, user_id in owner_pairs if user_id), None)
+        directory_row = (directory or {}).get(owner_user_id) if owner_user_id else None
 
         row = {
             "sync_id": sync_id,
@@ -237,8 +307,11 @@ def build_pipeline_snapshot(f1, f2, f3, f5, sync_id=""):
             "api_stage": project_status if is_raw_material_project(project_type) else None,
             "pipeline_type": _text((f5_row or {}).get("管线类型")),
             "owner_name": _text(source.get("项目负责人")),
+            "owner_user_id": owner_user_id,
+            "owner_department_name": _text((directory_row or {}).get("department_name")),
             "department_name": _text(source.get("项目负责科室")),
             "team_member_names": "、".join(people) if people else None,
+            "team_member_user_ids_json": _json_text(people_user_ids),
             "team_size": len(people) if people else None,
             "project_started_at": _datetime_text(source.get("立项通过时间")),
             "approved_budget_yuan": budget,

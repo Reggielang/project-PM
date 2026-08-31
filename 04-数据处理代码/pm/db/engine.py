@@ -28,11 +28,15 @@ PIPELINE_PROJECT_COLUMNS = (
     "sync_id", "project_code", "source_f1_instance_id", "source_f5_instance_id",
     "project_name", "english_name", "dosage_form", "treatment_area", "project_type",
     "project_status", "status_source", "formulation_stage", "api_stage", "pipeline_type",
-    "owner_name", "department_name", "team_member_names", "team_size", "project_started_at",
+    "owner_name", "owner_user_id", "owner_department_name", "department_name",
+    "team_member_names", "team_member_user_ids_json", "team_size", "project_started_at",
     "approved_budget_yuan", "actual_usage_yuan", "budget_usage_rate", "overspend_yuan",
     "health", "health_reason", "latest_update_period", "latest_stage_update",
     "latest_next_milestone", "latest_corrective_action", "source_f1_modified_at",
     "source_f2_modified_at", "source_f5_modified_at",
+)
+PIPELINE_PERSON_COLUMNS = (
+    "sync_id", "user_id", "user_name", "department_name", "department_path", "lookup_status",
 )
 PIPELINE_MILESTONE_COLUMNS = (
     "sync_id", "project_code", "milestone_code", "milestone_name", "target_date",
@@ -86,6 +90,26 @@ def _ensure_dashboard_columns(cur):
         },
         "v4_cost": {
             "stage_domain": "VARCHAR(30) NULL AFTER `project_stage`",
+        },
+    }
+    migrated = 0
+    for table, columns in required.items():
+        cur.execute(f"SHOW COLUMNS FROM `{table}`")
+        existing = {row["Field"] for row in cur.fetchall()}
+        for column, definition in columns.items():
+            if column not in existing:
+                cur.execute(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {definition}")
+                migrated += 1
+    return migrated
+
+
+def _ensure_pipeline_columns(cur):
+    """Add userid and resolved owner department columns to existing snapshots."""
+    required = {
+        "pipeline_project_snapshots": {
+            "owner_user_id": "VARCHAR(200) NULL AFTER `owner_name`",
+            "owner_department_name": "VARCHAR(200) NULL AFTER `owner_user_id`",
+            "team_member_user_ids_json": "TEXT NULL AFTER `team_member_names`",
         },
     }
     migrated = 0
@@ -188,6 +212,7 @@ def init_db(verbose=True):
                 + _ensure_ai_report_columns(cur)
                 + _ensure_api_job_columns(cur)
                 + _ensure_dashboard_columns(cur)
+                + _ensure_pipeline_columns(cur)
             )
     finally:
         conn.close()
@@ -265,7 +290,7 @@ def _insert_rows(cur, table, columns, rows):
     )
 
 
-def save_pipeline_snapshot(*, sync_id, source_rows, projects, milestones, quality):
+def save_pipeline_snapshot(*, sync_id, source_rows, projects, milestones, quality, persons=None):
     """Publish one pipeline snapshot atomically after all detail rows are stored.
 
     A run becomes visible to the page only after the project and milestone rows
@@ -299,6 +324,7 @@ def save_pipeline_snapshot(*, sync_id, source_rows, projects, milestones, qualit
             )
             _insert_rows(cur, "pipeline_project_snapshots", PIPELINE_PROJECT_COLUMNS, projects)
             _insert_rows(cur, "pipeline_milestone_snapshots", PIPELINE_MILESTONE_COLUMNS, milestones)
+            _insert_rows(cur, "pipeline_person_snapshots", PIPELINE_PERSON_COLUMNS, persons or [])
             cur.execute(
                 """
                 UPDATE `pipeline_sync_runs`
@@ -347,7 +373,20 @@ def fetch_latest_pipeline_snapshot():
                 """,
                 [run["sync_id"]],
             )
-            return {"run": run, "projects": projects, "milestones": cur.fetchall()}
+            milestones = cur.fetchall()
+            cur.execute(
+                """
+                SELECT * FROM `pipeline_person_snapshots`
+                WHERE `sync_id`=%s ORDER BY `user_id`
+                """,
+                [run["sync_id"]],
+            )
+            return {
+                "run": run,
+                "projects": projects,
+                "milestones": milestones,
+                "persons": cur.fetchall(),
+            }
     finally:
         conn.close()
 

@@ -7,6 +7,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
+from pipeline.web import build_pipeline_payload
+
 
 TEMPLATE_PATH = Path(__file__).with_name("templates") / "dashboard.html"
 
@@ -95,9 +97,45 @@ def _stage_cost_rows(tables):
     )
 
 
-def build_dashboard_payload(tables, served_at):
+def _pipeline_people_for_dashboard(snapshot, served_at):
+    """Adapt the pipeline people read model to the legacy dashboard chart keys."""
+    if not snapshot:
+        return None
+    people = build_pipeline_payload(snapshot, served_at).get("people", {})
+    departments = []
+    for row in people.get("departmentRows", []):
+        project_count = _number(row.get("projectCount"))
+        member_count = _number(row.get("memberCount"))
+        departments.append({
+            "department": row.get("departmentName"),
+            "project_count": project_count,
+            "unique_owner_count": member_count,
+            "projects_per_owner": round(project_count / member_count, 4) if member_count else None,
+            "saturation": "饱和" if member_count and project_count / member_count > 3 else "正常",
+        })
+    members = [{
+        "member_name": row.get("memberName"),
+        "department": row.get("departmentName"),
+        "project_count": row.get("projectCount"),
+        "active_project_count": row.get("activeProjectCount"),
+        "risk_project_count": row.get("riskProjectCount"),
+    } for row in people.get("memberRows", [])]
+    return {
+        "department": departments,
+        "member": members,
+        "projectTeam": [],
+        "quality": people,
+    }
+
+
+def build_dashboard_payload(tables, served_at, pipeline_snapshot=None):
     """Expose only derived dashboard tables to the page, never source forms."""
     kpi_rows = _rows(tables, "kpi_overview")
+    pipeline_people = _pipeline_people_for_dashboard(pipeline_snapshot, served_at)
+    people = pipeline_people or {
+        "department": _department_rows(tables),
+        "projectTeam": _rows(tables, "v3_project_team"),
+    }
     return {
         "servedAt": served_at,
         "kpi": kpi_rows[0] if kpi_rows else {},
@@ -114,10 +152,7 @@ def build_dashboard_payload(tables, served_at):
             "heatmap": _rows(tables, "v2_heatmap"),
             "forecast": _rows(tables, "v2_roll_forecast"),
         },
-        "people": {
-            "department": _department_rows(tables),
-            "projectTeam": _rows(tables, "v3_project_team"),
-        },
+        "people": people,
         "cost": {
             "project": _rows(tables, "v4_cost"),
             "stage": _stage_cost_rows(tables),
@@ -127,9 +162,9 @@ def build_dashboard_payload(tables, served_at):
     }
 
 
-def render_dashboard_page(tables, served_at):
+def render_dashboard_page(tables, served_at, pipeline_snapshot=None):
     payload = json.dumps(
-        build_dashboard_payload(tables, served_at),
+        build_dashboard_payload(tables, served_at, pipeline_snapshot),
         ensure_ascii=False,
         separators=(",", ":"),
     )
