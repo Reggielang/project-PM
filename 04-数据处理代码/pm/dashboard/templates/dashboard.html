@@ -161,8 +161,8 @@
 
       <section class="tab-panel" id="people-panel" role="tabpanel">
         <div class="panel-grid">
-          <article class="panel"><h3 class="panel-title">科室项目数分布</h3><div id="dept-chart"></div></article>
-          <article class="panel"><h3 class="panel-title">成员人均项目数</h3><div id="per-owner-chart"></div></article>
+          <article class="panel"><h3 class="panel-title">人员所属科室项目覆盖</h3><div id="dept-chart"></div></article>
+          <article class="panel"><h3 class="panel-title">成员项目数</h3><div id="per-owner-chart"></div></article>
           <article class="panel"><h3 class="panel-title">每项目人数分布</h3><div id="team-chart"></div></article>
           <article class="panel"><h3 class="panel-title">科室饱和度</h3><div id="saturation-chart"></div></article>
         </div>
@@ -312,7 +312,8 @@
       set('forecast-table', table([['project_code','项目代码'],['approval_target_date','目标日期'],['estimated_approval_date','预计日期'],['estimated_delay_days','延迟天数']], rows(data.progress?.forecast), { estimated_delay_days: (v) => `<span class="pill ${Number(v) > 30 ? 'danger' : 'warn'}">${num(v)} 天</span>` }));
       set('lag-table', table([['project_code','项目代码'],['stage','阶段'],['deviation_days','偏差天数'],['risk_level','风险等级'],['rag','RAG']], rows(data.progress?.lagList), { deviation_days: (v) => `<span class="pill ${Number(v) > 30 ? 'danger' : 'warn'}">${num(v)} 天</span>` }));
       set('dept-chart', bars(rows(data.people?.department), 'department', 'project_count'));
-      set('per-owner-chart', bars(rows(data.people?.department), 'department', 'projects_per_owner', (v) => num(v, 1)));
+      const memberRows = rows(data.people?.member);
+      set('per-owner-chart', bars(memberRows.length ? memberRows : rows(data.people?.department), memberRows.length ? 'member_name' : 'department', memberRows.length ? 'project_count' : 'projects_per_owner', memberRows.length ? num : (v) => num(v, 1)));
       set('team-chart', bars(rows(data.people?.projectTeam), 'project_code', 'team_size', num));
       set('saturation-chart', donut(rows(data.people?.department), 'department', 'project_count'));
       set('stage-cost-chart', rateColumns(rows(data.cost?.stage), 'project_stage', 'budget_usage_rate'));

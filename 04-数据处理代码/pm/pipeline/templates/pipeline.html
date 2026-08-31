@@ -186,7 +186,7 @@
         '<div class="detail-grid">' +
         detail('项目编码', project.project_code) + detail('项目类型', project.project_type) +
         detail('当前业务状态', project.project_status) + detail('状态来源', sourceLabel(project)) +
-        detail('负责人', project.owner_name) + detail('负责科室', project.department_name) +
+        detail('负责人', project.owner_name) + detail('负责人所属科室', project.owner_department_name || '待匹配') + detail('项目负责科室', project.department_name) +
         detail('项目成员', project.team_member_names) + detail('团队人数', project.team_size === null || project.team_size === undefined ? '未配置' : project.team_size + ' 人') +
         detail('立项通过时间', displayDate(project.project_started_at)) + '</div>' +
         '<h3 class="modal-section">成本执行</h3><div class="cost-grid">' +
@@ -316,7 +316,10 @@
       const notes = [];
       if (number(people.missingPersonnelProjectCount)) notes.push('<li><b>' + number(people.missingPersonnelProjectCount) + '</b> 项未配置工艺、质量、药理人员。</li>');
       if (number(people.missingOwnerProjectCount)) notes.push('<li><b>' + number(people.missingOwnerProjectCount) + '</b> 项未配置项目负责人。</li>');
+      if (number(people.missingOwnerDepartmentProjectCount)) notes.push('<li><b>' + number(people.missingOwnerDepartmentProjectCount) + '</b> 项负责人未解析到钉钉所属科室。</li>');
       if (number(people.missingDepartmentProjectCount)) notes.push('<li><b>' + number(people.missingDepartmentProjectCount) + '</b> 项未配置负责科室，已单列为“负责科室未配置”。</li>');
+      if (number(people.missingMemberUserIdCount)) notes.push('<li><b>' + number(people.missingMemberUserIdCount) + '</b> 名项目成员缺少 userid，未按姓名推断科室。</li>');
+      if (number(people.missingMemberDepartmentCount)) notes.push('<li><b>' + number(people.missingMemberDepartmentCount) + '</b> 名项目成员未解析到钉钉所属科室，已单列为“人员科室待匹配”。</li>');
       if (!notes.length) notes.push('<li>三类项目成员、项目负责人和负责科室字段在当前快照中均已配置。</li>');
       notes.push('<li>当前仅可计算项目数量；没有人员产能或工时来源，不展示负荷百分比。</li>');
       $('people-quality').innerHTML = notes.join('');

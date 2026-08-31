@@ -93,6 +93,39 @@ class DashboardWebTests(unittest.TestCase):
         self.assertEqual(stages[1]["cumulative_actual_usage"], 160)
         self.assertEqual(stages[1]["budget_usage_rate"], round(160 / 300, 4))
 
+    def test_dashboard_people_use_pipeline_userid_departments_when_snapshot_exists(self):
+        payload = build_dashboard_payload(
+            {},
+            "2026-08-25T10:00:00+08:00",
+            {
+                "run": {"sync_id": "sync-people", "quality_json": "{}"},
+                "projects": [{
+                    "project_code": "P-001",
+                    "project_name": "项目一",
+                    "project_type": "普通制剂",
+                    "project_status": "研发中",
+                    "health": "GREEN",
+                    "approved_budget_yuan": 100,
+                    "actual_usage_yuan": 10,
+                    "overspend_yuan": 0,
+                    "owner_name": "负责人",
+                    "team_member_names": "成员甲",
+                    "team_member_user_ids_json": '["user-1"]',
+                }],
+                "milestones": [],
+                "persons": [{
+                    "user_id": "user-1",
+                    "user_name": "成员甲",
+                    "department_name": "化学研究三室",
+                    "lookup_status": "OK",
+                }],
+            },
+        )
+
+        self.assertEqual(payload["people"]["member"][0]["member_name"], "成员甲")
+        self.assertEqual(payload["people"]["member"][0]["department"], "化学研究三室")
+        self.assertEqual(payload["people"]["department"][0]["department"], "化学研究三室")
+
 
 if __name__ == "__main__":
     unittest.main()
