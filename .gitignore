@@ -1,6 +1,4 @@
 assets/*
-# The released F7 workbook is a read-only layout master packaged with the image.
-!assets/新版F7模板.xlsx
 # Local secrets
 .env
 .env.local
