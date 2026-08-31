@@ -5,6 +5,7 @@
 import hashlib
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -37,6 +38,9 @@ PIPELINE_PROJECT_COLUMNS = (
 )
 PIPELINE_PERSON_COLUMNS = (
     "sync_id", "user_id", "user_name", "department_name", "department_path", "lookup_status",
+)
+DINGTALK_DIRECTORY_COLUMNS = (
+    "user_id", "user_name", "department_name", "department_path", "lookup_status", "last_synced_at",
 )
 PIPELINE_MILESTONE_COLUMNS = (
     "sync_id", "project_code", "milestone_code", "milestone_name", "target_date",
@@ -251,6 +255,81 @@ def upsert_many(table, rows):
     return n
 
 
+def upsert_person_directory(rows):
+    """Upsert reusable DingTalk directory rows keyed only by ``user_id``."""
+    if not rows:
+        return 0
+    normalized = []
+    synced_at = datetime.now().replace(microsecond=0)
+    for row in rows:
+        user_id = str(row.get("user_id") or "").strip()
+        if not user_id:
+            continue
+        normalized.append({
+            "user_id": user_id,
+            "user_name": row.get("user_name"),
+            "department_name": row.get("department_name"),
+            "department_path": row.get("department_path"),
+            "lookup_status": row.get("lookup_status") or "LOOKUP_FAILED",
+            "last_synced_at": row.get("last_synced_at") or synced_at,
+        })
+    if not normalized:
+        return 0
+    cols = list(DINGTALK_DIRECTORY_COLUMNS)
+    placeholders = ",".join(["%s"] * len(cols))
+    # A transient lookup failure must not erase the last known department.
+    # Successful and explicit no-lab results replace the department fields;
+    # other statuses only advance status/timestamp and retain old values.
+    update = ",".join([
+        "`user_name`=VALUES(`user_name`)",
+        "`department_name`=IF(VALUES(`lookup_status`) IN ('OK','NO_LAB_DEPARTMENT'), "
+        "VALUES(`department_name`), `department_name`)",
+        "`department_path`=IF(VALUES(`lookup_status`) IN ('OK','NO_LAB_DEPARTMENT'), "
+        "VALUES(`department_path`), `department_path`)",
+        "`lookup_status`=VALUES(`lookup_status`)",
+        "`last_synced_at`=VALUES(`last_synced_at`)",
+    ])
+    sql = (
+        "INSERT INTO `dingtalk_person_directory` "
+        f"(`{'`,`'.join(cols)}`) VALUES ({placeholders}) "
+        f"ON DUPLICATE KEY UPDATE {update}"
+    )
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.executemany(
+                sql,
+                [[_to_native(row[column]) for column in cols] for row in normalized],
+            )
+            return len(normalized)
+    finally:
+        conn.close()
+
+
+def fetch_person_directory(user_ids=None):
+    """Read cached directory rows, optionally restricted to a userid set."""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            if user_ids is None:
+                cur.execute(
+                    "SELECT * FROM `dingtalk_person_directory` ORDER BY `user_id`"
+                )
+            else:
+                ids = [str(value).strip() for value in user_ids if str(value).strip()]
+                if not ids:
+                    return []
+                placeholders = ",".join(["%s"] * len(ids))
+                cur.execute(
+                    "SELECT * FROM `dingtalk_person_directory` "
+                    f"WHERE `user_id` IN ({placeholders}) ORDER BY `user_id`",
+                    ids,
+                )
+            return cur.fetchall()
+    finally:
+        conn.close()
+
+
 def _fetch_dashboard_tables(table_names, allowed_names):
     names = tuple(table_names)
     unknown = set(names) - set(allowed_names)
@@ -304,6 +383,11 @@ def save_pipeline_snapshot(*, sync_id, source_rows, projects, milestones, qualit
     if len(milestones) != len(projects) * 7:
         raise ValueError("Pipeline snapshot must contain seven milestones per project.")
 
+    # The refresh service normally adds this field, but the persistence layer
+    # owns the batch boundary.  Rebind every directory row here so a caller
+    # cannot accidentally insert a NULL sync_id or mix people between runs.
+    person_rows = [{**row, "sync_id": sync_id} for row in (persons or [])]
+
     conn = get_conn()
     try:
         conn.begin()
@@ -324,7 +408,7 @@ def save_pipeline_snapshot(*, sync_id, source_rows, projects, milestones, qualit
             )
             _insert_rows(cur, "pipeline_project_snapshots", PIPELINE_PROJECT_COLUMNS, projects)
             _insert_rows(cur, "pipeline_milestone_snapshots", PIPELINE_MILESTONE_COLUMNS, milestones)
-            _insert_rows(cur, "pipeline_person_snapshots", PIPELINE_PERSON_COLUMNS, persons or [])
+            _insert_rows(cur, "pipeline_person_snapshots", PIPELINE_PERSON_COLUMNS, person_rows)
             cur.execute(
                 """
                 UPDATE `pipeline_sync_runs`

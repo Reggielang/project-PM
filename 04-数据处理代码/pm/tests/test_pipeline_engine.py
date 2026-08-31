@@ -89,6 +89,67 @@ class PipelineSnapshotPersistenceTests(unittest.TestCase):
         self.assertIn("SET `status`='PUBLISHED'", statements[3])
 
     @patch("db.engine.get_conn")
+    def test_person_rows_are_bound_to_the_snapshot_sync_id(self, get_conn):
+        conn = _Connection()
+        get_conn.return_value = conn
+        project = {column: None for column in engine.PIPELINE_PROJECT_COLUMNS}
+        project.update({
+            "sync_id": "sync-002",
+            "project_code": "FORM-002",
+            "project_name": "制剂项目",
+            "project_type": "普通制剂",
+            "project_status": "注册审评",
+            "status_source": "F1.项目阶段",
+            "health": "GREEN",
+            "health_reason": "成本执行正常",
+        })
+        milestones = []
+        for index in range(7):
+            row = {column: None for column in engine.PIPELINE_MILESTONE_COLUMNS}
+            row.update({
+                "sync_id": "sync-002", "project_code": "FORM-002",
+                "milestone_code": f"m{index}", "milestone_name": f"节点{index}",
+                "is_completed": 0, "is_current": int(index == 0),
+            })
+            milestones.append(row)
+
+        engine.save_pipeline_snapshot(
+            sync_id="sync-002",
+            source_rows={"F1": 1, "F2": 0, "F3": 0, "F5": 0},
+            projects=[project],
+            milestones=milestones,
+            quality={},
+            persons=[{
+                "user_id": "user-1", "user_name": "成员甲",
+                "department_name": "化学研究一室", "lookup_status": "OK",
+            }],
+        )
+
+        person_insert = conn.cursor_value.calls[3]
+        self.assertIn("pipeline_person_snapshots", person_insert[1])
+        self.assertEqual(person_insert[2][0][0], "sync-002")
+
+    @patch("db.engine.get_conn")
+    def test_upsert_person_directory_is_keyed_by_userid(self, get_conn):
+        conn = _Connection()
+        get_conn.return_value = conn
+
+        count = engine.upsert_person_directory([{
+            "user_id": "user-1",
+            "user_name": "成员甲",
+            "department_name": "化学研究一室",
+            "department_path": "药物研究院-化学研究一室",
+            "lookup_status": "OK",
+        }])
+
+        self.assertEqual(count, 1)
+        statement = conn.cursor_value.calls[0]
+        self.assertIn("dingtalk_person_directory", statement[1])
+        self.assertEqual(statement[2][0][0], "user-1")
+        self.assertIn("ON DUPLICATE KEY UPDATE", statement[1])
+        self.assertIn("NO_LAB_DEPARTMENT", statement[1])
+
+    @patch("db.engine.get_conn")
     def test_empty_project_snapshot_is_rejected_before_opening_a_connection(self, get_conn):
         with self.assertRaisesRegex(ValueError, "at least one project"):
             engine.save_pipeline_snapshot(

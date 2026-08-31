@@ -197,6 +197,21 @@ CREATE TABLE IF NOT EXISTS `pipeline_person_snapshots` (
   KEY `idx_pipeline_person_user` (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- Reusable DingTalk directory cache.  Unlike pipeline_person_snapshots this
+-- table is not tied to a dashboard refresh, so a refresh never needs to call
+-- DingTalk synchronously.
+CREATE TABLE IF NOT EXISTS `dingtalk_person_directory` (
+  `user_id` VARCHAR(200) NOT NULL,
+  `user_name` VARCHAR(200) NULL,
+  `department_name` VARCHAR(200) NULL,
+  `department_path` VARCHAR(2000) NULL,
+  `lookup_status` VARCHAR(40) NOT NULL,
+  `last_synced_at` DATETIME NOT NULL,
+  PRIMARY KEY (`user_id`),
+  KEY `idx_dingtalk_directory_synced` (`last_synced_at`),
+  KEY `idx_dingtalk_directory_department` (`department_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS `pipeline_milestone_snapshots` (
   `sync_id` CHAR(36) NOT NULL,
   `project_code` VARCHAR(100) NOT NULL,

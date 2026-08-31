@@ -753,8 +753,14 @@ DINGTALK_F7_COMMAND_USER_IDS=
 Compose 启动：
 
 ```text
-docker compose up -d --build api worker bot
+docker compose up -d --build api worker directory-sync bot
 ```
+
+`directory-sync` is an independent process. It reads F1 and refreshes the
+userid-to-department cache once per day by default; configure
+`PM_DIRECTORY_SYNC_INTERVAL_SECONDS=86400` and
+`PM_DIRECTORY_SYNC_ON_START=true` in the server `.env`. Dashboard refreshes
+only read this MySQL cache and do not call DingTalk directly.
 
 ## 七、已删除：F7 外部填报、私有浏览与旧版 Excel 回写
 

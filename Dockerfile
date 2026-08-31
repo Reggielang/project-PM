@@ -1,4 +1,4 @@
-# Runtime image for both the HTTP API and the independent durable worker.
+# Runtime image shared by the HTTP API, queue worker, bot, and daily directory worker.
 FROM python:3.12-slim
 
 WORKDIR /app/pm
