@@ -241,6 +241,22 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn('id="owner-load"', html)
         self.assertIn('id="project-dialog"', html)
 
+    def test_render_keeps_business_explanation_next_to_each_dashboard_block(self):
+        html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
+
+        self.assertGreaterEqual(html.count('class="business-definition"'), 10)
+        self.assertIn('从左到右表示项目推进顺序', html)
+        self.assertIn('实际花费占计划投入的比例', html)
+        self.assertNotIn('F1 / F2 / F3 / F5 · 只读展示', html)
+
+    def test_render_exposes_cost_and_data_quality_warning_center_without_progress_claims(self):
+        html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
+
+        self.assertIn('id="warning-center"', html)
+        self.assertIn('id="warning-list"', html)
+        self.assertIn('成本风险预警', html)
+        self.assertIn('进度风险暂不可判定', html)
+
 
 if __name__ == "__main__":
     unittest.main()
