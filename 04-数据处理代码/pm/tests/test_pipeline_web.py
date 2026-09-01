@@ -257,6 +257,17 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn('成本风险预警', html)
         self.assertIn('进度风险暂不可判定', html)
 
+    def test_render_exposes_person_project_drilldown_and_keeps_department_content_outside_header(self):
+        html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
+
+        self.assertIn('id="person-dialog"', html)
+        self.assertIn('data-person-key', html)
+        self.assertIn('function openPerson(', html)
+        self.assertIn(
+            '<div class="card-header"><div><h2 class="card-title">科室覆盖</h2></div></div><div id="department-load"',
+            html,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
