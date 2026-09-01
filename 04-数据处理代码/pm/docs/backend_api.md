@@ -27,7 +27,7 @@
 | --- | --- | --- | --- | --- |
 | GET | `/healthz` | 无 | 无 | 检查 API 进程是否存活 |
 | GET | `/readyz` | 无 | 无 | 检查 API 配置和 MySQL 是否可用 |
-| POST | `/api/v1/dashboard/refresh` | 无 | `X-API-Key` | 异步刷新宜搭数据、驾驶舱指标与研发管线快照 |
+| POST | `/api/v1/dashboard/refresh` | 无 | `X-API-Key` | 手动异步刷新宜搭数据、驾驶舱指标与研发管线快照（生产环境另有每小时定时刷新） |
 | GET | `/pipeline` | 无 | 无 | 读取最新完整快照的研发管线动态看板（仅限受控内网访问） |
 | GET | `/api/v1/dashboard/snapshot/rows` | 无 | `X-API-Key` | 一次返回驾驶舱快照行，供宜搭自动化写入本地表 |
 | POST | `/api/v1/reports` | JSON | `X-API-Key` | 先刷新数据，再生成报告 |
@@ -126,6 +126,22 @@ Headers：
   "jobId": "6c3b8a2a-4f44-4d70-bf14-3d7c0c9b9e01",
   "status": "QUEUED"
 }
+```
+
+除手动调用接口外，Compose 还会启动独立的 `dashboard-refresh` 定时服务。
+该服务默认启动时执行一次，之后每小时执行一次同样的 `refresh_dashboard()`
+逻辑；它仍读取宜搭 F1/F2/F3/F5 并将计算结果写入 MySQL，不占用 API 任务
+worker。可在服务器 `.env` 中调整：
+
+```dotenv
+PM_DASHBOARD_REFRESH_INTERVAL_SECONDS=3600
+PM_DASHBOARD_REFRESH_ON_START=true
+```
+
+查看定时刷新日志：
+
+```text
+docker compose logs -f dashboard-refresh
 ```
 
 ### 3.2 读取驾驶舱快照行
@@ -754,7 +770,7 @@ DINGTALK_F7_COMMAND_USER_IDS=
 Compose 启动：
 
 ```text
-docker compose up -d --build api worker directory-sync bot
+docker compose up -d --build api worker dashboard-refresh directory-sync f7-sync bot
 ```
 
 `directory-sync` is an independent process. It reads F1 and refreshes the
