@@ -132,6 +132,37 @@ class PipelineSnapshotTests(unittest.TestCase):
         self.assertEqual(project["team_member_names"], "工艺甲、质量兼任、药理甲")
         self.assertEqual(project["team_member_user_ids_json"], '["process-user-1","shared-user-1","pharm-user-1"]')
 
+    def test_deduplicates_f1_project_codes_using_latest_modified_row(self):
+        f1 = pd.DataFrame([
+            {
+                "inst_id": "F1-AV319-OLD",
+                "项目代码": "AV319",
+                "产品名称": "旧项目名称",
+                "项目类型": "普通制剂",
+                "制剂项目阶段": "研发中",
+                "_modified_time": "2026-08-01 10:00:00",
+            },
+            {
+                "inst_id": "F1-AV319-NEW",
+                "项目代码": "AV319",
+                "产品名称": "新项目名称",
+                "项目类型": "普通制剂",
+                "制剂项目阶段": "注册审评",
+                "_modified_time": "2026-08-02 10:00:00",
+            },
+        ])
+
+        projects, milestones, quality = build_pipeline_snapshot(
+            f1, pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
+        )
+
+        self.assertEqual(len(projects), 1)
+        self.assertEqual(projects[0]["source_f1_instance_id"], "F1-AV319-NEW")
+        self.assertEqual(projects[0]["project_name"], "新项目名称")
+        self.assertEqual(len(milestones), 7)
+        self.assertEqual(quality["f1_duplicate_project_code_count"], 1)
+        self.assertEqual(quality["f1_duplicate_project_codes"], ["AV319"])
+
 
 if __name__ == "__main__":
     unittest.main()

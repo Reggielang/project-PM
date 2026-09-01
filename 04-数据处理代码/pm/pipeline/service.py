@@ -71,6 +71,38 @@ def _rows(frame):
     return [] if frame is None or frame.empty else frame.to_dict("records")
 
 
+def _latest_f1_by_project(rows):
+    """Keep one F1 row per project code and report duplicate source rows.
+
+    F1 is the project master, while ``pipeline_project_snapshots`` has one
+    row per ``(sync_id, project_code)``.  When YiDa contains the same code
+    more than once, retain the latest modified row; use ``inst_id`` as a
+    deterministic tie-breaker instead of merging business fields.
+    """
+    selected = {}
+    duplicate_codes = set()
+    missing_code_count = 0
+
+    def rank(row):
+        return (
+            _text(row.get("_modified_time")) or "",
+            _text(row.get("inst_id")) or "",
+        )
+
+    for row in rows:
+        code = _text(row.get("项目代码"))
+        if not code:
+            missing_code_count += 1
+            continue
+        current = selected.get(code)
+        if current is not None:
+            duplicate_codes.add(code)
+        if current is None or rank(row) >= rank(current):
+            selected[code] = row
+
+    return list(selected.values()), sorted(duplicate_codes), missing_code_count
+
+
 def _raw_member_ids(source, label):
     """Read the EmployeeField paired ``*_id`` values from one F1 source row."""
     raw = source.get("_raw")
@@ -248,20 +280,18 @@ def build_pipeline_snapshot(f1, f2, f3, f5, sync_id="", directory=None):
     项目阶段, while API rows read F5 原料药项目阶段 (or its populated legacy
     sibling 原料药研发阶段).  The caller persists this result atomically.
     """
-    f1_rows = _rows(f1)
+    f1_rows, duplicate_f1_codes, missing_code_count = _latest_f1_by_project(_rows(f1))
     f1_codes = {_text(row.get("项目代码")) for row in f1_rows if _text(row.get("项目代码"))}
     f2_by_project = _latest_by_project(_rows(f2))
     cost_by_project = _cost_by_project(_rows(f3))
     f5_by_code, duplicate_f5_codes = _f5_by_product_code(_rows(f5))
     projects = []
     milestones = []
-    missing_code_count = 0
     api_stage_missing_count = 0
 
     for source in f1_rows:
         project_code = _text(source.get("项目代码"))
         if not project_code:
-            missing_code_count += 1
             continue
         project_type = _text(source.get("项目类型")) or "未填写"
         f5_row = f5_by_code.get(project_code)
@@ -333,6 +363,8 @@ def build_pipeline_snapshot(f1, f2, f3, f5, sync_id="", directory=None):
 
     return projects, milestones, {
         "f1_missing_project_code_count": missing_code_count,
+        "f1_duplicate_project_code_count": len(duplicate_f1_codes),
+        "f1_duplicate_project_codes": duplicate_f1_codes,
         "f3_unmatched_project_count": len(set(cost_by_project) - f1_codes),
         "f2_unmatched_project_count": len(set(f2_by_project) - f1_codes),
         "f5_duplicate_product_code_count": len(duplicate_f5_codes),
