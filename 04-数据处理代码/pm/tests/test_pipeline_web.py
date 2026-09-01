@@ -268,6 +268,14 @@ class PipelineWebTests(unittest.TestCase):
             html,
         )
 
+    def test_render_uses_reference_typography_tokens_for_body_and_numbers(self):
+        html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
+
+        self.assertIn('--body: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", Arial, sans-serif;', html)
+        self.assertIn('--number: "Bahnschrift", "DIN Alternate", "Segoe UI", "Microsoft YaHei UI", sans-serif;', html)
+        self.assertIn('font: 14px/1.5 var(--body);', html)
+        self.assertIn('font: 760 34px/1 var(--number);', html)
+
 
 if __name__ == "__main__":
     unittest.main()
