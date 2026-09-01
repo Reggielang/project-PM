@@ -7,27 +7,28 @@
   <style>
     :root{--navy:#09294f;--navy-2:#0c3d71;--blue:#1677ff;--cyan:#10b8d6;--ink:#102544;--muted:#6680a3;--line:#d9e6f4;--bg:#eef7ff;--panel:#fff;--soft:#f6faff;--green:#109c72;--amber:#dd900d;--red:#dd4b55;--slate:#8494a8}
     *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Microsoft YaHei","PingFang SC",Arial,sans-serif} button,input,select{font:inherit} button{cursor:pointer}
-    .app{display:grid;grid-template-columns:304px minmax(0,1fr);min-height:100vh}.sidebar{position:sticky;top:0;height:100vh;padding:24px 18px;color:#cce4ff;background:linear-gradient(180deg,var(--navy),#0a315e 58%,#082545)}
-    .brand{display:flex;align-items:center;gap:12px;padding:0 8px 22px;border-bottom:1px solid rgba(202,228,255,.2)}.brand-mark{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:linear-gradient(145deg,#19c9e5,#1677ff);box-shadow:0 9px 22px rgba(20,172,230,.34);font-size:16px;font-weight:800;color:#fff}.brand-title{font-size:17px;font-weight:750;color:#fff}.brand-sub{font-size:12px;color:#8fbce7;margin-top:2px}.nav-label{margin:22px 8px 9px;font-size:12px;color:#87b5e3}
-    .nav{display:grid;gap:6px}.nav button{display:flex;align-items:center;gap:13px;width:100%;padding:14px 15px;border:0;border-left:3px solid transparent;border-radius:10px;background:transparent;color:#bedaf7;text-align:left;font-size:16px}.nav button:hover,.nav button.active{border-left-color:#20c7e8;background:linear-gradient(90deg,rgba(31,120,224,.52),rgba(31,120,224,.16));color:#fff}.nav-icon{width:20px;text-align:center;font-size:18px}.sidebar-status{position:absolute;right:22px;bottom:24px;left:22px;padding:15px;border:1px solid rgba(178,219,255,.23);border-radius:14px;background:rgba(1,25,54,.28)}.sidebar-status small{display:block;color:#8ab8e2}.sidebar-status strong{display:block;margin-top:4px;color:#fff;font-size:13px}.sidebar-status span{display:block;margin-top:7px;color:#a9d2f3;font-size:12px}.sidebar-status span:before{content:"●";margin-right:6px;color:#29d3a1}
+    .app{display:grid;grid-template-columns:264px minmax(0,1fr);min-height:100vh}.sidebar{position:sticky;top:0;height:100vh;padding:20px 14px;color:#cce4ff;background:linear-gradient(180deg,var(--navy),#0a315e 58%,#082545)}
+    .brand{display:flex;align-items:center;gap:10px;padding:0 6px 16px;border-bottom:1px solid rgba(202,228,255,.2)}.brand-mark{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;background:linear-gradient(145deg,#19c9e5,#1677ff);box-shadow:0 7px 18px rgba(20,172,230,.3);font-size:15px;font-weight:800;color:#fff}.brand-title{font-size:16px;font-weight:750;color:#fff}.brand-sub{font-size:11px;color:#8fbce7;margin-top:1px}.nav-label{margin:16px 6px 7px;font-size:12px;color:#87b5e3}
+    .nav{display:grid;gap:4px}.nav button{display:flex;align-items:center;gap:11px;width:100%;padding:11px 12px;border:0;border-left:3px solid transparent;border-radius:9px;background:transparent;color:#bedaf7;text-align:left;font-size:15px}.nav button:hover,.nav button.active{border-left-color:#20c7e8;background:linear-gradient(90deg,rgba(31,120,224,.52),rgba(31,120,224,.16));color:#fff}.nav-icon{width:18px;text-align:center;font-size:16px}.sidebar-status{position:absolute;right:16px;bottom:18px;left:16px;padding:13px;border:1px solid rgba(178,219,255,.23);border-radius:13px;background:rgba(1,25,54,.28)}.sidebar-status small{display:block;color:#8ab8e2}.sidebar-status strong{display:block;margin-top:4px;color:#fff;font-size:13px}.sidebar-status span{display:block;margin-top:6px;color:#a9d2f3;font-size:12px}.sidebar-status span:before{content:"●";margin-right:6px;color:#29d3a1}
     .main{min-width:0}.topbar{display:flex;align-items:center;justify-content:space-between;gap:18px;min-height:80px;padding:14px 36px;border-bottom:1px solid #d9e7f6;background:rgba(255,255,255,.82);backdrop-filter:blur(12px)}.eyebrow{color:#1165d9;font-size:12px;font-weight:800;letter-spacing:.9px;text-transform:uppercase}.topbar-title{margin-top:2px;font-size:15px;font-weight:700}.topbar-meta{display:flex;align-items:center;gap:18px;color:#67809f;font-size:12px}.topbar-meta b{color:#234466}.meta-dot{display:inline-block;width:7px;height:7px;margin-right:5px;border-radius:50%;background:#16b6d3}.refresh{display:inline-flex;align-items:center;gap:6px;padding:9px 13px;border:1px solid #bddcf4;border-radius:9px;background:#fff;color:#1264ca}.refresh:hover{background:#eef8ff}
     .content{padding:28px 32px 44px}.view{display:none}.view.is-active{display:block}.page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin:0 8px 22px}.page-head h1{margin:4px 0 5px;font-size:34px;line-height:1.2;letter-spacing:-1px}.page-head p{max-width:820px;margin:0;color:var(--muted);font-size:16px}.view-chip{margin-top:14px;padding:7px 12px;border:1px solid #cce6fb;border-radius:99px;background:#f4fbff;color:#1671bd;white-space:nowrap;font-size:12px}.view-chip:before{content:"●";margin-right:6px;color:#10b8d6}.empty-banner{margin:0 8px 18px;padding:14px 16px;border:1px solid #f0c675;border-radius:12px;background:#fffaf0;color:#80580d}.hidden{display:none!important}
     .card{border:1px solid var(--line);border-radius:16px;background:var(--panel);box-shadow:0 8px 24px rgba(38,89,145,.06)}.card-elevated{box-shadow:0 12px 28px rgba(38,89,145,.09)}.card-header{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:21px 24px 10px}.card-title{margin:0;font-size:18px}.card-header p{margin:3px 0 0;color:var(--muted);font-size:13px}.link-button{border:0;background:transparent;color:#116ad4;font-weight:700}.link-button:hover{text-decoration:underline}
     .pipeline-rail{position:relative;overflow:hidden;margin:0 8px 20px;padding:24px 28px 28px;border:1px solid #d8e7f5;border-top:4px solid #16b9d4;border-radius:18px;background:#fff;box-shadow:0 10px 28px rgba(38,89,145,.06)}.rail-title{display:flex;align-items:center;justify-content:space-between;gap:16px}.rail-title h2{margin:0;font-size:17px}.rail-note{color:var(--muted);font-size:13px}.rail-scroll{overflow:auto;padding:20px 0 2px}.stages{display:grid;grid-template-columns:repeat(7,minmax(118px,1fr));min-width:880px}.stage{position:relative;display:grid;gap:7px;padding:0 13px}.stage:not(:last-child):after{position:absolute;top:25px;left:77px;right:-31px;height:2px;background:#d6e6f7;content:""}.stage-count{position:relative;z-index:1;display:grid;place-items:center;width:52px;height:52px;border:2px solid #a9d5ff;border-radius:50%;background:#f2f8ff;color:#1563c8;font:700 23px Georgia,serif}.stage:nth-child(2n) .stage-count{border-color:#a8e7ed;background:#eafcff;color:#07849f}.stage:nth-child(5n) .stage-count{border-color:#ffd789;background:#fff8e7;color:#b57609}.stage:nth-child(6n) .stage-count{border-color:#ffb7bd;background:#fff0f1;color:#c6424d}.stage-name{font-weight:750}.stage-desc{color:var(--muted);font-size:12px}
+    .warning-center{margin:0 8px 20px;border:1px solid #f1d8ab;border-top:4px solid var(--amber);border-radius:18px;background:#fffdf8;box-shadow:0 10px 28px rgba(112,79,20,.06)}.warning-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;padding:21px 24px 8px}.warning-head h2{margin:0;font-size:18px}.warning-head p{margin:3px 0 0;color:#7a6845;font-size:13px}.warning-scope{padding:6px 10px;border-radius:99px;background:#fff3dc;color:#986310;white-space:nowrap;font-size:12px}.warning-summary-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:10px 24px 18px}.warning-summary{min-height:104px;padding:14px 15px;border:1px solid #e4eaf1;border-radius:12px;background:#fff}.warning-summary.red{border-top:3px solid var(--red)}.warning-summary.amber{border-top:3px solid var(--amber)}.warning-summary.slate{border-top:3px solid var(--slate)}.warning-summary.blue{border-top:3px solid var(--blue)}.warning-summary label{display:block;color:#607b9c;font-size:12px}.warning-summary strong{display:block;margin-top:7px;color:#23476f;font:700 27px/1 Georgia,"Times New Roman",serif}.warning-summary strong small{margin-left:3px;font:13px "Microsoft YaHei",sans-serif}.warning-summary span{display:block;margin-top:6px;color:#7086a2;font-size:12px}.warning-list-wrap{overflow:auto;border-top:1px solid #f1e5cf}.warning-level{font-weight:750}.warning-action{color:#546f8f}.warning-empty{padding:16px 24px;color:#6e829c;font-size:13px}
     .metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:0 8px 20px}.metric{position:relative;min-height:166px;padding:22px 24px;overflow:hidden}.metric:before{position:absolute;top:0;left:22px;width:46px;height:3px;border-radius:0 0 4px 4px;background:var(--blue);content:""}.metric:nth-child(2):before{background:var(--cyan)}.metric:nth-child(3):before{background:var(--red)}.metric:nth-child(4):before{background:var(--green)}.metric-label{color:#6680a3;font-size:14px}.metric-value{margin-top:10px;color:#0e3e79;font:42px/1 Georgia,"Times New Roman",serif}.metric-value small{margin-left:4px;font:16px "Microsoft YaHei",sans-serif}.metric-sub{margin-top:10px;color:#6680a3;font-size:13px}.metric-sub strong{color:#1767cf}.progress{height:6px;margin-top:13px;overflow:hidden;border-radius:999px;background:#e3edf7}.progress i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#1b79f3,#10bdd3)}
     .dashboard-grid{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(320px,.82fr);gap:18px;margin:0 8px}.stack{display:grid;gap:18px}.distribution{padding:4px 24px 24px}.distribution-row{display:grid;grid-template-columns:124px minmax(80px,1fr) 38px;align-items:center;gap:12px;margin:14px 0;color:#294a71}.track{height:10px;overflow:hidden;border-radius:999px;background:#edf3fa}.track i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#2588ef,#53c6dd)}.distribution-row:nth-child(3n) .track i{background:linear-gradient(90deg,#1696a7,#14b99b)}.distribution-row:nth-child(5n) .track i{background:linear-gradient(90deg,#dd9814,#f2bd4e)}.distribution-row b{text-align:right;color:#345b89;font-family:Georgia,serif}.health-list{padding:3px 24px 18px}.health-item{display:grid;grid-template-columns:13px minmax(0,1fr) auto;gap:11px;align-items:center;padding:10px 0}.health-dot{width:10px;height:10px;border-radius:50%}.health-item strong,.health-item span{display:block}.health-item span{margin-top:2px;color:var(--muted);font-size:12px}.health-item b{font:700 19px Georgia,serif}.health-foot{display:flex;gap:5px;margin:0 24px 22px;height:12px}.health-foot i{min-width:0;border-radius:2px}.budget-line{padding:5px 24px 22px}.budget-row{display:grid;grid-template-columns:136px auto;gap:9px;align-items:center;margin:14px 0;color:#3b5b7f}.budget-row strong{font-size:13px}.budget-row span{text-align:right;font-variant-numeric:tabular-nums;font-size:12px}.budget-bar{grid-column:1 / -1;height:8px;overflow:hidden;border-radius:99px;background:#eaf1f8}.budget-bar i{display:block;height:100%;border-radius:inherit;background:#2b8def}.budget-row.risk .budget-bar i{background:#e69a18}.inline-alert{display:flex;gap:12px;padding:17px 19px;border:1px solid #f0d395;border-radius:14px;background:#fffaf0;color:#6a572d}.alert-icon{display:grid;flex:none;place-items:center;width:25px;height:25px;border-radius:50%;background:#f9c95e;color:#72540d;font-weight:800}.inline-alert strong{display:block}.inline-alert p{margin:3px 0 0;color:#7d6840;font-size:13px}
-    .table-wrap{overflow:auto}table{width:100%;border-collapse:collapse}th{padding:12px 16px;background:#f7fbff;color:#597292;text-align:left;font-size:12px;font-weight:750;white-space:nowrap}td{padding:13px 16px;border-top:1px solid #eaf0f7;vertical-align:middle}.align-right{text-align:right}.project-row,.kanban-card{cursor:pointer}.project-row:hover{background:#f2f9ff}.project-row:focus,.kanban-card:focus{outline:2px solid #55aaf4;outline-offset:-2px}.project-name{display:block;color:#173554;font-weight:750}.project-code{display:block;margin-top:2px;color:#7d92ae;font-size:12px}.tag{display:inline-flex;align-items:center;min-height:25px;padding:3px 9px;border-radius:99px;background:#edf4fb;color:#4b6b8d;font-size:12px;white-space:nowrap}.tag-blue{background:#e7f3ff;color:#1768c8}.tag-green{background:#e4f7ef;color:#087a59}.tag-amber{background:#fff3dc;color:#aa6802}.tag-red{background:#ffeaeb;color:#c23d47}.tag-slate{background:#edf0f4;color:#637489}.data-note{padding:14px 18px;color:#6c829e;font-size:12px}
+    .table-wrap{overflow:auto}table{width:100%;border-collapse:collapse}th{padding:12px 16px;background:#f7fbff;color:#597292;text-align:left;font-size:12px;font-weight:750;white-space:nowrap}td{padding:13px 16px;border-top:1px solid #eaf0f7;vertical-align:middle}.align-right{text-align:right}.project-row,.kanban-card{cursor:pointer}.project-row:hover{background:#f2f9ff}.project-row:focus,.kanban-card:focus{outline:2px solid #55aaf4;outline-offset:-2px}.project-name{display:block;color:#173554;font-weight:750}.project-code{display:block;margin-top:2px;color:#7d92ae;font-size:12px}.tag{display:inline-flex;align-items:center;min-height:25px;padding:3px 9px;border-radius:99px;background:#edf4fb;color:#4b6b8d;font-size:12px;white-space:nowrap}.tag-blue{background:#e7f3ff;color:#1768c8}.tag-green{background:#e4f7ef;color:#087a59}.tag-amber{background:#fff3dc;color:#aa6802}.tag-red{background:#ffeaeb;color:#c23d47}.tag-slate{background:#edf0f4;color:#637489}.data-note{padding:14px 18px;color:#6c829e;font-size:12px}.business-definition{margin:0 24px 20px;padding:10px 12px;border-left:3px solid #b9ddf5;background:#f7fbff;color:#58718e;font-size:12px;line-height:1.65}.business-definition strong{color:#2b557f}
     .project-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 8px 16px;padding:14px 16px;border:1px solid #dce9f5;border-radius:14px;background:#fff}.filter-select,.search-input{height:39px;border:1px solid #cbdced;border-radius:9px;padding:0 11px;background:#fff;color:#314f71}.filter-select:focus,.search-input:focus{outline:3px solid rgba(55,149,242,.16);border-color:#4d9fe9}.search-input{width:250px;margin-left:auto}.filter-clear{border:0;background:transparent;color:#1472ce}.project-count{margin-left:auto;color:#4d6988;white-space:nowrap}.stage-label{display:block;font-size:12px;color:#728aa9}.usage-risk{color:#c53f49;font-weight:750}
     .kanban{display:grid;grid-template-columns:repeat(7,minmax(230px,1fr));gap:14px;overflow:auto;padding:0 8px 10px}.kanban-column{min-height:290px;padding:12px;border:1px solid #dce8f4;border-radius:14px;background:#f9fcff}.kanban-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 4px 11px}.kanban-head h2{margin:0;font-size:15px}.kanban-head span{display:grid;place-items:center;min-width:24px;height:24px;border-radius:99px;background:#e8f3fe;color:#176dcc;font-size:12px;font-weight:700}.kanban-card{display:block;width:100%;margin:9px 0;padding:13px;border:1px solid #dce9f5;border-left:4px solid #2d88ec;border-radius:10px;background:#fff;text-align:left}.kanban-card.watch{border-left-color:var(--amber)}.kanban-card.risk{border-left-color:var(--red)}.kanban-card h3{margin:0;color:#1d3857;font-size:14px}.kanban-card p{margin:5px 0 9px;color:#7086a2;font-size:12px}.kanban-card footer{display:flex;justify-content:space-between;color:#607997;font-size:12px}
     .people-grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(320px,.85fr);gap:18px;margin:0 8px}.person{display:flex;align-items:center;gap:10px}.avatar{display:grid;place-items:center;width:29px;height:29px;border-radius:50%;background:#e0effe;color:#1768c8;font-style:normal;font-weight:800}.person b,.person span{display:block}.person span span{margin-top:1px;color:#7188a4;font-size:12px}.load-count{font-weight:750;color:#22476e}.quality-list{margin:0;padding:0;list-style:none}.quality-list li{margin:10px 0;color:#5c7390}.quality-list b{color:#315a87}
     .dialog-layer{display:none;position:fixed;z-index:30;inset:0;place-items:center;padding:24px;background:rgba(9,30,57,.48);backdrop-filter:blur(4px)}.dialog-layer.open{display:grid}.project-modal{width:min(900px,calc(100vw - 48px));max-height:calc(100vh - 48px);overflow:auto;border-radius:18px;background:#fff;box-shadow:0 28px 70px rgba(6,25,48,.32)}.modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:24px 26px 17px;border-bottom:1px solid #e7eef6}.modal-head h2{margin:0;font-size:23px}.modal-close{display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:9px;background:#eef5fc;color:#47617f;font-size:23px}.modal-close:hover{background:#dfeefa}.modal-chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}.modal-body{padding:22px 26px 28px}.detail-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.detail{min-height:66px;padding:11px;border-radius:10px;background:#f6faff}.detail label{display:block;color:#7489a4;font-size:12px}.detail b{display:block;overflow:hidden;margin-top:5px;color:#244462;text-overflow:ellipsis;white-space:nowrap}.modal-section{margin:23px 0 10px;font-size:16px}.cost-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.cost-item{padding:13px;border:1px solid #dfeaf5;border-radius:10px}.cost-item label{display:block;color:#7187a1;font-size:12px}.cost-item b{display:block;margin-top:5px;color:#214b79;font-size:17px}.update{margin:0;padding:13px;border-radius:10px;background:#f7faff;color:#405c7c;white-space:pre-wrap}.milestones{display:grid;gap:8px}.milestone{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:9px;align-items:center;padding:9px 11px;border:1px solid #e1ebf5;border-radius:9px}.mile-dot{width:10px;height:10px;border-radius:50%;background:#c5d2e0}.milestone.done .mile-dot{background:var(--green)}.milestone.current{border-color:#91c7f5;background:#f1f9ff}.milestone.current .mile-dot{background:var(--blue);box-shadow:0 0 0 4px rgba(22,119,255,.14)}.mile-date{color:#7589a2;font-size:12px}.source-note{margin:20px 0 0;color:#7489a3;font-size:12px}
-    @media(max-width:1280px){.app{grid-template-columns:238px minmax(0,1fr)}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.topbar-meta{display:none}.dashboard-grid,.people-grid{grid-template-columns:1fr}.sidebar-status{display:none}}@media(max-width:840px){body{min-width:0}.app{display:block}.sidebar{position:static;height:auto;padding:14px}.brand{padding-bottom:12px}.nav-label,.sidebar-status{display:none}.nav{grid-template-columns:repeat(5,minmax(0,1fr));margin-top:12px}.nav button{justify-content:center;padding:9px 4px;font-size:11px}.nav-icon{display:none}.topbar{padding:13px 18px}.content{padding:20px 12px}.page-head h1{font-size:27px}.page-head{margin:0 2px 16px}.page-head p{font-size:14px}.view-chip{display:none}.pipeline-rail,.metric-grid,.dashboard-grid,.project-toolbar,.people-grid{margin-left:2px;margin-right:2px}.project-toolbar{align-items:stretch}.search-input{width:100%;margin-left:0}.project-count{margin-left:0}.detail-grid,.cost-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @media(max-width:1280px){.app{grid-template-columns:220px minmax(0,1fr)}.metric-grid,.warning-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.topbar-meta{display:none}.dashboard-grid,.people-grid{grid-template-columns:1fr}.sidebar-status{display:none}}@media(max-width:840px){body{min-width:0}.app{display:block}.sidebar{position:static;height:auto;padding:14px}.brand{padding-bottom:12px}.nav-label,.sidebar-status{display:none}.nav{grid-template-columns:repeat(5,minmax(0,1fr));margin-top:12px}.nav button{justify-content:center;padding:9px 4px;font-size:11px}.nav-icon{display:none}.topbar{padding:13px 18px}.content{padding:20px 12px}.page-head h1{font-size:27px}.page-head{margin:0 2px 16px}.page-head p{font-size:14px}.view-chip{display:none}.pipeline-rail,.warning-center,.metric-grid,.dashboard-grid,.project-toolbar,.people-grid{margin-left:2px;margin-right:2px}.warning-head{display:block}.warning-scope{display:inline-block;margin-top:10px}.warning-summary-grid{grid-template-columns:1fr}.project-toolbar{align-items:stretch}.search-input{width:100%;margin-left:0}.project-count{margin-left:0}.detail-grid,.cost-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
   </style>
 </head>
 <body>
   <div class="app" data-page="pipeline-dashboard">
     <aside class="sidebar" aria-label="主导航">
-      <div class="brand"><div class="brand-mark" aria-hidden="true">PM</div><div><div class="brand-title">研发管线管理</div><div class="brand-sub">Pipeline PMO</div></div></div>
+      <div class="brand"><div class="brand-mark" aria-hidden="true">PM</div><div><div class="brand-title">研发管线管理</div><div class="brand-sub">项目管理看板</div></div></div>
       <div class="nav-label">工作台</div>
       <nav class="nav" aria-label="看板导航">
         <button class="active" type="button" data-view="overview" aria-current="page"><span class="nav-icon" aria-hidden="true">▦</span><span>组合总览</span></button>
@@ -36,7 +37,7 @@
         <button type="button" data-view="cost"><span class="nav-icon" aria-hidden="true">⌁</span><span>成本分析</span></button>
         <button type="button" data-view="people"><span class="nav-icon" aria-hidden="true">♧</span><span>人员负载</span></button>
       </nav>
-      <div class="sidebar-status"><small>看板状态</small><strong id="sidebar-status">读取最近已发布快照</strong><span id="sidebar-detail">F1 / F2 / F3 / F5</span></div>
+      <div class="sidebar-status"><small>看板状态</small><strong id="sidebar-status">读取最近已发布数据</strong><span id="sidebar-detail">项目、阶段、花费和人员信息</span></div>
     </aside>
     <main class="main">
       <header class="topbar">
@@ -45,65 +46,76 @@
         <button id="reload-page" class="refresh" type="button"><span aria-hidden="true">↻</span><span>刷新页面</span></button>
       </header>
       <div class="content">
-        <div id="empty-banner" class="empty-banner hidden" role="status">尚无已发布的研发管线快照。请先执行一次“驾驶舱刷新”，页面不会直接读取宜搭，也不会展示不完整数据。</div>
+        <div id="empty-banner" class="empty-banner hidden" role="status">暂时没有可展示的数据。请先刷新驾驶舱，页面只展示最近一次完整的数据。</div>
         <section class="view is-active" id="overview" aria-labelledby="overview-heading">
-          <div class="page-head"><div><div class="eyebrow">Portfolio overview</div><h1 id="overview-heading">研发管线项目管理驾驶舱</h1><p>以 F1 计划里程碑、预算执行与项目成员覆盖为主线，辅助 PMO 快速定位需要决策与介入的项目组合风险。</p></div><span class="view-chip" id="overview-chip">生产数据快照</span></div>
-          <section class="pipeline-rail" aria-labelledby="rail-heading"><div class="rail-title"><h2 id="rail-heading">研发阶段光轨</h2><span id="rail-note" class="rail-note">基于 F1 的 7 个计划里程碑</span></div><div class="rail-scroll"><div id="stage-orbit" class="stages"></div></div></section>
+          <div class="page-head"><div><div class="eyebrow">组合总览</div><h1 id="overview-heading">研发管线项目管理驾驶舱</h1><p>先聚焦可判定的成本预警和数据待补项，再查看项目阶段、预算花费和人员安排。</p></div><span class="view-chip" id="overview-chip">生产数据快照</span></div>
+          <section class="pipeline-rail" aria-labelledby="rail-heading"><div class="rail-title"><h2 id="rail-heading">研发阶段光轨</h2><span id="rail-note" class="rail-note">按项目当前所处阶段统计</span></div><div class="rail-scroll"><div id="stage-orbit" class="stages"></div></div><p class="business-definition"><strong>怎么看：</strong>从左到右表示项目推进顺序，圆圈里的数字表示目前处于该阶段的项目数量。</p></section>
+          <section id="warning-center" class="warning-center" aria-labelledby="warning-heading">
+            <div class="warning-head"><div><h2 id="warning-heading">预警中心</h2><p>按严重程度集中呈现成本风险预警、预算待配置和数据完整性问题，方便安排优先复核。</p></div><span class="warning-scope">仅展示可由当前数据判定的预警</span></div>
+            <div class="warning-summary-grid" aria-label="预警汇总">
+              <article class="warning-summary red"><label>严重成本风险</label><strong id="warning-red-count">0<small>项</small></strong><span>预算使用率超过 150%</span></article>
+              <article class="warning-summary amber"><label>成本重点关注</label><strong id="warning-yellow-count">0<small>项</small></strong><span>预算使用率超过 120% 且不超过 150%</span></article>
+              <article class="warning-summary slate"><label>预算待配置</label><strong id="warning-unknown-count">0<small>项</small></strong><span>暂不能判断成本风险</span></article>
+              <article class="warning-summary blue"><label>数据完整性提示</label><strong id="warning-quality-count">0<small>条</small></strong><span id="warning-quality-detail">正在读取质量信息</span></article>
+            </div>
+            <div class="warning-list-wrap"><table><thead><tr><th>预警级别</th><th>项目</th><th>当前状态</th><th>判定依据</th><th>建议处理</th></tr></thead><tbody id="warning-list"></tbody></table></div>
+            <p class="business-definition"><strong>预警边界：</strong>成本预警仅按预算使用率判定：超过 120% 为重点关注，超过 150% 为严重风险；未配置有效预算单列为待补项。当前没有整体计划与实际日期口径，<strong>进度风险暂不可判定</strong>。</p>
+          </section>
           <section class="metric-grid" aria-label="核心指标">
-            <article class="card metric"><div class="metric-label">项目组合总数</div><div id="metric-total" class="metric-value">0<small>项</small></div><div id="metric-active-sub" class="metric-sub">F1 项目主数据</div></article>
-            <article class="card metric"><div class="metric-label">阶段完成率</div><div id="metric-completion" class="metric-value">--<small>%</small></div><div id="metric-completion-sub" class="metric-sub">按全部 F1 计划里程碑完成判断</div></article>
-            <article class="card metric"><div class="metric-label">需重点关注项目</div><div id="metric-risk" class="metric-value">0<small>项</small></div><div id="metric-risk-sub" class="metric-sub">预算使用率超过 120%</div></article>
-            <article class="card metric"><div class="metric-label">累计预算执行</div><div id="metric-usage" class="metric-value">--<small>%</small></div><div class="progress"><i id="metric-usage-bar"></i></div><div id="metric-budget-sub" class="metric-sub">预算金额待计算</div></article>
+            <article class="card metric"><div class="metric-label">项目组合总数</div><div id="metric-total" class="metric-value">0<small>项</small></div><div id="metric-active-sub" class="metric-sub">系统中已登记的项目数量</div></article>
+            <article class="card metric"><div class="metric-label">阶段完成率</div><div id="metric-completion" class="metric-value">--<small>%</small></div><div id="metric-completion-sub" class="metric-sub">已经完成全部计划节点的项目</div></article>
+            <article class="card metric"><div class="metric-label">成本风险项目</div><div id="metric-risk" class="metric-value">0<small>项</small></div><div id="metric-risk-sub" class="metric-sub">预算使用率超过 120% 的项目</div></article>
+            <article class="card metric"><div class="metric-label">累计预算执行</div><div id="metric-usage" class="metric-value">--<small>%</small></div><div class="progress"><i id="metric-usage-bar"></i></div><div id="metric-budget-sub" class="metric-sub">计划投入中已经花费的比例</div></article>
           </section>
           <div class="dashboard-grid">
             <div class="stack">
-              <section class="card card-elevated" aria-labelledby="stage-dist-heading"><div class="card-header"><div><h2 id="stage-dist-heading" class="card-title">项目计划里程碑分布</h2><p>仅按每个项目 F1 计划里程碑的当前节点统计，不替换业务项目状态。</p></div><button class="link-button" type="button" data-view-link="stages">查看阶段看板 →</button></div><div id="stage-distribution" class="distribution"></div></section>
-              <section class="card" aria-labelledby="focus-heading"><div class="card-header"><div><h2 id="focus-heading" class="card-title">需优先跟踪的项目</h2><p>按累计超支金额排序；项目状态仍来自 F1 或 F5 的既定字段。</p></div><button class="link-button" type="button" data-view-link="projects">查看全部 →</button></div><div class="table-wrap"><table><thead><tr><th>项目</th><th>当前业务状态</th><th>负责人</th><th>成本健康度</th><th class="align-right">预算执行</th><th class="align-right">超支（万元）</th></tr></thead><tbody id="focus-projects"></tbody></table></div></section>
+              <section class="card card-elevated" aria-labelledby="stage-dist-heading"><div class="card-header"><div><h2 id="stage-dist-heading" class="card-title">项目阶段分布</h2></div><button class="link-button" type="button" data-view-link="stages">查看阶段看板 →</button></div><div id="stage-distribution" class="distribution"></div><p class="business-definition"><strong>说明：</strong>每个项目只在当前阶段统计一次，便于看出项目主要集中在哪些阶段。</p></section>
+              <section class="card" aria-labelledby="focus-heading"><div class="card-header"><div><h2 id="focus-heading" class="card-title">已超预算项目</h2><p>仅列出实际花费已超过批准预算的项目，按超支金额从高到低排列。</p></div><button class="link-button" type="button" data-view-link="projects">查看全部 →</button></div><div class="table-wrap"><table><thead><tr><th>项目</th><th>当前状态</th><th>负责人</th><th>成本情况</th><th class="align-right">预算使用</th><th class="align-right">超支（万元）</th></tr></thead><tbody id="focus-projects"></tbody></table></div><p class="business-definition"><strong>说明：</strong>这份清单将预警中心中的成本风险项目按超支金额重新排序；点击项目可查看详情。</p></section>
             </div>
             <div class="stack">
-              <section class="card" aria-labelledby="health-heading"><div class="card-header"><div><h2 id="health-heading" class="card-title">项目组合成本健康度</h2><p>基于预算使用率；进度 RAG 暂不可判定。</p></div></div><div id="health-distribution" class="health-list"></div><div id="health-foot" class="health-foot" aria-label="成本健康度分布"></div></section>
-              <section class="card" aria-labelledby="budget-heading"><div class="card-header"><div><h2 id="budget-heading" class="card-title">预算健康度</h2><p>按项目类型汇总 · 单位：万元</p></div><button class="link-button" type="button" data-view-link="cost">成本分析 →</button></div><div id="overview-budget-by-type" class="budget-line"></div></section>
-              <div class="inline-alert"><div class="alert-icon" aria-hidden="true">!</div><div><strong>数据质量提示</strong><p id="quality-summary">正在读取快照质量信息。</p></div></div>
+              <section class="card" aria-labelledby="health-heading"><div class="card-header"><div><h2 id="health-heading" class="card-title">项目成本健康度</h2></div></div><div id="health-distribution" class="health-list"></div><div class="health-foot" id="health-foot" aria-label="成本健康度分布"></div><p class="business-definition"><strong>说明：</strong>花费不超过计划的 120% 为正常；超过 120% 需要关注；超过 150% 为严重风险。</p></section>
+              <section class="card" aria-labelledby="budget-heading"><div class="card-header"><div><h2 id="budget-heading" class="card-title">不同类型项目的预算使用</h2></div><button class="link-button" type="button" data-view-link="cost">查看成本分析 →</button></div><div id="overview-budget-by-type" class="budget-line"></div><p class="business-definition"><strong>说明：</strong>比较不同类型项目的计划投入和实际花费，橙色表示实际花费已经超过计划。</p></section>
+              <div class="inline-alert"><div class="alert-icon" aria-hidden="true">!</div><div><strong>数据完整性提示</strong><p id="quality-summary">正在读取数据完整性信息。</p></div></div>
             </div>
           </div>
         </section>
         <section class="view" id="projects" aria-labelledby="projects-heading">
-          <div class="page-head"><div><div class="eyebrow">Project register</div><h1 id="projects-heading">项目台账</h1><p>项目状态：普通制剂读取 F1「项目阶段」；API、原料药和辅料读取 F5 原料药项目阶段或现有研发阶段字段。点击任意项目可下钻详情。</p></div><span class="view-chip" id="project-view-chip">0 项</span></div>
+          <div class="page-head"><div><div class="eyebrow">项目台账</div><h1 id="projects-heading">项目台账</h1><p>查看每个项目的类型、当前阶段、负责人和预算使用情况。点击项目名称可查看详细信息。</p></div><span class="view-chip" id="project-view-chip">0 项</span></div>
           <div class="project-toolbar" aria-label="项目筛选条件">
             <select id="filter-type" class="filter-select" aria-label="按项目类型筛选"><option value="">全部类型</option></select>
-            <select id="filter-plan-stage" class="filter-select" aria-label="按 F1 计划里程碑筛选"><option value="">全部计划里程碑</option></select>
-            <select id="filter-status" class="filter-select" aria-label="按当前业务状态筛选"><option value="">全部业务状态</option></select>
-            <select id="filter-health" class="filter-select" aria-label="按成本健康度筛选"><option value="">全部成本健康度</option><option value="GREEN">成本正常</option><option value="YELLOW">需要关注</option><option value="RED">严重风险</option><option value="UNKNOWN">预算待配置</option></select>
+            <select id="filter-plan-stage" class="filter-select" aria-label="按计划阶段筛选"><option value="">全部计划阶段</option></select>
+            <select id="filter-status" class="filter-select" aria-label="按当前状态筛选"><option value="">全部当前状态</option></select>
+            <select id="filter-health" class="filter-select" aria-label="按成本情况筛选"><option value="">全部成本情况</option><option value="GREEN">成本正常</option><option value="YELLOW">需要关注</option><option value="RED">严重风险</option><option value="UNKNOWN">预算待配置</option></select>
             <button id="clear-project-filters" class="filter-clear" type="button">清除筛选</button>
             <input id="project-search" class="search-input" type="search" autocomplete="off" placeholder="搜索项目名称 / 编码 / 负责人" aria-label="搜索项目">
-            <span id="project-count" class="project-count" aria-live="polite">0 / 0 条管线</span>
+            <span id="project-count" class="project-count" aria-live="polite">0 / 0 个项目</span>
           </div>
-          <section class="card card-elevated"><div class="table-wrap"><table><thead><tr><th>项目名称</th><th>类型</th><th>治疗领域</th><th>当前业务状态</th><th>F1 计划里程碑</th><th>负责人</th><th>成本健康度</th><th class="align-right">计划进度</th><th class="align-right">预算执行</th></tr></thead><tbody id="project-rows"></tbody></table></div><div id="projects-empty" class="data-note hidden" role="status">没有符合当前筛选条件的项目。</div></section>
+          <section class="card card-elevated"><div class="table-wrap"><table><thead><tr><th>项目名称</th><th>类型</th><th>治疗领域</th><th>当前状态</th><th>计划阶段</th><th>负责人</th><th>成本情况</th><th class="align-right">计划进度</th><th class="align-right">预算使用</th></tr></thead><tbody id="project-rows"></tbody></table></div><div id="projects-empty" class="data-note hidden" role="status">没有符合当前筛选条件的项目。</div><p class="business-definition"><strong>说明：</strong>这里展示项目登记信息和最新计算结果；计划进度看“计划阶段”，预算使用看实际花费占计划投入的比例。</p></section>
         </section>
         <section class="view" id="stages" aria-labelledby="stages-heading">
-          <div class="page-head"><div><div class="eyebrow">Stage board</div><h1 id="stages-heading">阶段看板</h1><p>按 F1 的七个计划里程碑聚合项目。卡片同时展示该项目真实业务状态，避免将计划节点误读为 API 或制剂项目状态。</p></div><span class="view-chip">7 个 F1 计划里程碑</span></div>
-          <div id="stage-board" class="kanban" role="region" aria-label="项目计划里程碑看板"></div>
-          <p id="stage-board-note" class="data-note"></p>
+          <div class="page-head"><div><div class="eyebrow">阶段推进</div><h1 id="stages-heading">阶段看板</h1><p>把项目放到对应的计划阶段中，方便了解项目目前推进到哪一步。点击卡片可查看详情。</p></div><span class="view-chip">7 个计划阶段</span></div>
+          <div id="stage-board" class="kanban" role="region" aria-label="项目计划阶段看板"></div>
+          <p id="stage-board-note" class="business-definition"><strong>说明：</strong>计划阶段表示项目计划推进到的节点；项目的实际业务状态会在项目详情中单独展示。</p>
         </section>
         <section class="view" id="cost" aria-labelledby="cost-heading">
-          <div class="page-head"><div><div class="eyebrow">Cost control</div><h1 id="cost-heading">成本分析</h1><p>预算取 F1「立项总预算」，实际使用取 F3 并按项目编码精确汇总；金额统一以万元展示。</p></div><span class="view-chip">金额单位：万元</span></div>
+          <div class="page-head"><div><div class="eyebrow">成本管理</div><h1 id="cost-heading">成本分析</h1><p>对比项目计划投入和实际花费，帮助快速发现超支项目；金额统一以万元展示。</p></div><span class="view-chip">金额单位：万元</span></div>
           <section class="metric-grid" aria-label="成本核心指标">
-            <article class="card metric"><div class="metric-label">累计预算</div><div id="cost-budget" class="metric-value">0<small>万</small></div><div class="metric-sub">F1 立项总预算合计</div></article>
-            <article class="card metric"><div class="metric-label">累计实际使用</div><div id="cost-actual" class="metric-value">0<small>万</small></div><div id="cost-actual-sub" class="metric-sub">来自 F3 精确关联</div></article>
-            <article class="card metric"><div class="metric-label">累计超支</div><div id="cost-overspend" class="metric-value">0<small>万</small></div><div id="cost-overspend-sub" class="metric-sub">超出批准预算的金额</div></article>
-            <article class="card metric"><div class="metric-label">预算执行率</div><div id="cost-usage" class="metric-value">--<small>%</small></div><div class="progress"><i id="cost-usage-bar"></i></div><div class="metric-sub">实际使用 / 批准预算</div></article>
+            <article class="card metric"><div class="metric-label">累计计划投入</div><div id="cost-budget" class="metric-value">0<small>万</small></div><div class="metric-sub">所有项目计划投入的合计</div></article>
+            <article class="card metric"><div class="metric-label">累计实际花费</div><div id="cost-actual" class="metric-value">0<small>万</small></div><div id="cost-actual-sub" class="metric-sub">所有项目实际花费的合计</div></article>
+            <article class="card metric"><div class="metric-label">累计超支</div><div id="cost-overspend" class="metric-value">0<small>万</small></div><div id="cost-overspend-sub" class="metric-sub">实际花费超过计划投入的部分</div></article>
+            <article class="card metric"><div class="metric-label">预算使用率</div><div id="cost-usage" class="metric-value">--<small>%</small></div><div class="progress"><i id="cost-usage-bar"></i></div><div class="metric-sub">实际花费占计划投入的比例</div></article>
           </section>
           <div class="dashboard-grid">
-            <section class="card card-elevated"><div class="card-header"><div><h2 class="card-title">项目类型预算执行</h2><p>蓝色为未超过预算；橙色表示该项目类型实际使用已超过预算。</p></div></div><div id="cost-by-type" class="budget-line"></div></section>
-            <section class="card"><div class="card-header"><div><h2 class="card-title">成本管控提示</h2><p>仅呈现当前规则能够支持的结果。</p></div></div><div id="cost-insights" class="health-list"></div></section>
+            <section class="card card-elevated"><div class="card-header"><div><h2 class="card-title">不同类型项目的花费</h2></div></div><div id="cost-by-type" class="budget-line"></div><p class="business-definition"><strong>说明：</strong>每行显示“实际花费 / 计划投入”；橙色表示该类型项目整体已经超出计划。</p></section>
+            <section class="card"><div class="card-header"><div><h2 class="card-title">成本管控提示</h2></div></div><div id="cost-insights" class="health-list"></div><p class="business-definition"><strong>说明：</strong>这里汇总需要关注的项目数量和金额，帮助安排后续核查。</p></section>
           </div>
-          <section class="card card-elevated" style="margin:18px 8px 0"><div class="card-header"><div><h2 class="card-title">超支项目清单</h2><p>按超支金额降序，点击项目查看预算和里程碑明细。</p></div></div><div class="table-wrap"><table><thead><tr><th>项目</th><th>类型</th><th>当前业务状态</th><th>负责人</th><th>成本健康度</th><th class="align-right">预算执行</th><th class="align-right">超支（万元）</th></tr></thead><tbody id="cost-risk-rows"></tbody></table></div></section>
+          <section class="card card-elevated" style="margin:18px 8px 0"><div class="card-header"><div><h2 class="card-title">超支项目清单</h2></div></div><div class="table-wrap"><table><thead><tr><th>项目</th><th>类型</th><th>当前状态</th><th>负责人</th><th>成本情况</th><th class="align-right">预算使用</th><th class="align-right">超支（万元）</th></tr></thead><tbody id="cost-risk-rows"></tbody></table></div><p class="business-definition"><strong>说明：</strong>按超支金额从高到低排列，点击项目名称可查看计划节点、负责人和最近一次更新。</p></section>
         </section>
         <section class="view" id="people" aria-labelledby="people-heading">
-          <div class="page-head"><div><div class="eyebrow">Resource load</div><h1 id="people-heading">人员负载</h1><p>按 F1 的工艺、质量、药理人员去重汇总实际项目数与在研项目数。当前没有人员产能或工时数据，因此不展示虚假的负荷百分比。</p></div><span class="view-chip">项目数量口径</span></div>
+          <div class="page-head"><div><div class="eyebrow">人员安排</div><h1 id="people-heading">人员负载</h1><p>按工艺、质量、药理三类项目成员统计每个人负责的项目数量，帮助了解人员分工和科室覆盖情况。</p></div><span class="view-chip">按项目数量统计</span></div>
           <div class="people-grid">
-            <section class="card card-elevated"><div class="card-header"><div><h2 class="card-title">项目成员负载</h2><p>按工艺、质量、药理人员覆盖项目数排序，同一项目同一人仅计一次。</p></div></div><div class="table-wrap"><table><thead><tr><th>项目成员</th><th>所属科室</th><th>在研项目数</th><th class="align-right">全部项目</th><th class="align-right">成本风险项目</th></tr></thead><tbody id="owner-load"></tbody></table></div></section>
-            <aside class="stack"><section class="card"><div class="card-header"><div><h2 class="card-title">科室覆盖</h2><p>以项目数量识别资源集中度。</p></div></div><div id="department-load" class="distribution"></div></section><div class="inline-alert"><div class="alert-icon" aria-hidden="true">!</div><div><strong>人员数据质量</strong><ul id="people-quality" class="quality-list"></ul></div></div></aside>
+            <section class="card card-elevated"><div class="card-header"><div><h2 class="card-title">项目成员负责数量</h2></div></div><div class="table-wrap"><table><thead><tr><th>项目成员</th><th>所属科室</th><th>在研项目数</th><th class="align-right">全部项目</th><th class="align-right">成本风险项目</th></tr></thead><tbody id="owner-load"></tbody></table></div><p class="business-definition"><strong>说明：</strong>同一个人负责同一个项目只计一次；“成本风险项目”指预算花费超过计划的项目。</p></section>
+            <aside class="stack"><section class="card"><div class="card-header"><div><h2 class="card-title">科室覆盖</h2></div><div id="department-load" class="distribution"></div><p class="business-definition"><strong>说明：</strong>数字表示该科室成员参与的项目数量，数字越大表示覆盖项目越多。</p></section><div class="inline-alert"><div class="alert-icon" aria-hidden="true">!</div><div><strong>人员数据提示</strong><ul id="people-quality" class="quality-list"></ul></div></div></aside>
           </div>
         </section>
       </div>
@@ -118,12 +130,17 @@
   <script>
     const data = __PIPELINE_PAYLOAD__;
     const state = { view: 'overview', type: '', planStage: '', status: '', health: '', search: '' };
-    const titles = { overview: '组合健康度与阶段分布', projects: '项目查询与穿透查看', stages: '研发计划里程碑与项目聚合', cost: '预算执行与成本风险', people: '项目成员覆盖与项目负载' };
+    const titles = { overview: '组合情况总览', projects: '项目查询与详情', stages: '项目阶段推进', cost: '预算和花费', people: '项目人员与科室' };
     const healthMeta = {
       GREEN: { label: '成本正常', className: 'tag-green', color: '#109c72', description: '预算使用率不超过 120%' },
-      YELLOW: { label: '需要关注', className: 'tag-amber', color: '#dd900d', description: '预算使用率超过 120%' },
+      YELLOW: { label: '需要关注', className: 'tag-amber', color: '#dd900d', description: '预算使用率超过 120% 且不超过 150%' },
       RED: { label: '严重风险', className: 'tag-red', color: '#dd4b55', description: '预算使用率超过 150%' },
       UNKNOWN: { label: '预算待配置', className: 'tag-slate', color: '#8494a8', description: '未配置有效立项总预算' }
+    };
+    const warningMeta = {
+      RED: { evidence: '预算使用率超过 150%', action: '优先复核费用与预算方案' },
+      YELLOW: { evidence: '预算使用率超过 120% 且不超过 150%', action: '核查费用执行与后续投入' },
+      UNKNOWN: { evidence: '未配置有效立项总预算', action: '补齐预算后再判断成本风险' }
     };
     let lastFocusedElement = null;
     const $ = id => document.getElementById(id);
@@ -139,15 +156,30 @@
     const health = value => healthMeta[value] || healthMeta.UNKNOWN;
     const sourceLabel = project => {
       const source = project.status_source;
-      if (source === 'F1.项目阶段') return 'F1 项目阶段';
-      if (source === 'F5.原料药项目阶段') return 'F5 原料药项目阶段';
-      if (source === 'F5.原料药研发阶段') return 'F5 原料药研发阶段（现有填报字段）';
-      return '原料药阶段未配置';
+      if (source === 'F1.项目阶段') return '制剂项目阶段';
+      if (source === 'F5.原料药项目阶段') return '原料药项目阶段';
+      if (source === 'F5.原料药研发阶段') return '原料药研发阶段';
+      return '项目阶段待补充';
     };
-    const projectStage = project => project.planningStage || { name: '计划里程碑未识别', code: null, progressPercent: 0, completedCount: 0, totalCount: 0, isCompleted: false };
+    const projectStage = project => project.planningStage || { name: '计划阶段未识别', code: null, progressPercent: 0, completedCount: 0, totalCount: 0, isCompleted: false };
     const projectHealthTag = project => '<span class="tag ' + health(project.health).className + '">' + esc(health(project.health).label) + '</span>';
     const projectSearchText = project => [project.project_code, project.project_name, project.owner_name, project.department_name, project.project_status, projectStage(project).name].join(' ').toLowerCase();
     const projectOptions = values => Array.from(new Set(values.map(value => String(value || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    function qualityIssues() {
+      const quality = data.sync.quality || {};
+      const people = data.people || {};
+      const issues = [];
+      const add = (count, text) => { if (number(count)) issues.push(number(count) + text); };
+      add(quality.api_stage_missing_count, ' 个原料药或辅料项目尚未填写项目阶段');
+      add(quality.f3_unmatched_project_count, ' 条费用记录未找到对应项目');
+      add(quality.f2_unmatched_project_count, ' 条项目更新未找到对应项目');
+      add(quality.f5_duplicate_product_code_count, ' 个原料药项目存在重复记录，系统已保留最新记录');
+      add(quality.f1_duplicate_project_code_count, ' 个项目编号存在重复记录，系统已保留最新修改记录');
+      add(people.missingPersonnelProjectCount, ' 项未配置工艺、质量、药理人员');
+      add(people.missingOwnerProjectCount, ' 项未配置负责人');
+      add(people.missingDepartmentProjectCount, ' 项未配置负责科室');
+      return issues;
+    }
     function appendOptions(id, values, firstOption) {
       const control = $(id);
       control.innerHTML = '';
@@ -185,7 +217,7 @@
       $('modal-body').innerHTML =
         '<div class="detail-grid">' +
         detail('项目编码', project.project_code) + detail('项目类型', project.project_type) +
-        detail('当前业务状态', project.project_status) + detail('状态来源', sourceLabel(project)) +
+        detail('当前状态', project.project_status) + detail('状态来源', sourceLabel(project)) +
         detail('负责人', project.owner_name) + detail('负责人所属科室', project.owner_department_name || '待匹配') + detail('项目负责科室', project.department_name) +
         detail('项目成员', project.team_member_names) + detail('团队人数', project.team_size === null || project.team_size === undefined ? '未配置' : project.team_size + ' 人') +
         detail('立项通过时间', displayDate(project.project_started_at)) + '</div>' +
@@ -194,9 +226,9 @@
         cost('累计实际使用（万元）', money(project.actual_usage_yuan)) +
         cost('累计超支（万元）', money(project.overspend_yuan)) +
         cost('预算使用率', rate(project.budget_usage_rate)) + '</div>' +
-        '<h3 class="modal-section">最新项目更新（F2）</h3><p class="update">填报周期：' + esc(project.latest_update_period) + '\n阶段进度：' + esc(project.latest_stage_update) + '\n下一里程碑：' + esc(project.latest_next_milestone) + '\n纠偏措施：' + esc(project.latest_corrective_action) + '</p>' +
-        '<h3 class="modal-section">F1 计划里程碑</h3><p class="update">当前计划节点：' + esc(plan.name) + '；完成 ' + number(plan.completedCount) + ' / ' + number(plan.totalCount) + ' 个节点。</p><div class="milestones">' + (milestones || '<p class="update">未配置 F1 计划里程碑。</p>') + '</div>' +
-        '<p class="source-note">页面只展示 MySQL 最近已发布快照。来源实例：F1 ' + esc(project.source_f1_instance_id) + '；F5 ' + esc(project.source_f5_instance_id) + '。</p>';
+        '<h3 class="modal-section">最近一次项目更新</h3><p class="update">填报周期：' + esc(project.latest_update_period) + '\n阶段进度：' + esc(project.latest_stage_update) + '\n下一节点：' + esc(project.latest_next_milestone) + '\n改进措施：' + esc(project.latest_corrective_action) + '</p>' +
+        '<h3 class="modal-section">项目计划节点</h3><p class="update">当前计划节点：' + esc(plan.name) + '；完成 ' + number(plan.completedCount) + ' / ' + number(plan.totalCount) + ' 个节点。</p><div class="milestones">' + (milestones || '<p class="update">尚未配置项目计划节点。</p>') + '</div>' +
+        '<p class="source-note">页面展示最近一次同步的数据。数据更新时间：' + esc(displayDateTime((data.sync || {}).publishedAt)) + '。</p>';
       $('project-dialog').classList.add('open');
       $('project-dialog').setAttribute('aria-hidden', 'false');
       $('modal-close').focus();
@@ -221,13 +253,13 @@
       const projects = filteredProjects();
       $('project-rows').innerHTML = projects.map(projectTableRow).join('');
       $('projects-empty').classList.toggle('hidden', projects.length !== 0);
-      $('project-count').textContent = projects.length + ' / ' + data.projectCount + ' 条管线';
+      $('project-count').textContent = projects.length + ' / ' + data.projectCount + ' 个项目';
     }
     function renderOrbit() {
       const orbit = data.overview.stageOrbit || [];
-      $('stage-orbit').innerHTML = orbit.map(item => '<div class="stage"><div class="stage-count">' + number(item.projectCount) + '</div><span class="stage-name">' + esc(item.name) + '</span><span class="stage-desc">F1 计划节点</span></div>').join('');
+      $('stage-orbit').innerHTML = orbit.map(item => '<div class="stage"><div class="stage-count">' + number(item.projectCount) + '</div><span class="stage-name">' + esc(item.name) + '</span><span class="stage-desc">项目当前阶段</span></div>').join('');
       const unclassified = number(data.overview.stageUnclassifiedProjectCount);
-      $('rail-note').textContent = '基于 F1 的 7 个计划里程碑' + (unclassified ? ' · ' + unclassified + ' 项待识别' : '');
+      $('rail-note').textContent = '共 7 个计划阶段' + (unclassified ? ' · ' + unclassified + ' 项待识别' : '');
       const max = Math.max(1, ...orbit.map(item => number(item.projectCount)));
       $('stage-distribution').innerHTML = orbit.map(item => '<div class="distribution-row"><span>' + esc(item.name) + '</span><div class="track"><i style="width:' + limitedPercent(number(item.projectCount) / max * 100) + '%"></i></div><b>' + number(item.projectCount) + '</b></div>').join('');
     }
@@ -241,6 +273,25 @@
         return '<div class="health-item"><i class="health-dot" style="background:' + meta.color + '"></i><div><strong>' + item[1] + '</strong><span>' + meta.description + '</span></div><b>' + number(counts[item[0]]) + '</b></div>';
       }).join('');
       $('health-foot').innerHTML = rows.filter(item => number(counts[item[0]]) > 0).map(item => '<i title="' + esc(item[1]) + ' ' + number(counts[item[0]]) + ' 项" style="flex:' + number(counts[item[0]]) + ';background:' + health(item[0]).color + '"></i>').join('');
+    }
+    function renderWarnings() {
+      const counts = data.overview.health.costCounts || {};
+      const order = { RED: 0, YELLOW: 1, UNKNOWN: 2 };
+      const projects = data.projects.filter(project => warningMeta[project.health]).sort((left, right) => (
+        order[left.health] - order[right.health] ||
+        number(right.overspend_yuan) - number(left.overspend_yuan) ||
+        String(left.project_code).localeCompare(String(right.project_code), 'zh-CN')
+      ));
+      const issues = qualityIssues();
+      $('warning-red-count').innerHTML = number(counts.RED) + '<small>项</small>';
+      $('warning-yellow-count').innerHTML = number(counts.YELLOW) + '<small>项</small>';
+      $('warning-unknown-count').innerHTML = number(counts.UNKNOWN) + '<small>项</small>';
+      $('warning-quality-count').innerHTML = issues.length + '<small>条</small>';
+      $('warning-quality-detail').textContent = issues.length ? '请查看下方数据完整性提示' : '当前未发现待补数据项';
+      $('warning-list').innerHTML = projects.length ? projects.map(project => {
+        const warning = warningMeta[project.health];
+        return '<tr class="project-row" role="button" tabindex="0" data-project-code="' + esc(project.project_code) + '" aria-label="查看 ' + esc(project.project_name) + ' 项目详情"><td class="warning-level">' + projectHealthTag(project) + '</td><td><span class="project-name">' + esc(project.project_name) + '</span><span class="project-code">' + esc(project.project_code) + '</span></td><td>' + esc(project.project_status) + '</td><td>' + esc(warning.evidence) + '</td><td class="warning-action">' + esc(warning.action) + '</td></tr>';
+      }).join('') : '<tr><td colspan="5" class="warning-empty">当前快照没有可判定的成本或预算预警项目。</td></tr>';
     }
     function budgetRows(rows) {
       if (!rows.length) return '<p class="data-note">暂无可汇总的预算数据。</p>';
@@ -271,6 +322,7 @@
       $('overview-budget-by-type').innerHTML = budgetRows(cost.byType || []);
       renderOrbit();
       renderHealth();
+      renderWarnings();
     }
     function renderStageBoard() {
       const byStage = {};
@@ -280,20 +332,20 @@
       });
       const orbit = data.overview.stageOrbit || [];
       const columns = orbit.map(item => ({ code: item.code, name: item.name, projects: byStage[item.code] || [] }));
-      if (byStage.unclassified && byStage.unclassified.length) columns.push({ code: 'unclassified', name: '计划里程碑未识别', projects: byStage.unclassified });
+      if (byStage.unclassified && byStage.unclassified.length) columns.push({ code: 'unclassified', name: '计划阶段未识别', projects: byStage.unclassified });
       $('stage-board').innerHTML = columns.map(column => '<section class="kanban-column"><header class="kanban-head"><h2>' + esc(column.name) + '</h2><span>' + column.projects.length + '</span></header>' + column.projects.map(project => {
         const meta = health(project.health);
         const riskClass = project.health === 'RED' ? 'risk' : (project.health === 'YELLOW' ? 'watch' : '');
         return '<button class="kanban-card ' + riskClass + '" type="button" data-project-code="' + esc(project.project_code) + '"><h3>' + esc(project.project_name) + '</h3><p>' + esc(project.project_code) + ' · ' + esc(project.project_type) + ' · ' + esc(project.project_status) + '</p><footer><span>' + esc(project.owner_name) + '</span><span>' + esc(meta.label) + '</span></footer></button>';
       }).join('') + '</section>').join('');
       const unclassified = number(data.overview.stageUnclassifiedProjectCount);
-      $('stage-board-note').textContent = unclassified ? '有 ' + unclassified + ' 个项目未能从 F1 计划里程碑识别当前节点，已单独列示，未强行映射。' : '所有项目均已按 F1 计划里程碑列示。';
+      $('stage-board-note').innerHTML = unclassified ? '<strong>说明：</strong>有 ' + unclassified + ' 个项目暂时无法识别计划阶段，已单独列出，未强行归类。' : '<strong>说明：</strong>所有项目均已按计划阶段列出。';
     }
     function renderCost() {
       const cost = data.cost || {};
       $('cost-budget').innerHTML = money(cost.budgetYuan) + '<small>万</small>';
       $('cost-actual').innerHTML = money(cost.actualYuan) + '<small>万</small>';
-      $('cost-actual-sub').innerHTML = '预算执行 <strong>' + esc(rate(cost.usageRate)) + '</strong>';
+      $('cost-actual-sub').innerHTML = '计划投入使用率 <strong>' + esc(rate(cost.usageRate)) + '</strong>';
       $('cost-overspend').innerHTML = money(cost.overspendYuan) + '<small>万</small>';
       $('cost-overspend-sub').innerHTML = '涉及 <strong>' + number(cost.riskProjectCount) + ' 项</strong> 成本风险项目';
       $('cost-usage').innerHTML = (cost.usageRate === null || cost.usageRate === undefined ? '--' : (number(cost.usageRate) * 100).toFixed(1)) + '<small>%</small>';
@@ -303,7 +355,7 @@
       $('cost-insights').innerHTML =
         '<div class="health-item"><i class="health-dot" style="background:#dd4b55"></i><div><strong>超支项目</strong><span>预算使用率超过 120% 的项目</span></div><b>' + number(cost.riskProjectCount) + '</b></div>' +
         '<div class="health-item"><i class="health-dot" style="background:#dd900d"></i><div><strong>超支金额合计</strong><span>仅统计已超过批准预算的部分</span></div><b>' + money(cost.overspendYuan) + '</b></div>' +
-        '<div class="health-item"><i class="health-dot" style="background:#1677ff"></i><div><strong>超支清单</strong><span>已按项目编码精确关联 F3 实际使用</span></div><b>' + top.length + '</b></div>';
+        '<div class="health-item"><i class="health-dot" style="background:#1677ff"></i><div><strong>超支清单</strong><span>实际花费已按项目编码核对</span></div><b>' + top.length + '</b></div>';
       $('cost-risk-rows').innerHTML = top.length ? top.map(item => '<tr class="project-row" role="button" tabindex="0" data-project-code="' + esc(item.project_code) + '" aria-label="查看 ' + esc(item.project_name) + ' 项目详情"><td><span class="project-name">' + esc(item.project_name) + '</span><span class="project-code">' + esc(item.project_code) + '</span></td><td>' + esc(item.project_type) + '</td><td>' + esc(item.project_status) + '</td><td>' + esc(item.owner_name) + '</td><td>' + projectHealthTag(item) + '</td><td class="align-right">' + esc(rate(item.budget_usage_rate)) + '</td><td class="align-right usage-risk">' + money(item.overspend_yuan) + '</td></tr>').join('') : '<tr><td colspan="7" class="data-note">当前快照没有超支项目。</td></tr>';
     }
     function renderPeople() {
@@ -316,27 +368,17 @@
       const notes = [];
       if (number(people.missingPersonnelProjectCount)) notes.push('<li><b>' + number(people.missingPersonnelProjectCount) + '</b> 项未配置工艺、质量、药理人员。</li>');
       if (number(people.missingOwnerProjectCount)) notes.push('<li><b>' + number(people.missingOwnerProjectCount) + '</b> 项未配置项目负责人。</li>');
-      if (number(people.missingOwnerDepartmentProjectCount)) notes.push('<li><b>' + number(people.missingOwnerDepartmentProjectCount) + '</b> 项负责人未解析到钉钉所属科室。</li>');
+      if (number(people.missingOwnerDepartmentProjectCount)) notes.push('<li><b>' + number(people.missingOwnerDepartmentProjectCount) + '</b> 项负责人的所属科室暂未找到。</li>');
       if (number(people.missingDepartmentProjectCount)) notes.push('<li><b>' + number(people.missingDepartmentProjectCount) + '</b> 项未配置负责科室，已单列为“负责科室未配置”。</li>');
-      if (number(people.missingMemberUserIdCount)) notes.push('<li><b>' + number(people.missingMemberUserIdCount) + '</b> 名项目成员缺少 userid，未按姓名推断科室。</li>');
-      if (number(people.missingMemberDepartmentCount)) notes.push('<li><b>' + number(people.missingMemberDepartmentCount) + '</b> 名项目成员未解析到钉钉所属科室，已单列为“人员科室待匹配”。</li>');
+      if (number(people.missingMemberUserIdCount)) notes.push('<li><b>' + number(people.missingMemberUserIdCount) + '</b> 名项目成员的身份信息不完整，所属科室暂不推测。</li>');
+      if (number(people.missingMemberDepartmentCount)) notes.push('<li><b>' + number(people.missingMemberDepartmentCount) + '</b> 名项目成员的所属科室暂未找到，已单列为“人员科室待匹配”。</li>');
       if (!notes.length) notes.push('<li>三类项目成员、项目负责人和负责科室字段在当前快照中均已配置。</li>');
-      notes.push('<li>当前仅可计算项目数量；没有人员产能或工时来源，不展示负荷百分比。</li>');
+      notes.push('<li>目前只统计项目数量，没有工时数据，因此不显示负荷百分比。</li>');
       $('people-quality').innerHTML = notes.join('');
     }
     function renderQuality() {
-      const quality = data.sync.quality || {};
-      const notes = [];
-      if (number(quality.api_stage_missing_count)) notes.push(number(quality.api_stage_missing_count) + ' 项 API / 原料药 / 辅料未配置 F5 阶段');
-      if (number(quality.f3_unmatched_project_count)) notes.push(number(quality.f3_unmatched_project_count) + ' 个 F3 成本项目未匹配 F1 项目编码');
-      if (number(quality.f2_unmatched_project_count)) notes.push(number(quality.f2_unmatched_project_count) + ' 个 F2 更新未匹配 F1 项目编码');
-      if (number(quality.f5_duplicate_product_code_count)) notes.push(number(quality.f5_duplicate_product_code_count) + ' 个 F5 产品编码存在重复记录，已保留最新记录');
-      if (number(quality.f1_duplicate_project_code_count)) notes.push(number(quality.f1_duplicate_project_code_count) + ' 个 F1 项目代码存在重复记录，已保留最新修改记录');
-      const people = data.people || {};
-      if (number(people.missingPersonnelProjectCount)) notes.push(number(people.missingPersonnelProjectCount) + ' 项未配置工艺、质量、药理人员');
-      if (number(people.missingOwnerProjectCount)) notes.push(number(people.missingOwnerProjectCount) + ' 项未配置负责人');
-      if (number(people.missingDepartmentProjectCount)) notes.push(number(people.missingDepartmentProjectCount) + ' 项未配置负责科室');
-      $('quality-summary').textContent = notes.length ? notes.join('；') + '。' : '当前快照未发现已记录的数据关联或人员字段缺失问题。';
+      const notes = qualityIssues();
+      $('quality-summary').textContent = notes.length ? notes.join('；') + '。' : '当前数据完整，暂未发现需要补充的项目或人员信息。';
     }
     function showView(view) {
       if (!titles[view]) return;
@@ -354,15 +396,15 @@
       $('snapshot-time').textContent = data.available ? displayDateTime(sync.publishedAt) : '尚未生成';
       $('scope-text').textContent = data.available ? '全部 ' + data.projectCount + ' 个项目' : '暂无快照';
       $('sidebar-status').textContent = data.available ? '最近快照已发布' : '尚未生成完整快照';
-      $('sidebar-detail').textContent = data.available ? 'F1 / F2 / F3 / F5 · 只读展示' : '请先执行驾驶舱刷新';
+      $('sidebar-detail').textContent = data.available ? '项目、阶段、花费和人员信息' : '请先刷新驾驶舱';
       $('empty-banner').classList.toggle('hidden', data.available);
-      $('overview-chip').textContent = data.available ? '生产数据快照' : '尚无已发布快照';
+      $('overview-chip').textContent = data.available ? '最新数据' : '尚无可用数据';
       $('project-view-chip').textContent = data.projectCount + ' 项';
       appendOptions('filter-type', data.projects.map(item => item.project_type), '全部类型');
-      appendOptions('filter-plan-stage', data.projects.map(item => projectStage(item).code ? projectStage(item).code + '|' + projectStage(item).name : ''), '全部计划里程碑');
+      appendOptions('filter-plan-stage', data.projects.map(item => projectStage(item).code ? projectStage(item).code + '|' + projectStage(item).name : ''), '全部计划阶段');
       const planControl = $('filter-plan-stage');
       Array.from(planControl.options).forEach(option => { if (option.value.includes('|')) { const parts = option.value.split('|'); option.value = parts[0]; option.textContent = parts[1]; } });
-      appendOptions('filter-status', data.projects.map(item => item.project_status), '全部业务状态');
+      appendOptions('filter-status', data.projects.map(item => item.project_status), '全部当前状态');
       renderOverview();
       renderProjectTable();
       renderStageBoard();
