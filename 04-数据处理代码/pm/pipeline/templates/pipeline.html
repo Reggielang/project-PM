@@ -331,6 +331,7 @@
       if (number(quality.f3_unmatched_project_count)) notes.push(number(quality.f3_unmatched_project_count) + ' 个 F3 成本项目未匹配 F1 项目编码');
       if (number(quality.f2_unmatched_project_count)) notes.push(number(quality.f2_unmatched_project_count) + ' 个 F2 更新未匹配 F1 项目编码');
       if (number(quality.f5_duplicate_product_code_count)) notes.push(number(quality.f5_duplicate_product_code_count) + ' 个 F5 产品编码存在重复记录，已保留最新记录');
+      if (number(quality.f1_duplicate_project_code_count)) notes.push(number(quality.f1_duplicate_project_code_count) + ' 个 F1 项目代码存在重复记录，已保留最新修改记录');
       const people = data.people || {};
       if (number(people.missingPersonnelProjectCount)) notes.push(number(people.missingPersonnelProjectCount) + ' 项未配置工艺、质量、药理人员');
       if (number(people.missingOwnerProjectCount)) notes.push(number(people.missingOwnerProjectCount) + ' 项未配置负责人');
