@@ -13,8 +13,12 @@ RUN sed -i 's|http://deb.debian.org|https://mirrors.aliyun.com|g' /etc/apt/sourc
 # 复制 Python 依赖文件
 COPY 04-数据处理代码/pm/requirements.txt ./requirements.txt
 
-# 使用清华源安装 Python 依赖包
-RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt
+# 使用 Python 官方 PyPI 源安装依赖包
+RUN python -m pip install --no-cache-dir \
+    --index-url https://pypi.org/simple \
+    --timeout 60 \
+    --retries 3 \
+    -r requirements.txt
 
 # 复制应用程序源代码
 COPY 04-数据处理代码/pm/ ./
