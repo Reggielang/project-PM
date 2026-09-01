@@ -95,6 +95,15 @@ WORKER_POLL_SECONDS = max(1, int(os.environ.get("PM_WORKER_POLL_SECONDS", "2")))
 # requeue only that worker's abandoned RUNNING jobs.
 WORKER_ID = os.environ.get("PM_WORKER_ID", "pm-worker-1")
 
+# Dashboard metrics are recalculated by a dedicated scheduler so the API job
+# worker remains available for on-demand reports, exports, and deliveries.
+DASHBOARD_REFRESH_INTERVAL_SECONDS = max(
+    60, int(os.environ.get("PM_DASHBOARD_REFRESH_INTERVAL_SECONDS", "3600"))
+)
+DASHBOARD_REFRESH_ON_START = os.environ.get(
+    "PM_DASHBOARD_REFRESH_ON_START", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
+
 # DingTalk directory lookups run in a separate worker.  A daily interval is
 # enough for department changes and keeps dashboard refreshes independent of
 # the remote directory API.
