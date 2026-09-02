@@ -60,6 +60,27 @@ class PipelineWebTests(unittest.TestCase):
         self.assertTrue(payload["risks"]["rows"][0]["isClosed"])
         self.assertEqual(payload["risks"]["summary"]["highRisk"], 1)
 
+    def test_issue_rows_use_priority_order_after_closure_flags(self):
+        self.snapshot["issues"] = [
+            {
+                "source_instance_id": "issue-low", "project_code": "API-001",
+                "project_name": "低优先级问题", "status": "处理中",
+                "priority_order": 20, "planned_close_at": "2026-09-30",
+            },
+            {
+                "source_instance_id": "issue-high", "project_code": "API-001",
+                "project_name": "高优先级问题", "status": "处理中",
+                "priority_order": 1, "planned_close_at": "2026-09-30",
+            },
+        ]
+
+        payload = build_pipeline_payload(self.snapshot, "2026-08-26T10:01:00+08:00")
+
+        self.assertEqual(
+            [row["source_instance_id"] for row in payload["issues"]["rows"]],
+            ["issue-high", "issue-low"],
+        )
+
     def test_payload_calculates_overview_cost_and_people_from_one_snapshot(self):
         self.snapshot["projects"] = [
             {

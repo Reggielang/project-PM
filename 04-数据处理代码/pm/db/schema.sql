@@ -235,6 +235,7 @@ CREATE TABLE IF NOT EXISTS `pipeline_issue_snapshots` (
   `project_code` VARCHAR(100) NULL,
   `project_name` VARCHAR(500) NULL,
   `issue_type` VARCHAR(200) NULL,
+  `priority_order` DECIMAL(12,4) NULL,
   `description` TEXT NULL,
   `reported_at` DATETIME NULL,
   `planned_close_at` DATETIME NULL,

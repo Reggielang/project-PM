@@ -1314,7 +1314,7 @@
   "F8": {
     "name": "",
     "totalCount": 0,
-    "nfields": 11,
+    "nfields": 12,
     "fields": [
       {
         "fieldId": "formContainer_mtjfcpi4",
@@ -1365,6 +1365,11 @@
         "fieldId": "selectField_mtjff593",
         "type": "SelectField",
         "label": "问题类型"
+      },
+      {
+        "fieldId": "numberField_mtjrf21s",
+        "type": "NumberField",
+        "label": "优先级排序"
       },
       {
         "fieldId": "selectField_mtjff592",

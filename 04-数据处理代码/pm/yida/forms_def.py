@@ -278,6 +278,7 @@ FORMS = {
         "fields": [
             {"id": "selectField_mtjff592", "type": "SelectField", "label": "关联项目"},
             {"id": "selectField_mtjff593", "type": "SelectField", "label": "问题类型"},
+            {"id": "numberField_mtjrf21s", "type": "NumberField", "label": "优先级排序"},
             {"id": "textareaField_mtjff594", "type": "TextareaField", "label": "问题描述"},
             {"id": "dateField_mtjff596", "type": "DateField", "label": "提出日期"},
             {"id": "departmentSelectField_mtjg12ta", "type": "DepartmentSelectField", "label": "责任部门"},

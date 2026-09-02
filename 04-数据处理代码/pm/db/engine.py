@@ -48,7 +48,7 @@ PIPELINE_MILESTONE_COLUMNS = (
 )
 PIPELINE_ISSUE_COLUMNS = (
     "sync_id", "source_instance_id", "project_code", "project_name", "issue_type",
-    "description", "reported_at", "planned_close_at", "closed_at", "department_name",
+    "priority_order", "description", "reported_at", "planned_close_at", "closed_at", "department_name",
     "owner_name", "status", "outcome", "source_modified_at",
 )
 PIPELINE_RISK_COLUMNS = (
@@ -134,6 +134,9 @@ def _ensure_pipeline_columns(cur):
             "owner_user_id": "VARCHAR(200) NULL AFTER `owner_name`",
             "owner_department_name": "VARCHAR(200) NULL AFTER `owner_user_id`",
             "team_member_user_ids_json": "TEXT NULL AFTER `team_member_names`",
+        },
+        "pipeline_issue_snapshots": {
+            "priority_order": "DECIMAL(12,4) NULL AFTER `issue_type`",
         },
     }
     migrated = 0

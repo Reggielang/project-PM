@@ -417,6 +417,7 @@ def _followup_rows(rows, project_names, sync_id, *, kind):
             "source_instance_id": _text(source.get("inst_id")),
             "project_code": project_code,
             "project_name": project_name,
+            "priority_order": _number(source.get("优先级排序")) if kind == "issue" else None,
             "description": _text(source.get("问题描述" if kind == "issue" else "风险描述")),
             "reported_at": _datetime_text(source.get("提出日期")),
             "planned_close_at": _datetime_text(source.get("计划解决日期")),
