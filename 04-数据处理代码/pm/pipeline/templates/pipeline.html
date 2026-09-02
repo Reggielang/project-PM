@@ -127,6 +127,10 @@
     #issues .metric-value, #risks .metric-value { margin-top:7px; font-size:30px; }
     #issues .metric-value small, #risks .metric-value small { font-size:12px; }
     #issues .metric-sub, #risks .metric-sub { margin-top:7px; font-size:11px; line-height:1.45; }
+    .user-session { display:inline-flex; align-items:center; gap:8px; margin-left:auto; color:#4d6988; font-size:12px; white-space:nowrap; }
+    .user-session strong { color:#234466; }
+    .user-logout { border:0; padding:3px 0; background:transparent; color:#1768c8; font:inherit; cursor:pointer; }
+    .user-logout:hover { text-decoration:underline; }
   </style>
 </head>
 <body>
@@ -148,6 +152,7 @@
       <header class="topbar">
         <div><div class="eyebrow">研发项目组合 / PMO</div><div id="topbar-title" class="topbar-title">组合健康度与阶段分布</div></div>
         <div class="topbar-meta"><span><i class="meta-dot"></i>数据快照：<b id="snapshot-time">读取中</b></span><span>统计范围：<b id="scope-text">全部项目</b></span></div>
+        <div class="user-session"><strong id="viewer-name">当前用户</strong><button id="logout-user" class="user-logout" type="button">退出</button></div>
         <button id="reload-page" class="refresh" type="button"><span aria-hidden="true">↻</span><span>刷新页面</span></button>
       </header>
       <div class="content">
@@ -644,6 +649,8 @@
     }
     function initialize() {
       const sync = data.sync || {};
+      const viewer = data.viewer || {};
+      $('viewer-name').textContent = viewer.displayName || '当前用户';
       $('snapshot-time').textContent = data.available ? displayDateTime(sync.publishedAt) : '尚未生成';
       $('scope-text').textContent = data.available ? '全部 ' + data.projectCount + ' 个项目' : '暂无快照';
       $('sidebar-status').textContent = data.available ? displayDate(sync.publishedAt) : '尚未生成';
@@ -667,6 +674,12 @@
       renderIssues();
       renderRisks();
       renderQuality();
+    }
+    async function logout() {
+      const button = $('logout-user');
+      button.disabled = true;
+      try { await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' }); }
+      finally { window.location.replace('/pipeline'); }
     }
     function bind() {
       document.querySelector('.nav').addEventListener('click', event => { const button = event.target.closest('[data-view]'); if (button) showView(button.dataset.view); });
@@ -705,6 +718,7 @@
       $('person-modal-close').addEventListener('click', closePerson);
       $('person-dialog').addEventListener('click', event => { if (event.target === $('person-dialog')) closePerson(); });
       $('reload-page').addEventListener('click', () => window.location.reload());
+      $('logout-user').addEventListener('click', logout);
     }
     initialize();
     bind();
