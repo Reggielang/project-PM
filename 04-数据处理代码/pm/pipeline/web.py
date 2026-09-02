@@ -521,7 +521,7 @@ def render_pipeline_auth_page(client_id, corp_id):
   <main data-page="pipeline-auth">
     <div class="mark" aria-hidden="true">PM</div>
     <h1>研发管线项目管理驾驶舱</h1>
-    <p>请从钉钉工作台打开本应用，完成身份识别后继续。</p>
+    <p>请从钉钉工作台打开本应用；普通浏览器可使用钉钉账号登录。</p>
     <button id="dingtalk-login" type="button">钉钉免登</button>
     <a href="/auth/dingtalk/start">普通浏览器使用钉钉登录</a>
     <div id="auth-status" role="status" aria-live="polite"></div>
@@ -553,13 +553,11 @@ def render_pipeline_auth_page(client_id, corp_id):
         window.location.replace('/pipeline');
       }} catch (error) {{ fail(error.message); }}
     }};
-    const requestCode = () => {{
-      if (!authConfig.clientId || !authConfig.corpId) {{ fail('服务端尚未配置钉钉 Client ID 或 CorpId。'); return; }}
-      const dingtalk = window.dd;
-      const legacy = dingtalk && dingtalk.runtime && dingtalk.runtime.permission && dingtalk.runtime.permission.requestAuthCode;
-      const modern = dingtalk && dingtalk.requestAuthCode;
+    const invokeRequestCode = (dingtalk) => {{
+      const legacy = dingtalk.runtime && dingtalk.runtime.permission && dingtalk.runtime.permission.requestAuthCode;
+      const modern = dingtalk.requestAuthCode;
       const api = legacy || modern;
-      if (!api) {{ fail('当前页面不在钉钉工作台环境中，请从钉钉打开。'); return; }}
+      if (!api) {{ fail('当前钉钉版本不支持免登，请升级钉钉后重试。'); return; }}
       button.disabled = true;
       setStatus('正在获取钉钉身份…');
       const options = {{
@@ -572,6 +570,13 @@ def render_pipeline_auth_page(client_id, corp_id):
       }};
       try {{ api.call(legacy ? dingtalk.runtime.permission : dingtalk, options); }}
       catch (error) {{ fail(error.message); }}
+    }};
+    const requestCode = () => {{
+      if (!authConfig.clientId || !authConfig.corpId) {{ fail('服务端尚未配置钉钉 Client ID 或 CorpId。'); return; }}
+      const dingtalk = window.dd;
+      if (!dingtalk) {{ window.location.assign('/auth/dingtalk/start'); return; }}
+      if (typeof dingtalk.ready === 'function') dingtalk.ready(() => invokeRequestCode(dingtalk));
+      else invokeRequestCode(dingtalk);
     }};
     button.addEventListener('click', requestCode);
     if (window.dd) requestCode();
