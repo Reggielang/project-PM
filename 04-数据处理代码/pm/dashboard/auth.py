@@ -6,6 +6,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 import urllib.error
@@ -81,7 +82,26 @@ def _request_json(
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read().decode("utf-8")
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
+    except urllib.error.HTTPError as exc:
+        # Return only a bounded provider code for diagnosis; never expose the
+        # response body, which could contain request metadata or credentials.
+        provider_code = ""
+        try:
+            error_payload = json.loads(exc.read().decode("utf-8"))
+            candidate = (
+                error_payload.get("code") or error_payload.get("errcode")
+                if isinstance(error_payload, dict)
+                else None
+            )
+            if isinstance(candidate, (str, int)) and re.fullmatch(r"[A-Za-z0-9._-]{1,200}", str(candidate)):
+                provider_code = str(candidate)
+        except (UnicodeDecodeError, json.JSONDecodeError, OSError):
+            pass
+        detail = f"DingTalk authentication unavailable (HTTP {exc.code})."
+        if provider_code:
+            detail = f"DingTalk authentication unavailable (HTTP {exc.code}, code {provider_code})."
+        raise DashboardAuthError("DINGTALK_SSO_UPSTREAM", detail) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise DashboardAuthError("DINGTALK_SSO_UPSTREAM", "DingTalk authentication is unavailable.") from exc
     try:
         result = json.loads(raw) if raw else {}
