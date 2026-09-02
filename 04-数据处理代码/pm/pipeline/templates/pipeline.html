@@ -119,6 +119,14 @@
       .nav-icon svg { width:16px; height:16px; }
       .sidebar-status { display:none; }
     }
+
+    /* 问题闭环与风险预警指标保持紧凑，避免占用过多首屏空间。 */
+    #issues .metric-grid, #risks .metric-grid { gap:12px; margin-bottom:18px; }
+    #issues .metric, #risks .metric { min-height:128px; padding:16px 18px; border-radius:13px; }
+    #issues .metric:before, #risks .metric:before { left:18px; width:40px; }
+    #issues .metric-value, #risks .metric-value { margin-top:7px; font-size:30px; }
+    #issues .metric-value small, #risks .metric-value small { font-size:12px; }
+    #issues .metric-sub, #risks .metric-sub { margin-top:7px; font-size:11px; line-height:1.45; }
   </style>
 </head>
 <body>
@@ -216,7 +224,7 @@
           </div>
         </section>
         <section class="view" id="issues" aria-labelledby="issues-heading">
-          <div class="page-head"><div><div class="eyebrow">问题跟进 / F8</div><h1 id="issues-heading">问题闭环</h1><p>汇总项目问题的责任人、计划解决日期和实际闭环情况，优先处理尚未闭环且已逾期的事项。</p></div><span class="view-chip">F8 问题跟进表</span></div>
+          <div class="page-head"><div><div class="eyebrow">问题跟进</div><h1 id="issues-heading">问题闭环</h1><p>汇总项目问题的责任人、计划解决日期和实际闭环情况，优先处理尚未闭环且已逾期的事项。</p></div></div>
           <section class="metric-grid" aria-label="问题闭环指标">
             <article class="card metric"><div class="metric-label">问题总数</div><div id="issue-total" class="metric-value">0<small>条</small></div><div class="metric-sub">当前快照中的全部问题记录</div></article>
             <article class="card metric"><div class="metric-label">待闭环</div><div id="issue-open" class="metric-value">0<small>条</small></div><div class="metric-sub">状态与实际闭环日期尚未同时满足</div></article>
@@ -227,9 +235,9 @@
           <section class="card section-card"><div class="card-header"><div><h2 class="card-title">问题跟进列表</h2><p>已逾期与状态日期不一致的记录优先显示。</p></div><span id="issue-list-count" class="section-count">0 条</span></div><div id="issue-list" class="followup-list"></div><p class="business-definition"><strong>闭环规则：</strong>只有“当前状态”为已闭环/已解决/已完成，且已填写实际闭环日期的记录，才计为已闭环；两项不一致会明确提示，不会被误判为完成。</p></section>
         </section>
         <section class="view" id="risks" aria-labelledby="risks-heading">
-          <div class="page-head"><div><div class="eyebrow">风险预警 / F9</div><h1 id="risks-heading">风险预警</h1><p>集中查看 F9 人工登记风险，并保留系统可由预算数据判定的成本风险清单。</p></div><span class="view-chip">F9 风险预警表</span></div>
+          <div class="page-head"><div><div class="eyebrow">风险预警</div><h1 id="risks-heading">风险预警</h1><p>集中查看人工登记风险，并保留系统可由预算数据判定的成本风险清单。</p></div></div>
           <section class="metric-grid" aria-label="风险预警指标">
-            <article class="card metric"><div class="metric-label">风险记录</div><div id="risk-total" class="metric-value">0<small>条</small></div><div class="metric-sub">F9 人工登记的风险事项</div></article>
+            <article class="card metric"><div class="metric-label">风险记录</div><div id="risk-total" class="metric-value">0<small>条</small></div><div class="metric-sub">人工登记的风险事项</div></article>
             <article class="card metric"><div class="metric-label">高风险</div><div id="risk-high" class="metric-value">0<small>条</small></div><div class="metric-sub">风险等级包含“高”或“重大”</div></article>
             <article class="card metric"><div class="metric-label">待整改</div><div id="risk-open" class="metric-value">0<small>条</small></div><div class="metric-sub">尚未满足状态和闭环日期规则</div></article>
             <article class="card metric"><div class="metric-label">已逾期</div><div id="risk-overdue" class="metric-value">0<small>条</small></div><div class="metric-sub">计划解决日期已过且尚未闭环</div></article>
@@ -318,10 +326,10 @@
       add(quality.f2_unmatched_project_count, ' 条项目更新未找到对应项目');
       add(quality.f5_duplicate_product_code_count, ' 个原料药项目存在重复记录，系统已保留最新记录');
       add(quality.f1_duplicate_project_code_count, ' 个项目编号存在重复记录，系统已保留最新修改记录');
-      add(quality.f8_duplicate_instance_id_count, ' 条 F8 问题记录出现重复来源实例，系统已保留最新修改记录');
-      add(quality.f9_duplicate_instance_id_count, ' 条 F9 风险记录出现重复来源实例，系统已保留最新修改记录');
-      add(quality.f8_missing_instance_id_count, ' 条 F8 问题记录缺少来源实例 ID，未进入看板');
-      add(quality.f9_missing_instance_id_count, ' 条 F9 风险记录缺少来源实例 ID，未进入看板');
+      add(quality.f8_duplicate_instance_id_count, ' 条问题记录出现重复来源实例，系统已保留最新修改记录');
+      add(quality.f9_duplicate_instance_id_count, ' 条风险记录出现重复来源实例，系统已保留最新修改记录');
+      add(quality.f8_missing_instance_id_count, ' 条问题记录缺少来源实例 ID，未进入看板');
+      add(quality.f9_missing_instance_id_count, ' 条风险记录缺少来源实例 ID，未进入看板');
       add(quality.f8_unmatched_project_count, ' 条问题记录未精确匹配 F1 项目代码');
       add(quality.f9_unmatched_project_count, ' 条风险记录未精确匹配 F1 项目代码');
       add(people.missingPersonnelProjectCount, ' 项未配置工艺、质量、药理人员');
@@ -594,7 +602,7 @@
       $('issue-closed').innerHTML = number(summary.closed) + '<small>条</small>';
       $('issue-rate-note').textContent = '按期闭环率：' + (summary.onTimeRate === null || summary.onTimeRate === undefined ? '--' : rate(summary.onTimeRate));
       $('issue-list-count').textContent = rows.length + ' / ' + number(summary.total) + ' 条';
-      $('issue-list').innerHTML = rows.length ? rows.map(row => followupCard(row, 'issue')).join('') : '<div class="followup-empty">当前筛选条件下没有问题记录。F8 提交记录后会在下一次驾驶舱刷新中显示。</div>';
+      $('issue-list').innerHTML = rows.length ? rows.map(row => followupCard(row, 'issue')).join('') : '<div class="followup-empty">当前筛选条件下没有问题记录。提交记录后会在下一次驾驶舱刷新中显示。</div>';
     }
     function renderRisks() {
       const riskData = followupData('risks');
@@ -608,7 +616,7 @@
       $('risk-open').innerHTML = number(summary.open) + '<small>条</small>';
       $('risk-overdue').innerHTML = number(summary.overdue) + '<small>条</small>';
       $('risk-list-count').textContent = rows.length + ' / ' + number(summary.total) + ' 条';
-      $('risk-list').innerHTML = rows.length ? rows.map(row => followupCard(row, 'risk')).join('') : '<div class="followup-empty">当前筛选条件下没有风险记录。F9 提交记录后会在下一次驾驶舱刷新中显示。</div>';
+      $('risk-list').innerHTML = rows.length ? rows.map(row => followupCard(row, 'risk')).join('') : '<div class="followup-empty">当前筛选条件下没有风险记录。提交记录后会在下一次驾驶舱刷新中显示。</div>';
       const costRisks = data.projects.filter(project => project.health === 'YELLOW' || project.health === 'RED').sort((left, right) => number(right.overspend_yuan) - number(left.overspend_yuan));
       $('risk-system-count').textContent = costRisks.length + ' 项';
       $('risk-system-rows').innerHTML = costRisks.length ? costRisks.map(project => {
