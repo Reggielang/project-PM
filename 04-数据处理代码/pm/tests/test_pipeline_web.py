@@ -276,6 +276,15 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn('font: 14px/1.5 var(--body);', html)
         self.assertIn('font: 760 34px/1 var(--number);', html)
 
+    def test_render_uses_compact_reference_sidebar_with_svg_navigation_icons(self):
+        html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
+
+        self.assertIn('<aside class="sidebar" aria-label="研发管线管理导航">', html)
+        self.assertIn('grid-template-columns:236px minmax(0,1fr)', html)
+        self.assertIn('class="nav-icon" aria-hidden="true"><svg', html)
+        self.assertIn('box-shadow:inset 3px 0 0 #2f6fed', html)
+        self.assertIn('<small>数据快照</small>', html)
+
 
 if __name__ == "__main__":
     unittest.main()
