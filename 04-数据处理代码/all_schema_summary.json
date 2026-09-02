@@ -1,7 +1,7 @@
 {
   "F1": {
     "name": "",
-    "totalCount": 152,
+    "totalCount": 76,
     "nfields": 80,
     "fields": [
       {
@@ -137,7 +137,7 @@
       {
         "fieldId": "dateField_msy2djua",
         "type": "DateField",
-        "label": "转A时间"
+        "label": "中国-转A时间"
       },
       {
         "fieldId": "dateField_msy2djul",
@@ -409,7 +409,7 @@
   "F2": {
     "name": "",
     "totalCount": 0,
-    "nfields": 15,
+    "nfields": 14,
     "fields": [
       {
         "fieldId": "formContainer_kmokypc4",
@@ -459,12 +459,7 @@
       {
         "fieldId": "selectField_mt8e4zzg",
         "type": "SelectField",
-        "label": "项目进度研究内容"
-      },
-      {
-        "fieldId": "selectField_mt8e4zzf",
-        "type": "SelectField",
-        "label": "项目任务进度"
+        "label": "项目进度工作内容"
       },
       {
         "fieldId": "dateField_msr5qrjw",
@@ -522,7 +517,7 @@
   },
   "F4": {
     "name": "",
-    "totalCount": 111,
+    "totalCount": 52,
     "nfields": 73,
     "fields": [
       {
@@ -894,8 +889,8 @@
   },
   "F5": {
     "name": "",
-    "totalCount": 65,
-    "nfields": 26,
+    "totalCount": 24,
+    "nfields": 32,
     "fields": [
       {
         "fieldId": "formContainer_kmokypc4",
@@ -931,6 +926,36 @@
         "fieldId": "textareaField_msr4ctqg",
         "type": "TextareaField",
         "label": "状态（一所补充）"
+      },
+      {
+        "fieldId": "dateField_mtjgltwt",
+        "type": "DateField",
+        "label": "欧洲获批时间"
+      },
+      {
+        "fieldId": "selectField_mtjgltwq",
+        "type": "SelectField",
+        "label": "欧洲市场阶段"
+      },
+      {
+        "fieldId": "dateField_mtjgltws",
+        "type": "DateField",
+        "label": "美国获批时间"
+      },
+      {
+        "fieldId": "selectField_mtjgltwp",
+        "type": "SelectField",
+        "label": "美国市场阶段"
+      },
+      {
+        "fieldId": "dateField_mtjgltwr",
+        "type": "DateField",
+        "label": "中国获批时间"
+      },
+      {
+        "fieldId": "selectField_mtjgltwo",
+        "type": "SelectField",
+        "label": "中国市场阶段"
       },
       {
         "fieldId": "textareaField_msr4ctqf",
@@ -1003,8 +1028,8 @@
         "label": "产品名称"
       },
       {
-        "fieldId": "textField_mssm92ry",
-        "type": "TextField",
+        "fieldId": "selectField_mtjivixx",
+        "type": "SelectField",
         "label": "产品代码"
       },
       {
@@ -1283,6 +1308,135 @@
         "fieldId": "radioField_msr5knov",
         "type": "RadioField",
         "label": "类型"
+      }
+    ]
+  },
+  "F8": {
+    "name": "",
+    "totalCount": 0,
+    "nfields": 11,
+    "fields": [
+      {
+        "fieldId": "formContainer_mtjfcpi4",
+        "type": "FormContainer",
+        "label": ""
+      },
+      {
+        "fieldId": "dateField_mtjff59a",
+        "type": "DateField",
+        "label": "闭环日期(实际解决日期)"
+      },
+      {
+        "fieldId": "textareaField_mtjff599",
+        "type": "TextareaField",
+        "label": "处理措施"
+      },
+      {
+        "fieldId": "selectField_mtjff59b",
+        "type": "SelectField",
+        "label": "当前状态"
+      },
+      {
+        "fieldId": "dateField_mtjff598",
+        "type": "DateField",
+        "label": "计划解决日期"
+      },
+      {
+        "fieldId": "employeeField_mtjff597",
+        "type": "EmployeeField",
+        "label": "责任人"
+      },
+      {
+        "fieldId": "departmentSelectField_mtjg12ta",
+        "type": "DepartmentSelectField",
+        "label": "责任部门"
+      },
+      {
+        "fieldId": "dateField_mtjff596",
+        "type": "DateField",
+        "label": "提出日期"
+      },
+      {
+        "fieldId": "textareaField_mtjff594",
+        "type": "TextareaField",
+        "label": "问题描述"
+      },
+      {
+        "fieldId": "selectField_mtjff593",
+        "type": "SelectField",
+        "label": "问题类型"
+      },
+      {
+        "fieldId": "selectField_mtjff592",
+        "type": "SelectField",
+        "label": "关联项目"
+      }
+    ]
+  },
+  "F9": {
+    "name": "",
+    "totalCount": 0,
+    "nfields": 12,
+    "fields": [
+      {
+        "fieldId": "formContainer_mtjfcpi4",
+        "type": "FormContainer",
+        "label": ""
+      },
+      {
+        "fieldId": "dateField_mtjff59a",
+        "type": "DateField",
+        "label": "闭环日期(实际解决日期)"
+      },
+      {
+        "fieldId": "textareaField_mtjff599",
+        "type": "TextareaField",
+        "label": "处理结果"
+      },
+      {
+        "fieldId": "selectField_mtjff59b",
+        "type": "SelectField",
+        "label": "当前状态"
+      },
+      {
+        "fieldId": "dateField_mtjff598",
+        "type": "DateField",
+        "label": "计划解决日期"
+      },
+      {
+        "fieldId": "employeeField_mtjff597",
+        "type": "EmployeeField",
+        "label": "责任人"
+      },
+      {
+        "fieldId": "departmentSelectField_mtjfw3fh",
+        "type": "DepartmentSelectField",
+        "label": "责任部门"
+      },
+      {
+        "fieldId": "selectField_mtjfw3fg",
+        "type": "SelectField",
+        "label": "风险等级"
+      },
+      {
+        "fieldId": "dateField_mtjff596",
+        "type": "DateField",
+        "label": "提出日期"
+      },
+      {
+        "fieldId": "textareaField_mtjff594",
+        "type": "TextareaField",
+        "label": "风险描述"
+      },
+      {
+        "fieldId": "selectField_mtjff593",
+        "type": "SelectField",
+        "label": "预警类型"
+      },
+      {
+        "fieldId": "selectField_mtjff592",
+        "type": "SelectField",
+        "label": "关联项目"
       }
     ]
   }

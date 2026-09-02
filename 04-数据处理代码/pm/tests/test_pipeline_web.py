@@ -42,6 +42,24 @@ class PipelineWebTests(unittest.TestCase):
         self.assertEqual(payload["projects"][0]["milestones"][0]["milestone_code"], "registration")
         self.assertEqual(payload["sync"]["quality"]["api_stage_missing_count"], 0)
 
+    def test_payload_requires_both_status_and_actual_date_to_close_followups(self):
+        self.snapshot["issues"] = [{
+            "source_instance_id": "issue-1", "project_code": "API-001", "project_name": "原料药项目",
+            "status": "已闭环", "planned_close_at": "2026-08-20", "closed_at": None,
+        }]
+        self.snapshot["risks"] = [{
+            "source_instance_id": "risk-1", "project_code": "API-001", "project_name": "原料药项目",
+            "status": "已整改", "risk_level": "高", "planned_close_at": "2026-08-20", "closed_at": "2026-08-19",
+        }]
+
+        payload = build_pipeline_payload(self.snapshot, "2026-08-26T10:01:00+08:00")
+
+        self.assertFalse(payload["issues"]["rows"][0]["isClosed"])
+        self.assertTrue(payload["issues"]["rows"][0]["statusDateMismatch"])
+        self.assertTrue(payload["issues"]["rows"][0]["isOverdue"])
+        self.assertTrue(payload["risks"]["rows"][0]["isClosed"])
+        self.assertEqual(payload["risks"]["summary"]["highRisk"], 1)
+
     def test_payload_calculates_overview_cost_and_people_from_one_snapshot(self):
         self.snapshot["projects"] = [
             {
@@ -232,7 +250,7 @@ class PipelineWebTests(unittest.TestCase):
     def test_render_contains_all_approved_dashboard_views_and_drilldown_surface(self):
         html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
 
-        for view in ("overview", "projects", "stages", "cost", "people"):
+        for view in ("overview", "projects", "stages", "cost", "people", "issues", "risks"):
             self.assertIn(f'data-view="{view}"', html)
             self.assertIn(f'id="{view}"', html)
         self.assertIn('id="stage-orbit"', html)
@@ -240,6 +258,9 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn('id="cost-by-type"', html)
         self.assertIn('id="owner-load"', html)
         self.assertIn('id="project-dialog"', html)
+        self.assertIn('id="issue-list"', html)
+        self.assertIn('id="risk-list"', html)
+        self.assertIn('id="risk-system-rows"', html)
 
     def test_render_keeps_business_explanation_next_to_each_dashboard_block(self):
         html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")

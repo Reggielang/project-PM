@@ -135,6 +135,8 @@ CREATE TABLE IF NOT EXISTS `pipeline_sync_runs` (
   `f2_row_count` INT NOT NULL,
   `f3_row_count` INT NOT NULL,
   `f5_row_count` INT NOT NULL,
+  `f8_row_count` INT NOT NULL DEFAULT 0,
+  `f9_row_count` INT NOT NULL DEFAULT 0,
   `project_count` INT NOT NULL,
   `milestone_count` INT NOT NULL,
   `quality_json` LONGTEXT NOT NULL,
@@ -222,6 +224,50 @@ CREATE TABLE IF NOT EXISTS `pipeline_milestone_snapshots` (
   `is_current` TINYINT(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`sync_id`, `project_code`, `milestone_code`),
   KEY `idx_pipeline_milestone_project` (`sync_id`, `project_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- F8/F9 are independently maintained follow-up records.  They share the
+-- pipeline sync id so every dashboard page reads one consistent source batch.
+CREATE TABLE IF NOT EXISTS `pipeline_issue_snapshots` (
+  `sync_id` CHAR(36) NOT NULL,
+  `source_instance_id` VARCHAR(200) NOT NULL,
+  `project_code` VARCHAR(100) NULL,
+  `project_name` VARCHAR(500) NULL,
+  `issue_type` VARCHAR(200) NULL,
+  `description` TEXT NULL,
+  `reported_at` DATETIME NULL,
+  `planned_close_at` DATETIME NULL,
+  `closed_at` DATETIME NULL,
+  `department_name` VARCHAR(1000) NULL,
+  `owner_name` VARCHAR(500) NULL,
+  `status` VARCHAR(200) NULL,
+  `outcome` TEXT NULL,
+  `source_modified_at` DATETIME NULL,
+  PRIMARY KEY (`sync_id`, `source_instance_id`),
+  KEY `idx_pipeline_issue_status` (`sync_id`, `status`),
+  KEY `idx_pipeline_issue_project` (`sync_id`, `project_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `pipeline_risk_snapshots` (
+  `sync_id` CHAR(36) NOT NULL,
+  `source_instance_id` VARCHAR(200) NOT NULL,
+  `project_code` VARCHAR(100) NULL,
+  `project_name` VARCHAR(500) NULL,
+  `risk_type` VARCHAR(200) NULL,
+  `risk_level` VARCHAR(100) NULL,
+  `description` TEXT NULL,
+  `reported_at` DATETIME NULL,
+  `planned_close_at` DATETIME NULL,
+  `closed_at` DATETIME NULL,
+  `department_name` VARCHAR(1000) NULL,
+  `owner_name` VARCHAR(500) NULL,
+  `status` VARCHAR(200) NULL,
+  `outcome` TEXT NULL,
+  `source_modified_at` DATETIME NULL,
+  PRIMARY KEY (`sync_id`, `source_instance_id`),
+  KEY `idx_pipeline_risk_status` (`sync_id`, `status`),
+  KEY `idx_pipeline_risk_project` (`sync_id`, `project_code`),
+  KEY `idx_pipeline_risk_level` (`sync_id`, `risk_level`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `ai_report_runs` (

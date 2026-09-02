@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from pipeline.service import build_pipeline_snapshot
+from pipeline.service import build_followup_snapshots, build_pipeline_snapshot
 
 
 class PipelineSnapshotTests(unittest.TestCase):
@@ -162,6 +162,33 @@ class PipelineSnapshotTests(unittest.TestCase):
         self.assertEqual(len(milestones), 7)
         self.assertEqual(quality["f1_duplicate_project_code_count"], 1)
         self.assertEqual(quality["f1_duplicate_project_codes"], ["AV319"])
+
+    def test_builds_followups_with_exact_project_code_and_reports_source_duplicates(self):
+        f1 = pd.DataFrame([{
+            "项目代码": "FORM-001", "产品名称": "制剂项目", "_modified_time": "2026-08-01 09:00:00",
+        }])
+        f8 = pd.DataFrame([
+            {
+                "inst_id": "issue-1", "关联项目": "FORM-001", "问题类型": "技术问题",
+                "问题描述": "旧描述", "当前状态": "处理中", "_modified_time": "2026-08-01 09:00:00",
+            },
+            {
+                "inst_id": "issue-1", "关联项目": "FORM-001", "问题类型": "技术问题",
+                "问题描述": "新描述", "当前状态": "处理中", "_modified_time": "2026-08-02 09:00:00",
+            },
+        ])
+        f9 = pd.DataFrame([{
+            "inst_id": "risk-1", "关联项目": "NOT-IN-F1", "预警类型": "合规风险",
+            "风险等级": "高", "风险描述": "待核查", "当前状态": "待整改",
+        }])
+
+        issues, risks, quality = build_followup_snapshots(f1, f8, f9, "sync-001")
+
+        self.assertEqual(issues[0]["project_name"], "制剂项目")
+        self.assertEqual(issues[0]["description"], "新描述")
+        self.assertEqual(quality["f8_duplicate_instance_id_count"], 1)
+        self.assertIsNone(risks[0]["project_name"])
+        self.assertEqual(quality["f9_unmatched_project_codes"], ["NOT-IN-F1"])
 
 
 if __name__ == "__main__":
