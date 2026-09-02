@@ -171,6 +171,35 @@ class F7ExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "project not found"):
             export_f7_project_xlsx(FakeClient(), "AC051")
 
+    def test_template_export_allows_missing_top_anchor_date(self):
+        tasks = [
+            {
+                "milestone": milestone,
+                "sequence": sequence,
+                "task_name": sequence,
+                "planned_start": start,
+                "original_planned_end": end,
+                "actual_end": actual,
+            }
+            for milestone, sequence, start, end, actual in (
+                ("M1", "1.4.2", "2026-01-01", "2026-01-02", "2026-01-02"),
+                ("M4", "14", "2026-02-01", None, None),
+                ("M4", "18", "2026-03-01", None, None),
+                ("M5", "24", "2026-04-01", "2026-05-01", None),
+                ("M6", "28", None, None, None),
+            )
+        ]
+        data = build_f7_workbook(
+            {
+                "project_code": "PA280-A",
+                "template_sheet": "\u539f\u6599\u836f",
+                "all_tasks": tasks,
+            }
+        )
+        sheet = load_workbook(BytesIO(data), data_only=False).active
+
+        self.assertIn(sheet.cell(7, 2).value, (None, ""))
+
 
 if __name__ == "__main__":
     unittest.main()

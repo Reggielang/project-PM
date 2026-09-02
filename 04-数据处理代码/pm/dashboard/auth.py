@@ -292,7 +292,9 @@ def build_authorization_url(state: str) -> str:
         "redirect_uri": config.DINGTALK_SSO_REDIRECT_URI,
         "response_type": "code",
         "client_id": config.DINGTALK_SSO_APP_KEY,
-        "scope": "openid",
+        # When corpId is supplied, DingTalk requires the organization scope
+        # as well as openid; otherwise authorization fails before callback.
+        "scope": "openid corpid",
         "state": state,
         "prompt": "consent",
         "corpId": config.DINGTALK_CORP_ID,
