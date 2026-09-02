@@ -56,6 +56,11 @@ PIPELINE_RISK_COLUMNS = (
     "risk_level", "description", "reported_at", "planned_close_at", "closed_at",
     "department_name", "owner_name", "status", "outcome", "source_modified_at",
 )
+YIDA_RAW_COLUMNS = (
+    "sync_id", "form_key", "form_uuid", "source_instance_id",
+    "source_created_at", "source_modified_at", "source_version", "fetched_at",
+    "raw_hash", "raw_json",
+)
 
 
 def _migrate_column_names(cur):
@@ -121,6 +126,7 @@ def _ensure_pipeline_columns(cur):
     """Add newer read-model columns without rewriting historic snapshots."""
     required = {
         "pipeline_sync_runs": {
+            "f4_row_count": "INT NOT NULL DEFAULT 0 AFTER `f3_row_count`",
             "f8_row_count": "INT NOT NULL DEFAULT 0 AFTER `f5_row_count`",
             "f9_row_count": "INT NOT NULL DEFAULT 0 AFTER `f8_row_count`",
         },
@@ -385,6 +391,7 @@ def _insert_rows(cur, table, columns, rows):
 
 def save_pipeline_snapshot(
     *, sync_id, source_rows, projects, milestones, quality, persons=None, issues=None, risks=None,
+    raw_rows=None,
 ):
     """Publish one pipeline snapshot atomically after all detail rows are stored.
 
@@ -405,6 +412,20 @@ def save_pipeline_snapshot(
     person_rows = [{**row, "sync_id": sync_id} for row in (persons or [])]
     issue_rows = [{**row, "sync_id": sync_id} for row in (issues or [])]
     risk_rows = [{**row, "sync_id": sync_id} for row in (risks or [])]
+    raw_snapshot_rows = [{**row, "sync_id": sync_id} for row in (raw_rows or [])]
+    if raw_rows is not None:
+        expected_raw_rows = sum(
+            int(source_rows.get(key, 0))
+            for key in ("F1", "F2", "F3", "F4", "F5", "F8", "F9")
+        )
+        if len(raw_snapshot_rows) != expected_raw_rows:
+            raise ValueError(
+                f"Raw YiDa archive row count mismatch: expected {expected_raw_rows}, got {len(raw_snapshot_rows)}."
+            )
+    source_read_at = next(
+        (row.get("fetched_at") for row in raw_snapshot_rows if row.get("fetched_at")),
+        datetime.now().replace(microsecond=0),
+    )
 
     conn = get_conn()
     try:
@@ -413,18 +434,21 @@ def save_pipeline_snapshot(
             cur.execute(
                 """
                 INSERT INTO `pipeline_sync_runs`
-                (`sync_id`, `status`, `f1_row_count`, `f2_row_count`, `f3_row_count`, `f5_row_count`, `f8_row_count`, `f9_row_count`,
+                (`sync_id`, `status`, `f1_row_count`, `f2_row_count`, `f3_row_count`, `f4_row_count`, `f5_row_count`, `f8_row_count`, `f9_row_count`,
                  `project_count`, `milestone_count`, `quality_json`, `source_read_at`)
-                VALUES (%s, 'BUILDING', %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                VALUES (%s, 'BUILDING', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 [
                     sync_id, int(source_rows.get("F1", 0)), int(source_rows.get("F2", 0)),
-                    int(source_rows.get("F3", 0)), int(source_rows.get("F5", 0)),
+                    int(source_rows.get("F3", 0)), int(source_rows.get("F4", 0)),
+                    int(source_rows.get("F5", 0)),
                     int(source_rows.get("F8", 0)), int(source_rows.get("F9", 0)),
                     len(projects), len(milestones),
                     json.dumps(quality, ensure_ascii=False, separators=(",", ":")),
+                    source_read_at,
                 ],
             )
+            _insert_rows(cur, "yida_raw_snapshots", YIDA_RAW_COLUMNS, raw_snapshot_rows)
             _insert_rows(cur, "pipeline_project_snapshots", PIPELINE_PROJECT_COLUMNS, projects)
             _insert_rows(cur, "pipeline_milestone_snapshots", PIPELINE_MILESTONE_COLUMNS, milestones)
             _insert_rows(cur, "pipeline_person_snapshots", PIPELINE_PERSON_COLUMNS, person_rows)
@@ -522,6 +546,29 @@ def fetch_latest_pipeline_snapshot():
                 "issues": issues,
                 "risks": risks,
             }
+    finally:
+        conn.close()
+
+
+def fetch_yida_raw_snapshots(sync_id, form_key=None):
+    """Read server-side raw YiDa records for audit or rebuilding a read model."""
+    if not sync_id:
+        raise ValueError("YiDa raw archive sync_id is required.")
+    if form_key is not None and not str(form_key).strip():
+        raise ValueError("YiDa raw archive form_key cannot be blank.")
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            sql = (
+                "SELECT * FROM `yida_raw_snapshots` WHERE `sync_id`=%s"
+            )
+            params = [sync_id]
+            if form_key is not None:
+                sql += " AND `form_key`=%s"
+                params.append(str(form_key).strip())
+            sql += " ORDER BY `form_key`, `backup_id`"
+            cur.execute(sql, params)
+            return cur.fetchall()
     finally:
         conn.close()
 

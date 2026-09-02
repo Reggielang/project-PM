@@ -134,6 +134,7 @@ CREATE TABLE IF NOT EXISTS `pipeline_sync_runs` (
   `f1_row_count` INT NOT NULL,
   `f2_row_count` INT NOT NULL,
   `f3_row_count` INT NOT NULL,
+  `f4_row_count` INT NOT NULL DEFAULT 0,
   `f5_row_count` INT NOT NULL,
   `f8_row_count` INT NOT NULL DEFAULT 0,
   `f9_row_count` INT NOT NULL DEFAULT 0,
@@ -268,6 +269,26 @@ CREATE TABLE IF NOT EXISTS `pipeline_risk_snapshots` (
   KEY `idx_pipeline_risk_status` (`sync_id`, `status`),
   KEY `idx_pipeline_risk_project` (`sync_id`, `project_code`),
   KEY `idx_pipeline_risk_level` (`sync_id`, `risk_level`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Full, immutable YiDa source records for audit and future re-calculation.
+-- The normalized pipeline tables intentionally keep only display-oriented fields.
+CREATE TABLE IF NOT EXISTS `yida_raw_snapshots` (
+  `backup_id` BIGINT NOT NULL AUTO_INCREMENT,
+  `sync_id` CHAR(36) NOT NULL,
+  `form_key` VARCHAR(20) NOT NULL,
+  `form_uuid` VARCHAR(100) NOT NULL,
+  `source_instance_id` VARCHAR(200) NULL,
+  `source_created_at` VARCHAR(100) NULL,
+  `source_modified_at` VARCHAR(100) NULL,
+  `source_version` VARCHAR(100) NULL,
+  `fetched_at` DATETIME NOT NULL,
+  `raw_hash` CHAR(64) NOT NULL,
+  `raw_json` LONGTEXT NOT NULL,
+  PRIMARY KEY (`backup_id`),
+  KEY `idx_yida_raw_sync_form` (`sync_id`, `form_key`),
+  KEY `idx_yida_raw_instance` (`form_key`, `source_instance_id`),
+  KEY `idx_yida_raw_hash` (`raw_hash`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `ai_report_runs` (

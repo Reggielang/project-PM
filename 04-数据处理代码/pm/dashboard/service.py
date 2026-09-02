@@ -12,6 +12,9 @@ from pipeline.service import (
 from uuid import uuid4
 
 
+SOURCE_FORM_KEYS = ("F1", "F2", "F3", "F4", "F5", "F8", "F9")
+
+
 def build_dashboard_tables():
     """Build source/derived payloads using the persisted DingTalk directory cache.
 
@@ -20,13 +23,15 @@ def build_dashboard_tables():
     delay or fail dashboard refreshes.
     """
     client = etl.build_client()
-    f1 = etl.fetch_df(client, "F1")
-    f2 = etl.fetch_df(client, "F2")
-    f3 = etl.fetch_df(client, "F3")
-    f5 = etl.fetch_df(client, "F5")
-    f8 = etl.fetch_df(client, "F8")
-    f9 = etl.fetch_df(client, "F9")
     sync_id = str(uuid4())
+    frames, raw_rows = etl.fetch_forms_with_raw(client, SOURCE_FORM_KEYS)
+    f1 = frames["F1"]
+    f2 = frames["F2"]
+    f3 = frames["F3"]
+    f5 = frames["F5"]
+    f8 = frames["F8"]
+    f9 = frames["F9"]
+    source_rows = {key: len(frames[key]) for key in SOURCE_FORM_KEYS}
     person_ids = extract_person_user_ids(f1)
     cached_rows = engine.fetch_person_directory(person_ids)
     cached_by_id = {
@@ -55,6 +60,9 @@ def build_dashboard_tables():
     if latest_directory_sync is not None and hasattr(latest_directory_sync, "isoformat"):
         latest_directory_sync = latest_directory_sync.isoformat(sep=" ")
     quality = {
+        "raw_backup_row_count": len(raw_rows),
+        "raw_backup_expected_row_count": sum(source_rows.values()),
+        "raw_backup_count_match": len(raw_rows) == sum(source_rows.values()),
         "person_user_id_count": len(person_ids),
         "person_directory_row_count": len(person_rows),
         "person_directory_unresolved_count": sum(
@@ -72,10 +80,11 @@ def build_dashboard_tables():
     quality.update(pipeline_quality)
     quality.update(followup_quality)
     return (
-        {"F1": len(f1), "F2": len(f2), "F3": len(f3), "F5": len(f5), "F8": len(f8), "F9": len(f9)},
+        source_rows,
         build.build_all(f1, f3, f5),
         {
             "syncId": sync_id,
+            "rawRows": [{**row, "sync_id": sync_id} for row in raw_rows],
             "projects": projects,
             "milestones": milestones,
             "persons": person_rows,
@@ -91,6 +100,8 @@ def refresh_dashboard():
     # The builder reads the cache, so initialize the schema before building.
     engine.init_db(verbose=False)
     source_rows, tables, pipeline = build_dashboard_tables()
+    if not pipeline["quality"].get("raw_backup_count_match"):
+        raise RuntimeError("YiDa raw archive row count does not match the source batch.")
     table_rows = {}
     upsert_rows = {}
     for name, df in tables.items():
@@ -105,9 +116,11 @@ def refresh_dashboard():
         persons=pipeline["persons"],
         issues=pipeline["issues"],
         risks=pipeline["risks"],
+        raw_rows=pipeline["rawRows"],
     )
     return {
         "sourceRows": source_rows,
+        "rawBackupRows": len(pipeline["rawRows"]),
         "tableRows": table_rows,
         "upsertRows": upsert_rows,
         "pipeline": {
