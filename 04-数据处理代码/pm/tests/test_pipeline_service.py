@@ -3,6 +3,7 @@ import unittest
 import pandas as pd
 
 from pipeline.service import build_followup_snapshots, build_pipeline_snapshot
+from yida.forms import TABLES
 
 
 class PipelineSnapshotTests(unittest.TestCase):
@@ -170,11 +171,11 @@ class PipelineSnapshotTests(unittest.TestCase):
         f8 = pd.DataFrame([
             {
                 "inst_id": "issue-1", "关联项目": "FORM-001", "问题类型": "技术问题",
-                "问题描述": "旧描述", "当前状态": "处理中", "_modified_time": "2026-08-01 09:00:00",
+                "问题描述": "旧描述", "优先级排序": 3, "当前状态": "处理中", "_modified_time": "2026-08-01 09:00:00",
             },
             {
                 "inst_id": "issue-1", "关联项目": "FORM-001", "问题类型": "技术问题",
-                "问题描述": "新描述", "当前状态": "处理中", "_modified_time": "2026-08-02 09:00:00",
+                "问题描述": "新描述", "优先级排序": 2, "当前状态": "处理中", "_modified_time": "2026-08-02 09:00:00",
             },
         ])
         f9 = pd.DataFrame([{
@@ -186,9 +187,17 @@ class PipelineSnapshotTests(unittest.TestCase):
 
         self.assertEqual(issues[0]["project_name"], "制剂项目")
         self.assertEqual(issues[0]["description"], "新描述")
+        self.assertEqual(issues[0]["priority_order"], 2)
         self.assertEqual(quality["f8_duplicate_instance_id_count"], 1)
         self.assertIsNone(risks[0]["project_name"])
         self.assertEqual(quality["f9_unmatched_project_codes"], ["NOT-IN-F1"])
+
+    def test_f8_mapping_includes_the_live_priority_field(self):
+        field = TABLES["F8"].by_label["优先级排序"]
+
+        self.assertEqual(field.fid, "numberField_mtjrf21s")
+        self.assertEqual(field.type, "NumberField")
+        self.assertEqual(TABLES["F8"].normalize({field.fid: 2.5})["优先级排序"], 2.5)
 
 
 if __name__ == "__main__":

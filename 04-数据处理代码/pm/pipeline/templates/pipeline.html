@@ -570,6 +570,9 @@
       const className = value.includes('高') || value.includes('重大') ? 'tag-red' : (value.includes('中') ? 'tag-amber' : 'tag-slate');
       return value ? '<span class="tag ' + className + '">' + esc(value) + '</span>' : '';
     }
+    function priorityTag(value) {
+      return value === null || value === undefined || value === '' ? '' : '<span class="tag tag-blue">优先级 ' + esc(value) + '</span>';
+    }
     function followupCard(row, kind) {
       const isIssue = kind === 'issue';
       const type = row[isIssue ? 'issue_type' : 'risk_type'];
@@ -579,7 +582,7 @@
       const overdue = row.isOverdue ? '<span><b>已逾期：</b>' + number(row.overdueDays) + ' 天</span>' : '';
       const outcomeBlock = outcome ? '<div class="followup-outcome"><b>' + (isIssue ? '处理措施：' : '处理结果：') + '</b>' + esc(outcome) + '</div>' : '';
       return '<article class="followup-card' + (row.isOverdue ? ' is-overdue' : '') + (row.isClosed ? ' is-closed' : '') + '">' +
-        '<div class="followup-card-head"><div><h2>' + esc(projectName) + (row.project_code ? '<span class="project-code">' + esc(row.project_code) + '</span>' : '') + '</h2><div class="followup-card-meta">' + esc(type || (isIssue ? '问题类型未填写' : '预警类型未填写')) + ' · 责任部门：' + esc(row.department_name) + '</div></div><div class="followup-card-tags">' + (isIssue ? '' : riskLevelTag(row.risk_level)) + followupStatusTag(row) + '</div></div>' +
+        '<div class="followup-card-head"><div><h2>' + esc(projectName) + (row.project_code ? '<span class="project-code">' + esc(row.project_code) + '</span>' : '') + '</h2><div class="followup-card-meta">' + esc(type || (isIssue ? '问题类型未填写' : '预警类型未填写')) + ' · 责任部门：' + esc(row.department_name) + '</div></div><div class="followup-card-tags">' + (isIssue ? priorityTag(row.priority_order) : riskLevelTag(row.risk_level)) + followupStatusTag(row) + '</div></div>' +
         '<div class="followup-description">' + esc(row.description || (isIssue ? '未填写问题描述' : '未填写风险描述')) + '</div>' +
         '<div class="followup-details"><span><b>责任人：</b>' + esc(row.owner_name) + '</span><span><b>提出日期：</b>' + esc(displayDate(row.reported_at)) + '</span><span><b>计划解决：</b>' + esc(displayDate(row.planned_close_at)) + '</span>' + (row.closed_at ? '<span><b>实际闭环：</b>' + esc(displayDate(row.closed_at)) + '</span>' : '') + overdue + '</div>' + outcomeBlock + mismatch +
       '</article>';

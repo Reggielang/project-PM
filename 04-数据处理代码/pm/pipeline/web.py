@@ -358,6 +358,7 @@ def _followup_payload(rows, served_at, *, kind):
         output.append(row)
     output.sort(key=lambda row: (
         not row["isOverdue"], not row["statusDateMismatch"], not row["isClosed"],
+        _number(row.get("priority_order")) if row.get("priority_order") is not None else float("inf"),
         _text(row.get("planned_close_at")), _text(row.get("reported_at")),
     ))
     closed_with_plan = [row for row in output if row["isClosed"] and _as_date(row.get("planned_close_at"))]

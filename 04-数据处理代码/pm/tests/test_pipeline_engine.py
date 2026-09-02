@@ -9,6 +9,7 @@ class _Cursor:
     def __init__(self):
         self.calls = []
         self.rowcount = 1
+        self.fetchall_value = []
 
     def __enter__(self):
         return self
@@ -23,6 +24,9 @@ class _Cursor:
     def executemany(self, sql, values):
         self.calls.append(("executemany", sql, values))
         self.rowcount = len(values)
+
+    def fetchall(self):
+        return self.fetchall_value
 
 
 class _Connection:
@@ -130,6 +134,42 @@ class PipelineSnapshotPersistenceTests(unittest.TestCase):
         self.assertEqual(person_insert[2][0][0], "sync-002")
 
     @patch("db.engine.get_conn")
+    def test_raw_rows_are_inserted_before_normalized_snapshot_rows(self, get_conn):
+        conn = _Connection()
+        get_conn.return_value = conn
+        project = {column: None for column in engine.PIPELINE_PROJECT_COLUMNS}
+        project.update({
+            "sync_id": "sync-raw", "project_code": "FORM-RAW",
+            "project_name": "项目", "project_type": "制剂",
+            "project_status": "研发", "status_source": "F1",
+            "health": "GREEN", "health_reason": "正常",
+        })
+        milestones = []
+        for index in range(7):
+            row = {column: None for column in engine.PIPELINE_MILESTONE_COLUMNS}
+            row.update({
+                "sync_id": "sync-raw", "project_code": "FORM-RAW",
+                "milestone_code": f"m{index}", "milestone_name": f"节点{index}",
+            })
+            milestones.append(row)
+        raw = {column: None for column in engine.YIDA_RAW_COLUMNS}
+        raw.update({
+            "form_key": "F1", "form_uuid": "FORM-F1",
+            "source_instance_id": "f1-raw", "fetched_at": "2026-09-02 10:00:00",
+            "raw_hash": "b" * 64, "raw_json": '{"data":{}}',
+        })
+
+        engine.save_pipeline_snapshot(
+            sync_id="sync-raw", source_rows={"F1": 1}, projects=[project],
+            milestones=milestones, quality={}, raw_rows=[raw],
+        )
+
+        statements = [call[1] for call in conn.cursor_value.calls]
+        self.assertIn("yida_raw_snapshots", statements[1])
+        self.assertIn("pipeline_project_snapshots", statements[2])
+        self.assertIn("pipeline_milestone_snapshots", statements[3])
+
+    @patch("db.engine.get_conn")
     def test_upsert_person_directory_is_keyed_by_userid(self, get_conn):
         conn = _Connection()
         get_conn.return_value = conn
@@ -156,6 +196,27 @@ class PipelineSnapshotPersistenceTests(unittest.TestCase):
                 sync_id="sync-001", source_rows={}, projects=[], milestones=[], quality={},
             )
         get_conn.assert_not_called()
+
+    @patch("db.engine.get_conn")
+    def test_raw_archive_count_mismatch_is_rejected_before_opening_connection(self, get_conn):
+        with self.assertRaisesRegex(ValueError, "row count mismatch"):
+            engine.save_pipeline_snapshot(
+                sync_id="sync-003", source_rows={"F1": 1}, projects=[{"x": 1}],
+                milestones=[{}] * 7, quality={}, raw_rows=[],
+            )
+        get_conn.assert_not_called()
+
+    @patch("db.engine.get_conn")
+    def test_raw_archive_can_be_read_by_sync_and_form(self, get_conn):
+        conn = _Connection()
+        conn.cursor_value.fetchall_value = [{"sync_id": "sync-004", "form_key": "F3"}]
+        get_conn.return_value = conn
+
+        rows = engine.fetch_yida_raw_snapshots("sync-004", "F3")
+
+        self.assertEqual(rows, [{"sync_id": "sync-004", "form_key": "F3"}])
+        self.assertIn("WHERE `sync_id`=%s AND `form_key`=%s", conn.cursor_value.calls[0][1])
+        self.assertEqual(conn.cursor_value.calls[0][2], ["sync-004", "F3"])
 
 
 if __name__ == "__main__":
