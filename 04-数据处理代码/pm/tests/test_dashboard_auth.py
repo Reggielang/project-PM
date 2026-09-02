@@ -1,11 +1,32 @@
 """Tests for per-person dashboard authentication and dashboard permission."""
 import base64
+import io
 import json
+import urllib.error
 import unittest
 from unittest.mock import patch
 
 
 class DashboardAuthTests(unittest.TestCase):
+    def test_http_error_keeps_only_bounded_provider_code(self):
+        from dashboard.auth import DashboardAuthError, _request_json
+
+        upstream_error = urllib.error.HTTPError(
+            "https://api.dingtalk.com/v1.0/oauth2/userAccessToken",
+            400,
+            "Bad Request",
+            hdrs=None,
+            fp=io.BytesIO(b'{"code":"invalidClientIdOrSecret","message":"secret hidden"}'),
+        )
+        with patch("dashboard.auth.urllib.request.urlopen", side_effect=upstream_error):
+            with self.assertRaises(DashboardAuthError) as context:
+                _request_json("POST", "https://api.dingtalk.com/v1.0/oauth2/userAccessToken")
+
+        self.assertEqual(context.exception.code, "DINGTALK_SSO_UPSTREAM")
+        self.assertIn("HTTP 400", str(context.exception))
+        self.assertIn("invalidClientIdOrSecret", str(context.exception))
+        self.assertNotIn("secret hidden", str(context.exception))
+
     def test_session_round_trip_keeps_only_signed_identity(self):
         from dashboard.auth import DashboardPrincipal, decode_session, encode_session
 
