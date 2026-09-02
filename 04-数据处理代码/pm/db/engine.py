@@ -46,6 +46,16 @@ PIPELINE_MILESTONE_COLUMNS = (
     "sync_id", "project_code", "milestone_code", "milestone_name", "target_date",
     "is_completed", "is_current",
 )
+PIPELINE_ISSUE_COLUMNS = (
+    "sync_id", "source_instance_id", "project_code", "project_name", "issue_type",
+    "description", "reported_at", "planned_close_at", "closed_at", "department_name",
+    "owner_name", "status", "outcome", "source_modified_at",
+)
+PIPELINE_RISK_COLUMNS = (
+    "sync_id", "source_instance_id", "project_code", "project_name", "risk_type",
+    "risk_level", "description", "reported_at", "planned_close_at", "closed_at",
+    "department_name", "owner_name", "status", "outcome", "source_modified_at",
+)
 
 
 def _migrate_column_names(cur):
@@ -108,8 +118,12 @@ def _ensure_dashboard_columns(cur):
 
 
 def _ensure_pipeline_columns(cur):
-    """Add userid and resolved owner department columns to existing snapshots."""
+    """Add newer read-model columns without rewriting historic snapshots."""
     required = {
+        "pipeline_sync_runs": {
+            "f8_row_count": "INT NOT NULL DEFAULT 0 AFTER `f5_row_count`",
+            "f9_row_count": "INT NOT NULL DEFAULT 0 AFTER `f8_row_count`",
+        },
         "pipeline_project_snapshots": {
             "owner_user_id": "VARCHAR(200) NULL AFTER `owner_name`",
             "owner_department_name": "VARCHAR(200) NULL AFTER `owner_user_id`",
@@ -369,7 +383,9 @@ def _insert_rows(cur, table, columns, rows):
     )
 
 
-def save_pipeline_snapshot(*, sync_id, source_rows, projects, milestones, quality, persons=None):
+def save_pipeline_snapshot(
+    *, sync_id, source_rows, projects, milestones, quality, persons=None, issues=None, risks=None,
+):
     """Publish one pipeline snapshot atomically after all detail rows are stored.
 
     A run becomes visible to the page only after the project and milestone rows
@@ -387,6 +403,8 @@ def save_pipeline_snapshot(*, sync_id, source_rows, projects, milestones, qualit
     # owns the batch boundary.  Rebind every directory row here so a caller
     # cannot accidentally insert a NULL sync_id or mix people between runs.
     person_rows = [{**row, "sync_id": sync_id} for row in (persons or [])]
+    issue_rows = [{**row, "sync_id": sync_id} for row in (issues or [])]
+    risk_rows = [{**row, "sync_id": sync_id} for row in (risks or [])]
 
     conn = get_conn()
     try:
@@ -395,13 +413,14 @@ def save_pipeline_snapshot(*, sync_id, source_rows, projects, milestones, qualit
             cur.execute(
                 """
                 INSERT INTO `pipeline_sync_runs`
-                (`sync_id`, `status`, `f1_row_count`, `f2_row_count`, `f3_row_count`, `f5_row_count`,
+                (`sync_id`, `status`, `f1_row_count`, `f2_row_count`, `f3_row_count`, `f5_row_count`, `f8_row_count`, `f9_row_count`,
                  `project_count`, `milestone_count`, `quality_json`, `source_read_at`)
-                VALUES (%s, 'BUILDING', %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                VALUES (%s, 'BUILDING', %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
                 """,
                 [
                     sync_id, int(source_rows.get("F1", 0)), int(source_rows.get("F2", 0)),
                     int(source_rows.get("F3", 0)), int(source_rows.get("F5", 0)),
+                    int(source_rows.get("F8", 0)), int(source_rows.get("F9", 0)),
                     len(projects), len(milestones),
                     json.dumps(quality, ensure_ascii=False, separators=(",", ":")),
                 ],
@@ -409,6 +428,8 @@ def save_pipeline_snapshot(*, sync_id, source_rows, projects, milestones, qualit
             _insert_rows(cur, "pipeline_project_snapshots", PIPELINE_PROJECT_COLUMNS, projects)
             _insert_rows(cur, "pipeline_milestone_snapshots", PIPELINE_MILESTONE_COLUMNS, milestones)
             _insert_rows(cur, "pipeline_person_snapshots", PIPELINE_PERSON_COLUMNS, person_rows)
+            _insert_rows(cur, "pipeline_issue_snapshots", PIPELINE_ISSUE_COLUMNS, issue_rows)
+            _insert_rows(cur, "pipeline_risk_snapshots", PIPELINE_RISK_COLUMNS, risk_rows)
             cur.execute(
                 """
                 UPDATE `pipeline_sync_runs`
@@ -465,11 +486,41 @@ def fetch_latest_pipeline_snapshot():
                 """,
                 [run["sync_id"]],
             )
+            persons = cur.fetchall()
+            # An API rollout can briefly precede the scheduled init-db run.
+            # Keep the established project views usable until the additive F8/F9
+            # tables have been created, then include them on the next request.
+            cur.execute("SHOW TABLES LIKE 'pipeline_issue_snapshots'")
+            has_issue_snapshots = cur.fetchone() is not None
+            cur.execute("SHOW TABLES LIKE 'pipeline_risk_snapshots'")
+            has_risk_snapshots = cur.fetchone() is not None
+            issues = []
+            risks = []
+            if has_issue_snapshots:
+                cur.execute(
+                    """
+                    SELECT * FROM `pipeline_issue_snapshots`
+                    WHERE `sync_id`=%s ORDER BY `reported_at` DESC, `source_instance_id`
+                    """,
+                    [run["sync_id"]],
+                )
+                issues = cur.fetchall()
+            if has_risk_snapshots:
+                cur.execute(
+                    """
+                    SELECT * FROM `pipeline_risk_snapshots`
+                    WHERE `sync_id`=%s ORDER BY `reported_at` DESC, `source_instance_id`
+                    """,
+                    [run["sync_id"]],
+                )
+                risks = cur.fetchall()
             return {
                 "run": run,
                 "projects": projects,
                 "milestones": milestones,
-                "persons": cur.fetchall(),
+                "persons": persons,
+                "issues": issues,
+                "risks": risks,
             }
     finally:
         conn.close()

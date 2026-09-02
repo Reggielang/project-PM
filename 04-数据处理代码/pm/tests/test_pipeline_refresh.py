@@ -41,12 +41,14 @@ class PipelineRefreshTests(unittest.TestCase):
                 "实际使用金额": 80,
             }]),
             "F5": pd.DataFrame(),
+            "F8": pd.DataFrame(),
+            "F9": pd.DataFrame(),
         }
         fetch_df.side_effect = lambda _client, key: frames[key]
 
         result = dashboard_service.refresh_dashboard()
 
-        self.assertEqual(result["sourceRows"], {"F1": 1, "F2": 0, "F3": 1, "F5": 0})
+        self.assertEqual(result["sourceRows"], {"F1": 1, "F2": 0, "F3": 1, "F5": 0, "F8": 0, "F9": 0})
         self.assertEqual(result["pipeline"]["projectCount"], 1)
         self.assertEqual(result["pipeline"]["milestoneCount"], 7)
         init_db.assert_called_once_with(verbose=False)
@@ -58,6 +60,8 @@ class PipelineRefreshTests(unittest.TestCase):
         self.assertEqual(persisted["projects"][0]["project_status"], "注册审评")
         self.assertEqual(persisted["projects"][0]["actual_usage_yuan"], 80.0)
         self.assertEqual(persisted["persons"][0]["sync_id"], persisted["sync_id"])
+        self.assertEqual(persisted["issues"], [])
+        self.assertEqual(persisted["risks"], [])
         fetch_directory.assert_called_once_with({"user-1": "成员甲"})
         extract_people.assert_called_once()
         upsert_many.assert_called_once()

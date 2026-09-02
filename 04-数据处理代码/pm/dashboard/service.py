@@ -4,7 +4,11 @@ from __future__ import annotations
 import etl
 from calc import build
 from db import engine
-from pipeline.service import build_pipeline_snapshot, extract_person_user_ids
+from pipeline.service import (
+    build_followup_snapshots,
+    build_pipeline_snapshot,
+    extract_person_user_ids,
+)
 from uuid import uuid4
 
 
@@ -20,6 +24,8 @@ def build_dashboard_tables():
     f2 = etl.fetch_df(client, "F2")
     f3 = etl.fetch_df(client, "F3")
     f5 = etl.fetch_df(client, "F5")
+    f8 = etl.fetch_df(client, "F8")
+    f9 = etl.fetch_df(client, "F9")
     sync_id = str(uuid4())
     person_ids = extract_person_user_ids(f1)
     cached_rows = engine.fetch_person_directory(person_ids)
@@ -62,15 +68,19 @@ def build_dashboard_tables():
     projects, milestones, pipeline_quality = build_pipeline_snapshot(
         f1, f2, f3, f5, sync_id, directory=directory
     )
+    issues, risks, followup_quality = build_followup_snapshots(f1, f8, f9, sync_id)
     quality.update(pipeline_quality)
+    quality.update(followup_quality)
     return (
-        {"F1": len(f1), "F2": len(f2), "F3": len(f3), "F5": len(f5)},
+        {"F1": len(f1), "F2": len(f2), "F3": len(f3), "F5": len(f5), "F8": len(f8), "F9": len(f9)},
         build.build_all(f1, f3, f5),
         {
             "syncId": sync_id,
             "projects": projects,
             "milestones": milestones,
             "persons": person_rows,
+            "issues": issues,
+            "risks": risks,
             "quality": quality,
         },
     )
@@ -93,6 +103,8 @@ def refresh_dashboard():
         milestones=pipeline["milestones"],
         quality=pipeline["quality"],
         persons=pipeline["persons"],
+        issues=pipeline["issues"],
+        risks=pipeline["risks"],
     )
     return {
         "sourceRows": source_rows,
@@ -102,6 +114,8 @@ def refresh_dashboard():
             "syncId": pipeline["syncId"],
             "projectCount": len(pipeline["projects"]),
             "milestoneCount": len(pipeline["milestones"]),
+            "issueCount": len(pipeline["issues"]),
+            "riskCount": len(pipeline["risks"]),
             "quality": pipeline["quality"],
         },
     }

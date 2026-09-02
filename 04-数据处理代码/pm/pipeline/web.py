@@ -21,6 +21,8 @@ MILESTONE_LABELS = {
     "approval": "产品获批",
 }
 HEALTH_ORDER = ("GREEN", "YELLOW", "RED", "UNKNOWN")
+ISSUE_CLOSED_STATUSES = {"已闭环", "已解决", "已完成", "已关闭"}
+RISK_CLOSED_STATUSES = {"已整改", "已整改完成", "整改完成", "已闭环", "已解决", "已完成", "已关闭"}
 
 
 def _json_value(value):
@@ -320,6 +322,59 @@ def _people_summary(projects, person_rows=None):
     }
 
 
+def _as_date(value):
+    """Read the date part of a persisted value without treating bad text as a date."""
+    text = _text(value)
+    try:
+        return date.fromisoformat(text[:10]) if len(text) >= 10 else None
+    except ValueError:
+        return None
+
+
+def _followup_payload(rows, served_at, *, kind):
+    """Apply the agreed status-and-date closure rule for F8/F9 display rows."""
+    as_of = _as_date(served_at) or date.today()
+    closed_statuses = ISSUE_CLOSED_STATUSES if kind == "issue" else RISK_CLOSED_STATUSES
+    output = []
+    for raw in rows or []:
+        row = _json_row(raw)
+        source_status = _text(row.get("status"))
+        planned_close_at = _as_date(row.get("planned_close_at"))
+        closed_at = _as_date(row.get("closed_at"))
+        status_is_closed = source_status in closed_statuses
+        is_closed = status_is_closed and closed_at is not None
+        status_date_mismatch = status_is_closed != (closed_at is not None)
+        is_overdue = not is_closed and planned_close_at is not None and planned_close_at < as_of
+        overdue_days = (as_of - planned_close_at).days if is_overdue else 0
+        row.update({
+            "sourceStatus": source_status or "待处理",
+            "computedStatus": source_status if is_closed else ("已逾期" if is_overdue else (source_status or "待处理")),
+            "isClosed": is_closed,
+            "isOverdue": is_overdue,
+            "overdueDays": overdue_days,
+            "statusDateMismatch": status_date_mismatch,
+            "onTimeClosed": is_closed and planned_close_at is not None and closed_at <= planned_close_at,
+        })
+        output.append(row)
+    output.sort(key=lambda row: (
+        not row["isOverdue"], not row["statusDateMismatch"], not row["isClosed"],
+        _text(row.get("planned_close_at")), _text(row.get("reported_at")),
+    ))
+    closed_with_plan = [row for row in output if row["isClosed"] and _as_date(row.get("planned_close_at"))]
+    return {
+        "rows": output,
+        "summary": {
+            "total": len(output),
+            "closed": sum(row["isClosed"] for row in output),
+            "open": sum(not row["isClosed"] for row in output),
+            "overdue": sum(row["isOverdue"] for row in output),
+            "statusDateMismatch": sum(row["statusDateMismatch"] for row in output),
+            "onTimeRate": round(sum(row["onTimeClosed"] for row in closed_with_plan) / len(closed_with_plan), 4) if closed_with_plan else None,
+            "highRisk": sum("高" in _text(row.get("risk_level")) or "重大" in _text(row.get("risk_level")) for row in output) if kind == "risk" else 0,
+        },
+    }
+
+
 def _empty_payload(served_at):
     """Keep the server-rendered template safe when no published snapshot exists."""
     return {
@@ -336,6 +391,8 @@ def _empty_payload(served_at):
         },
         "cost": _cost_summary([]),
         "people": _people_summary([]),
+        "issues": _followup_payload([], served_at, kind="issue"),
+        "risks": _followup_payload([], served_at, kind="risk"),
     }
 
 
@@ -386,6 +443,8 @@ def build_pipeline_payload(snapshot, served_at):
                 "F2": run.get("f2_row_count", 0),
                 "F3": run.get("f3_row_count", 0),
                 "F5": run.get("f5_row_count", 0),
+                "F8": run.get("f8_row_count", 0),
+                "F9": run.get("f9_row_count", 0),
             },
         },
         "projects": projects,
@@ -404,6 +463,8 @@ def build_pipeline_payload(snapshot, served_at):
         },
         "cost": _cost_summary(projects),
         "people": _people_summary(projects, person_rows),
+        "issues": _followup_payload(snapshot.get("issues", []), served_at, kind="issue"),
+        "risks": _followup_payload(snapshot.get("risks", []), served_at, kind="risk"),
     }
 
 

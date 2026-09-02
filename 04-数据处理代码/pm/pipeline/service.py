@@ -370,3 +370,82 @@ def build_pipeline_snapshot(f1, f2, f3, f5, sync_id="", directory=None):
         "f5_duplicate_product_code_count": len(duplicate_f5_codes),
         "api_stage_missing_count": api_stage_missing_count,
     }
+
+
+def _latest_followup_rows(rows):
+    """Keep one source row per YiDa instance and expose malformed duplicates."""
+    selected = {}
+    duplicate_ids = set()
+    missing_instance_count = 0
+    for row in rows:
+        instance_id = _text(row.get("inst_id"))
+        if not instance_id:
+            missing_instance_count += 1
+            continue
+        current = selected.get(instance_id)
+        if current is not None:
+            duplicate_ids.add(instance_id)
+        if current is None or (_text(row.get("_modified_time")) or "") >= (_text(current.get("_modified_time")) or ""):
+            selected[instance_id] = row
+    return list(selected.values()), len(duplicate_ids), missing_instance_count
+
+
+def _followup_project_names(f1):
+    """Resolve follow-up projects only by the exact F1 project code."""
+    rows, _duplicates, _missing = _latest_f1_by_project(_rows(f1))
+    return {
+        _text(row.get("项目代码")): _text(row.get("产品名称")) or _text(row.get("项目代码"))
+        for row in rows if _text(row.get("项目代码"))
+    }
+
+
+def _followup_rows(rows, project_names, sync_id, *, kind):
+    """Map F8/F9 fields to their compact, source-traceable dashboard records."""
+    selected, duplicate_count, missing_instance_count = _latest_followup_rows(_rows(rows))
+    result = []
+    missing_project_count = 0
+    unmatched_project_codes = set()
+    for source in selected:
+        project_code = _text(source.get("关联项目"))
+        if not project_code:
+            missing_project_count += 1
+        project_name = project_names.get(project_code)
+        if project_code and project_name is None:
+            unmatched_project_codes.add(project_code)
+        row = {
+            "sync_id": sync_id,
+            "source_instance_id": _text(source.get("inst_id")),
+            "project_code": project_code,
+            "project_name": project_name,
+            "description": _text(source.get("问题描述" if kind == "issue" else "风险描述")),
+            "reported_at": _datetime_text(source.get("提出日期")),
+            "planned_close_at": _datetime_text(source.get("计划解决日期")),
+            "closed_at": _datetime_text(source.get("闭环日期(实际解决日期)")),
+            "department_name": _text(source.get("责任部门")),
+            "owner_name": _text(source.get("责任人")),
+            "status": _text(source.get("当前状态")),
+            "outcome": _text(source.get("处理措施" if kind == "issue" else "处理结果")),
+            "source_modified_at": _datetime_text(source.get("_modified_time")),
+        }
+        if kind == "issue":
+            row["issue_type"] = _text(source.get("问题类型"))
+        else:
+            row["risk_type"] = _text(source.get("预警类型"))
+            row["risk_level"] = _text(source.get("风险等级"))
+        result.append(row)
+    quality_prefix = "f8" if kind == "issue" else "f9"
+    return result, {
+        f"{quality_prefix}_duplicate_instance_id_count": duplicate_count,
+        f"{quality_prefix}_missing_instance_id_count": missing_instance_count,
+        f"{quality_prefix}_missing_project_count": missing_project_count,
+        f"{quality_prefix}_unmatched_project_count": len(unmatched_project_codes),
+        f"{quality_prefix}_unmatched_project_codes": sorted(unmatched_project_codes),
+    }
+
+
+def build_followup_snapshots(f1, f8, f9, sync_id=""):
+    """Build F8 issues and F9 risks for the same immutable pipeline snapshot."""
+    project_names = _followup_project_names(f1)
+    issues, issue_quality = _followup_rows(f8, project_names, sync_id, kind="issue")
+    risks, risk_quality = _followup_rows(f9, project_names, sync_id, kind="risk")
+    return issues, risks, {**issue_quality, **risk_quality}
