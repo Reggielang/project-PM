@@ -34,8 +34,9 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn("iFrame", response.text)
         self.assertNotIn("X-Frame-Options", response.headers)
 
+    @patch("api.main.dashboard_auth_enabled", return_value=False)
     @patch("api.main.engine.fetch_latest_pipeline_snapshot")
-    def test_pipeline_page_renders_latest_complete_snapshot_without_api_key(self, fetch_snapshot):
+    def test_pipeline_page_renders_latest_complete_snapshot_without_api_key(self, fetch_snapshot, _auth_enabled):
         fetch_snapshot.return_value = {
             "run": {"sync_id": "sync-001", "quality_json": "{}"},
             "projects": [{
@@ -54,6 +55,99 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn('data-page="pipeline-dashboard"', response.text)
         self.assertIn('"project_code":"API-001"', response.text)
         self.assertIn("Cache-Control", response.headers)
+
+    def test_pipeline_page_without_session_returns_data_free_auth_shell(self):
+        response = self.client.get("/pipeline")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('data-page="pipeline-auth"', response.text)
+        self.assertNotIn('data-page="pipeline-dashboard"', response.text)
+        self.assertNotIn('API-001', response.text)
+
+    @patch("api.main.DASHBOARD_PERMISSION_CHECKER.has_permission", return_value=False)
+    @patch("api.main.session_from_request")
+    @patch("api.main.engine.fetch_latest_pipeline_snapshot")
+    def test_pipeline_page_denies_logged_in_user_without_dashboard_type(
+        self, fetch_snapshot, session_from_request, has_permission
+    ):
+        from dashboard.auth import DashboardPrincipal
+
+        session_from_request.return_value = DashboardPrincipal("user-001", "张三")
+
+        response = self.client.get("/pipeline")
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn('data-page="pipeline-denied"', response.text)
+        self.assertNotIn("API-001", response.text)
+        fetch_snapshot.assert_not_called()
+
+    @patch("api.main.set_session_cookie")
+    @patch("api.main.DASHBOARD_PERMISSION_CHECKER.has_permission", return_value=True)
+    @patch("api.main.DingTalkSSOClient")
+    def test_dingtalk_login_issues_session_after_dashboard_permission(
+        self, sso_client_class, has_permission, set_session_cookie
+    ):
+        from dashboard.auth import DashboardPrincipal
+
+        sso_client_class.return_value.exchange_auth_code.return_value = DashboardPrincipal(
+            "user-001", "张三", ("user-001",)
+        )
+
+        response = self.client.post("/auth/dingtalk/login", json={"authCode": "auth-code"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"userId": "user-001", "displayName": "张三"})
+        set_session_cookie.assert_called_once()
+
+    @patch("api.main.dashboard_auth_enabled", return_value=True)
+    @patch("api.main.set_sso_state_cookie")
+    @patch("api.main.build_authorization_url", return_value="https://login.example.test/oauth2/auth?state=state-001")
+    @patch("api.main.create_sso_state", return_value="state-001")
+    def test_dingtalk_browser_start_sets_state_and_redirects(
+        self, create_state, build_url, set_state_cookie, _auth_enabled
+    ):
+        response = self.client.get("/auth/dingtalk/start", follow_redirects=False)
+
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "https://login.example.test/oauth2/auth?state=state-001")
+        create_state.assert_called_once()
+        build_url.assert_called_once_with("state-001")
+        set_state_cookie.assert_called_once()
+
+    @patch("api.main.set_session_cookie")
+    @patch("api.main.clear_sso_state_cookie")
+    @patch("api.main._authenticate_dashboard_code")
+    def test_dingtalk_browser_callback_validates_state_and_issues_session(
+        self, authenticate, clear_state_cookie, set_session_cookie
+    ):
+        from dashboard.auth import DashboardPrincipal, SSO_STATE_COOKIE_NAME
+
+        principal = DashboardPrincipal("user-001", "寮犱笁", ("user-001",))
+        authenticate.return_value = principal
+
+        response = self.client.get(
+            "/auth/dingtalk/callback?state=state-001&authCode=auth-code-001",
+            cookies={SSO_STATE_COOKIE_NAME: "state-001"},
+            follow_redirects=False,
+        )
+
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/pipeline")
+        authenticate.assert_called_once_with("auth-code-001")
+        clear_state_cookie.assert_called_once()
+        set_session_cookie.assert_called_once()
+        self.assertIs(set_session_cookie.call_args.args[1], principal)
+
+    def test_dingtalk_browser_callback_rejects_state_mismatch(self):
+        from dashboard.auth import SSO_STATE_COOKIE_NAME
+
+        response = self.client.get(
+            "/auth/dingtalk/callback?state=wrong-state&authCode=auth-code-001",
+            cookies={SSO_STATE_COOKIE_NAME: "state-001"},
+            follow_redirects=False,
+        )
+
+        self.assertEqual(response.status_code, 400)
 
     @patch("api.main.engine.fetch_dashboard_snapshot_tables")
     def test_dashboard_page_renders_live_kpi_and_tabs(self, fetch_tables):

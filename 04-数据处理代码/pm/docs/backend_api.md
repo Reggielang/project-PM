@@ -28,7 +28,10 @@
 | GET | `/healthz` | 无 | 无 | 检查 API 进程是否存活 |
 | GET | `/readyz` | 无 | 无 | 检查 API 配置和 MySQL 是否可用 |
 | POST | `/api/v1/dashboard/refresh` | 无 | `X-API-Key` | 手动异步刷新宜搭数据、驾驶舱指标与研发管线快照（生产环境另有每小时定时刷新） |
-| GET | `/pipeline` | 无 | 无 | 读取最新完整快照的研发管线动态看板（仅限受控内网访问） |
+| GET | `/pipeline` | 钉钉免登会话（`dashboard` 类型） | Cookie | 读取最新完整快照的研发管线动态看板；未登录先返回钉钉免登壳，无授权返回 403 |
+| POST | `/auth/dingtalk/login` | 无（请求体为一次性 H5 authCode） | Cookie | 用钉钉免登授权码换取当前人员身份，并在“后台推送人ID”中匹配 `dashboard` 类型 |
+| GET | `/auth/me` | 钉钉免登会话（`dashboard` 类型） | Cookie | 返回当前登录人员，不返回钉钉访问令牌 |
+| POST | `/auth/logout` | 无 | Cookie | 清除驾驶舱会话 Cookie |
 | GET | `/api/v1/dashboard/snapshot/rows` | 无 | `X-API-Key` | 一次返回驾驶舱快照行，供宜搭自动化写入本地表 |
 | POST | `/api/v1/reports` | JSON | `X-API-Key` | 先刷新数据，再生成报告 |
 | GET | `/api/v1/jobs/{jobId}` | 无 | `X-API-Key` | 查询异步任务状态 |
@@ -46,6 +49,25 @@
 | POST | `/api/v1/dingtalk/deliveries/{jobId}/retry` | 无 | `X-API-Key` | 仅重试该任务中明确失败的投递行 |
 
 除健康检查外，接口都建议配置 `Idempotency-Key` 请求头。自动化重试时使用同一个值，可以避免重复创建任务。
+
+### 驾驶舱钉钉免登配置
+
+驾驶舱使用企业内部 H5 应用的免登授权。现有“宜搭填表”应用的首页可以保持不变，不需要把首页改成驾驶舱：用户直接打开 `/pipeline` 后，可通过“普通浏览器使用钉钉登录”进入 OAuth 授权，回调地址固定为 `/auth/dingtalk/callback`。若希望在钉钉工作台单独显示“研发管线驾驶舱”图标，再新建一个 H5 应用，将它的首页指向 `/pipeline`；不要影响现有填表应用。生产环境使用 HTTPS；测试环境也可使用钉钉设备可访问的 HTTP 公网 IP（不能使用 `localhost`），并将 `DASHBOARD_SESSION_SECURE=false`。应用需开通获取当前用户身份的权限，前端通过钉钉容器获取一次性 `authCode`，后端调用钉钉用户令牌和用户信息接口后，再匹配宜搭“后台推送人ID”表中的 `radioField_mt6s9n3x=dashboard`。
+
+部署环境需要增加：
+
+```env
+DINGTALK_CORP_ID=<企业 CorpId>
+DINGTALK_SSO_API_BASE=https://api.dingtalk.com/v1.0
+DINGTALK_SSO_APP_KEY=<可选：独立驾驶舱 H5 应用 AppKey>
+DINGTALK_SSO_APP_SECRET=<可选：独立驾驶舱 H5 应用 AppSecret>
+DASHBOARD_AUTH_ENABLED=true
+DASHBOARD_SESSION_SECRET=<随机长字符串>
+DASHBOARD_SESSION_MAX_AGE_SECONDS=28800
+DASHBOARD_SESSION_SECURE=true
+```
+
+`DINGTALK_APP_KEY` 和 `DINGTALK_APP_SECRET` 仍用于现有宜搭/机器人后台接口；SSO 默认复用它们，也可以通过 `DINGTALK_SSO_APP_KEY`、`DINGTALK_SSO_APP_SECRET` 指向新建的独立驾驶舱 H5 应用。`DINGTALK_USER_ID` 仍只用于后台宜搭 API 上下文。业务授权只需在“后台推送人ID”中选择人员、类型 `dashboard`，项目字段留空即可授予全驾驶舱访问权限。撤销时删除该行或修改类型。
 
 ## 三、接口请求示例
 

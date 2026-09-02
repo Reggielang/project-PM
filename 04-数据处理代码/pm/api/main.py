@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import hmac
 import logging
 import time
 from datetime import datetime
@@ -11,18 +12,35 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.auth import require_api_key
 from db import engine
 from dashboard.snapshot import build_snapshot_rows
+from dashboard.auth import (
+    DashboardAuthError,
+    DashboardPermissionChecker,
+    DingTalkSSOClient,
+    dashboard_auth_enabled,
+    clear_session_cookie,
+    session_from_request,
+    set_session_cookie,
+    DashboardPrincipal,
+    SSO_STATE_COOKIE_NAME,
+    build_authorization_url,
+    clear_sso_state_cookie,
+    create_sso_state,
+    set_sso_state_cookie,
+)
 from dashboard.web import render_dashboard_page
 from gantt.f7_export import _validate_project_code
-from pipeline.web import render_pipeline_page
+from pipeline.web import render_pipeline_auth_page, render_pipeline_denied_page, render_pipeline_page
+import config
 
 app = FastAPI(title="PM Dashboard API", version="1.0.0", docs_url=None, redoc_url=None)
 LOGGER = logging.getLogger(__name__)
+DASHBOARD_PERMISSION_CHECKER = DashboardPermissionChecker()
 
 
 class ReportRequest(BaseModel):
@@ -67,6 +85,14 @@ class F7TaskBackfillRequest(BaseModel):
     """Explicit confirmation is required before a full F7-to-F8 materialization."""
 
     confirm: bool = False
+
+
+class DingTalkAuthCodeRequest(BaseModel):
+    """Short-lived auth code returned by the DingTalk H5 container."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    auth_code: str = Field(alias="authCode", min_length=1, max_length=512)
 
 
 class JobAccepted(BaseModel):
@@ -141,6 +167,46 @@ def _delivery_summary(job_id: str) -> dict[str, int | str]:
         "failed": counts["FAILED"],
         "unknown": counts["SENDING"],
     }
+
+
+def _dashboard_response_headers() -> dict[str, str]:
+    return {
+        "Cache-Control": "no-store",
+        "Content-Type": "text/html; charset=utf-8",
+        "Referrer-Policy": "same-origin",
+        "X-Content-Type-Options": "nosniff",
+    }
+
+
+def _local_development_principal() -> DashboardPrincipal:
+    """Explicit auth-disabled mode is only for local development/test runs."""
+    return DashboardPrincipal("local-development", "本地开发")
+
+
+def _dashboard_principal(request: Request) -> DashboardPrincipal | None:
+    if not dashboard_auth_enabled():
+        return _local_development_principal()
+    return session_from_request(request)
+
+
+def _auth_error_status(code: str) -> int:
+    if code in {"DINGTALK_SSO_NOT_CONFIGURED", "DASHBOARD_SESSION_NOT_CONFIGURED", "DINGTALK_SSO_UPSTREAM"}:
+        return status.HTTP_503_SERVICE_UNAVAILABLE
+    if code == "DASHBOARD_PERMISSION_UNAVAILABLE":
+        return status.HTTP_503_SERVICE_UNAVAILABLE
+    return status.HTTP_401_UNAUTHORIZED
+
+
+def _authenticate_dashboard_code(auth_code: str) -> DashboardPrincipal:
+    client = DingTalkSSOClient(
+        config.DINGTALK_SSO_APP_KEY,
+        config.DINGTALK_SSO_APP_SECRET,
+        config.DINGTALK_CORP_ID,
+    )
+    principal = client.exchange_auth_code(auth_code)
+    if not DASHBOARD_PERMISSION_CHECKER.has_permission(principal):
+        raise DashboardAuthError("PERMISSION_DENIED", "当前人员没有 dashboard 访问权限。")
+    return principal
 
 
 @app.middleware("http")
@@ -238,6 +304,82 @@ def dashboard_iframe_test():
     )
 
 
+@app.post("/auth/dingtalk/login")
+def dingtalk_login(payload: DingTalkAuthCodeRequest):
+    """Exchange one DingTalk H5 auth code and issue a signed browser session."""
+    if not dashboard_auth_enabled():
+        return {"userId": "local-development", "displayName": "本地开发"}
+    try:
+        principal = _authenticate_dashboard_code(payload.auth_code)
+        response = JSONResponse({
+            "userId": principal.user_id,
+            "displayName": principal.display_name,
+        })
+        set_session_cookie(response, principal)
+        return response
+    except DashboardAuthError as exc:
+        LOGGER.warning("dashboard_login_failed error_code=%s", exc.code)
+        raise HTTPException(status_code=_auth_error_status(exc.code), detail=str(exc)) from exc
+
+
+@app.get("/auth/dingtalk/start")
+def dingtalk_sso_start():
+    """Start browser OAuth for users who did not open the H5 app inside DingTalk."""
+    if not dashboard_auth_enabled():
+        return RedirectResponse("/pipeline", status_code=status.HTTP_303_SEE_OTHER)
+    try:
+        state = create_sso_state()
+        response = RedirectResponse(build_authorization_url(state), status_code=status.HTTP_303_SEE_OTHER)
+        set_sso_state_cookie(response, state)
+        return response
+    except DashboardAuthError as exc:
+        raise HTTPException(status_code=_auth_error_status(exc.code), detail=str(exc)) from exc
+
+
+@app.get("/auth/dingtalk/callback")
+def dingtalk_sso_callback(request: Request, authCode: str | None = None, code: str | None = None, state: str | None = None, error: str | None = None):
+    """Validate OAuth state, exchange the one-use code, then return to the cockpit."""
+    expected_state = request.cookies.get(SSO_STATE_COOKIE_NAME)
+    if not expected_state or not state or not hmac.compare_digest(expected_state, state):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="DingTalk SSO state is invalid.")
+    if error:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="DingTalk SSO was not completed.")
+    auth_code = (authCode or code or "").strip()
+    if not auth_code:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="DingTalk auth code is missing.")
+    try:
+        principal = _authenticate_dashboard_code(auth_code)
+        response = RedirectResponse("/pipeline", status_code=status.HTTP_303_SEE_OTHER)
+        clear_sso_state_cookie(response)
+        set_session_cookie(response, principal)
+        return response
+    except DashboardAuthError as exc:
+        LOGGER.warning("dashboard_callback_failed error_code=%s", exc.code)
+        raise HTTPException(status_code=_auth_error_status(exc.code), detail=str(exc)) from exc
+
+
+@app.get("/auth/me")
+def dashboard_current_user(request: Request):
+    """Return the current dashboard identity without exposing auth tokens."""
+    principal = _dashboard_principal(request)
+    if principal is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Dashboard login is required.")
+    try:
+        if dashboard_auth_enabled() and not DASHBOARD_PERMISSION_CHECKER.has_permission(principal):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Dashboard access is not permitted.")
+    except DashboardAuthError as exc:
+        raise HTTPException(status_code=_auth_error_status(exc.code), detail=str(exc)) from exc
+    return {"userId": principal.user_id, "displayName": principal.display_name}
+
+
+@app.post("/auth/logout")
+def dashboard_logout():
+    """Clear the browser session cookie; no provider token is retained by the app."""
+    response = JSONResponse({"status": "logged_out"})
+    clear_session_cookie(response)
+    return response
+
+
 @app.get("/dashboard", response_class=HTMLResponse, include_in_schema=False)
 def dashboard_page():
     """Render the iFrame dashboard from derived tables without exposing an API key."""
@@ -262,8 +404,26 @@ def dashboard_page():
 
 
 @app.get("/pipeline", response_class=HTMLResponse, include_in_schema=False)
-def pipeline_page():
-    """Render the interactive R&D pipeline from the latest complete MySQL snapshot."""
+def pipeline_page(request: Request):
+    """Render only after the current DingTalk user has the ``dashboard`` type."""
+    principal = _dashboard_principal(request)
+    if principal is None:
+        return HTMLResponse(
+            content=render_pipeline_auth_page(config.DINGTALK_SSO_APP_KEY, config.DINGTALK_CORP_ID),
+            status_code=status.HTTP_200_OK,
+            headers=_dashboard_response_headers(),
+        )
+    if dashboard_auth_enabled():
+        try:
+            allowed = DASHBOARD_PERMISSION_CHECKER.has_permission(principal)
+        except DashboardAuthError as exc:
+            raise HTTPException(status_code=_auth_error_status(exc.code), detail=str(exc)) from exc
+        if not allowed:
+            return HTMLResponse(
+                content=render_pipeline_denied_page(principal.display_name),
+                status_code=status.HTTP_403_FORBIDDEN,
+                headers=_dashboard_response_headers(),
+            )
     served_at = datetime.now().astimezone().isoformat()
     try:
         snapshot = engine.fetch_latest_pipeline_snapshot()
@@ -271,13 +431,8 @@ def pipeline_page():
         LOGGER.error("pipeline_page_data_unavailable error_type=%s", type(exc).__name__)
         snapshot = None
     return HTMLResponse(
-        content=render_pipeline_page(snapshot, served_at),
-        headers={
-            "Cache-Control": "no-store",
-            "Content-Type": "text/html; charset=utf-8",
-            "Referrer-Policy": "same-origin",
-            "X-Content-Type-Options": "nosniff",
-        },
+        content=render_pipeline_page(snapshot, served_at, principal),
+        headers=_dashboard_response_headers(),
     )
 
 

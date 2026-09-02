@@ -1,0 +1,108 @@
+"""Tests for per-person dashboard authentication and dashboard permission."""
+import base64
+import json
+import unittest
+from unittest.mock import patch
+
+
+class DashboardAuthTests(unittest.TestCase):
+    def test_session_round_trip_keeps_only_signed_identity(self):
+        from dashboard.auth import DashboardPrincipal, decode_session, encode_session
+
+        principal = DashboardPrincipal(
+            user_id="union-001",
+            display_name="张三",
+            identifiers=("union-001", "open-001"),
+        )
+        token = encode_session(principal, secret="test-secret", now=1000)
+
+        decoded = decode_session(token, secret="test-secret", now=1001)
+
+        self.assertEqual(decoded.user_id, "union-001")
+        self.assertEqual(decoded.display_name, "张三")
+        self.assertEqual(decoded.identifiers, ("union-001", "open-001"))
+
+    def test_session_rejects_tampering_and_expiration(self):
+        from dashboard.auth import DashboardPrincipal, decode_session, encode_session
+
+        token = encode_session(
+            DashboardPrincipal("user-001", "张三", ("user-001",)),
+            secret="test-secret",
+            now=1000,
+            max_age=10,
+        )
+        encoded, signature = token.split(".", 1)
+        payload = json.loads(base64.urlsafe_b64decode(encoded + "=="))
+        payload["uid"] = "user-evil"
+        tampered_payload = base64.urlsafe_b64encode(
+            json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+        ).decode().rstrip("=")
+
+        self.assertIsNone(decode_session(tampered_payload + "." + signature, secret="test-secret", now=1001))
+        self.assertIsNone(decode_session(token, secret="test-secret", now=1061))
+        self.assertIsNone(decode_session("非法.payload", secret="test-secret", now=1001))
+
+    def test_sso_client_exchanges_auth_code_and_extracts_multiple_identity_keys(self):
+        from dashboard.auth import DingTalkSSOClient
+
+        calls = []
+
+        def fake_request(method, url, *, body=None, headers=None, timeout=0):
+            calls.append((method, url, body, headers))
+            if url.endswith("/oauth2/userAccessToken"):
+                return {"accessToken": "user-token-001", "expireIn": 7200}
+            return {"unionId": "union-001", "openId": "open-001", "nick": "张三"}
+
+        client = DingTalkSSOClient(
+            app_key="app-key",
+            app_secret="app-secret",
+            corp_id="corp-001",
+            request_json=fake_request,
+        )
+        principal = client.exchange_auth_code("auth-code-001")
+
+        self.assertEqual(principal.user_id, "union-001")
+        self.assertEqual(principal.identifiers, ("union-001", "open-001"))
+        self.assertEqual(calls[0][0], "POST")
+        self.assertEqual(calls[0][2]["clientId"], "app-key")
+        self.assertEqual(calls[0][2]["code"], "auth-code-001")
+        self.assertEqual(calls[1][3]["x-acs-dingtalk-access-token"], "user-token-001")
+
+    def test_dashboard_permission_matches_any_canonical_identity(self):
+        from dashboard.auth import DashboardPermissionChecker, DashboardPrincipal
+
+        class FakeClient:
+            def fetch_all(self, _form_uuid):
+                return [{"data": {
+                    "employeeField_mt6o071d_id": ["open-001"],
+                    "radioField_mt6s9n3x": "dashboard",
+                }}]
+
+        checker = DashboardPermissionChecker(client_factory=lambda: FakeClient(), cache_ttl=0)
+
+        self.assertTrue(checker.has_permission(
+            DashboardPrincipal("union-001", "张三", ("union-001", "open-001"))
+        ))
+        self.assertFalse(checker.has_permission(
+            DashboardPrincipal("union-002", "李四", ("union-002",))
+        ))
+
+    def test_authorization_url_contains_fixed_redirect_and_state(self):
+        from dashboard.auth import build_authorization_url
+
+        with patch.multiple(
+            "config",
+            DINGTALK_SSO_APP_KEY="app-key",
+            DINGTALK_CORP_ID="corp-001",
+            DINGTALK_SSO_REDIRECT_URI="https://pm.example.com/auth/dingtalk/callback",
+            DINGTALK_SSO_AUTHORIZE_URL="https://login.dingtalk.com/oauth2/auth",
+        ):
+            url = build_authorization_url("state-001")
+
+        self.assertIn("client_id=app-key", url)
+        self.assertIn("redirect_uri=https%3A%2F%2Fpm.example.com%2Fauth%2Fdingtalk%2Fcallback", url)
+        self.assertIn("state=state-001", url)
+
+
+if __name__ == "__main__":
+    unittest.main()

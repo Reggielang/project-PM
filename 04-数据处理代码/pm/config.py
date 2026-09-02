@@ -38,6 +38,20 @@ APP_SECRET = os.environ.get("DINGTALK_APP_SECRET", "")
 APP_TYPE = os.environ.get("DINGTALK_APP_TYPE", "")
 SYSTEM_TOKEN = os.environ.get("DINGTALK_SYSTEM_TOKEN", "")
 USER_ID = os.environ.get("DINGTALK_USER_ID", "")
+# Pipeline browser authentication uses the same internal DingTalk app but a
+# user-scoped OAuth token.  USER_ID above remains the fixed YiDa API context.
+DINGTALK_CORP_ID = os.environ.get("DINGTALK_CORP_ID", "").strip()
+DINGTALK_SSO_API_BASE = os.environ.get(
+    "DINGTALK_SSO_API_BASE", "https://api.dingtalk.com/v1.0"
+).rstrip("/")
+DINGTALK_SSO_AUTHORIZE_URL = os.environ.get(
+    "DINGTALK_SSO_AUTHORIZE_URL", "https://login.dingtalk.com/oauth2/auth"
+).strip()
+DINGTALK_SSO_REDIRECT_URI = os.environ.get("DINGTALK_SSO_REDIRECT_URI", "").strip()
+# Optional dedicated H5 app credentials. Empty values deliberately fall back
+# to the existing internal app so a second cockpit app is not required.
+DINGTALK_SSO_APP_KEY = os.environ.get("DINGTALK_SSO_APP_KEY", "").strip() or APP_KEY
+DINGTALK_SSO_APP_SECRET = os.environ.get("DINGTALK_SSO_APP_SECRET", "").strip() or APP_SECRET
 # token 是运行时凭据缓存，默认放在根目录的忽略文件中，不再使用 Git 跟踪的旧文件。
 TOKEN_FILE = Path(os.environ.get("DINGTALK_TOKEN_FILE", str(ROOT / ".dingtalk_token.json")))
 
@@ -90,6 +104,17 @@ KIMI = {
 
 # Backend API credentials are independent from DingTalk and model credentials.
 API_KEY = os.environ.get("PM_API_KEY", "")
+DASHBOARD_AUTH_ENABLED = os.environ.get(
+    "DASHBOARD_AUTH_ENABLED", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
+DASHBOARD_SESSION_SECRET = os.environ.get("DASHBOARD_SESSION_SECRET", "")
+DASHBOARD_SESSION_MAX_AGE_SECONDS = max(
+    300, int(os.environ.get("DASHBOARD_SESSION_MAX_AGE_SECONDS", str(8 * 60 * 60)))
+)
+# Set false only for local HTTP development. Production must use HTTPS.
+DASHBOARD_SESSION_SECURE = os.environ.get(
+    "DASHBOARD_SESSION_SECURE", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
 WORKER_POLL_SECONDS = max(1, int(os.environ.get("PM_WORKER_POLL_SECONDS", "2")))
 # Keep this stable for one deployed worker so restart recovery can safely
 # requeue only that worker's abandoned RUNNING jobs.

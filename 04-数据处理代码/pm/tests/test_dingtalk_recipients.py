@@ -46,6 +46,14 @@ class _FakeYidaClient:
                     "selectField_mt6s9n3w": None,
                 }
             },
+            {
+                "data": {
+                    "employeeField_mt6o071d": ["display-dashboard-user"],
+                    "employeeField_mt6o071d_id": ["dashboard-user"],
+                    "radioField_mt6s9n3x": "dashboard",
+                    "selectField_mt6s9n3w": None,
+                }
+            },
         ]
 
 
@@ -68,4 +76,12 @@ class DingTalkRecipientTests(unittest.TestCase):
         self.assertEqual(
             routes.f7_export_recipient_user_ids_by_project,
             {"AC051": ("export-user",)},
+        )
+
+    def test_resolves_dashboard_users_from_the_same_type_field(self):
+        from dingtalk.recipients import resolve_dashboard_user_ids
+
+        self.assertEqual(
+            resolve_dashboard_user_ids(client=_FakeYidaClient()),
+            ("dashboard-user",),
         )

@@ -16,6 +16,7 @@ REPORT_DELIVERY_TYPE = "AI-week-report"
 MONTHLY_REPORT_DELIVERY_TYPE = "AI-month-report"
 GANTT_DELIVERY_TYPE = "甘特图"
 F7_EXPORT_DELIVERY_TYPE = "导出F7"
+DASHBOARD_ACCESS_TYPE = "dashboard"
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,19 @@ def _user_ids(value: Any) -> tuple[str, ...]:
 def _append_unique(current: tuple[str, ...], added: tuple[str, ...]) -> tuple[str, ...]:
     """Keep form row order while preventing duplicate delivery rows for one user."""
     return tuple((*current, *(user_id for user_id in added if user_id not in current)))
+
+
+def resolve_dashboard_user_ids(client: Any | None = None) -> tuple[str, ...]:
+    """Read the people allowed to open the dashboard from the shared YiDa form."""
+    allowed: tuple[str, ...] = ()
+    for instance in (client or build_client()).fetch_all(PUSH_RECIPIENT_FORM_UUID):
+        data = instance.get("data") or {}
+        if _value(data.get(DELIVERY_TYPE_FIELD_ID)) != DASHBOARD_ACCESS_TYPE:
+            continue
+        # Dashboard access is intentionally person-scoped in phase one.  The
+        # project field is ignored so one row grants access to the cockpit.
+        allowed = _append_unique(allowed, _user_ids(data.get(RECIPIENT_USER_ID_FIELD_ID)))
+    return allowed
 
 
 def resolve_recipient_routes(client: Any | None = None) -> RecipientRoutes:
