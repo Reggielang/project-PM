@@ -371,13 +371,18 @@ def _write_template_task(sheet: Any, row: int, task: Mapping[str, Any]) -> None:
 
 
 def _top_date(tasks: list[Mapping[str, Any]], sequence: str, field: str, label: str) -> str:
-    """Get one required milestone date or fail with a user-actionable message."""
+    """Get one milestone date, leaving the template blank when it is absent.
+
+    F7 allows milestone rows to exist before their dates are known.  Exporting
+    the detail rows must not fail only because one of the optional summary
+    dates is still blank.
+    """
     matches = [task for task in tasks if _sequence_text(task.get("sequence")) == sequence]
     if not matches:
-        raise ValueError(f"F7 export missing anchor task {sequence} ({label})")
+        return ""
     value = str(matches[0].get(field) or "").strip()
     if not value:
-        raise ValueError(f"F7 export anchor task {sequence} has no {field} ({label})")
+        return ""
     return value + " 00:00:00"
 
 
@@ -427,15 +432,16 @@ def _build_template_f7_workbook(project: Mapping[str, Any], template_path: str |
         sheet.cell(row, 2).value = _top_date(all_tasks, sequence, field, label)
     pv_sequence = "24"
     pv_task = next((task for task in all_tasks if _sequence_text(task.get("sequence")) == pv_sequence), None)
-    if not pv_task or not pv_task.get("planned_start"):
-        raise ValueError(f"F7 export missing anchor task {pv_sequence} (PV)")
+    pv_start = str((pv_task or {}).get("planned_start") or "").strip()
+    pv_end = str((pv_task or {}).get("original_planned_end") or "").strip()
     if is_api:
-        sheet.cell(6, 2).value = str(pv_task.get("planned_start")) + " 00:00:00"
+        sheet.cell(6, 2).value = f"{pv_start} 00:00:00" if pv_start else ""
+    elif pv_start and pv_end:
+        sheet.cell(6, 2).value = f"{pv_start} 00:00:00 - {pv_end} 00:00:00"
+    elif pv_start:
+        sheet.cell(6, 2).value = f"{pv_start} 00:00:00"
     else:
-        original_end = str(pv_task.get("original_planned_end") or "").strip()
-        if not original_end:
-            raise ValueError("F7 export anchor task 24 has no original planned end (PV)")
-        sheet.cell(6, 2).value = f"{pv_task['planned_start']} 00:00:00 - {original_end} 00:00:00"
+        sheet.cell(6, 2).value = ""
 
     template_rows, header_rows = _template_task_rows(sheet)
     for key, row in template_rows.items():
