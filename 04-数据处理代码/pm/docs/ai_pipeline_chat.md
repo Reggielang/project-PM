@@ -44,4 +44,4 @@ AI_CHAT_MAX_OUTPUT_CHARS=12000
 AI_CHAT_MAX_CONCURRENT_PER_USER=2
 ```
 
-模型输出和用户输入在浏览器中一律使用纯文本渲染；不得将其作为 HTML、SQL、脚本或宜搭写入指令执行。
+用户输入一律按纯文本渲染。模型输出使用受限 Markdown DOM 渲染，仅支持标题、加粗、行内代码、列表、表格、引用和代码块；所有原始内容均通过 `textContent` 写入，不能作为 HTML、SQL、脚本或宜搭写入指令执行。
