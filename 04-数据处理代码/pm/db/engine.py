@@ -598,6 +598,53 @@ def save_ai_report_run(record):
         conn.close()
 
 
+def create_ai_chat_run(record):
+    """Create one bounded Pipeline AI audit row before a model stream begins."""
+    sql = """
+        INSERT INTO `ai_chat_runs`
+        (`chat_id`, `conversation_id`, `sync_id`, `data_as_of`, `question`, `scope_json`,
+         `user_id`, `user_name`, `permission_type`, `answer_markdown`, `status`,
+         `model_name`, `input_chars`, `output_chars`, `error_type`)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, 'STREAMING', %s, %s, 0, NULL)
+    """
+    values = [
+        record["chat_id"], record.get("conversation_id"), record["sync_id"],
+        record["data_as_of"], record["question"], record["scope_json"],
+        record["user_id"], record.get("user_name"), record.get("permission_type", "dashboard"),
+        record.get("model_name"), int(record.get("input_chars") or 0),
+    ]
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, values)
+            return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def finish_ai_chat_run(
+    chat_id, *, status, answer_markdown, output_chars, error_type=None
+):
+    """Finalize one AI audit row with a bounded outcome classification only."""
+    if status not in {"OK", "FALLBACK", "ABORTED", "FAILED"}:
+        raise ValueError("AI chat audit status is invalid.")
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE `ai_chat_runs`
+                SET `status`=%s, `answer_markdown`=%s, `output_chars`=%s,
+                    `error_type`=%s, `completed_at`=CURRENT_TIMESTAMP
+                WHERE `chat_id`=%s AND `status`='STREAMING'
+                """,
+                [status, answer_markdown, int(output_chars), error_type, chat_id],
+            )
+            return cur.rowcount == 1
+    finally:
+        conn.close()
+
+
 def create_api_job(
     *, job_type, period=None, dry_run=False, project_code=None, source_job_id=None,
     source_instance_id=None, source_event=None, requested_by_user_id=None,

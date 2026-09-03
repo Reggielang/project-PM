@@ -1,6 +1,6 @@
 # 驾驶舱 AI 对话与流式分析功能实施规划
 
-> 状态：已实施驾驶舱钉钉 SSO 与 `dashboard` 按人授权门禁；AI 对话、流式接口及其审计表仍待确认后实施。本文件其余内容继续作为后续 AI 功能方案。
+> 状态：已实施驾驶舱钉钉 SSO 与 `dashboard` 按人授权门禁；已完成 AI 只读事实包、KIMI 流式接口、`ai_chat_runs` 审计表和 Pipeline 右侧对话抽屉。本文件保留为设计依据；本地 Docker 建表与真实 KIMI 联调待部署环境验证。
 >
 > 适用范围：`D:\project-PM\04-数据处理代码\pm` 当前 FastAPI、MySQL、Pipeline 看板和已有 KIMI OpenAI 兼容客户端。
 

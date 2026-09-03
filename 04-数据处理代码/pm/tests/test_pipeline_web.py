@@ -327,6 +327,18 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn('box-shadow:inset 3px 0 0 #2f6fed', html)
         self.assertIn('<small>数据快照</small>', html)
 
+    def test_render_exposes_a_safe_right_side_ai_chat_drawer_without_new_sidebar_item(self):
+        html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
+
+        self.assertIn('id="open-ai-chat"', html)
+        self.assertIn('id="ai-chat-drawer"', html)
+        self.assertIn('id="ai-chat-input"', html)
+        self.assertIn('id="ai-chat-stop"', html)
+        self.assertIn("/pipeline/ai/stream", html)
+        self.assertIn("function appendAiMessage", html)
+        self.assertIn("answer.textContent", html)
+        self.assertNotIn("ai-chat-answer').innerHTML", html)
+
 
 if __name__ == "__main__":
     unittest.main()

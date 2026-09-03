@@ -101,9 +101,15 @@ KIMI = {
     "model": os.environ.get("KIMI_MODEL", ""),
     "api_key": os.environ.get("KIMI_API_KEY", ""),
     "timeout_seconds": int(os.environ.get("KIMI_TIMEOUT_SECONDS", "90")),
+    # 流式对话连接独立限时，避免单个浏览器请求长期占用 API 连接。
+    "stream_timeout_seconds": int(os.environ.get("KIMI_STREAM_TIMEOUT_SECONDS", "60")),
     # 留空时不向 KIMI 发送 max_tokens，由 KIMI 网关/模型自身决定输出上限。
     "max_tokens": _optional_int_env("KIMI_MAX_TOKENS", 4096),
 }
+
+# Pipeline AI 对话只读展示；更高配额需通过受控容量评估后再调整。
+AI_CHAT_MAX_OUTPUT_CHARS = max(1000, int(os.environ.get("AI_CHAT_MAX_OUTPUT_CHARS", "12000")))
+AI_CHAT_MAX_CONCURRENT_PER_USER = max(1, int(os.environ.get("AI_CHAT_MAX_CONCURRENT_PER_USER", "2")))
 
 # Backend API credentials are independent from DingTalk and model credentials.
 API_KEY = os.environ.get("PM_API_KEY", "")

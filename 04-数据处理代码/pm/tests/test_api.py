@@ -64,6 +64,47 @@ class ApiContractTests(unittest.TestCase):
         self.assertNotIn('data-page="pipeline-dashboard"', response.text)
         self.assertNotIn('API-001', response.text)
 
+    @patch("api.main.engine.fetch_latest_pipeline_snapshot")
+    def test_pipeline_ai_stream_requires_a_dashboard_session_before_reading_snapshot(self, fetch_snapshot):
+        response = self.client.post("/pipeline/ai/stream", json={"question": "当前风险有哪些？"})
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), {"detail": "DingTalk authentication is required."})
+        fetch_snapshot.assert_not_called()
+
+    @patch("api.main.engine.finish_ai_chat_run")
+    @patch("api.main.engine.create_ai_chat_run")
+    @patch("api.main.stream_kimi_reply", return_value=iter(["当前有 ", "1 项成本风险。 "]))
+    @patch("api.main.engine.fetch_latest_pipeline_snapshot")
+    @patch("api.main.dashboard_auth_enabled", return_value=False)
+    def test_pipeline_ai_stream_returns_facts_then_incremental_answer(
+        self, _auth_enabled, fetch_snapshot, stream_reply, create_audit, finish_audit
+    ):
+        fetch_snapshot.return_value = {
+            "run": {"sync_id": "sync-ai-api-001", "published_at": "2026-09-03 10:00:00", "quality_json": "{}"},
+            "projects": [{
+                "project_code": "API-001", "project_name": "原料药项目", "project_type": "API",
+                "project_status": "PV中", "health": "RED", "approved_budget_yuan": 100,
+                "actual_usage_yuan": 160, "budget_usage_rate": 1.6, "overspend_yuan": 60,
+            }],
+            "milestones": [], "issues": [], "risks": [], "persons": [],
+        }
+        create_audit.return_value = 1
+
+        response = self.client.post("/pipeline/ai/stream", json={"question": "当前风险有哪些？"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/event-stream", response.headers["content-type"])
+        self.assertIn("event: meta", response.text)
+        self.assertIn('"syncId":"sync-ai-api-001"', response.text)
+        self.assertIn("event: facts", response.text)
+        self.assertIn("event: delta", response.text)
+        self.assertIn("当前有", response.text)
+        self.assertIn('"status":"ok"', response.text)
+        stream_reply.assert_called_once()
+        create_audit.assert_called_once()
+        finish_audit.assert_called_once()
+
     @patch("api.main.DASHBOARD_PERMISSION_CHECKER.has_permission", return_value=False)
     @patch("api.main.session_from_request")
     @patch("api.main.engine.fetch_latest_pipeline_snapshot")

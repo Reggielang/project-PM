@@ -5,7 +5,7 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -14,6 +14,10 @@ from config import KIMI, kimi_configured
 
 class KimiRequestError(RuntimeError):
     """Raised when the configured KIMI service cannot produce a usable reply."""
+
+
+class KimiOutputLimitError(KimiRequestError):
+    """Raised after the configured browser-visible stream output limit is reached."""
 
 
 class ReportValidationError(ValueError):
@@ -314,6 +318,90 @@ class KimiClient:
             allowed_project_codes=snapshot["project_codes"],
             progress_available=bool(snapshot["progress"]["available"]),
         )
+
+    def stream_messages(
+        self, messages: list[dict[str, str]], *, max_output_chars: int
+    ) -> Iterator[str]:
+        """Yield OpenAI-compatible SSE content deltas without exposing raw provider data."""
+        if not self.settings.get("base_url") or not self.settings.get("model"):
+            raise KimiRequestError("KIMI endpoint is not configured")
+        if not messages:
+            raise KimiRequestError("KIMI stream messages are empty")
+        if not isinstance(max_output_chars, int) or max_output_chars < 1:
+            raise KimiRequestError("KIMI stream output limit is invalid")
+        endpoint = f"{str(self.settings['base_url']).rstrip('/')}/chat/completions"
+        raw_max_tokens = self.settings.get("max_tokens", 4096)
+        if raw_max_tokens in (None, ""):
+            max_tokens = None
+        else:
+            try:
+                max_tokens = int(raw_max_tokens)
+            except (TypeError, ValueError) as exc:
+                raise KimiRequestError("KIMI max_tokens is invalid") from exc
+            if not 256 <= max_tokens <= 8192:
+                raise KimiRequestError("KIMI max_tokens must be between 256 and 8192")
+
+        request_body = {
+            "model": self.settings["model"],
+            "messages": messages,
+            "temperature": 0.1,
+            "stream": True,
+            "chat_template_kwargs": {"thinking": False},
+        }
+        if max_tokens is not None:
+            request_body["max_tokens"] = max_tokens
+        headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+        if self.settings.get("api_key"):
+            headers["Authorization"] = f"Bearer {self.settings['api_key']}"
+        request = Request(
+            endpoint,
+            data=json.dumps(request_body, ensure_ascii=False).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            timeout_seconds = float(
+                self.settings.get("stream_timeout_seconds", self.settings.get("timeout_seconds", 30))
+            )
+            response = urlopen(request, timeout=timeout_seconds)
+        except (HTTPError, URLError, TimeoutError, OSError) as exc:
+            raise KimiRequestError("KIMI stream request failed") from exc
+
+        emitted_chars = 0
+        emitted_content = False
+        try:
+            with response:
+                for raw_line in response:
+                    if not isinstance(raw_line, bytes):
+                        continue
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    event_data = line[5:].strip()
+                    if event_data == "[DONE]":
+                        break
+                    try:
+                        payload = json.loads(event_data)
+                        content = payload["choices"][0]["delta"].get("content")
+                    except (KeyError, IndexError, TypeError, json.JSONDecodeError):
+                        continue
+                    if not isinstance(content, str) or not content:
+                        continue
+                    remaining = max_output_chars - emitted_chars
+                    if remaining <= 0:
+                        raise KimiOutputLimitError("KIMI stream output limit reached")
+                    emitted_content = True
+                    emitted_chars += len(content)
+                    if len(content) > remaining:
+                        yield content[:remaining]
+                        raise KimiOutputLimitError("KIMI stream output limit reached")
+                    yield content
+        except KimiRequestError:
+            raise
+        except (HTTPError, URLError, TimeoutError, OSError) as exc:
+            raise KimiRequestError("KIMI stream request failed") from exc
+        if not emitted_content:
+            raise KimiRequestError("KIMI stream has no chat-completion content")
 
 
 def generate_kimi_insights(snapshot: Mapping[str, Any]) -> dict[str, Any]:
