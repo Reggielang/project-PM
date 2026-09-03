@@ -25,11 +25,15 @@ def build_chat_messages(
     *, question: str, history: Sequence[Mapping[str, str]], context: Mapping[str, Any]
 ) -> list[dict[str, str]]:
     """Keep all browser/model-controlled text inside one explicit JSON data boundary."""
+    scope = dict(context["scope"])
+    # Older callers may still provide the internal snapshot-table field. Never
+    # forward it to the model; current contexts expose only business form labels.
+    scope.pop("sourceTables", None)
     user_data = {
         "question": question,
         "conversation_history": list(history),
-        "pipeline_facts": context["facts"],
-        "scope": context["scope"],
+        "data": context["facts"],
+        "scope": scope,
         "limitations": context["limitations"],
     }
     return [

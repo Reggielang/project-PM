@@ -316,7 +316,7 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn('id="formulation-stage-bars"', html)
         self.assertIn('id="raw-stage-bars"', html)
         self.assertIn('id="annual-cost-rows"', html)
-        self.assertIn('id="stage-people-rows"', html)
+        self.assertIn('id="stage-people-chart"', html)
         self.assertIn('class="progress-groups"', html)
         self.assertIn('progress-domain-group', html)
         self.assertIn('const progressMilestones =', html)
@@ -329,6 +329,20 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn('id="issue-list"', html)
         self.assertIn('id="risk-list"', html)
         self.assertIn('id="risk-system-rows"', html)
+
+    def test_render_places_cost_context_before_risk_projects_and_exposes_sortable_people_linkage(self):
+        html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
+
+        overview = html[html.index('id="overview"'):html.index('id="progress"')]
+        self.assertLess(overview.index('id="health-distribution"'), overview.index('id="focus-heading"'))
+        self.assertLess(overview.index('id="overview-budget-by-type"'), overview.index('id="focus-heading"'))
+        self.assertIn('data-project-sort="project_code"', html)
+        self.assertIn('data-project-sort="budget_usage_rate"', html)
+        self.assertIn('function sortedProjects(', html)
+        self.assertIn('id="stage-people-chart"', html)
+        self.assertIn('data-people-stage', html)
+        self.assertIn('id="clear-people-stage-filter"', html)
+        self.assertIn('function filteredPeopleMembers(', html)
 
     def test_render_keeps_business_explanation_next_to_each_dashboard_block(self):
         html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
@@ -392,6 +406,9 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn("function appendInlineMarkdown", html)
         self.assertIn("function normalizeAiBusinessTerms", html)
         self.assertIn("function renderAiSource", html)
+        self.assertIn("F9风险预警表数据", html)
+        self.assertIn("[（(]\\s*pipeline_risk_snapshots\\s*[）)]", html)
+        self.assertIn("pipeline_[a-z0-9_]+", html)
         self.assertIn("event === 'done'", html)
         self.assertIn("answer.dataset.markdown", html)
         self.assertIn("ai-md-table", html)

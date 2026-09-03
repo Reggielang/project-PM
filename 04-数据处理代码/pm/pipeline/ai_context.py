@@ -227,7 +227,7 @@ def build_ai_context(
     risks = (display_payload.get("risks") or {}).get("rows") or []
     people = display_payload.get("people") or {}
     person_names = _matching_person_names(question, people) if intent == "person_summary" else []
-    source_tables = {"pipeline_sync_runs", "pipeline_project_snapshots"}
+    source_forms = {"F1 项目清单数据"}
     facts: dict[str, Any] = {"overview": _overview(display_payload)}
     limitations = [
         "项目代码仅按宜搭 F1 项目清单精确匹配。",
@@ -244,15 +244,15 @@ def build_ai_context(
             _followup_row(row, kind="risk") for row in risks
             if row.get("project_code") in project_codes
         ][:MAX_FOLLOWUP_ROWS]
-        source_tables.update({"pipeline_milestone_snapshots", "pipeline_issue_snapshots", "pipeline_risk_snapshots"})
+        source_forms.update({"F1 阶段计划数据", "F8 问题跟进表数据", "F9 风险预警表数据"})
     elif intent == "issue_summary":
         facts["issues"] = [_followup_row(row, kind="issue") for row in issues[:MAX_FOLLOWUP_ROWS]]
         facts["issueSummary"] = (display_payload.get("issues") or {}).get("summary") or {}
-        source_tables.add("pipeline_issue_snapshots")
+        source_forms.add("F8 问题跟进表数据")
     elif intent == "risk_summary":
         facts["risks"] = [_followup_row(row, kind="risk") for row in risks[:MAX_FOLLOWUP_ROWS]]
         facts["riskSummary"] = (display_payload.get("risks") or {}).get("summary") or {}
-        source_tables.add("pipeline_risk_snapshots")
+        source_forms.add("F9 风险预警表数据")
     elif intent == "person_summary":
         counts = Counter(str(row.get("memberName")) for row in people.get("memberRows") or [] if row.get("memberName"))
         facts["people"] = {
@@ -272,9 +272,9 @@ def build_ai_context(
         }
         if any(counts[name] > 1 for name in person_names):
             limitations.append("存在同名人员，不能仅凭姓名确认个人项目范围，请在人员负载页按具体人员查看。")
-        source_tables.add("pipeline_person_snapshots")
+        source_forms.add("F1 人员信息数据")
     elif intent == "progress_summary":
-        source_tables.add("pipeline_milestone_snapshots")
+        source_forms.add("F1 阶段计划数据")
 
     sync = display_payload.get("sync") or {}
     return {
@@ -286,7 +286,7 @@ def build_ai_context(
             "intent": intent,
             "projectCodes": project_codes,
             "personNames": person_names,
-            "sourceTables": sorted(source_tables),
+            "sourceForms": sorted(source_forms),
         },
         "facts": facts,
         "cards": _facts_cards(display_payload),
