@@ -74,11 +74,11 @@ class ApiContractTests(unittest.TestCase):
 
     @patch("api.main.engine.finish_ai_chat_run")
     @patch("api.main.engine.create_ai_chat_run")
-    @patch("api.main.stream_kimi_reply", return_value=iter(["当前有 ", "1 项成本风险。 "]))
+    @patch("api.main.PipelineSnapshotAgent")
     @patch("api.main.engine.fetch_latest_pipeline_snapshot")
     @patch("api.main.dashboard_auth_enabled", return_value=False)
     def test_pipeline_ai_stream_returns_facts_then_incremental_answer(
-        self, _auth_enabled, fetch_snapshot, stream_reply, create_audit, finish_audit
+        self, _auth_enabled, fetch_snapshot, agent_cls, create_audit, finish_audit
     ):
         fetch_snapshot.return_value = {
             "run": {"sync_id": "sync-ai-api-001", "published_at": "2026-09-03 10:00:00", "quality_json": "{}"},
@@ -90,6 +90,7 @@ class ApiContractTests(unittest.TestCase):
             "milestones": [], "issues": [], "risks": [], "persons": [],
         }
         create_audit.return_value = 1
+        agent_cls.return_value.stream_reply.return_value = iter(["当前有 ", "1 项成本风险。 "])
 
         response = self.client.post("/pipeline/ai/stream", json={"question": "当前风险有哪些？"})
 
@@ -101,7 +102,56 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn("event: delta", response.text)
         self.assertIn("当前有", response.text)
         self.assertIn('"status":"ok"', response.text)
-        stream_reply.assert_called_once()
+        agent_cls.assert_called_once()
+        agent_cls.return_value.stream_reply.assert_called_once()
+        create_audit.assert_called_once()
+        finish_audit.assert_called_once()
+
+    @patch("api.main.engine.finish_ai_chat_run")
+    @patch("api.main.engine.create_ai_chat_run")
+    @patch("api.main.PipelineSnapshotAgent")
+    @patch("api.main.engine.fetch_latest_pipeline_snapshot")
+    @patch("api.main.dashboard_auth_enabled", return_value=False)
+    def test_pipeline_ai_stream_delegates_question_to_readonly_snapshot_agent(
+        self, _auth_enabled, fetch_snapshot, agent_cls, create_audit, finish_audit
+    ):
+        import config
+
+        fetch_snapshot.return_value = {
+            "run": {"sync_id": "sync-ai-team-001", "published_at": "2026-09-03 10:00:00", "quality_json": "{}"},
+            "projects": [
+                {"project_code": "P-001", "project_name": "项目甲", "team_member_names": "张三、李四"},
+                {"project_code": "P-002", "project_name": "项目乙", "team_member_names": "王五"},
+            ],
+            "milestones": [], "issues": [], "risks": [], "persons": [],
+        }
+        create_audit.return_value = 1
+        agent_cls.return_value.stream_reply.return_value = iter(
+            ["项目甲（P-001）的项目成员最多，共 2 人。 "]
+        )
+
+        response = self.client.post(
+            "/pipeline/ai/stream",
+            json={"question": "哪个项目人最多？", "history": [{"role": "user", "content": "上一问"}]},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("项目甲（P-001）的项目成员最多，共 2 人。", response.text)
+        # The endpoint builds the read-only agent on the current display payload;
+        # the question itself is never interpreted server-side any more.
+        display_payload = agent_cls.call_args.args[0]
+        self.assertTrue(display_payload["available"])
+        self.assertIsNone(agent_cls.call_args.kwargs["project_code"])
+        stream_reply_kwargs = agent_cls.return_value.stream_reply.call_args.kwargs
+        self.assertEqual(stream_reply_kwargs["question"], "哪个项目人最多？")
+        self.assertEqual(
+            stream_reply_kwargs["history"], [{"role": "user", "content": "上一问"}]
+        )
+        self.assertEqual(stream_reply_kwargs["max_output_chars"], config.AI_CHAT_MAX_OUTPUT_CHARS)
+        self.assertNotIn('"intent"', response.text)
+        scope_json = json.loads(create_audit.call_args.args[0]["scope_json"])
+        self.assertIsNone(scope_json["projectCode"])
+        self.assertIn("F1 项目清单数据", scope_json["sourceForms"])
         create_audit.assert_called_once()
         finish_audit.assert_called_once()
 

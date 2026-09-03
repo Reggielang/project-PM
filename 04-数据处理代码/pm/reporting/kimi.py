@@ -319,8 +319,61 @@ class KimiClient:
             progress_available=bool(snapshot["progress"]["available"]),
         )
 
+    def complete_with_tools(
+        self, messages: list[Mapping[str, Any]], *, tools: list[Mapping[str, Any]]
+    ) -> dict[str, Any]:
+        """Return one non-streaming assistant message, including any tool calls."""
+        if not self.settings.get("base_url") or not self.settings.get("model"):
+            raise KimiRequestError("KIMI endpoint is not configured")
+        if not messages:
+            raise KimiRequestError("KIMI tool-call messages are empty")
+        endpoint = f"{str(self.settings['base_url']).rstrip('/')}/chat/completions"
+        raw_max_tokens = self.settings.get("max_tokens", 4096)
+        if raw_max_tokens in (None, ""):
+            max_tokens = None
+        else:
+            try:
+                max_tokens = int(raw_max_tokens)
+            except (TypeError, ValueError) as exc:
+                raise KimiRequestError("KIMI max_tokens is invalid") from exc
+            if not 256 <= max_tokens <= 8192:
+                raise KimiRequestError("KIMI max_tokens must be between 256 and 8192")
+
+        request_body = {
+            "model": self.settings["model"],
+            "messages": messages,
+            "tools": tools,
+            "tool_choice": "auto",
+            "temperature": 0.1,
+            "chat_template_kwargs": {"thinking": False},
+        }
+        if max_tokens is not None:
+            request_body["max_tokens"] = max_tokens
+        headers = {"Content-Type": "application/json"}
+        if self.settings.get("api_key"):
+            headers["Authorization"] = f"Bearer {self.settings['api_key']}"
+        request = Request(
+            endpoint,
+            data=json.dumps(request_body, ensure_ascii=False).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=float(self.settings.get("timeout_seconds", 30))) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except (HTTPError, URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+            raise KimiRequestError("KIMI request failed") from exc
+
+        try:
+            message = payload["choices"][0]["message"]
+            if not isinstance(message, dict):
+                raise TypeError("message must be an object")
+        except (KeyError, IndexError, TypeError) as exc:
+            raise KimiRequestError("KIMI response has no chat-completion content") from exc
+        return message
+
     def stream_messages(
-        self, messages: list[dict[str, str]], *, max_output_chars: int
+        self, messages: list[Mapping[str, Any]], *, max_output_chars: int
     ) -> Iterator[str]:
         """Yield OpenAI-compatible SSE content deltas without exposing raw provider data."""
         if not self.settings.get("base_url") or not self.settings.get("model"):
