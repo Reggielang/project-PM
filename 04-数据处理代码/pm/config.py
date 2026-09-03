@@ -44,6 +44,9 @@ DINGTALK_CORP_ID = os.environ.get("DINGTALK_CORP_ID", "").strip()
 DINGTALK_SSO_API_BASE = os.environ.get(
     "DINGTALK_SSO_API_BASE", "https://api.dingtalk.com/v1.0"
 ).rstrip("/")
+DINGTALK_SSO_LEGACY_API_BASE = os.environ.get(
+    "DINGTALK_SSO_LEGACY_API_BASE", "https://oapi.dingtalk.com"
+).rstrip("/")
 DINGTALK_SSO_AUTHORIZE_URL = os.environ.get(
     "DINGTALK_SSO_AUTHORIZE_URL", "https://login.dingtalk.com/oauth2/auth"
 ).strip()

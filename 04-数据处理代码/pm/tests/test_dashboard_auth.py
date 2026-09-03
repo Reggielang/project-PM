@@ -72,6 +72,10 @@ class DashboardAuthTests(unittest.TestCase):
             calls.append((method, url, body, headers))
             if url.endswith("/oauth2/userAccessToken"):
                 return {"accessToken": "user-token-001", "expireIn": 7200}
+            if url.endswith("/oauth2/accessToken"):
+                return {"accessToken": "app-token-001", "expireIn": 7200}
+            if "/topapi/user/getbyunionid?" in url:
+                return {"errcode": 0, "result": {"userid": "corp-user-001"}}
             return {"unionId": "union-001", "openId": "open-001", "nick": "张三"}
 
         client = DingTalkSSOClient(
@@ -82,12 +86,14 @@ class DashboardAuthTests(unittest.TestCase):
         )
         principal = client.exchange_auth_code("auth-code-001")
 
-        self.assertEqual(principal.user_id, "union-001")
-        self.assertEqual(principal.identifiers, ("union-001", "open-001"))
+        self.assertEqual(principal.user_id, "corp-user-001")
+        self.assertEqual(principal.identifiers, ("corp-user-001", "union-001", "open-001"))
         self.assertEqual(calls[0][0], "POST")
         self.assertEqual(calls[0][2]["clientId"], "app-key")
         self.assertEqual(calls[0][2]["code"], "auth-code-001")
         self.assertEqual(calls[1][3]["x-acs-dingtalk-access-token"], "user-token-001")
+        self.assertEqual(calls[2][2]["appKey"], "app-key")
+        self.assertEqual(calls[3][2]["unionid"], "union-001")
 
     def test_dashboard_permission_matches_any_canonical_identity(self):
         from dashboard.auth import DashboardPermissionChecker, DashboardPrincipal
@@ -107,6 +113,27 @@ class DashboardAuthTests(unittest.TestCase):
         self.assertFalse(checker.has_permission(
             DashboardPrincipal("union-002", "李四", ("union-002",))
         ))
+
+    def test_permission_diagnostics_do_not_log_raw_identity(self):
+        from dashboard.auth import DashboardPermissionChecker, DashboardPrincipal
+
+        class FakeClient:
+            def fetch_all(self, _form_uuid):
+                return [{"data": {
+                    "employeeField_mt6o071d_id": ["allowed-user"],
+                    "radioField_mt6s9n3x": "Dashboard",
+                }}]
+
+        checker = DashboardPermissionChecker(client_factory=lambda: FakeClient(), cache_ttl=0)
+
+        with self.assertLogs("dashboard.auth", level="INFO") as captured:
+            self.assertFalse(checker.has_permission(DashboardPrincipal("current-user")))
+
+        output = "\n".join(captured.output)
+        self.assertIn("dashboard_permission_loaded", output)
+        self.assertIn("dashboard_permission_denied", output)
+        self.assertNotIn("allowed-user", output)
+        self.assertNotIn("current-user", output)
 
     def test_authorization_url_contains_fixed_redirect_and_state(self):
         from dashboard.auth import build_authorization_url
