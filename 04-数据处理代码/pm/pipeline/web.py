@@ -7,6 +7,8 @@ from decimal import Decimal
 from html import escape
 from pathlib import Path
 
+from stage_resolution import is_raw_material_project
+
 
 TEMPLATE_PATH = Path(__file__).with_name("templates") / "pipeline.html"
 MILESTONE_ORDER = (
@@ -104,6 +106,24 @@ def _is_complete(project):
     )
 
 
+def _is_active_by_status(project):
+    """Use the dedicated F1 business status for active-project counts."""
+    return _text(project.get("project_status")) not in {"已获批", "已备案", "已完成"}
+
+
+def _status_completion(projects):
+    """Calculate completion for one independent F1 status domain."""
+    completed_statuses = {"已获批", "已备案", "已完成"}
+    total = len(projects)
+    completed = sum(_text(project.get("project_status")) in completed_statuses for project in projects)
+    return {
+        "projectCount": total,
+        "completedProjectCount": completed,
+        "activeProjectCount": total - completed,
+        "rate": round(completed / total, 4) if total else None,
+    }
+
+
 def _planning_stage(project):
     """Return the F1 planning stage used by the light rail and stage board."""
     milestones = project["milestones"]
@@ -164,7 +184,7 @@ def _stage_bars(projects):
     """Group current F1 business stages by the two independent domains."""
     groups = {"制剂": {}, "原料药/辅料": {}}
     for project in projects:
-        domain = "原料药/辅料" if _text(project.get("api_stage")) or _text(project.get("project_type")).upper() in {"API", "原料药", "辅料"} else "制剂"
+        domain = "原料药/辅料" if is_raw_material_project(project.get("project_type")) else "制剂"
         stage = _text(project.get("project_status")) or "阶段未填写"
         groups.setdefault(domain, {})[stage] = groups.setdefault(domain, {}).get(stage, 0) + 1
     return {
@@ -318,7 +338,7 @@ def _people_summary(projects, person_rows=None):
             project_departments.add(member_department)
             project_members_by_department.setdefault(member_department, set()).add(member_name)
             member["projectCount"] += 1
-            member["activeProjectCount"] += int(not project["planningStage"]["isCompleted"])
+            member["activeProjectCount"] += int(_is_active_by_status(project))
             member["riskProjectCount"] += int(project.get("health") in {"YELLOW", "RED"})
         for member_department in project_departments:
             department = departments.setdefault(member_department, {
@@ -330,7 +350,7 @@ def _people_summary(projects, person_rows=None):
             })
             department["members"].update(project_members_by_department.get(member_department, set()))
             department["projectCount"] += 1
-            department["activeProjectCount"] += int(not project["planningStage"]["isCompleted"])
+            department["activeProjectCount"] += int(_is_active_by_status(project))
             department["riskProjectCount"] += int(project.get("health") in {"YELLOW", "RED"})
     member_rows = [{
         "memberName": row["memberName"],
@@ -351,7 +371,7 @@ def _people_summary(projects, person_rows=None):
     department_rows.sort(key=lambda row: (-row["projectCount"], row["departmentName"]))
     stage_groups = {}
     for project in projects:
-        domain = "原料药/辅料" if _text(project.get("api_stage")) or _text(project.get("project_type")).upper() in {"API", "原料药", "辅料"} else "制剂"
+        domain = "原料药/辅料" if is_raw_material_project(project.get("project_type")) else "制剂"
         stage = _text(project.get("project_status")) or "阶段未填写"
         key = (domain, stage)
         group = stage_groups.setdefault(key, {"stageDomain": domain, "stageName": stage, "projectCount": 0, "members": set()})
@@ -442,7 +462,11 @@ def _empty_payload(served_at):
         "overview": {
             "stageOrbit": [{"code": code, "name": MILESTONE_LABELS[code], "projectCount": 0} for code in MILESTONE_ORDER],
             "stageUnclassifiedProjectCount": 0,
-            "stageCompletion": {"completedProjectCount": 0, "activeProjectCount": 0, "rate": None},
+            "stageCompletion": {
+                "completedProjectCount": 0, "activeProjectCount": 0, "rate": None,
+                "source": "F1 当前项目阶段",
+                "byDomain": {"制剂": _status_completion([]), "原料药/辅料": _status_completion([])},
+            },
             "health": {"costCounts": {key: 0 for key in HEALTH_ORDER}, "progressRagAvailable": False},
             "stageBars": {"制剂": [], "原料药/辅料": []},
             "metrics": {"approvedProjectCount": 0, "activeProjectCount": 0, "progressRedProjectCount": None},
@@ -475,13 +499,18 @@ def build_pipeline_payload(snapshot, served_at):
         projects.append(row)
 
     stage_orbit, unclassified = _stage_orbit(projects)
-    completed_project_count = sum(project["planningStage"]["isCompleted"] for project in projects)
     health_counts = {key: 0 for key in HEALTH_ORDER}
     for project in projects:
         health = project.get("health")
         health_counts[health if health in health_counts else "UNKNOWN"] += 1
-    approved_statuses = {"已获批", "已备案", "已完成"}
-    approved_count = sum(_text(project.get("project_status")) in approved_statuses for project in projects)
+    formulation_projects = [project for project in projects if not is_raw_material_project(project.get("project_type"))]
+    raw_material_projects = [project for project in projects if is_raw_material_project(project.get("project_type"))]
+    formulation_completion = _status_completion(formulation_projects)
+    raw_material_completion = _status_completion(raw_material_projects)
+    overall_completion = _status_completion(projects)
+    # Keep the historical top-level fields as the formulation-domain values;
+    # callers that need both independent domains should read ``byDomain``.
+    approved_count = formulation_completion["completedProjectCount"]
     run = _json_row(snapshot.get("run") or {})
     person_rows = snapshot.get("persons") if "persons" in snapshot else None
     # A snapshot created before userid persistence has an empty person table
@@ -512,9 +541,14 @@ def build_pipeline_payload(snapshot, served_at):
             "stageOrbit": stage_orbit,
             "stageUnclassifiedProjectCount": unclassified,
             "stageCompletion": {
-                "completedProjectCount": completed_project_count,
-                "activeProjectCount": len(projects) - completed_project_count,
-                "rate": round(completed_project_count / len(projects), 4) if projects else None,
+                "completedProjectCount": approved_count,
+                "activeProjectCount": formulation_completion["activeProjectCount"],
+                "rate": formulation_completion["rate"],
+                "source": "F1 当前项目阶段",
+                "byDomain": {
+                    "制剂": formulation_completion,
+                    "原料药/辅料": raw_material_completion,
+                },
             },
             "health": {
                 "costCounts": health_counts,
@@ -522,8 +556,8 @@ def build_pipeline_payload(snapshot, served_at):
             },
             "stageBars": _stage_bars(projects),
             "metrics": {
-                "approvedProjectCount": approved_count,
-                "activeProjectCount": len(projects) - approved_count,
+                "approvedProjectCount": overall_completion["completedProjectCount"],
+                "activeProjectCount": overall_completion["activeProjectCount"],
                 "progressRedProjectCount": None,
             },
         },

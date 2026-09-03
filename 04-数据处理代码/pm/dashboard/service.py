@@ -75,7 +75,8 @@ def build_dashboard_tables():
     }
     tables = build.build_all(f1, f3, f5)
     annual_costs = []
-    for row in tables["v4_cost_yearly"].to_dict("records"):
+    yearly_table = tables.get("v4_cost_yearly")
+    for row in (yearly_table.to_dict("records") if yearly_table is not None else []):
         budget = float(row.get("annual_budget") or 0)
         actual = float(row.get("cumulative_actual_usage") or 0)
         annual_costs.append({

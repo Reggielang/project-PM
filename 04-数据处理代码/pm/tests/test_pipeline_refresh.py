@@ -32,7 +32,7 @@ class PipelineRefreshTests(unittest.TestCase):
                 "项目代码": "FORM-001",
                 "产品名称": "制剂项目",
                 "项目类型": "普通制剂",
-                "项目阶段": "注册审评",
+                "制剂项目阶段": "注册审评",
                 "立项总预算": 100,
             }]),
             "F2": pd.DataFrame(),

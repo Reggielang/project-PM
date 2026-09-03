@@ -10,7 +10,7 @@ from datetime import date, datetime
 
 import pandas as pd
 
-from calc.build import MILESTONE_PASS, PERSONNEL_FIELDS, STAGE_IDX
+from calc.build import PERSONNEL_FIELDS
 from stage_resolution import (
     FORMULATION_STAGE_FIELD,
     is_raw_material_project,
@@ -28,7 +28,6 @@ MILESTONES = (
     ("supplement", "发补回复", "总体进度目标时间-中国发补回复"),
     ("approval", "产品获批", "总体进度目标时间-中国产品获批"),
 )
-RAW_MATERIAL_PROJECT_TYPES = {"API", "原料药", "辅料"}
 F1_PERSON_LABELS = ("项目负责人", *PERSONNEL_FIELDS)
 
 
@@ -220,26 +219,6 @@ def _f5_by_product_code(rows):
     return result, duplicate_codes
 
 
-def _api_stage(f5_row):
-    """Resolve API status from the business field, preserving missing data explicitly."""
-    if not f5_row:
-        return "原料药阶段未配置", "F5.原料药阶段缺失"
-    project_stage = _text(f5_row.get("原料药项目阶段"))
-    if project_stage:
-        return project_stage, "F5.原料药项目阶段"
-    development_stage = _text(f5_row.get("原料药研发阶段"))
-    if development_stage:
-        # The current live form keeps values in this legacy sibling field.
-        return development_stage, "F5.原料药研发阶段"
-    return "原料药阶段未配置", "F5.原料药阶段缺失"
-
-
-def _is_raw_material_project(project_type):
-    """Identify API/raw-material/excipient rows without inventing a stage mapping."""
-    text = _text(project_type) or ""
-    return text.upper() in RAW_MATERIAL_PROJECT_TYPES or "原料药" in text or "辅料" in text
-
-
 def _health(budget_usage_rate):
     """Describe only budget execution; source-stage completeness is reported separately."""
     if budget_usage_rate is None:
@@ -293,6 +272,7 @@ def build_pipeline_snapshot(f1, f2, f3, f5, sync_id="", directory=None):
     projects = []
     milestones = []
     api_stage_missing_count = 0
+    formulation_stage_missing_count = 0
 
     for source in f1_rows:
         project_code = _text(source.get("项目代码"))
@@ -307,7 +287,9 @@ def build_pipeline_snapshot(f1, f2, f3, f5, sync_id="", directory=None):
                 project_status = "原料药项目阶段未配置"
         else:
             project_status, status_source = resolve_project_stage(source)
-            project_status = project_status or "制剂项目阶段未配置"
+            if project_status is None:
+                formulation_stage_missing_count += 1
+                project_status = "制剂项目阶段未配置"
 
         budget = _number(source.get("立项总预算"))
         actual_usage = cost_by_project.get(project_code, 0.0)
@@ -374,6 +356,7 @@ def build_pipeline_snapshot(f1, f2, f3, f5, sync_id="", directory=None):
         "f2_unmatched_project_count": len(set(f2_by_project) - f1_codes),
         "f5_duplicate_product_code_count": len(duplicate_f5_codes),
         "api_stage_missing_count": api_stage_missing_count,
+        "formulation_stage_missing_count": formulation_stage_missing_count,
     }
 
 

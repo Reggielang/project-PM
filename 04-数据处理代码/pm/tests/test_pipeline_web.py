@@ -18,7 +18,7 @@ class PipelineWebTests(unittest.TestCase):
                 "project_name": "原料药项目",
                 "project_type": "API",
                 "project_status": "PV中",
-                "status_source": "F5.原料药研发阶段",
+                "status_source": "F1.原料药项目阶段",
                 "health": "GREEN",
                 "health_reason": "成本执行正常",
                 "approved_budget_yuan": 1000000,
@@ -157,11 +157,20 @@ class PipelineWebTests(unittest.TestCase):
                 "is_current": 0,
             })
         self.snapshot["milestones"] = milestones
+        self.snapshot["annual_costs"] = [{
+            "year": 2026, "annual_budget_yuan": 3000000,
+            "actual_usage_yuan": 3200000, "usage_rate": 1.0667,
+            "variance_yuan": 200000,
+        }]
 
         payload = build_pipeline_payload(self.snapshot, "2026-08-26T10:01:00+08:00")
 
         self.assertEqual(payload["overview"]["stageCompletion"]["completedProjectCount"], 1)
-        self.assertEqual(payload["overview"]["stageCompletion"]["rate"], 0.3333)
+        self.assertEqual(payload["overview"]["stageCompletion"]["rate"], 0.5)
+        self.assertEqual(
+            payload["overview"]["stageCompletion"]["byDomain"]["原料药/辅料"]["rate"],
+            0.0,
+        )
         self.assertEqual(payload["overview"]["health"]["costCounts"], {
             "GREEN": 1, "YELLOW": 1, "RED": 1, "UNKNOWN": 0,
         })
@@ -169,13 +178,25 @@ class PipelineWebTests(unittest.TestCase):
         self.assertEqual(payload["overview"]["stageOrbit"][0]["projectCount"], 1)
         self.assertEqual(payload["overview"]["stageOrbit"][4]["projectCount"], 1)
         self.assertEqual(payload["overview"]["stageOrbit"][6]["projectCount"], 1)
+        self.assertEqual(payload["overview"]["stageBars"]["制剂"], [
+            {"stageName": "处方工艺开发", "projectCount": 1},
+            {"stageName": "已获批", "projectCount": 1},
+        ])
+        self.assertEqual(payload["overview"]["stageBars"]["原料药/辅料"], [
+            {"stageName": "注册审评", "projectCount": 1},
+        ])
         self.assertEqual(payload["cost"]["budgetYuan"], 4000000)
         self.assertEqual(payload["cost"]["actualYuan"], 3200000)
         self.assertEqual(payload["cost"]["overspendYuan"], 500000)
         self.assertEqual(payload["cost"]["topOverspend"][0]["project_code"], "P-002")
+        self.assertEqual(payload["cost"]["annual"][0]["varianceYuan"], 200000)
         self.assertEqual(payload["people"]["memberRows"][0]["memberName"], "张三")
         self.assertEqual(payload["people"]["memberRows"][0]["projectCount"], 2)
         self.assertEqual(payload["people"]["departmentRows"][0]["departmentName"], "化学研究一室")
+        self.assertEqual(
+            {(row["stageDomain"], row["stageName"]) for row in payload["people"]["stageRows"]},
+            {("制剂", "处方工艺开发"), ("制剂", "已获批"), ("原料药/辅料", "注册审评")},
+        )
 
     def test_render_escapes_database_text_before_embedding_inline_json(self):
         self.snapshot["projects"][0]["project_name"] = "</script><img src=x>"
@@ -271,10 +292,20 @@ class PipelineWebTests(unittest.TestCase):
     def test_render_contains_all_approved_dashboard_views_and_drilldown_surface(self):
         html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
 
-        for view in ("overview", "projects", "stages", "cost", "people", "issues", "risks"):
+        for view in ("overview", "progress", "cost", "people", "issues", "risks"):
             self.assertIn(f'data-view="{view}"', html)
             self.assertIn(f'id="{view}"', html)
-        self.assertIn('id="stage-orbit"', html)
+        self.assertNotIn('data-view="projects"', html)
+        self.assertNotIn('id="stage-orbit"', html)
+        self.assertIn('id="formulation-stage-bars"', html)
+        self.assertIn('id="raw-stage-bars"', html)
+        self.assertIn('id="annual-cost-rows"', html)
+        self.assertIn('id="stage-people-rows"', html)
+        self.assertIn('class="progress-groups"', html)
+        self.assertIn('progress-domain-group', html)
+        self.assertIn('const progressMilestones =', html)
+        self.assertIn('计划节点看板', html)
+        self.assertIn('id="open-directive"', html)
         self.assertIn('id="health-distribution"', html)
         self.assertIn('id="cost-by-type"', html)
         self.assertIn('id="owner-load"', html)
@@ -287,7 +318,8 @@ class PipelineWebTests(unittest.TestCase):
         html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
 
         self.assertGreaterEqual(html.count('class="business-definition"'), 10)
-        self.assertIn('从左到右表示项目推进顺序', html)
+        self.assertIn('制剂和原料药/辅料分开统计', html)
+        self.assertIn('制剂与原料药/辅料分别按各自 F1 阶段统计', html)
         self.assertIn('实际花费占计划投入的比例', html)
         self.assertNotIn('F1 / F2 / F3 / F5 · 只读展示', html)
 

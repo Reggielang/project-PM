@@ -514,14 +514,21 @@ def fetch_latest_pipeline_snapshot():
                 [run["sync_id"]],
             )
             milestones = cur.fetchall()
-            cur.execute(
-                """
-                SELECT * FROM `pipeline_cost_year_snapshots`
-                WHERE `sync_id`=%s ORDER BY `year`
-                """,
-                [run["sync_id"]],
-            )
-            annual_costs = cur.fetchall()
+            # This table was added after the first pipeline release.  A page
+            # request must remain usable during a rolling deployment where the
+            # API image is newer than the one-off init-db container.
+            cur.execute("SHOW TABLES LIKE 'pipeline_cost_year_snapshots'")
+            has_annual_cost_snapshots = cur.fetchone() is not None
+            annual_costs = []
+            if has_annual_cost_snapshots:
+                cur.execute(
+                    """
+                    SELECT * FROM `pipeline_cost_year_snapshots`
+                    WHERE `sync_id`=%s ORDER BY `year`
+                    """,
+                    [run["sync_id"]],
+                )
+                annual_costs = cur.fetchall()
             cur.execute(
                 """
                 SELECT * FROM `pipeline_person_snapshots`

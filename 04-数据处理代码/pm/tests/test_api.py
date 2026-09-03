@@ -105,6 +105,20 @@ class ApiContractTests(unittest.TestCase):
         create_audit.assert_called_once()
         finish_audit.assert_called_once()
 
+    @patch("api.main.engine.create_pipeline_directive")
+    @patch("api.main.engine.fetch_latest_pipeline_snapshot", return_value={"run": {"sync_id": "sync-directive-001"}})
+    @patch("api.main.dashboard_auth_enabled", return_value=False)
+    def test_pipeline_directive_is_saved_against_current_snapshot(
+        self, _auth_enabled, fetch_snapshot, create_directive
+    ):
+        response = self.client.post("/api/v1/pipeline/directives", json={"content": "请优先核查红色成本预警。"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["syncId"], "sync-directive-001")
+        create_directive.assert_called_once()
+        self.assertEqual(create_directive.call_args.args[0]["content"], "请优先核查红色成本预警。")
+        fetch_snapshot.assert_called_once()
+
     @patch("api.main.DASHBOARD_PERMISSION_CHECKER.has_permission", return_value=False)
     @patch("api.main.session_from_request")
     @patch("api.main.engine.fetch_latest_pipeline_snapshot")
