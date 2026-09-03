@@ -15,13 +15,17 @@ class StageResolutionTest(unittest.TestCase):
         )
         self.assertEqual((stage, source), ("已获批", "F1.制剂项目阶段"))
 
-    def test_api_prefers_f5_then_f1_fallback(self):
+    def test_api_uses_only_f1_stage(self):
         source = {"项目类型": "API", "原料药项目阶段": "F1阶段"}
         self.assertEqual(
             resolve_project_stage(source, {"原料药项目阶段": "F5阶段"}),
-            ("F5阶段", "F5.原料药项目阶段"),
+            ("F1阶段", "F1.原料药项目阶段"),
         )
         self.assertEqual(resolve_project_stage(source), ("F1阶段", "F1.原料药项目阶段"))
+        self.assertEqual(
+            resolve_project_stage({"项目类型": "API", "项目阶段": "旧阶段"}),
+            (None, "原料药项目阶段未配置"),
+        )
 
     def test_resolved_frame_keeps_domains_separate(self):
         f1 = pd.DataFrame([
@@ -33,7 +37,7 @@ class StageResolutionTest(unittest.TestCase):
         self.assertEqual(rows.loc["F-1", "阶段类型"], "制剂")
         self.assertEqual(rows.loc["F-1", "项目阶段"], "已获批")
         self.assertEqual(rows.loc["A-1", "阶段类型"], "原料药/辅料")
-        self.assertEqual(rows.loc["A-1", "项目阶段"], "F5研发")
+        self.assertEqual(rows.loc["A-1", "项目阶段"], "转A")
 
     def test_dashboard_metrics_do_not_combine_stage_domains(self):
         f1 = pd.DataFrame([
@@ -60,7 +64,7 @@ class StageResolutionTest(unittest.TestCase):
             {"project_stage": "已获批", "project_count": 1}
         ])
         self.assertEqual(tables["v1_raw_stage_dist"].to_dict("records"), [
-            {"raw_material_stage": "PV中", "project_count": 1}
+            {"raw_material_stage": "已转A", "project_count": 1}
         ])
         self.assertEqual(
             tables["v4_cost"].set_index("project_code").loc["A-1", "stage_domain"],

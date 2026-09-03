@@ -101,6 +101,24 @@ class MilestoneDateTests(unittest.TestCase):
 
         self.assertTrue(result.empty)
 
+    def test_cost_variance_keeps_negative_under_budget_value(self):
+        f1 = pd.DataFrame([{
+            "项目代码": "UNDER-001",
+            "项目类型": "普通制剂",
+            "制剂项目阶段": "研发中",
+            "产品类别": "测试",
+            "项目负责科室": None,
+            "立项总预算": 100,
+        }])
+        f3 = pd.DataFrame([{
+            "关联项目": "UNDER-001",
+            "实际使用金额": 80,
+        }])
+
+        result = build.build_all(f1, f3)["v4_cost"]
+
+        self.assertEqual(result.iloc[0]["overspend_amount"], -20)
+
 
 if __name__ == "__main__":
     unittest.main()

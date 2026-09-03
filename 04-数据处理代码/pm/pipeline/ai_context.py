@@ -160,6 +160,7 @@ def _overview(display: Mapping[str, Any]) -> dict[str, Any]:
             "completedProjectCount": int(stage_completion.get("completedProjectCount") or 0),
             "activeProjectCount": int(stage_completion.get("activeProjectCount") or 0),
             "rate": _number(stage_completion.get("rate")),
+            "byDomain": stage_completion.get("byDomain") or {},
             "progressRagAvailable": bool(health.get("progressRagAvailable")),
         },
         "cost": {

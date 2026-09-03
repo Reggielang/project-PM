@@ -30,7 +30,7 @@ class PipelineSnapshotTests(unittest.TestCase):
                 "项目代码": "API-001",
                 "产品名称": "原料药项目",
                 "项目类型": "API",
-                "项目阶段": "申报资料撰写及稳定性考察",
+                "原料药项目阶段": "申报资料撰写及稳定性考察",
                 "立项总预算": 80.0,
             },
         ])
@@ -76,12 +76,16 @@ class PipelineSnapshotTests(unittest.TestCase):
         self.assertEqual(by_code["FORM-001"]["team_size"], 4)
         self.assertEqual(by_code["FORM-001"]["source_f1_modified_at"], "2026-01-02 11:04:05")
         self.assertEqual(by_code["FORM-001"]["latest_stage_update"], "最新进展")
-        self.assertEqual(by_code["API-001"]["project_status"], "PV中")
-        self.assertEqual(by_code["API-001"]["status_source"], "F5.原料药研发阶段")
+        self.assertEqual(by_code["API-001"]["project_status"], "申报资料撰写及稳定性考察")
+        self.assertEqual(by_code["API-001"]["status_source"], "F1.原料药项目阶段")
         self.assertEqual(by_code["API-001"]["pipeline_type"], "研发阶段")
         self.assertEqual(by_code["API-001"]["budget_usage_rate"], 0.5)
         self.assertEqual(quality["f3_unmatched_project_count"], 1)
         self.assertEqual(len(milestones), 14)
+        formulation_milestones = [row for row in milestones if row["project_code"] == "FORM-001"]
+        self.assertEqual(formulation_milestones[0]["is_completed"], 1)
+        self.assertEqual(formulation_milestones[1]["is_completed"], 0)
+        self.assertEqual(formulation_milestones[1]["is_current"], 1)
 
     def test_marks_api_rows_without_raw_material_stage_as_missing(self):
         f1 = pd.DataFrame([{
@@ -99,6 +103,41 @@ class PipelineSnapshotTests(unittest.TestCase):
         self.assertEqual(projects[0]["project_status"], "原料药项目阶段未配置")
         self.assertEqual(projects[0]["status_source"], "原料药项目阶段未配置")
         self.assertEqual(quality["api_stage_missing_count"], 1)
+
+    def test_marks_formulation_rows_without_formulation_stage_as_missing(self):
+        f1 = pd.DataFrame([{
+            "项目代码": "FORM-EMPTY",
+            "产品名称": "待补充制剂阶段项目",
+            "项目类型": "普通制剂",
+            "项目阶段": "旧值",
+        }])
+
+        projects, _milestones, quality = build_pipeline_snapshot(
+            f1, pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
+        )
+
+        self.assertEqual(projects[0]["project_status"], "制剂项目阶段未配置")
+        self.assertEqual(projects[0]["status_source"], "F1.制剂项目阶段未配置")
+        self.assertEqual(quality["formulation_stage_missing_count"], 1)
+
+    def test_later_milestone_date_marks_prior_blank_nodes_complete(self):
+        f1 = pd.DataFrame([{
+            "项目代码": "GAP-001",
+            "产品名称": "存在日期跳跃的项目",
+            "项目类型": "普通制剂",
+            "制剂项目阶段": "工艺验证",
+            "总体进度目标时间-工艺验证": "2026-08-28 00:00:00",
+        }])
+
+        projects, milestones, _quality = build_pipeline_snapshot(
+            f1, pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
+        )
+
+        rows = [row for row in milestones if row["project_code"] == "GAP-001"]
+        self.assertEqual([row["is_completed"] for row in rows[:4]], [1, 1, 1, 1])
+        self.assertEqual(rows[4]["is_current"], 1)
+        self.assertEqual(rows[4]["is_completed"], 0)
+        self.assertIsNone(rows[1]["target_date"])
 
     def test_persists_owner_and_team_userids_without_using_names_as_identity(self):
         f1 = pd.DataFrame([{

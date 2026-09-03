@@ -8,15 +8,11 @@ F5 and the legacy generic stage are not used as fallbacks.
 """
 from __future__ import annotations
 
-from collections import defaultdict
-
 import pandas as pd
 
 
 FORMULATION_STAGE_FIELD = "制剂项目阶段"
 RAW_STAGE_F1_FIELD = "原料药项目阶段"
-RAW_STAGE_F5_FIELD = "原料药项目阶段"
-RAW_STAGE_F5_LEGACY_FIELD = "原料药研发阶段"
 RAW_MATERIAL_PROJECT_TYPES = {"API", "原料药", "辅料"}
 
 
