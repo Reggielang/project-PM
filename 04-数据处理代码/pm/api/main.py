@@ -36,8 +36,9 @@ from dashboard.auth import (
 )
 from dashboard.web import render_dashboard_page
 from gantt.f7_export import _validate_project_code
-from pipeline.ai_chat import fallback_ai_answer, stream_kimi_reply
-from pipeline.ai_context import AiChatInputError, build_ai_context, validate_ai_chat_request
+from pipeline.ai_agent import PipelineSnapshotAgent
+from pipeline.ai_chat import fallback_ai_answer
+from pipeline.ai_context import AiChatInputError, build_ai_run_context, validate_ai_chat_request
 from pipeline.web import (
     build_pipeline_payload,
     render_pipeline_auth_page,
@@ -536,11 +537,10 @@ def pipeline_ai_stream(payload: PipelineAiChatRequest, request: Request):
     served_at = datetime.now().astimezone().isoformat()
     try:
         display_payload = build_pipeline_payload(snapshot, served_at)
-        context = build_ai_context(
-            display_payload, validated["question"], project_code=payload.project_code
-        )
+        context = build_ai_run_context(display_payload, project_code=payload.project_code)
     except AiChatInputError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    agent = PipelineSnapshotAgent(display_payload, project_code=context["projectCode"])
     if not AI_CHAT_LIMITER.acquire(principal.user_id):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -559,7 +559,11 @@ def pipeline_ai_stream(payload: PipelineAiChatRequest, request: Request):
             "sync_id": context["snapshot"]["syncId"],
             "data_as_of": context["snapshot"]["dataAsOf"],
             "question": validated["question"],
-            "scope_json": json.dumps(context["scope"], ensure_ascii=False, separators=(",", ":")),
+            "scope_json": json.dumps(
+                {"projectCode": context["projectCode"], "sourceForms": context["sourceForms"]},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
             "user_id": principal.user_id,
             "user_name": principal.display_name,
             "permission_type": "dashboard",
@@ -580,17 +584,15 @@ def pipeline_ai_stream(payload: PipelineAiChatRequest, request: Request):
                 "chatId": chat_id,
                 "syncId": context["snapshot"]["syncId"],
                 "dataAsOf": context["snapshot"]["dataAsOf"],
-                "intent": context["scope"]["intent"],
             })
             yield _sse_event("facts", {
                 "cards": context["cards"],
                 "limitations": context["limitations"],
             })
             try:
-                for chunk in stream_kimi_reply(
+                for chunk in agent.stream_reply(
                     question=validated["question"],
                     history=validated["history"],
-                    context=context,
                     max_output_chars=config.AI_CHAT_MAX_OUTPUT_CHARS,
                 ):
                     answer_parts.append(chunk)
