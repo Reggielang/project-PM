@@ -73,6 +73,18 @@ def build_dashboard_tables():
         ),
         "person_directory_last_synced_at": latest_directory_sync,
     }
+    tables = build.build_all(f1, f3, f5)
+    annual_costs = []
+    for row in tables["v4_cost_yearly"].to_dict("records"):
+        budget = float(row.get("annual_budget") or 0)
+        actual = float(row.get("cumulative_actual_usage") or 0)
+        annual_costs.append({
+            "year": int(row["year"]),
+            "annual_budget_yuan": budget,
+            "actual_usage_yuan": actual,
+            "usage_rate": round(actual / budget, 4) if budget else None,
+            "variance_yuan": actual - budget,
+        })
     projects, milestones, pipeline_quality = build_pipeline_snapshot(
         f1, f2, f3, f5, sync_id, directory=directory
     )
@@ -81,12 +93,13 @@ def build_dashboard_tables():
     quality.update(followup_quality)
     return (
         source_rows,
-        build.build_all(f1, f3, f5),
+        tables,
         {
             "syncId": sync_id,
             "rawRows": [{**row, "sync_id": sync_id} for row in raw_rows],
             "projects": projects,
             "milestones": milestones,
+            "annualCosts": annual_costs,
             "persons": person_rows,
             "issues": issues,
             "risks": risks,
@@ -117,6 +130,7 @@ def refresh_dashboard():
         issues=pipeline["issues"],
         risks=pipeline["risks"],
         raw_rows=pipeline["rawRows"],
+        annual_costs=pipeline["annualCosts"],
     )
     return {
         "sourceRows": source_rows,

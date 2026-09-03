@@ -3,8 +3,8 @@
 
 The two stage systems are maintained independently in YiDa.  Formulation
 milestones and completion rates must only use the formulation stage, whereas
-API/excipient project status prefers the dedicated F5 API stage and falls back
-to the F1 API stage only when F5 has no maintained value.
+API/excipient project status reads only the dedicated F1 API stage.
+F5 and the legacy generic stage are not used as fallbacks.
 """
 from __future__ import annotations
 
@@ -62,32 +62,16 @@ def build_f5_index(rows):
 
 
 def formulation_stage(source):
-    """Read the current F1 formulation-stage field with legacy fixture support."""
-    return text(source.get(FORMULATION_STAGE_FIELD)) or text(source.get("项目阶段"))
-
-
-def raw_stage_from_f5(f5_row):
-    """Read the maintained F5 API stage before its populated legacy sibling."""
-    if not f5_row:
-        return None, None
-    current = text(f5_row.get(RAW_STAGE_F5_FIELD))
-    if current:
-        return current, "F5.原料药项目阶段"
-    legacy = text(f5_row.get(RAW_STAGE_F5_LEGACY_FIELD))
-    if legacy:
-        return legacy, "F5.原料药研发阶段"
-    return None, None
+    """Read only the dedicated F1 formulation-stage field."""
+    return text(source.get(FORMULATION_STAGE_FIELD))
 
 
 def resolve_project_stage(source, f5_row=None):
-    """Resolve one display status while retaining its source for auditability."""
+    """Resolve one display status from the matching F1 field only."""
     if not is_raw_material_project(source.get("项目类型")):
         stage = formulation_stage(source)
         return stage, "F1.制剂项目阶段" if stage else "F1.制剂项目阶段未配置"
 
-    stage, source_name = raw_stage_from_f5(f5_row)
-    if stage:
-        return stage, source_name
     stage = text(source.get(RAW_STAGE_F1_FIELD))
     if stage:
         return stage, "F1.原料药项目阶段"
@@ -96,18 +80,15 @@ def resolve_project_stage(source, f5_row=None):
 
 def resolve_stage_frame(f1, f5=None):
     """Attach resolved stage, stage domain, and source metadata to F1 rows."""
-    f5_rows = [] if f5 is None or f5.empty else f5.to_dict("records")
-    f5_by_code, _duplicates = build_f5_index(f5_rows)
     rows = []
     for source in ([] if f1 is None or f1.empty else f1.to_dict("records")):
         row = dict(source)
-        code = text(row.get("项目代码"))
         raw_project = is_raw_material_project(row.get("项目类型"))
-        stage, stage_source = resolve_project_stage(row, f5_by_code.get(code))
+        stage, stage_source = resolve_project_stage(row)
         row["项目阶段"] = stage
         row["阶段来源"] = stage_source
         row["阶段类型"] = "原料药/辅料" if raw_project else "制剂"
         row["制剂项目阶段"] = formulation_stage(row)
-        row["原料药项目阶段"] = stage if raw_project else text(row.get(RAW_STAGE_F1_FIELD))
+        row["原料药项目阶段"] = text(row.get(RAW_STAGE_F1_FIELD))
         rows.append(row)
     return pd.DataFrame(rows)

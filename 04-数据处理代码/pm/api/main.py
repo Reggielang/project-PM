@@ -123,6 +123,12 @@ class F7ExportRequest(BaseModel):
     project_code: str = Field(alias="projectCode", min_length=1, max_length=100)
 
 
+class PipelineDirectiveRequest(BaseModel):
+    """A bounded management instruction saved against the visible snapshot."""
+
+    content: str = Field(min_length=1, max_length=2000)
+
+
 class F7TaskSyncRequest(BaseModel):
     """Payload mapped by YiDa form-event automation to the source instance."""
 
@@ -645,6 +651,46 @@ def pipeline_ai_stream(payload: PipelineAiChatRequest, request: Request):
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@app.post("/api/v1/pipeline/directives", include_in_schema=False)
+def create_pipeline_directive(payload: PipelineDirectiveRequest, request: Request):
+    """Save an authenticated dashboard instruction without writing back to YiDa."""
+    principal = _require_dashboard_api_principal(request)
+    content = payload.content.strip()
+    if not content:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="批示内容不能为空。")
+    try:
+        snapshot = engine.fetch_latest_pipeline_snapshot()
+        record = {
+            "id": str(uuid4()),
+            "sync_id": (snapshot or {}).get("run", {}).get("sync_id"),
+            "author_user_id": principal.user_id,
+            "author_name": principal.display_name,
+            "content": content,
+            "created_at": datetime.now().replace(microsecond=0),
+        }
+        engine.create_pipeline_directive(record)
+    except Exception as exc:
+        LOGGER.error("pipeline_directive_create_failed error_type=%s", type(exc).__name__)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="批示暂时无法保存，请稍后重试。") from exc
+    return {"id": record["id"], "syncId": record["sync_id"], "authorName": record["author_name"], "content": content, "createdAt": record["created_at"]}
+
+
+@app.get("/api/v1/pipeline/directives", include_in_schema=False)
+def list_pipeline_directives(request: Request):
+    """Read the newest bounded dashboard instructions for authorized viewers."""
+    _require_dashboard_api_principal(request)
+    try:
+        rows = engine.fetch_pipeline_directives(50)
+    except Exception as exc:
+        LOGGER.error("pipeline_directive_list_failed error_type=%s", type(exc).__name__)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="批示暂时无法读取，请稍后重试。") from exc
+    return [{
+        "id": row.get("id"), "syncId": row.get("sync_id"),
+        "authorUserId": row.get("author_user_id"), "authorName": row.get("author_name"),
+        "content": row.get("content"), "createdAt": row.get("created_at"),
+    } for row in rows]
 
 
 @app.get("/readyz")
