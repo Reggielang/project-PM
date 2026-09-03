@@ -336,6 +336,8 @@ class PipelineWebTests(unittest.TestCase):
         overview = html[html.index('id="overview"'):html.index('id="progress"')]
         self.assertLess(overview.index('id="health-distribution"'), overview.index('id="focus-heading"'))
         self.assertLess(overview.index('id="overview-budget-by-type"'), overview.index('id="focus-heading"'))
+        self.assertIn('class="overview-cost-grid"', overview)
+        self.assertNotIn('overview-aside', overview)
         self.assertIn('data-project-sort="project_code"', html)
         self.assertIn('data-project-sort="budget_usage_rate"', html)
         self.assertIn('function sortedProjects(', html)
@@ -343,6 +345,9 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn('data-people-stage', html)
         self.assertIn('id="clear-people-stage-filter"', html)
         self.assertIn('function filteredPeopleMembers(', html)
+        people = html[html.index('id="people"'):html.index('id="issues"')]
+        self.assertLess(people.index('id="stage-people-chart"'), people.index('class="people-grid"'))
+        self.assertIn('.people-grid > .stack{align-content:start;align-self:start}', html)
 
     def test_render_keeps_business_explanation_next_to_each_dashboard_block(self):
         html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
@@ -406,6 +411,7 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn("function appendInlineMarkdown", html)
         self.assertIn("function normalizeAiBusinessTerms", html)
         self.assertIn("function renderAiSource", html)
+        self.assertIn("此为建议", html)
         self.assertIn("F9风险预警表数据", html)
         self.assertIn("[（(]\\s*pipeline_risk_snapshots\\s*[）)]", html)
         self.assertIn("pipeline_[a-z0-9_]+", html)
