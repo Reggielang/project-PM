@@ -50,7 +50,7 @@ class _FakeYidaClient:
                 "data": {
                     "employeeField_mt6o071d": ["display-dashboard-user"],
                     "employeeField_mt6o071d_id": ["dashboard-user"],
-                    "radioField_mt6s9n3x": "dashboard",
+                    "radioField_mt6s9n3x": "Dashboard",
                     "selectField_mt6s9n3w": None,
                 }
             },

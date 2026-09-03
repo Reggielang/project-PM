@@ -61,7 +61,7 @@ def resolve_dashboard_user_ids(client: Any | None = None) -> tuple[str, ...]:
     allowed: tuple[str, ...] = ()
     for instance in (client or build_client()).fetch_all(PUSH_RECIPIENT_FORM_UUID):
         data = instance.get("data") or {}
-        if _value(data.get(DELIVERY_TYPE_FIELD_ID)) != DASHBOARD_ACCESS_TYPE:
+        if _value(data.get(DELIVERY_TYPE_FIELD_ID)).casefold() != DASHBOARD_ACCESS_TYPE.casefold():
             continue
         # Dashboard access is intentionally person-scoped in phase one.  The
         # project field is ignored so one row grants access to the cockpit.
