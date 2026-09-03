@@ -230,8 +230,8 @@ def build_ai_context(
     source_tables = {"pipeline_sync_runs", "pipeline_project_snapshots"}
     facts: dict[str, Any] = {"overview": _overview(display_payload)}
     limitations = [
-        "项目代码仅按当前 F1 项目清单精确匹配。",
-        "进度只展示 F1 计划节点；当前数据没有整体计划与实际日期口径，不能据此判断整体进度风险。",
+        "项目代码仅按宜搭 F1 项目清单精确匹配。",
+        "进度只展示宜搭 F1 计划节点；当前宜搭表单数据没有整体计划与实际日期口径，不能据此判断整体进度风险。",
     ]
 
     if intent == "project_detail":
