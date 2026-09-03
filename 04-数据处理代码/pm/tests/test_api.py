@@ -90,7 +90,11 @@ class ApiContractTests(unittest.TestCase):
             "milestones": [], "issues": [], "risks": [], "persons": [],
         }
         create_audit.return_value = 1
-        agent_cls.return_value.stream_reply.return_value = iter(["当前有 ", "1 项成本风险。 "])
+        agent_cls.return_value.stream_events.return_value = iter([
+            {"type": "tool", "name": "get_portfolio_overview", "round": 1},
+            {"type": "delta", "text": "当前有 "},
+            {"type": "delta", "text": "1 项成本风险。 "},
+        ])
 
         response = self.client.post("/pipeline/ai/stream", json={"question": "当前风险有哪些？"})
 
@@ -99,11 +103,13 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn("event: meta", response.text)
         self.assertIn('"syncId":"sync-ai-api-001"', response.text)
         self.assertIn("event: facts", response.text)
+        self.assertIn("event: tool", response.text)
+        self.assertIn('"name":"get_portfolio_overview"', response.text)
         self.assertIn("event: delta", response.text)
         self.assertIn("当前有", response.text)
         self.assertIn('"status":"ok"', response.text)
         agent_cls.assert_called_once()
-        agent_cls.return_value.stream_reply.assert_called_once()
+        agent_cls.return_value.stream_events.assert_called_once()
         create_audit.assert_called_once()
         finish_audit.assert_called_once()
 
@@ -126,8 +132,8 @@ class ApiContractTests(unittest.TestCase):
             "milestones": [], "issues": [], "risks": [], "persons": [],
         }
         create_audit.return_value = 1
-        agent_cls.return_value.stream_reply.return_value = iter(
-            ["项目甲（P-001）的项目成员最多，共 2 人。 "]
+        agent_cls.return_value.stream_events.return_value = iter(
+            [{"type": "delta", "text": "项目甲（P-001）的项目成员最多，共 2 人。 "}]
         )
 
         response = self.client.post(
@@ -142,12 +148,12 @@ class ApiContractTests(unittest.TestCase):
         display_payload = agent_cls.call_args.args[0]
         self.assertTrue(display_payload["available"])
         self.assertIsNone(agent_cls.call_args.kwargs["project_code"])
-        stream_reply_kwargs = agent_cls.return_value.stream_reply.call_args.kwargs
-        self.assertEqual(stream_reply_kwargs["question"], "哪个项目人最多？")
+        stream_events_kwargs = agent_cls.return_value.stream_events.call_args.kwargs
+        self.assertEqual(stream_events_kwargs["question"], "哪个项目人最多？")
         self.assertEqual(
-            stream_reply_kwargs["history"], [{"role": "user", "content": "上一问"}]
+            stream_events_kwargs["history"], [{"role": "user", "content": "上一问"}]
         )
-        self.assertEqual(stream_reply_kwargs["max_output_chars"], config.AI_CHAT_MAX_OUTPUT_CHARS)
+        self.assertEqual(stream_events_kwargs["max_output_chars"], config.AI_CHAT_MAX_OUTPUT_CHARS)
         self.assertNotIn('"intent"', response.text)
         scope_json = json.loads(create_audit.call_args.args[0]["scope_json"])
         self.assertIsNone(scope_json["projectCode"])

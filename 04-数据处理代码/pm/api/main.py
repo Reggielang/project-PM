@@ -590,13 +590,16 @@ def pipeline_ai_stream(payload: PipelineAiChatRequest, request: Request):
                 "limitations": context["limitations"],
             })
             try:
-                for chunk in agent.stream_reply(
+                for event in agent.stream_events(
                     question=validated["question"],
                     history=validated["history"],
                     max_output_chars=config.AI_CHAT_MAX_OUTPUT_CHARS,
                 ):
-                    answer_parts.append(chunk)
-                    yield _sse_event("delta", {"text": chunk})
+                    if event.get("type") == "tool":
+                        yield _sse_event("tool", {"name": event["name"], "round": event["round"]})
+                        continue
+                    answer_parts.append(event["text"])
+                    yield _sse_event("delta", {"text": event["text"]})
             except KimiOutputLimitError:
                 outcome = "FAILED"
                 error_type = "OUTPUT_LIMIT"
