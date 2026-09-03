@@ -336,8 +336,12 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn('id="ai-chat-stop"', html)
         self.assertIn("/pipeline/ai/stream", html)
         self.assertIn("function appendAiMessage", html)
-        self.assertIn("answer.textContent", html)
+        self.assertIn("function renderAiMarkdown", html)
+        self.assertIn("function appendInlineMarkdown", html)
+        self.assertIn("answer.dataset.markdown", html)
+        self.assertIn("ai-md-table", html)
         self.assertNotIn("ai-chat-answer').innerHTML", html)
+        self.assertNotIn("answer.innerHTML", html)
 
 
 if __name__ == "__main__":
