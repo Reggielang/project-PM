@@ -160,7 +160,23 @@ def _stage_orbit(projects):
     ], unclassified
 
 
-def _cost_summary(projects):
+def _stage_bars(projects):
+    """Group current F1 business stages by the two independent domains."""
+    groups = {"制剂": {}, "原料药/辅料": {}}
+    for project in projects:
+        domain = "原料药/辅料" if _text(project.get("api_stage")) or _text(project.get("project_type")).upper() in {"API", "原料药", "辅料"} else "制剂"
+        stage = _text(project.get("project_status")) or "阶段未填写"
+        groups.setdefault(domain, {})[stage] = groups.setdefault(domain, {}).get(stage, 0) + 1
+    return {
+        domain: [
+            {"stageName": stage, "projectCount": count}
+            for stage, count in sorted(values.items(), key=lambda item: (-item[1], item[0]))
+        ]
+        for domain, values in groups.items()
+    }
+
+
+def _cost_summary(projects, annual_costs=None):
     """Aggregate only F1-approved budgets and exact-project-code F3 actual usage."""
     budget = sum(_number(project.get("approved_budget_yuan")) for project in projects)
     actual = sum(_number(project.get("actual_usage_yuan")) for project in projects)
@@ -197,6 +213,21 @@ def _cost_summary(projects):
         } for project in projects if _number(project.get("overspend_yuan")) > 0),
         key=lambda item: (-item["overspend_yuan"], _text(item["project_code"])),
     )[:10]
+    annual = []
+    for raw in annual_costs or []:
+        budget_yuan = _number(raw.get("annual_budget_yuan", raw.get("annual_budget")))
+        actual_yuan = _number(raw.get("actual_usage_yuan", raw.get("cumulative_actual_usage")))
+        usage_rate = raw.get("usage_rate")
+        if usage_rate is None:
+            usage_rate = round(actual_yuan / budget_yuan, 4) if budget_yuan else None
+        annual.append({
+            "year": int(raw.get("year")),
+            "budgetYuan": budget_yuan,
+            "actualYuan": actual_yuan,
+            "usageRate": usage_rate,
+            "varianceYuan": _number(raw.get("variance_yuan", actual_yuan - budget_yuan)),
+        })
+    annual.sort(key=lambda item: item["year"])
     return {
         "budgetYuan": budget,
         "actualYuan": actual,
@@ -205,7 +236,15 @@ def _cost_summary(projects):
         "riskProjectCount": sum(project.get("health") in {"YELLOW", "RED"} for project in projects),
         "byType": by_type,
         "topOverspend": top_overspend,
+        "annual": annual,
     }
+
+
+def projectMembersForSummary(project):
+    """Return the persisted F1 member pairs for stage-level load summaries."""
+    names = [name.strip() for name in (_text(project.get("team_member_names")) or "").split("、") if name.strip()]
+    ids = _json_list(project.get("team_member_user_ids_json"))
+    return [(name, ids[index] if index < len(ids) else None) for index, name in enumerate(names)]
 
 
 def _people_summary(projects, person_rows=None):
@@ -310,6 +349,20 @@ def _people_summary(projects, person_rows=None):
         "riskProjectCount": row["riskProjectCount"],
     } for row in departments.values()]
     department_rows.sort(key=lambda row: (-row["projectCount"], row["departmentName"]))
+    stage_groups = {}
+    for project in projects:
+        domain = "原料药/辅料" if _text(project.get("api_stage")) or _text(project.get("project_type")).upper() in {"API", "原料药", "辅料"} else "制剂"
+        stage = _text(project.get("project_status")) or "阶段未填写"
+        key = (domain, stage)
+        group = stage_groups.setdefault(key, {"stageDomain": domain, "stageName": stage, "projectCount": 0, "members": set()})
+        group["projectCount"] += 1
+        for name, user_id in projectMembersForSummary(project):
+            group["members"].add(f"userid:{user_id}" if user_id else f"name:{name}")
+    stage_rows = [{
+        "stageDomain": row["stageDomain"], "stageName": row["stageName"],
+        "projectCount": row["projectCount"], "memberCount": len(row["members"]),
+    } for row in stage_groups.values()]
+    stage_rows.sort(key=lambda row: (row["stageDomain"], -row["projectCount"], row["stageName"]))
     return {
         "memberRows": member_rows,
         "departmentRows": department_rows,
@@ -320,6 +373,7 @@ def _people_summary(projects, person_rows=None):
         "missingMemberDepartmentCount": len(missing_member_department_keys),
         "missingMemberUserIdCount": len(missing_member_user_id_keys),
         "directoryUserCount": len(directory),
+        "stageRows": stage_rows,
     }
 
 
@@ -390,6 +444,8 @@ def _empty_payload(served_at):
             "stageUnclassifiedProjectCount": 0,
             "stageCompletion": {"completedProjectCount": 0, "activeProjectCount": 0, "rate": None},
             "health": {"costCounts": {key: 0 for key in HEALTH_ORDER}, "progressRagAvailable": False},
+            "stageBars": {"制剂": [], "原料药/辅料": []},
+            "metrics": {"approvedProjectCount": 0, "activeProjectCount": 0, "progressRedProjectCount": None},
         },
         "cost": _cost_summary([]),
         "people": _people_summary([]),
@@ -409,7 +465,7 @@ def build_pipeline_payload(snapshot, served_at):
         row = _json_row(raw)
         milestones_by_project.setdefault(row.get("project_code"), []).append(row)
     for rows in milestones_by_project.values():
-        rows.sort(key=lambda row: order.get(row.get("milestone_code"), len(order)))
+        rows.sort(key=lambda row: (order.get(row.get("milestone_code"), len(order)), _text(row.get("milestone_code"))))
 
     projects = []
     for raw in snapshot.get("projects", []):
@@ -424,6 +480,8 @@ def build_pipeline_payload(snapshot, served_at):
     for project in projects:
         health = project.get("health")
         health_counts[health if health in health_counts else "UNKNOWN"] += 1
+    approved_statuses = {"已获批", "已备案", "已完成"}
+    approved_count = sum(_text(project.get("project_status")) in approved_statuses for project in projects)
     run = _json_row(snapshot.get("run") or {})
     person_rows = snapshot.get("persons") if "persons" in snapshot else None
     # A snapshot created before userid persistence has an empty person table
@@ -462,8 +520,14 @@ def build_pipeline_payload(snapshot, served_at):
                 "costCounts": health_counts,
                 "progressRagAvailable": False,
             },
+            "stageBars": _stage_bars(projects),
+            "metrics": {
+                "approvedProjectCount": approved_count,
+                "activeProjectCount": len(projects) - approved_count,
+                "progressRedProjectCount": None,
+            },
         },
-        "cost": _cost_summary(projects),
+        "cost": _cost_summary(projects, snapshot.get("annual_costs", [])),
         "people": _people_summary(projects, person_rows),
         "issues": _followup_payload(snapshot.get("issues", []), served_at, kind="issue"),
         "risks": _followup_payload(snapshot.get("risks", []), served_at, kind="risk"),

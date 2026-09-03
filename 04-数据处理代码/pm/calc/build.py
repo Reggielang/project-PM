@@ -197,8 +197,10 @@ def _cost_df(f1, f3):
         lambda r: "高" if pd.notna(r) and r > 1.5 else
                   ("低" if pd.notna(r) and r > 1.2 else
                    ("无" if pd.notna(r) else None)))
+    # Keep the signed variance: a negative value means the project is still
+    # below its planned investment and must not be silently changed to zero.
     df["超支金额"] = df.apply(
-        lambda r: max(r["累计实际使用"] - r["立项总预算"], 0)
+        lambda r: r["累计实际使用"] - r["立项总预算"]
         if pd.notna(r["立项总预算"]) else None, axis=1)
     return df.drop(columns=["实际使用金额"])
 
@@ -411,11 +413,7 @@ def build_v_alert(cost, dev):
 def _formulation_frame(f1):
     """Return only projects with a formulation stage for progress indicators."""
     df = f1.copy()
-    df["项目阶段"] = df.apply(
-        lambda row: _stage_text(row.get(FORMULATION_STAGE_FIELD))
-        or _stage_text(row.get("项目阶段")),
-        axis=1,
-    )
+    df["项目阶段"] = df[FORMULATION_STAGE_FIELD].map(_stage_text) if FORMULATION_STAGE_FIELD in df.columns else None
     return df[df["项目阶段"].notna()].copy()
 
 

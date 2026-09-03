@@ -44,7 +44,10 @@ DINGTALK_DIRECTORY_COLUMNS = (
 )
 PIPELINE_MILESTONE_COLUMNS = (
     "sync_id", "project_code", "milestone_code", "milestone_name", "target_date",
-    "is_completed", "is_current",
+    "is_completed", "is_current", "stage_domain",
+)
+PIPELINE_ANNUAL_COST_COLUMNS = (
+    "sync_id", "year", "annual_budget_yuan", "actual_usage_yuan", "usage_rate", "variance_yuan",
 )
 PIPELINE_ISSUE_COLUMNS = (
     "sync_id", "source_instance_id", "project_code", "project_name", "issue_type",
@@ -137,6 +140,9 @@ def _ensure_pipeline_columns(cur):
         },
         "pipeline_issue_snapshots": {
             "priority_order": "DECIMAL(12,4) NULL AFTER `issue_type`",
+        },
+        "pipeline_milestone_snapshots": {
+            "stage_domain": "VARCHAR(30) NOT NULL DEFAULT '制剂' AFTER `is_current`",
         },
     }
     migrated = 0
@@ -394,7 +400,7 @@ def _insert_rows(cur, table, columns, rows):
 
 def save_pipeline_snapshot(
     *, sync_id, source_rows, projects, milestones, quality, persons=None, issues=None, risks=None,
-    raw_rows=None,
+    raw_rows=None, annual_costs=None,
 ):
     """Publish one pipeline snapshot atomically after all detail rows are stored.
 
@@ -454,6 +460,8 @@ def save_pipeline_snapshot(
             _insert_rows(cur, "yida_raw_snapshots", YIDA_RAW_COLUMNS, raw_snapshot_rows)
             _insert_rows(cur, "pipeline_project_snapshots", PIPELINE_PROJECT_COLUMNS, projects)
             _insert_rows(cur, "pipeline_milestone_snapshots", PIPELINE_MILESTONE_COLUMNS, milestones)
+            _insert_rows(cur, "pipeline_cost_year_snapshots", PIPELINE_ANNUAL_COST_COLUMNS,
+                         [{**row, "sync_id": sync_id} for row in (annual_costs or [])])
             _insert_rows(cur, "pipeline_person_snapshots", PIPELINE_PERSON_COLUMNS, person_rows)
             _insert_rows(cur, "pipeline_issue_snapshots", PIPELINE_ISSUE_COLUMNS, issue_rows)
             _insert_rows(cur, "pipeline_risk_snapshots", PIPELINE_RISK_COLUMNS, risk_rows)
@@ -501,11 +509,19 @@ def fetch_latest_pipeline_snapshot():
             cur.execute(
                 """
                 SELECT * FROM `pipeline_milestone_snapshots`
-                WHERE `sync_id`=%s ORDER BY `project_code`, `milestone_code`
+                WHERE `sync_id`=%s ORDER BY `project_code`, `stage_domain`, `milestone_code`
                 """,
                 [run["sync_id"]],
             )
             milestones = cur.fetchall()
+            cur.execute(
+                """
+                SELECT * FROM `pipeline_cost_year_snapshots`
+                WHERE `sync_id`=%s ORDER BY `year`
+                """,
+                [run["sync_id"]],
+            )
+            annual_costs = cur.fetchall()
             cur.execute(
                 """
                 SELECT * FROM `pipeline_person_snapshots`
@@ -545,10 +561,59 @@ def fetch_latest_pipeline_snapshot():
                 "run": run,
                 "projects": projects,
                 "milestones": milestones,
+                "annual_costs": annual_costs,
                 "persons": persons,
                 "issues": issues,
                 "risks": risks,
             }
+    finally:
+        conn.close()
+
+
+def create_pipeline_directive(record):
+    """Persist one authenticated management instruction for the dashboard."""
+    required = ("id", "author_user_id", "content")
+    missing = [key for key in required if not str(record.get(key) or "").strip()]
+    if missing:
+        raise ValueError(f"Pipeline directive missing fields: {', '.join(missing)}")
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO `pipeline_directives`
+                (`id`, `sync_id`, `author_user_id`, `author_name`, `content`, `created_at`)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                [
+                    record["id"], record.get("sync_id"), record["author_user_id"],
+                    record.get("author_name"), record["content"],
+                    record.get("created_at") or datetime.now().replace(microsecond=0),
+                ],
+            )
+            return cur.rowcount
+    finally:
+        conn.close()
+
+
+def fetch_pipeline_directives(limit=20):
+    """Return a bounded newest-first list of saved management instructions."""
+    try:
+        limit = max(1, min(int(limit), 100))
+    except (TypeError, ValueError):
+        limit = 20
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT `id`, `sync_id`, `author_user_id`, `author_name`, `content`, `created_at`
+                FROM `pipeline_directives`
+                ORDER BY `created_at` DESC, `id` DESC LIMIT %s
+                """,
+                [limit],
+            )
+            return cur.fetchall()
     finally:
         conn.close()
 

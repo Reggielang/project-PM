@@ -223,8 +223,32 @@ CREATE TABLE IF NOT EXISTS `pipeline_milestone_snapshots` (
   `target_date` DATETIME NULL,
   `is_completed` TINYINT(1) NOT NULL DEFAULT 0,
   `is_current` TINYINT(1) NOT NULL DEFAULT 0,
+  `stage_domain` VARCHAR(30) NOT NULL DEFAULT '制剂',
   PRIMARY KEY (`sync_id`, `project_code`, `milestone_code`),
   KEY `idx_pipeline_milestone_project` (`sync_id`, `project_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `pipeline_cost_year_snapshots` (
+  `sync_id` CHAR(36) NOT NULL,
+  `year` INT NOT NULL,
+  `annual_budget_yuan` DECIMAL(20,4) NOT NULL DEFAULT 0,
+  `actual_usage_yuan` DECIMAL(20,4) NOT NULL DEFAULT 0,
+  `usage_rate` DECIMAL(12,4) NULL,
+  `variance_yuan` DECIMAL(20,4) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`sync_id`, `year`),
+  KEY `idx_pipeline_cost_year_sync` (`sync_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `pipeline_directives` (
+  `id` CHAR(36) NOT NULL,
+  `sync_id` CHAR(36) NULL,
+  `author_user_id` VARCHAR(200) NOT NULL,
+  `author_name` VARCHAR(200) NULL,
+  `content` TEXT NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_pipeline_directive_created` (`created_at`),
+  KEY `idx_pipeline_directive_sync` (`sync_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- F8/F9 are independently maintained follow-up records.  They share the

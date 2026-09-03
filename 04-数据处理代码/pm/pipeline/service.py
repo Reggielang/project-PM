@@ -252,13 +252,17 @@ def _health(budget_usage_rate):
 
 
 def _milestone_rows(project, sync_id):
-    """Materialize all seven F1 planning milestones for a project detail view."""
-    formulation_stage = _text(project.get(FORMULATION_STAGE_FIELD)) or _text(project.get("项目阶段"))
-    stage_index = STAGE_IDX.get(formulation_stage)
-    completed = []
-    for code, name, field in MILESTONES:
-        completed.append(stage_index is not None and stage_index > MILESTONE_PASS[name])
-    current_index = next((index for index, value in enumerate(completed) if not value), None)
+    """Materialize seven milestones using the latest populated date as a boundary.
+
+    A populated later node proves that every earlier node was completed even
+    when its own date was left blank.  The first node after that boundary is
+    the next node; dates are never inferred for display.
+    """
+    stage_domain = "原料药/辅料" if is_raw_material_project(project.get("项目类型")) else "制剂"
+    target_dates = [_datetime_text(project.get(field)) for _code, _name, field in MILESTONES]
+    dated_indexes = [index for index, value in enumerate(target_dates) if value]
+    last_dated_index = max(dated_indexes) if dated_indexes else -1
+    current_index = last_dated_index + 1 if last_dated_index + 1 < len(MILESTONES) else None
     rows = []
     for index, (code, name, field) in enumerate(MILESTONES):
         rows.append({
@@ -266,9 +270,10 @@ def _milestone_rows(project, sync_id):
             "project_code": project["项目代码"],
             "milestone_code": code,
             "milestone_name": name,
-            "target_date": _datetime_text(project.get(field)),
-            "is_completed": int(completed[index]),
+            "target_date": target_dates[index],
+            "is_completed": int(index <= last_dated_index),
             "is_current": int(index == current_index),
+            "stage_domain": stage_domain,
         })
     return rows
 
@@ -277,8 +282,8 @@ def build_pipeline_snapshot(f1, f2, f3, f5, sync_id="", directory=None):
     """Return normalized project rows, milestone rows, and source-data diagnostics.
 
     Status selection follows the confirmed business rule: 普通制剂 reads F1
-    项目阶段, while API rows read F5 原料药项目阶段 (or its populated legacy
-    sibling 原料药研发阶段).  The caller persists this result atomically.
+    制剂项目阶段, while API/raw-material/excipient rows read F1 原料药项目阶段.
+    The caller persists this result atomically.
     """
     f1_rows, duplicate_f1_codes, missing_code_count = _latest_f1_by_project(_rows(f1))
     f1_codes = {_text(row.get("项目代码")) for row in f1_rows if _text(row.get("项目代码"))}
@@ -296,18 +301,18 @@ def build_pipeline_snapshot(f1, f2, f3, f5, sync_id="", directory=None):
         project_type = _text(source.get("项目类型")) or "未填写"
         f5_row = f5_by_code.get(project_code)
         if is_raw_material_project(project_type):
-            project_status, status_source = resolve_project_stage(source, f5_row)
+            project_status, status_source = resolve_project_stage(source)
             if project_status is None:
                 api_stage_missing_count += 1
                 project_status = "原料药项目阶段未配置"
         else:
-            project_status, status_source = resolve_project_stage(source, f5_row)
+            project_status, status_source = resolve_project_stage(source)
             project_status = project_status or "制剂项目阶段未配置"
 
         budget = _number(source.get("立项总预算"))
         actual_usage = cost_by_project.get(project_code, 0.0)
         usage_rate = round(actual_usage / budget, 4) if budget else None
-        overspend = max(actual_usage - budget, 0.0) if budget is not None else None
+        overspend = actual_usage - budget if budget is not None else None
         health, health_reason = _health(usage_rate)
         latest = f2_by_project.get(project_code, {})
         latest_period = _text(latest.get("填报周期-周")) or _text(latest.get("填报周期-月"))
@@ -333,8 +338,8 @@ def build_pipeline_snapshot(f1, f2, f3, f5, sync_id="", directory=None):
             "project_type": project_type,
             "project_status": project_status,
             "status_source": status_source,
-            "formulation_stage": _text(source.get(FORMULATION_STAGE_FIELD)) or _text(source.get("项目阶段")),
-            "api_stage": project_status if is_raw_material_project(project_type) else None,
+            "formulation_stage": _text(source.get(FORMULATION_STAGE_FIELD)),
+            "api_stage": _text(source.get("原料药项目阶段")) if is_raw_material_project(project_type) else None,
             "pipeline_type": _text((f5_row or {}).get("管线类型")),
             "owner_name": _text(source.get("项目负责人")),
             "owner_user_id": owner_user_id,
