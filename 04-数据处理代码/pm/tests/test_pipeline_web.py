@@ -1,4 +1,5 @@
 """Server-rendered interactive pipeline dashboard tests."""
+from decimal import Decimal
 import unittest
 
 from pipeline.web import build_pipeline_payload, render_pipeline_page
@@ -206,6 +207,21 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn('data-page="pipeline-dashboard"', html)
         self.assertIn("\\u003c/script\\u003e", html)
         self.assertNotIn("</script><img", html)
+
+    def test_render_normalizes_decimal_annual_snapshot_values(self):
+        self.snapshot["annual_costs"] = [{
+            "year": 2026,
+            "annual_budget_yuan": Decimal("3000000.0000"),
+            "actual_usage_yuan": Decimal("3200000.0000"),
+            "usage_rate": Decimal("1.0667"),
+            "variance_yuan": Decimal("200000.0000"),
+        }]
+
+        payload = build_pipeline_payload(self.snapshot, "2026-08-26T10:01:00+08:00")
+        self.assertEqual(payload["cost"]["annual"][0]["usageRate"], 1.0667)
+
+        html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
+        self.assertIn('"usageRate":1.0667', html)
 
     def test_people_use_persisted_dingtalk_departments_not_project_department(self):
         self.snapshot["projects"] = [{

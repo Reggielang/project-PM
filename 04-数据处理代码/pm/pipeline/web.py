@@ -240,6 +240,10 @@ def _cost_summary(projects, annual_costs=None):
         usage_rate = raw.get("usage_rate")
         if usage_rate is None:
             usage_rate = round(actual_yuan / budget_yuan, 4) if budget_yuan else None
+        else:
+            # MySQL DECIMAL values arrive as Decimal; keep the display payload
+            # JSON-native even when the rate was persisted by the DB driver.
+            usage_rate = _number(usage_rate)
         annual.append({
             "year": int(raw.get("year")),
             "budgetYuan": budget_yuan,
@@ -580,6 +584,9 @@ def render_pipeline_page(snapshot, served_at, principal=None):
         display_payload,
         ensure_ascii=False,
         separators=(",", ":"),
+        # Keep the page available during mixed-version deployments where a
+        # newly added snapshot column may still contain a Decimal/date value.
+        default=_json_value,
     )
     payload = payload.replace("<", "\\u003c").replace(">", "\\u003e")
     template = TEMPLATE_PATH.read_text(encoding="utf-8")
