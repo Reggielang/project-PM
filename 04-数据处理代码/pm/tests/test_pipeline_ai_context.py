@@ -85,7 +85,29 @@ class PipelineAiContextTests(unittest.TestCase):
         )
         self.assertEqual(messages[0]["role"], "system")
         self.assertEqual(messages[1]["role"], "user")
-        self.assertIn("pipeline_facts", messages[1]["content"])
+        self.assertIn('"data"', messages[1]["content"])
+        self.assertNotIn("pipeline_", messages[1]["content"])
+
+    def test_model_context_exposes_business_form_labels_not_backend_snapshot_tables(self):
+        context = build_ai_context(self.payload, "当前有哪些风险需要关注？")
+        content = build_chat_messages(
+            question="当前有哪些风险需要关注？", history=[], context=context
+        )[1]["content"]
+
+        self.assertIn("F9 风险预警表数据", content)
+        self.assertNotIn("sourceTables", content)
+        self.assertNotIn("pipeline_risk_snapshots", content)
+
+        legacy_content = build_chat_messages(
+            question="请查看风险",
+            history=[],
+            context={
+                "facts": {},
+                "scope": {"intent": "risk_summary", "sourceTables": ["pipeline_risk_snapshots"]},
+                "limitations": [],
+            },
+        )[1]["content"]
+        self.assertNotIn("pipeline_risk_snapshots", legacy_content)
 
     def test_general_question_uses_only_summary_and_followup_fact_rows(self):
         context = build_ai_context(self.payload, "当前有哪些风险需要关注？")

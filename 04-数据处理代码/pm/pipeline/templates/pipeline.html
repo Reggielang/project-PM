@@ -18,10 +18,11 @@
     .metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:0 8px 20px}.metric{position:relative;min-height:166px;padding:22px 24px;overflow:hidden}.metric:before{position:absolute;top:0;left:22px;width:46px;height:3px;border-radius:0 0 4px 4px;background:var(--blue);content:""}.metric:nth-child(2):before{background:var(--cyan)}.metric:nth-child(3):before{background:var(--red)}.metric:nth-child(4):before{background:var(--green)}.metric-label{color:#6680a3;font-size:14px}.metric-value{margin-top:10px;color:#0e3e79;font:42px/1 Georgia,"Times New Roman",serif}.metric-value small{margin-left:4px;font:16px "Microsoft YaHei",sans-serif}.metric-sub{margin-top:10px;color:#6680a3;font-size:13px}.metric-sub strong{color:#1767cf}.progress{height:6px;margin-top:13px;overflow:hidden;border-radius:999px;background:#e3edf7}.progress i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#1b79f3,#10bdd3)}
     .dashboard-grid{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(320px,.82fr);gap:18px;margin:0 8px}.stack{display:grid;gap:18px}.distribution{padding:4px 24px 24px}.distribution-row{display:grid;grid-template-columns:124px minmax(80px,1fr) 38px;align-items:center;gap:12px;margin:14px 0;color:#294a71}.track{height:10px;overflow:hidden;border-radius:999px;background:#edf3fa}.track i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#2588ef,#53c6dd)}.distribution-row:nth-child(3n) .track i{background:linear-gradient(90deg,#1696a7,#14b99b)}.distribution-row:nth-child(5n) .track i{background:linear-gradient(90deg,#dd9814,#f2bd4e)}.distribution-row b{text-align:right;color:#345b89;font-family:Georgia,serif}.health-list{padding:3px 24px 18px}.health-item{display:grid;grid-template-columns:13px minmax(0,1fr) auto;gap:11px;align-items:center;padding:10px 0}.health-dot{width:10px;height:10px;border-radius:50%}.health-item strong,.health-item span{display:block}.health-item span{margin-top:2px;color:var(--muted);font-size:12px}.health-item b{font:700 19px Georgia,serif}.health-foot{display:flex;gap:5px;margin:0 24px 22px;height:12px}.health-foot i{min-width:0;border-radius:2px}.budget-line{padding:5px 24px 22px}.budget-row{display:grid;grid-template-columns:136px auto;gap:9px;align-items:center;margin:14px 0;color:#3b5b7f}.budget-row strong{font-size:13px}.budget-row span{text-align:right;font-variant-numeric:tabular-nums;font-size:12px}.budget-bar{grid-column:1 / -1;height:8px;overflow:hidden;border-radius:99px;background:#eaf1f8}.budget-bar i{display:block;height:100%;border-radius:inherit;background:#2b8def}.budget-row.risk .budget-bar i{background:#e69a18}.inline-alert{display:flex;gap:12px;padding:17px 19px;border:1px solid #f0d395;border-radius:14px;background:#fffaf0;color:#6a572d}.alert-icon{display:grid;flex:none;place-items:center;width:25px;height:25px;border-radius:50%;background:#f9c95e;color:#72540d;font-weight:800}.inline-alert strong{display:block}.inline-alert p{margin:3px 0 0;color:#7d6840;font-size:13px}
     .table-wrap{overflow:auto}table{width:100%;border-collapse:collapse}th{padding:12px 16px;background:#f7fbff;color:#597292;text-align:left;font-size:12px;font-weight:750;white-space:nowrap}td{padding:13px 16px;border-top:1px solid #eaf0f7;vertical-align:middle}.align-right{text-align:right}.project-row,.kanban-card{cursor:pointer}.project-row:hover{background:#f2f9ff}.project-row:focus,.kanban-card:focus{outline:2px solid #55aaf4;outline-offset:-2px}.project-name{display:block;color:#173554;font-weight:750}.project-code{display:block;margin-top:2px;color:#7d92ae;font-size:12px}.tag{display:inline-flex;align-items:center;min-height:25px;padding:3px 9px;border-radius:99px;background:#edf4fb;color:#4b6b8d;font-size:12px;white-space:nowrap}.tag-blue{background:#e7f3ff;color:#1768c8}.tag-green{background:#e4f7ef;color:#087a59}.tag-amber{background:#fff3dc;color:#aa6802}.tag-red{background:#ffeaeb;color:#c23d47}.tag-slate{background:#edf0f4;color:#637489}.data-note{padding:14px 18px;color:#6c829e;font-size:12px}.business-definition{margin:0 24px 20px;padding:10px 12px;border-left:3px solid #b9ddf5;background:#f7fbff;color:#58718e;font-size:12px;line-height:1.65}.business-definition strong{color:#2b557f}
+    .table-sort{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:inherit;font:inherit;font-weight:inherit;white-space:nowrap}.table-sort:hover{color:#1768c8}.table-sort:focus-visible{outline:2px solid #55aaf4;outline-offset:3px;border-radius:3px}.sort-indicator{display:inline-grid;place-items:center;width:13px;color:#8aa0ba;font-size:11px}.table-sort[aria-sort="ascending"],.table-sort[aria-sort="descending"]{color:#1768c8}.table-sort[aria-sort="ascending"] .sort-indicator,.table-sort[aria-sort="descending"] .sort-indicator{color:#1768c8}.project-node{display:grid;gap:4px;min-width:118px}.project-node span{color:#466587;font-size:12px;white-space:nowrap}.project-node .stage-mini-track{margin:0;height:6px}.project-node em{color:#7b91ac;font-size:11px;font-style:normal}
     .project-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 8px 16px;padding:14px 16px;border:1px solid #dce9f5;border-radius:14px;background:#fff}.project-ledger .project-toolbar{margin:0}.filter-select,.search-input{height:39px;border:1px solid #cbdced;border-radius:9px;padding:0 11px;background:#fff;color:#314f71}.filter-select:focus,.search-input:focus{outline:3px solid rgba(55,149,242,.16);border-color:#4d9fe9}.search-input{width:250px;margin-left:auto}.filter-clear{border:0;background:transparent;color:#1472ce}.project-count{margin-left:auto;color:#4d6988;white-space:nowrap}.stage-label{display:block;font-size:12px;color:#728aa9}.usage-risk{color:#c53f49;font-weight:750}
     .kanban{display:grid;grid-template-columns:repeat(7,minmax(230px,1fr));gap:14px;overflow:auto;padding:0 8px 10px}.kanban-column{min-height:290px;padding:12px;border:1px solid #dce8f4;border-radius:14px;background:#f9fcff}.kanban-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 4px 11px}.kanban-head h2{margin:0;font-size:15px}.kanban-head span{display:grid;place-items:center;min-width:24px;height:24px;border-radius:99px;background:#e8f3fe;color:#176dcc;font-size:12px;font-weight:700}.kanban-card{display:block;width:100%;margin:9px 0;padding:13px;border:1px solid #dce9f5;border-left:4px solid #2d88ec;border-radius:10px;background:#fff;text-align:left}.kanban-card.watch{border-left-color:var(--amber)}.kanban-card.risk{border-left-color:var(--red)}.kanban-card h3{margin:0;color:#1d3857;font-size:14px}.kanban-card p{margin:5px 0 9px;color:#7086a2;font-size:12px}.kanban-card footer{display:flex;justify-content:space-between;color:#607997;font-size:12px}
     .stage-filter-row{width:100%;padding:0;border:0;background:transparent;text-align:left;cursor:pointer}.stage-filter-row:hover span{text-decoration:underline;color:#1668c8}.stage-mini-track{height:7px;margin:9px 0;overflow:hidden;border-radius:999px;background:#e9f1f8}.stage-mini-track i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#2588ef,#14b99b)}
-    .people-grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(320px,.85fr);gap:18px;margin:0 8px}.person{display:flex;align-items:center;gap:10px}.avatar{display:grid;place-items:center;width:29px;height:29px;border-radius:50%;background:#e0effe;color:#1768c8;font-style:normal;font-weight:800}.person b,.person span{display:block}.person span span{margin-top:1px;color:#7188a4;font-size:12px}.load-count{font-weight:750;color:#22476e}.quality-list{margin:0;padding:0;list-style:none}.quality-list li{margin:10px 0;color:#5c7390}.quality-list b{color:#315a87}
+    .people-grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(320px,.85fr);gap:18px;margin:0 8px}.person{display:flex;align-items:center;gap:10px}.avatar{display:grid;place-items:center;width:29px;height:29px;border-radius:50%;background:#e0effe;color:#1768c8;font-style:normal;font-weight:800}.person b,.person span{display:block}.person span span{margin-top:1px;color:#7188a4;font-size:12px}.load-count{font-weight:750;color:#22476e}.quality-list{margin:0;padding:0;list-style:none}.quality-list li{margin:10px 0;color:#5c7390}.quality-list b{color:#315a87}.stage-personnel-chart{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));align-items:end;gap:10px;min-height:230px;padding:6px 22px 18px}.stage-personnel-bar{display:grid;grid-template-rows:142px auto;gap:7px;min-width:0;padding:0;border:0;background:transparent;color:#315170;text-align:center}.stage-personnel-bar:hover .stage-personnel-column,.stage-personnel-bar.is-selected .stage-personnel-column{filter:brightness(.94);box-shadow:0 0 0 3px rgba(22,119,255,.14)}.stage-personnel-bar:focus-visible{outline:2px solid #55aaf4;outline-offset:3px;border-radius:5px}.stage-personnel-scale{display:flex;align-items:flex-end;justify-content:center;height:142px;padding:0 8px;border-bottom:1px solid #dce8f4}.stage-personnel-column{display:flex;align-items:flex-start;justify-content:center;width:100%;min-height:24px;border-radius:8px 8px 2px 2px;background:linear-gradient(180deg,#4ca0f7,#1776de);transition:height .16s ease,filter .16s ease}.stage-personnel-bar[data-people-stage-domain="原料药/辅料"] .stage-personnel-column{background:linear-gradient(180deg,#38c2a9,#109c72)}.stage-personnel-count{padding-top:5px;color:#fff;font:700 15px/1 var(--number)}.stage-personnel-label{display:grid;gap:2px;min-height:52px;color:#486784;font-size:11px;line-height:1.3;overflow-wrap:anywhere}.stage-personnel-label strong{color:#244767;font-size:12px}.stage-personnel-bar.is-selected .stage-personnel-label strong{color:#1265c5}.stage-personnel-actions{display:flex;align-items:center;gap:9px;color:#58718e;font-size:12px}.stage-personnel-actions .filter-clear{padding:0}.stage-personnel-note{margin-top:3px;color:#58718e;font-size:12px}.quality-list{margin:0;padding:0;list-style:none}.quality-list li{margin:10px 0;color:#5c7390}.quality-list b{color:#315a87}
     .followup-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 8px 14px;padding:12px 14px;border:1px solid #dce9f5;border-radius:14px;background:#fff}.followup-toolbar .search-input{width:280px;margin:0 auto 0 0}.followup-list{display:grid;gap:12px;margin:0 8px}.followup-card{padding:17px 20px;border:1px solid #dce8f4;border-left:4px solid #2d88ec;border-radius:14px;background:#fff;box-shadow:0 7px 20px rgba(38,89,145,.05)}.followup-card.is-overdue{border-left-color:var(--red)}.followup-card.is-closed{border-left-color:var(--green)}.followup-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}.followup-card h2{margin:0;color:#173554;font-size:15px}.followup-card h2 .project-code{display:inline;margin:0 0 0 7px}.followup-card-meta{margin-top:5px;color:#7086a2;font-size:12px}.followup-card-tags{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.followup-description{margin:13px 0;color:#3f5d7f;line-height:1.7;white-space:pre-wrap}.followup-details{display:flex;gap:8px 16px;flex-wrap:wrap;padding-top:12px;border-top:1px solid #edf2f8;color:#607a99;font-size:12px}.followup-details b{color:#294e78}.followup-outcome{margin-top:10px;padding:9px 11px;border-radius:8px;background:#f6faff;color:#506e8f;font-size:12px;line-height:1.6}.followup-alert{margin-top:10px;color:#b06a07;font-size:12px;font-weight:700}.followup-alert.is-critical{color:#c13d48}.followup-empty{padding:28px 20px;border:1px dashed #c9dced;border-radius:14px;background:#fff;color:#6c829e;text-align:center;font-size:13px}.section-card{margin:0 8px 20px}.section-card .card-header{padding-bottom:12px}.section-count{color:#7188a4;font-size:12px;white-space:nowrap}
     .dialog-layer{display:none;position:fixed;z-index:30;inset:0;place-items:center;padding:24px;background:rgba(9,30,57,.48);backdrop-filter:blur(4px)}.dialog-layer.open{display:grid}.project-modal{width:min(900px,calc(100vw - 48px));max-height:calc(100vh - 48px);overflow:auto;border-radius:18px;background:#fff;box-shadow:0 28px 70px rgba(6,25,48,.32)}.modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:24px 26px 17px;border-bottom:1px solid #e7eef6}.modal-head h2{margin:0;font-size:23px}.modal-close{display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:9px;background:#eef5fc;color:#47617f;font-size:23px}.modal-close:hover{background:#dfeefa}.modal-chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}.modal-body{padding:22px 26px 28px}.detail-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.detail{min-height:66px;padding:11px;border-radius:10px;background:#f6faff}.detail label{display:block;color:#7489a4;font-size:12px}.detail b{display:block;overflow:hidden;margin-top:5px;color:#244462;text-overflow:ellipsis;white-space:nowrap}.modal-section{margin:23px 0 10px;font-size:16px}.cost-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.cost-item{padding:13px;border:1px solid #dfeaf5;border-radius:10px}.cost-item label{display:block;color:#7187a1;font-size:12px}.cost-item b{display:block;margin-top:5px;color:#214b79;font-size:17px}.update{margin:0;padding:13px;border-radius:10px;background:#f7faff;color:#405c7c;white-space:pre-wrap}.milestones{display:grid;gap:8px}.milestone{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:9px;align-items:center;padding:9px 11px;border:1px solid #e1ebf5;border-radius:9px}.mile-dot{width:10px;height:10px;border-radius:50%;background:#c5d2e0}.milestone.done .mile-dot{background:var(--green)}.milestone.current{border-color:#91c7f5;background:#f1f9ff}.milestone.current .mile-dot{background:var(--blue);box-shadow:0 0 0 4px rgba(22,119,255,.14)}.mile-date{color:#7589a2;font-size:12px}.source-note{margin:20px 0 0;color:#7489a3;font-size:12px}
     .milestone-flow{display:flex;gap:10px;overflow:auto;padding:8px 2px 12px}.milestone-flow .milestone{min-width:150px;flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:5px}.milestone-flow .mile-date{white-space:nowrap}.progress-groups{display:grid;gap:16px;padding:0 8px 10px}.progress-domain-group{padding:14px;border:1px solid #dce8f4;border-radius:14px;background:#f9fcff}.progress-domain-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:2px 4px 10px}.progress-domain-head h3{margin:0;color:#1d3857;font-size:15px}.progress-domain-head span{color:#7188a4;font-size:12px}.progress-domain-group .kanban{padding:0;grid-template-columns:repeat(7,minmax(190px,1fr));overflow:auto}.progress-domain-group .kanban-column{min-height:250px}.progress-domain-group .kanban-card{margin:8px 0;padding:11px}.progress-domain-group .kanban-card h3{font-size:13px}.progress-domain-group .kanban-card p{margin-bottom:7px}.progress-domain-group .kanban-card footer{display:block}.progress-domain-group .kanban-card footer span{display:block;margin-top:3px}.progress-domain-group .kanban-card footer span:last-child{color:#176dcc;font-weight:700}
@@ -179,6 +180,8 @@
           </section>
           <div class="dashboard-grid overview-layout">
             <div class="stack">
+              <section class="card" aria-labelledby="health-heading"><div class="card-header"><div><h2 id="health-heading" class="card-title">项目成本健康度</h2></div></div><div id="health-distribution" class="health-list"></div><div class="health-foot" id="health-foot" aria-label="成本健康度分布"></div><p class="business-definition"><strong>说明：</strong>花费不超过计划的 120% 为正常；超过 120% 需要关注；超过 150% 为严重风险。</p></section>
+              <section class="card" aria-labelledby="budget-heading"><div class="card-header"><div><h2 id="budget-heading" class="card-title">不同类型项目的预算使用</h2></div><button class="link-button" type="button" data-view-link="cost">查看成本分析 →</button></div><div id="overview-budget-by-type" class="budget-line"></div><p class="business-definition"><strong>说明：</strong>比较不同类型项目的计划投入和实际花费，橙色表示实际花费已经超过计划。</p></section>
               <section class="card" aria-labelledby="focus-heading"><div class="card-header"><div><h2 id="focus-heading" class="card-title">高风险项目</h2><p>仅列出实际花费已超过批准预算的项目，按超支金额从高到低排列。</p></div><button class="link-button" type="button" data-view-link="cost">查看成本分析 →</button></div><div class="table-wrap"><table><thead><tr><th>项目</th><th>当前状态</th><th>负责人</th><th>成本情况</th><th class="align-right">预算使用</th><th class="align-right">超支（万元）</th></tr></thead><tbody id="focus-projects"></tbody></table></div><p class="business-definition"><strong>说明：</strong>只展示正的“实际支出 − 计划投入”；负数表示尚未超出预算。</p></section>
               <div class="project-ledger">
                 <div class="project-toolbar" aria-label="项目筛选条件">
@@ -190,14 +193,10 @@
                   <input id="project-search" class="search-input" type="search" autocomplete="off" placeholder="搜索项目名称 / 编码 / 负责人" aria-label="搜索项目">
                   <span id="project-count" class="project-count" aria-live="polite">0 / 0 个项目</span>
                 </div>
-                <section class="card card-elevated" aria-labelledby="projects-heading"><div class="card-header"><div><h2 id="projects-heading" class="card-title">项目明细</h2><p>点击任意项目查看详情；筛选结果与项目进度页联动。</p></div><span class="view-chip" id="project-view-chip">0 项</span></div><div class="table-wrap"><table><thead><tr><th>项目名称</th><th>类型</th><th>治疗领域</th><th>当前状态</th><th>负责人</th><th>成本情况</th><th class="align-right">进度</th><th class="align-right">预算使用</th></tr></thead><tbody id="project-rows"></tbody></table></div><div id="projects-empty" class="data-note hidden" role="status">没有符合当前筛选条件的项目。</div><p class="business-definition"><strong>说明：</strong>当前状态只读取 F1 的制剂项目阶段或原料药项目阶段；不再用里程碑替代业务状态。</p></section>
+                <section class="card card-elevated" aria-labelledby="projects-heading"><div class="card-header"><div><h2 id="projects-heading" class="card-title">项目明细</h2><p>点击任意项目查看详情；可按任一字段排序，筛选结果与项目进度页联动。</p></div><span class="view-chip" id="project-view-chip">0 项</span></div><div class="table-wrap"><table aria-label="项目明细表"><thead><tr><th><button class="table-sort" type="button" data-project-sort="project_code" aria-sort="ascending">项目编号 <span class="sort-indicator">↑</span></button></th><th><button class="table-sort" type="button" data-project-sort="project_name" aria-sort="none">项目名称 <span class="sort-indicator">↕</span></button></th><th><button class="table-sort" type="button" data-project-sort="project_type" aria-sort="none">类型 <span class="sort-indicator">↕</span></button></th><th><button class="table-sort" type="button" data-project-sort="project_status" aria-sort="none">当前状态 <span class="sort-indicator">↕</span></button></th><th><button class="table-sort" type="button" data-project-sort="milestone_progress" aria-sort="none">计划节点 <span class="sort-indicator">↕</span></button></th><th><button class="table-sort" type="button" data-project-sort="health" aria-sort="none">成本情况 <span class="sort-indicator">↕</span></button></th><th><button class="table-sort" type="button" data-project-sort="owner_name" aria-sort="none">负责人 <span class="sort-indicator">↕</span></button></th><th class="align-right"><button class="table-sort" type="button" data-project-sort="approved_budget_yuan" aria-sort="none">累计预算 <span class="sort-indicator">↕</span></button></th><th class="align-right"><button class="table-sort" type="button" data-project-sort="actual_usage_yuan" aria-sort="none">实际花费 <span class="sort-indicator">↕</span></button></th><th class="align-right"><button class="table-sort" type="button" data-project-sort="budget_usage_rate" aria-sort="none">预算使用 <span class="sort-indicator">↕</span></button></th></tr></thead><tbody id="project-rows"></tbody></table></div><div id="projects-empty" class="data-note hidden" role="status">没有符合当前筛选条件的项目。</div><p class="business-definition"><strong>说明：</strong>当前状态只读取 F1 的制剂项目阶段或原料药项目阶段；计划节点仅展示节点完成情况，不用于替代业务状态。</p></section>
               </div>
             </div>
-            <div class="stack">
-              <section class="card" aria-labelledby="health-heading"><div class="card-header"><div><h2 id="health-heading" class="card-title">项目成本健康度</h2></div></div><div id="health-distribution" class="health-list"></div><div class="health-foot" id="health-foot" aria-label="成本健康度分布"></div><p class="business-definition"><strong>说明：</strong>花费不超过计划的 120% 为正常；超过 120% 需要关注；超过 150% 为严重风险。</p></section>
-              <section class="card" aria-labelledby="budget-heading"><div class="card-header"><div><h2 id="budget-heading" class="card-title">不同类型项目的预算使用</h2></div><button class="link-button" type="button" data-view-link="cost">查看成本分析 →</button></div><div id="overview-budget-by-type" class="budget-line"></div><p class="business-definition"><strong>说明：</strong>比较不同类型项目的计划投入和实际花费，橙色表示实际花费已经超过计划。</p></section>
-              <div class="inline-alert"><div class="alert-icon" aria-hidden="true">!</div><div><strong>数据完整性提示</strong><p id="quality-summary">正在读取数据完整性信息。</p></div></div>
-            </div>
+            <aside class="stack overview-aside"><div class="inline-alert"><div class="alert-icon" aria-hidden="true">!</div><div><strong>数据完整性提示</strong><p id="quality-summary">正在读取数据完整性信息。</p></div></div></aside>
           </div>
         </section>
         <section class="view" id="progress" aria-labelledby="progress-heading">
@@ -233,10 +232,10 @@
         <section class="view" id="people" aria-labelledby="people-heading">
           <div class="page-head"><div><div class="eyebrow">人员安排</div><h1 id="people-heading">人员负载</h1><p>按工艺、质量、药理三类项目成员统计每个人负责的项目数量；点击成员可查看其负责的项目明细。</p></div><span class="view-chip">按项目数量统计</span></div>
           <div class="people-grid">
-            <section class="card card-elevated"><div class="card-header"><div><h2 class="card-title">项目成员负责数量</h2><p>点击成员可查看其负责的全部项目。</p></div></div><div class="table-wrap"><table><thead><tr><th>项目成员</th><th>所属科室</th><th>在研项目数</th><th class="align-right">全部项目</th><th class="align-right">成本风险项目</th></tr></thead><tbody id="owner-load"></tbody></table></div><p class="business-definition"><strong>说明：</strong>同一个人负责同一个项目只计一次；“成本风险项目”指预算花费超过计划的项目。</p></section>
+            <section class="card card-elevated"><div class="card-header"><div><h2 class="card-title">项目成员负责数量</h2><p id="owner-load-caption">点击成员可查看其负责的全部项目。</p></div></div><div class="table-wrap"><table><thead><tr><th>项目成员</th><th>所属科室</th><th>在研项目数</th><th class="align-right">全部项目</th><th class="align-right">成本风险项目</th></tr></thead><tbody id="owner-load"></tbody></table></div><p class="business-definition"><strong>说明：</strong>同一个人负责同一个项目只计一次；选择右侧项目阶段后，三个项目数量只统计该阶段的对应项目。</p></section>
             <aside class="stack"><section class="card"><div class="card-header"><div><h2 class="card-title">科室覆盖</h2></div></div><div id="department-load" class="distribution"></div><p class="business-definition"><strong>说明：</strong>数字表示该科室成员参与的项目数量，数字越大表示覆盖项目越多。</p></section><div class="inline-alert"><div class="alert-icon" aria-hidden="true">!</div><div><strong>人员数据提示</strong><ul id="people-quality" class="quality-list"></ul></div></div></aside>
           </div>
-          <section class="card card-elevated section-card" aria-labelledby="stage-people-heading"><div class="card-header"><div><h2 id="stage-people-heading" class="card-title">不同项目阶段的投入人员</h2><p>按 F1 当前阶段统计参与该阶段项目的去重成员数。</p></div></div><div class="table-wrap"><table><thead><tr><th>阶段域</th><th>项目阶段</th><th class="align-right">项目数</th><th class="align-right">投入人员数</th></tr></thead><tbody id="stage-people-rows"></tbody></table></div><p class="business-definition"><strong>说明：</strong>制剂和原料药/辅料分开统计，同一人员在同一阶段多个项目中只计一人。</p></section>
+          <section class="card card-elevated section-card" aria-labelledby="stage-people-heading"><div class="card-header"><div><h2 id="stage-people-heading" class="card-title">不同项目阶段的投入人员</h2><p>点击柱子，筛选上方参与该阶段的项目成员。</p></div></div><div id="stage-people-chart" class="stage-personnel-chart" role="group" aria-label="不同项目阶段投入人员柱状图"></div><div class="business-definition"><div class="stage-personnel-actions"><span id="stage-people-filter-status">当前显示全部项目成员。</span><button id="clear-people-stage-filter" class="filter-clear hidden" type="button">清除阶段筛选</button></div><p class="stage-personnel-note"><strong>说明：</strong>制剂和原料药/辅料分开统计；柱高和数字都是该阶段的去重投入人员数。</p></div></section>
         </section>
         <section class="view" id="issues" aria-labelledby="issues-heading">
           <div class="page-head"><div><div class="eyebrow">问题跟进</div><h1 id="issues-heading">问题闭环</h1><p>汇总项目问题的责任人、计划解决日期和实际闭环情况，优先处理尚未闭环且已逾期的事项。</p></div></div>
@@ -294,7 +293,10 @@
   </div>
   <script>
     const data = __PIPELINE_PAYLOAD__;
-    const state = { view: 'overview', domain: '', type: '', planStage: '', status: '', health: '', search: '' };
+    const state = {
+      view: 'overview', domain: '', type: '', planStage: '', status: '', health: '', search: '',
+      projectSort: { key: 'project_code', direction: 'asc' }, peopleStageDomain: '', peopleStageName: ''
+    };
     const titles = { overview: '组合情况总览', progress: '项目进度', cost: '预算和花费', people: '项目人员与科室', issues: '问题闭环跟进', risks: '风险预警与处置' };
     const healthMeta = {
       GREEN: { label: '成本正常', className: 'tag-green', color: '#109c72', description: '预算使用率不超过 120%' },
@@ -493,7 +495,22 @@
       return answer.dataset.markdown || '';
     }
     function normalizeAiBusinessTerms(markdown) {
-      return String(markdown || '').replace(/JSON\s*事实包|事实包|pipeline_facts/g, '宜搭表单数据');
+      return String(markdown || '')
+        .replace(/JSON\s*事实包|事实包|pipeline_facts/g, '宜搭表单数据')
+        .replace(/[（(]\s*pipeline_risk_snapshots\s*[）)]/gi, '数据')
+        .replace(/[（(]\s*pipeline_issue_snapshots\s*[）)]/gi, '数据')
+        .replace(/[（(]\s*pipeline_milestone_snapshots\s*[）)]/gi, '数据')
+        .replace(/[（(]\s*pipeline_project_snapshots\s*[）)]/gi, '数据')
+        .replace(/[（(]\s*pipeline_person_snapshots\s*[）)]/gi, '数据')
+        .replace(/[（(]\s*pipeline_sync_runs\s*[）)]/gi, '数据')
+        .replace(/\bpipeline_risk_snapshots\b/gi, 'F9风险预警表数据')
+        .replace(/\bpipeline_issue_snapshots\b/gi, 'F8问题跟进表数据')
+        .replace(/\bpipeline_milestone_snapshots\b/gi, 'F1阶段计划数据')
+        .replace(/\bpipeline_project_snapshots\b/gi, 'F1项目清单数据')
+        .replace(/\bpipeline_person_snapshots\b/gi, 'F1人员信息数据')
+        .replace(/\bpipeline_sync_runs\b/gi, '驾驶舱同步数据')
+        .replace(/[（(]\s*pipeline_[a-z0-9_]+\s*[）)]/gi, '数据')
+        .replace(/\bpipeline_[a-z0-9_]+\b/gi, '宜搭表单数据');
     }
     function setAiMarkdown(answer, markdown) {
       answer.dataset.markdown = normalizeAiBusinessTerms(markdown);
@@ -702,7 +719,46 @@
         (!state.status || project.project_status === state.status) &&
         (!state.health || project.health === state.health) &&
         (!term || projectSearchText(project).includes(term))
-      )).sort((left, right) => String(left.project_code).localeCompare(String(right.project_code), 'zh-CN'));
+      ));
+    }
+    function projectMilestoneSummary(project) {
+      const milestones = Array.isArray(project.milestones) ? project.milestones : [];
+      const completed = milestones.filter(item => number(item.is_completed)).length;
+      const current = milestones.find(item => number(item.is_current));
+      return {
+        completed, total: milestones.length, current,
+        progress: milestones.length ? completed / milestones.length : null
+      };
+    }
+    function projectSortValue(project, key) {
+      if (key === 'milestone_progress') return projectMilestoneSummary(project).progress;
+      if (key === 'health') return ({ GREEN: 1, YELLOW: 2, RED: 3, UNKNOWN: 4 })[project.health] || 5;
+      return project[key];
+    }
+    function sortedProjects(projects) {
+      const { key, direction } = state.projectSort;
+      return projects.slice().sort((left, right) => {
+        const leftValue = projectSortValue(left, key);
+        const rightValue = projectSortValue(right, key);
+        const leftMissing = leftValue === null || leftValue === undefined || leftValue === '';
+        const rightMissing = rightValue === null || rightValue === undefined || rightValue === '';
+        if (leftMissing !== rightMissing) return leftMissing ? 1 : -1;
+        if (leftMissing) return 0;
+        const leftNumber = Number(leftValue);
+        const rightNumber = Number(rightValue);
+        const comparison = Number.isFinite(leftNumber) && Number.isFinite(rightNumber)
+          ? leftNumber - rightNumber
+          : String(leftValue).localeCompare(String(rightValue), 'zh-CN');
+        return direction === 'asc' ? comparison : -comparison;
+      });
+    }
+    function renderProjectSortHeaders() {
+      document.querySelectorAll('[data-project-sort]').forEach(button => {
+        const active = button.dataset.projectSort === state.projectSort.key;
+        const direction = active ? state.projectSort.direction : 'none';
+        button.setAttribute('aria-sort', direction === 'asc' ? 'ascending' : (direction === 'desc' ? 'descending' : 'none'));
+        button.querySelector('.sort-indicator').textContent = direction === 'asc' ? '↑' : (direction === 'desc' ? '↓' : '↕');
+      });
     }
     function openProject(code) {
       const project = data.projects.find(item => item.project_code === code);
@@ -813,18 +869,26 @@
     }
     function projectTableRow(project) {
       const usageClass = project.health === 'RED' ? 'usage-risk' : '';
+      const milestone = projectMilestoneSummary(project);
+      const nodeLabel = milestone.current
+        ? '下一节点：' + text(milestone.current.milestone_name)
+        : (milestone.total && milestone.completed === milestone.total ? '全部节点已完成' : '暂无节点计划');
+      const nodeProgress = milestone.total ? milestone.completed / milestone.total * 100 : 0;
       return '<tr class="project-row" role="button" tabindex="0" data-project-code="' + esc(project.project_code) + '" aria-label="查看 ' + esc(project.project_name) + ' 项目详情">' +
-        '<td><span class="project-name">' + esc(project.project_name) + '</span><span class="project-code">' + esc(project.project_code) + '</span></td>' +
-        '<td><span class="tag tag-blue">' + esc(project.project_type) + '</span></td><td>' + esc(project.treatment_area) + '</td>' +
+        '<td><span class="project-code">' + esc(project.project_code) + '</span></td>' +
+        '<td><span class="project-name">' + esc(project.project_name) + '</span><span class="project-code">' + esc(project.treatment_area) + '</span></td>' +
+        '<td><span class="tag tag-blue">' + esc(project.project_type) + '</span></td>' +
         '<td>' + esc(project.project_status) + '<span class="stage-label">' + esc(sourceLabel(project)) + '</span></td>' +
-        '<td>' + esc(project.owner_name) + '</td><td>' + projectHealthTag(project) + '</td>' +
-        '<td class="align-right">' + (project.progress_rag ? esc(project.progress_rag) : '--') + '</td><td class="align-right ' + usageClass + '">' + esc(rate(project.budget_usage_rate)) + '</td></tr>';
+        '<td><div class="project-node"><span>' + milestone.completed + ' / ' + milestone.total + ' 节点</span><div class="stage-mini-track"><i style="width:' + limitedPercent(nodeProgress) + '%"></i></div><em>' + esc(nodeLabel) + '</em></div></td>' +
+        '<td>' + projectHealthTag(project) + '</td><td>' + esc(project.owner_name) + '</td>' +
+        '<td class="align-right">' + money(project.approved_budget_yuan) + '</td><td class="align-right ' + usageClass + '">' + money(project.actual_usage_yuan) + '</td><td class="align-right ' + usageClass + '">' + esc(rate(project.budget_usage_rate)) + '</td></tr>';
     }
     function renderProjectTable() {
-      const projects = filteredProjects();
+      const projects = sortedProjects(filteredProjects());
       $('project-rows').innerHTML = projects.map(projectTableRow).join('');
       $('projects-empty').classList.toggle('hidden', projects.length !== 0);
       $('project-count').textContent = projects.length + ' / ' + data.projectCount + ' 个项目';
+      renderProjectSortHeaders();
     }
     function renderOrbit() {
       return;
@@ -953,15 +1017,63 @@
       const annual = cost.annual || [];
       $('annual-cost-rows').innerHTML = annual.length ? annual.map(item => '<tr><td><strong>' + number(item.year) + '</strong></td><td class="align-right">' + money(item.budgetYuan) + '</td><td class="align-right">' + money(item.actualYuan) + '</td><td class="align-right">' + esc(rate(item.usageRate)) + '</td><td class="align-right ' + (number(item.varianceYuan) > 0 ? 'usage-risk' : '') + '">' + signedMoney(item.varianceYuan) + '</td></tr>').join('') : '<tr><td colspan="5" class="data-note">暂无年度预算数据。</td></tr>';
     }
+    function isActiveProject(project) {
+      return !['已获批', '已备案', '已完成'].includes(String(project.project_status || '').trim());
+    }
+    function selectedPeopleProjects() {
+      if (!state.peopleStageDomain || !state.peopleStageName) return data.projects;
+      return data.projects.filter(project => (
+        projectDomain(project) === state.peopleStageDomain && project.project_status === state.peopleStageName
+      ));
+    }
+    function memberParticipatesInProject(member, project) {
+      const userId = member.memberUserId || null;
+      return projectMembers(project).some(projectMember => (
+        userId ? projectMember.userId === userId : !projectMember.userId && projectMember.name === member.memberName
+      ));
+    }
+    function filteredPeopleMembers(members, projects) {
+      return members.map(member => {
+        const assigned = projects.filter(project => memberParticipatesInProject(member, project));
+        return {
+          ...member,
+          projectCount: assigned.length,
+          activeProjectCount: assigned.filter(isActiveProject).length,
+          riskProjectCount: assigned.filter(project => ['YELLOW', 'RED'].includes(project.health)).length
+        };
+      }).filter(member => member.projectCount > 0).sort((left, right) => (
+        number(right.projectCount) - number(left.projectCount) ||
+        number(right.riskProjectCount) - number(left.riskProjectCount) ||
+        String(left.memberName).localeCompare(String(right.memberName), 'zh-CN')
+      ));
+    }
+    function renderStagePeopleChart(stageRows) {
+      const max = Math.max(1, ...stageRows.map(item => number(item.memberCount)));
+      const selected = state.peopleStageDomain && state.peopleStageName;
+      $('stage-people-chart').innerHTML = stageRows.length ? stageRows.map(item => {
+        const active = item.stageDomain === state.peopleStageDomain && item.stageName === state.peopleStageName;
+        const height = Math.max(24, number(item.memberCount) / max * 100);
+        return '<button class="stage-personnel-bar ' + (active ? 'is-selected' : '') + '" type="button" data-people-stage="' + esc(item.stageName) + '" data-people-stage-domain="' + esc(item.stageDomain) + '" aria-pressed="' + active + '" aria-label="筛选' + esc(item.stageDomain) + esc(item.stageName) + '阶段的项目成员，共' + number(item.memberCount) + '人"><span class="stage-personnel-scale"><i class="stage-personnel-column" style="height:' + height + '%"><b class="stage-personnel-count">' + number(item.memberCount) + '</b></i></span><span class="stage-personnel-label"><small>' + esc(item.stageDomain) + '</small><strong>' + esc(item.stageName) + '</strong><small>' + number(item.projectCount) + ' 个项目</small></span></button>';
+      }).join('') : '<p class="data-note">当前快照没有阶段人员数据。</p>';
+      $('stage-people-filter-status').textContent = selected
+        ? '已筛选：' + state.peopleStageDomain + '｜' + state.peopleStageName + '。'
+        : '当前显示全部项目成员。';
+      $('clear-people-stage-filter').classList.toggle('hidden', !selected);
+    }
     function renderPeople() {
       const people = data.people || {};
-      const members = people.memberRows || [];
+      const allMembers = people.memberRows || [];
       const departments = people.departmentRows || [];
-      $('owner-load').innerHTML = members.length ? members.map(item => '<tr class="project-row" role="button" tabindex="0" data-person-key="' + esc(memberKey(item)) + '" aria-label="查看 ' + esc(item.memberName) + ' 负责的项目"><td><span class="person"><i class="avatar">' + esc(String(item.memberName || '未').slice(0, 1)) + '</i><span><b>' + esc(item.memberName) + '</b><span>点击查看负责项目</span></span></span></td><td>' + esc(item.departmentName) + '</td><td class="load-count">' + number(item.activeProjectCount) + ' 项</td><td class="align-right">' + number(item.projectCount) + '</td><td class="align-right ' + (number(item.riskProjectCount) ? 'usage-risk' : '') + '">' + number(item.riskProjectCount) + '</td></tr>').join('') : '<tr><td colspan="5" class="data-note">当前快照没有项目成员数据。</td></tr>';
+      const projects = selectedPeopleProjects();
+      const members = filteredPeopleMembers(allMembers, projects);
+      const selected = state.peopleStageDomain && state.peopleStageName;
+      $('owner-load-caption').textContent = selected
+        ? '当前筛选：' + state.peopleStageDomain + '｜' + state.peopleStageName + '（' + projects.length + ' 个项目）；点击成员可查看其全部负责项目。'
+        : '点击成员可查看其负责的全部项目。';
+      $('owner-load').innerHTML = members.length ? members.map(item => '<tr class="project-row" role="button" tabindex="0" data-person-key="' + esc(memberKey(item)) + '" aria-label="查看 ' + esc(item.memberName) + ' 负责的项目"><td><span class="person"><i class="avatar">' + esc(String(item.memberName || '未').slice(0, 1)) + '</i><span><b>' + esc(item.memberName) + '</b><span>点击查看负责项目</span></span></span></td><td>' + esc(item.departmentName) + '</td><td class="load-count">' + number(item.activeProjectCount) + ' 项</td><td class="align-right">' + number(item.projectCount) + '</td><td class="align-right ' + (number(item.riskProjectCount) ? 'usage-risk' : '') + '">' + number(item.riskProjectCount) + '</td></tr>').join('') : '<tr><td colspan="5" class="data-note">该阶段没有可统计的项目成员。</td></tr>';
       const max = Math.max(1, ...departments.map(item => number(item.projectCount)));
       $('department-load').innerHTML = departments.length ? departments.map(item => '<div class="distribution-row"><span>' + esc(item.departmentName) + '</span><div class="track"><i style="width:' + limitedPercent(number(item.projectCount) / max * 100) + '%"></i></div><b>' + number(item.projectCount) + '</b></div>').join('') : '<p class="data-note">当前快照没有科室数据。</p>';
-      const stageRows = people.stageRows || [];
-      $('stage-people-rows').innerHTML = stageRows.length ? stageRows.map(item => '<tr><td><span class="tag ' + (item.stageDomain === '制剂' ? 'tag-blue' : 'tag-green') + '">' + esc(item.stageDomain) + '</span></td><td>' + esc(item.stageName) + '</td><td class="align-right">' + number(item.projectCount) + '</td><td class="align-right load-count">' + number(item.memberCount) + '</td></tr>').join('') : '<tr><td colspan="4" class="data-note">当前快照没有阶段人员数据。</td></tr>';
+      renderStagePeopleChart(people.stageRows || []);
       const notes = [];
       if (number(people.missingPersonnelProjectCount)) notes.push('<li><b>' + number(people.missingPersonnelProjectCount) + '</b> 项未配置工艺、质量、药理人员。</li>');
       if (number(people.missingOwnerProjectCount)) notes.push('<li><b>' + number(people.missingOwnerProjectCount) + '</b> 项未配置项目负责人。</li>');
@@ -1101,10 +1213,22 @@
       $('filter-status').addEventListener('change', event => { state.domain = ''; state.status = event.target.value; renderProjectTable(); });
       $('filter-health').addEventListener('change', event => { state.health = event.target.value; renderProjectTable(); });
       $('project-search').addEventListener('input', event => { state.search = event.target.value; renderProjectTable(); });
+      document.querySelectorAll('[data-project-sort]').forEach(button => button.addEventListener('click', () => {
+        const key = button.dataset.projectSort;
+        state.projectSort = {
+          key,
+          direction: state.projectSort.key === key && state.projectSort.direction === 'asc' ? 'desc' : 'asc'
+        };
+        renderProjectTable();
+      }));
       $('clear-project-filters').addEventListener('click', () => {
         state.domain = ''; state.type = ''; state.planStage = ''; state.status = ''; state.health = ''; state.search = '';
         ['filter-type', 'filter-plan-stage', 'filter-status', 'filter-health', 'project-search'].forEach(id => { $(id).value = ''; });
         renderProjectTable();
+      });
+      $('clear-people-stage-filter').addEventListener('click', () => {
+        state.peopleStageDomain = ''; state.peopleStageName = '';
+        renderPeople();
       });
       $('issue-search').addEventListener('input', renderIssues);
       $('issue-status').addEventListener('change', renderIssues);
@@ -1112,6 +1236,16 @@
       $('risk-status').addEventListener('change', renderRisks);
       $('risk-level').addEventListener('change', renderRisks);
       document.addEventListener('click', event => {
+        const peopleStageTarget = event.target.closest('[data-people-stage]');
+        if (peopleStageTarget) {
+          const domain = peopleStageTarget.dataset.peopleStageDomain || '';
+          const name = peopleStageTarget.dataset.peopleStage || '';
+          const wasSelected = domain === state.peopleStageDomain && name === state.peopleStageName;
+          state.peopleStageDomain = wasSelected ? '' : domain;
+          state.peopleStageName = wasSelected ? '' : name;
+          renderPeople();
+          return;
+        }
         const stageTarget = event.target.closest('[data-stage-filter]');
         if (stageTarget) { state.domain = stageTarget.dataset.stageDomain || ''; state.type = ''; state.planStage = ''; state.status = stageTarget.dataset.stageFilter || ''; $('filter-type').value = ''; $('filter-plan-stage').value = ''; $('filter-status').value = state.status; showView('overview'); renderProjectTable(); return; }
         const projectTarget = event.target.closest('[data-project-code]');
