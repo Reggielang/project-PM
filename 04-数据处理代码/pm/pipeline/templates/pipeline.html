@@ -140,6 +140,7 @@
     .ai-chat-layer{display:none;position:fixed;z-index:40;inset:0;background:rgba(9,30,57,.34);backdrop-filter:blur(3px)}.ai-chat-layer.open{display:block}.ai-chat-drawer{position:absolute;top:0;right:0;display:flex;flex-direction:column;width:min(468px,100vw);height:100%;border-left:1px solid #d7e5f2;background:#f7fbff;box-shadow:-20px 0 48px rgba(8,38,75,.2)}.ai-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:20px 22px 15px;border-bottom:1px solid #dce8f3;background:#fff}.ai-head h2{margin:0;color:#173554;font-size:19px}.ai-head p{margin:4px 0 0;color:#6b84a2;font-size:11px;line-height:1.5}.ai-close{display:grid;place-items:center;flex:none;width:32px;height:32px;border:0;border-radius:8px;background:#edf4fb;color:#47617f;font-size:21px}.ai-close:hover{background:#dcecf9}.ai-snapshot{margin:13px 18px 0;padding:9px 11px;border:1px solid #d8e9f7;border-radius:9px;background:#edf8ff;color:#527495;font-size:11px}.ai-snapshot b{color:#234a75}.ai-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:10px 18px}.ai-fact{min-height:58px;padding:8px;border:1px solid #dbe8f3;border-radius:9px;background:#fff}.ai-fact span{display:block;color:#728aa5;font-size:10px;line-height:1.35}.ai-fact b{display:block;margin-top:4px;color:#164a84;font:800 14px/1 var(--number);font-variant-numeric:tabular-nums}.ai-examples{display:flex;gap:7px;flex-wrap:wrap;margin:0 18px 10px}.ai-example{border:1px solid #c9e1f4;border-radius:99px;padding:5px 9px;background:#fff;color:#1768c8;font:700 11px var(--body)}.ai-example:hover{background:#edf8ff}.ai-messages{display:flex;flex:1;flex-direction:column;gap:11px;overflow:auto;margin:0;padding:12px 18px 18px;border-top:1px solid #e2edf6;background:#f7fbff}.ai-message{max-width:92%;padding:11px 12px;border-radius:11px;color:#294968;font-size:12px;line-height:1.7;word-break:break-word}.ai-message.user,.ai-message.notice,.ai-message.error{white-space:pre-wrap}.ai-message.user{align-self:flex-end;border:1px solid #afd8fa;background:#dff1ff;color:#1c4f7d}.ai-message.assistant{align-self:flex-start;border:1px solid #dce7f2;background:#fff}.ai-message.assistant>:first-child{margin-top:0}.ai-message.assistant>:last-child{margin-bottom:0}.ai-message.assistant p{margin:0 0 9px}.ai-message.assistant h3,.ai-message.assistant h4{margin:13px 0 7px;color:#173f70;line-height:1.35}.ai-message.assistant h3{font-size:15px}.ai-message.assistant h4{font-size:13px}.ai-message.assistant ul{margin:0 0 9px;padding-left:20px}.ai-message.assistant li{margin:3px 0}.ai-message.assistant strong{color:#173f70}.ai-message.assistant code{padding:1px 4px;border-radius:4px;background:#edf5fd;color:#0e5ca8;font:11px/1.5 Consolas,"Courier New",monospace}.ai-message.assistant pre{overflow:auto;margin:0 0 9px;padding:9px;border-radius:7px;background:#102d50;color:#e6f2ff;white-space:pre-wrap}.ai-message.assistant pre code{padding:0;background:transparent;color:inherit}.ai-md-table-wrap{overflow:auto;margin:0 0 9px;border:1px solid #dce8f3;border-radius:7px}.ai-md-table{width:100%;min-width:280px;border-collapse:collapse;font-size:11px}.ai-md-table th,.ai-md-table td{padding:6px 8px;border:0;border-bottom:1px solid #e5edf6;text-align:left;vertical-align:top}.ai-md-table th{background:#f4f9ff;color:#3e638c;font-weight:800;white-space:nowrap}.ai-md-table tr:last-child td{border-bottom:0}.ai-message.assistant blockquote{margin:0 0 9px;padding-left:9px;border-left:3px solid #9fcdf1;color:#5f7b9b}.ai-md-error{margin:9px 0 0;color:#a84048}.ai-message.notice{align-self:stretch;border:1px dashed #ccdcea;background:#f9fcff;color:#667f9c}.ai-message.error{align-self:stretch;border:1px solid #f1c8ca;background:#fff7f7;color:#a84048}.ai-compose{padding:13px 18px 17px;border-top:1px solid #dce8f3;background:#fff}.ai-compose label{display:block;margin-bottom:6px;color:#506f91;font-size:11px;font-weight:800}.ai-input{display:block;width:100%;min-height:74px;resize:vertical;border:1px solid #c8dbea;border-radius:10px;padding:9px 10px;color:#1e3e60;font:12px/1.6 var(--body)}.ai-input:focus{outline:3px solid rgba(55,149,242,.16);border-color:#4d9fe9}.ai-compose-actions{display:flex;align-items:center;gap:8px;margin-top:9px}.ai-send,.ai-secondary{border:1px solid #bdd8ee;border-radius:8px;padding:7px 10px;background:#fff;color:#356184;font:700 12px var(--body)}.ai-send{border-color:#176fcd;background:#176fcd;color:#fff}.ai-send:hover{background:#105fae}.ai-secondary:hover{background:#eef7ff}.ai-stop{display:none;color:#b34b53}.ai-stop.is-visible{display:inline-flex}.ai-compose-note{margin-left:auto;color:#7890aa;font-size:10px}.ai-send:disabled,.ai-secondary:disabled,.ai-trigger:disabled{cursor:not-allowed;opacity:.55}
     .ai-source{margin:10px 0 0!important;padding-top:8px;border-top:1px solid #e5edf6;color:#6984a0;font-size:10px;line-height:1.5}.ai-rag{display:inline-block;padding:1px 5px;border-radius:4px;font-weight:800;line-height:1.4}.ai-rag-red{color:#c23d47;background:#ffeaeb}.ai-rag-yellow{color:#aa6802;background:#fff3dc}.ai-rag-green{color:#087a59;background:#e4f7ef}.ai-rag-unknown{color:#637489;background:#edf0f4}
     @media(max-width:840px){.ai-trigger{padding:8px 9px;font-size:11px}.ai-chat-drawer{width:100%}.ai-facts{grid-template-columns:repeat(2,minmax(0,1fr))}.ai-compose-note{display:none}}
+    .ai-status{display:flex;align-items:center;gap:8px;margin:0;color:#5f7b9b;font-size:12px;line-height:1.7}.ai-status-dots{display:inline-flex;gap:3px;flex:none}.ai-status-dots i{width:5px;height:5px;border-radius:50%;background:#7aa7d4;animation:ai-status-dot 1.2s infinite ease-in-out}.ai-status-dots i:nth-child(2){animation-delay:.2s}.ai-status-dots i:nth-child(3){animation-delay:.4s}@keyframes ai-status-dot{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-2px)}}@media(prefers-reduced-motion:reduce){.ai-status-dots i{animation:none;opacity:.6}}
   </style>
 </head>
 <body>
@@ -567,6 +568,29 @@
       $('ai-chat-stop').disabled = !working;
       $('ai-chat-input').disabled = working || !data.available;
     }
+    const AI_TOOL_LABELS = {
+      get_portfolio_overview: '组合总览',
+      get_projects: 'F1 项目清单',
+      list_project_issues: 'F8 问题跟进表',
+      list_project_risks: 'F9 风险预警表',
+      get_person_workload: '人员负载统计'
+    };
+    function setAiStatus(answer, text) {
+      let status = answer.querySelector('.ai-status');
+      if (!text) { if (status) status.remove(); return; }
+      if (!status) {
+        status = document.createElement('p');
+        status.className = 'ai-status';
+        const dots = document.createElement('span');
+        dots.className = 'ai-status-dots';
+        dots.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
+        const label = document.createElement('span');
+        label.className = 'ai-status-text';
+        status.append(dots, label);
+        answer.appendChild(status);
+      }
+      status.querySelector('.ai-status-text').textContent = text;
+    }
     function openAiChat() {
       aiState.lastFocusedElement = document.activeElement;
       $('ai-chat-drawer').classList.add('open');
@@ -598,12 +622,15 @@
       const event = eventLine.slice(6).trim();
       if (event === 'facts') renderAiFacts(payload.cards, payload.limitations);
       if (event === 'meta') $('ai-chat-snapshot-time').textContent = payload.dataAsOf || '数据时点待补全';
+      if (event === 'tool') setAiStatus(answer, '思考中（正在查阅' + (AI_TOOL_LABELS[payload.name] || '驾驶舱快照') + '…）');
       if (event === 'delta') {
         setAiMarkdown(answer, aiMarkdown(answer) + (payload.text || ''));
         $('ai-chat-messages').scrollTop = $('ai-chat-messages').scrollHeight;
       }
+      if (event === 'error') setAiStatus(answer, '');
       if (event === 'error') answer.classList.add('error');
       if (event === 'error') appendAiRenderNotice(answer, payload.message || '本次回答未完整生成。');
+      if (event === 'done') setAiStatus(answer, '');
       if (event === 'done') renderAiSource(answer, payload.status);
       return event;
     }
@@ -627,6 +654,7 @@
         });
         if (!response.ok || !response.body) throw new Error(response.status === 401 ? '登录状态已失效，请重新从钉钉打开驾驶舱。' : 'AI 服务暂不可用，请稍后重试。');
         setAiMarkdown(answer, '');
+        setAiStatus(answer, '思考中…');
         const reader = response.body.getReader();
         const decoder = new TextDecoder('utf-8');
         let buffer = '';
@@ -645,6 +673,7 @@
         completed = !streamErrored;
       } catch (error) {
         if (error && error.name === 'AbortError') {
+          setAiStatus(answer, '');
           answer.classList.add('notice');
           appendAiRenderNotice(answer, '本次回答已停止。');
         } else {

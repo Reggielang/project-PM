@@ -416,10 +416,10 @@ class PipelineSnapshotAgent:
         self.tool_rounds = 0
         self.tools_used: list[str] = []
 
-    def stream_reply(
+    def stream_events(
         self, *, question: str, history: Sequence[Mapping[str, str]], max_output_chars: int
-    ) -> Iterator[str]:
-        """Plan non-streaming with tools; the browser only ever sees the final stream."""
+    ) -> Iterator[dict[str, Any]]:
+        """Yield tool-progress events, then the streamed final answer chunks."""
         messages = [self._system_message()]
         for item in history:
             messages.append({"role": item["role"], "content": item["content"]})
@@ -437,23 +437,27 @@ class PipelineSnapshotAgent:
                 break
             messages.append(response)
             for call in tool_calls:
-                messages.append(self._tool_message(call))
+                message, name = self._run_tool_call(call)
+                messages.append(message)
+                yield {"type": "tool", "name": name, "round": self.tool_rounds + 1}
             self.tool_rounds += 1
-        yield from self.client.stream_messages(messages, max_output_chars=max_output_chars)
+        for chunk in self.client.stream_messages(messages, max_output_chars=max_output_chars):
+            yield {"type": "delta", "text": chunk}
 
     @staticmethod
     def _system_message() -> dict[str, str]:
         return {"role": "system", "content": AI_CHAT_SYSTEM_PROMPT}
 
-    def _tool_message(self, call: Any) -> dict[str, str]:
+    def _run_tool_call(self, call: Any) -> tuple[dict[str, str], str]:
         """Every tool_call must get a tool message, even when the call is malformed."""
         call_id, name, result = self._execute_call(call)
         self.tools_used.append(name)
-        return {
+        message = {
             "role": "tool",
             "tool_call_id": call_id,
             "content": json.dumps(result, ensure_ascii=False, separators=(",", ":")),
         }
+        return message, name
 
     def _execute_call(self, call: Any) -> tuple[str, str, dict[str, Any]]:
         if not isinstance(call, dict):

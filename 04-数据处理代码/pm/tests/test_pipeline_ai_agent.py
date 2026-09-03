@@ -252,11 +252,20 @@ class PipelineSnapshotAgentTests(unittest.TestCase):
         ])
         agent = PipelineSnapshotAgent(_payload(), client=kimi)
 
-        answer = "".join(agent.stream_reply(
+        events = list(agent.stream_events(
             question="哪个项目人最多？", history=[], max_output_chars=1000
         ))
+        answer = "".join(event["text"] for event in events if event["type"] == "delta")
 
         self.assertEqual(answer, "项目1（P-001）人员最多，共 2 人。")
+        self.assertEqual(
+            [event for event in events if event["type"] == "tool"],
+            [
+                {"type": "tool", "name": "get_projects", "round": 1},
+                {"type": "tool", "name": "get_projects", "round": 2},
+                {"type": "tool", "name": "get_projects", "round": 3},
+            ],
+        )
         self.assertEqual(len(kimi.complete_calls), MAX_TOOL_ROUNDS)
         self.assertEqual(agent.tool_rounds, 3)
         self.assertEqual(agent.tools_used, ["get_projects"] * 3)
@@ -273,11 +282,13 @@ class PipelineSnapshotAgentTests(unittest.TestCase):
         ])
         agent = PipelineSnapshotAgent(_payload(), client=kimi, project_code="P-001")
 
-        answer = "".join(agent.stream_reply(
+        events = list(agent.stream_events(
             question="当前项目预算情况如何？", history=[], max_output_chars=500
         ))
+        answer = "".join(event["text"] for event in events if event["type"] == "delta")
 
         self.assertEqual(answer, "项目1（P-001）人员最多，共 2 人。")
+        self.assertEqual([event for event in events if event["type"] == "tool"], [])
         self.assertEqual(agent.tool_rounds, 0)
         self.assertEqual(agent.tools_used, [])
         self.assertEqual(len(kimi.complete_calls), 1)
@@ -297,7 +308,7 @@ class PipelineSnapshotAgentTests(unittest.TestCase):
             {"role": "assistant", "content": "上一答"},
         ]
 
-        list(agent.stream_reply(question="追问", history=history, max_output_chars=100))
+        list(agent.stream_events(question="追问", history=history, max_output_chars=100))
 
         final_messages = kimi.stream_calls[0][0]
         self.assertEqual(
@@ -318,8 +329,15 @@ class PipelineSnapshotAgentTests(unittest.TestCase):
         ])
         agent = PipelineSnapshotAgent(_payload(), client=kimi)
 
-        "".join(agent.stream_reply(question="查数据", history=[], max_output_chars=100))
+        events = list(agent.stream_events(question="查数据", history=[], max_output_chars=100))
 
+        self.assertEqual(
+            [event for event in events if event["type"] == "tool"],
+            [
+                {"type": "tool", "name": "run_sql", "round": 1},
+                {"type": "tool", "name": "get_projects", "round": 2},
+            ],
+        )
         final_messages = kimi.stream_calls[0][0]
         tool_messages = [item for item in final_messages if item["role"] == "tool"]
         self.assertEqual(len(tool_messages), 2)
