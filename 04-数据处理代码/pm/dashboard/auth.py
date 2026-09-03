@@ -314,7 +314,9 @@ def build_authorization_url(state: str) -> str:
         "client_id": config.DINGTALK_SSO_APP_KEY,
         # When corpId is supplied, DingTalk requires the organization scope
         # as well as openid; otherwise authorization fails before callback.
-        "scope": "openid corpid",
+        # Contact.User.Read is required by /contact/users/me to resolve the
+        # DingTalk user identity used by the dashboard permission check.
+        "scope": "openid corpid Contact.User.Read",
         "state": state,
         "prompt": "consent",
         "corpId": config.DINGTALK_CORP_ID,

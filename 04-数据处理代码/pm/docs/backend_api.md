@@ -52,7 +52,7 @@
 
 ### 驾驶舱钉钉免登配置
 
-驾驶舱使用企业内部 H5 应用的免登授权。现有“宜搭填表”应用的首页可以保持不变，不需要把首页改成驾驶舱：用户直接打开 `/pipeline` 后，可通过“普通浏览器使用钉钉登录”进入 OAuth 授权，回调地址固定为 `/auth/dingtalk/callback`。若希望在钉钉工作台单独显示“研发管线驾驶舱”图标，再新建一个 H5 应用，将它的首页指向 `/pipeline`；不要影响现有填表应用。生产环境使用 HTTPS；测试环境也可使用钉钉设备可访问的 HTTP 公网 IP（不能使用 `localhost`），并将 `DASHBOARD_SESSION_SECURE=false`。应用需开通获取当前用户身份的权限，前端通过钉钉容器获取一次性 `authCode`，后端调用钉钉用户令牌和用户信息接口后，再匹配宜搭“后台推送人ID”表中的 `radioField_mt6s9n3x=dashboard`。
+驾驶舱使用企业内部 H5 应用的免登授权。现有“宜搭填表”应用的首页可以保持不变，不需要把首页改成驾驶舱：用户直接打开 `/pipeline` 后，可通过“普通浏览器使用钉钉登录”进入 OAuth 授权，回调地址固定为 `/auth/dingtalk/callback`。若希望在钉钉工作台单独显示“研发管线驾驶舱”图标，再新建一个 H5 应用，将它的首页指向 `/pipeline`；不要影响现有填表应用。生产环境使用 HTTPS；测试环境也可使用钉钉设备可访问的 HTTP 公网 IP（不能使用 `localhost`），并将 `DASHBOARD_SESSION_SECURE=false`。应用需在“权限管理 → 个人权限”开通 `Contact.User.Read`（通讯录个人信息读权限），浏览器 OAuth 的 scope 使用 `openid corpid Contact.User.Read`；前端通过钉钉容器获取一次性 `authCode`，后端调用钉钉用户令牌和用户信息接口后，再匹配宜搭“后台推送人ID”表中的 `radioField_mt6s9n3x=dashboard`。
 
 部署环境需要增加：
 
