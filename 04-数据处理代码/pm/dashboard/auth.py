@@ -6,6 +6,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
 import time
@@ -23,6 +24,12 @@ SESSION_COOKIE_NAME = "pm_dashboard_session"
 SSO_STATE_COOKIE_NAME = "pm_dingtalk_sso_state"
 DEFAULT_SESSION_MAX_AGE = 8 * 60 * 60
 SSO_STATE_MAX_AGE = 5 * 60
+LOGGER = logging.getLogger(__name__)
+
+
+def _identity_fingerprint(value: str) -> str:
+    """Provide a stable, non-reversible identifier for permission diagnostics."""
+    return hashlib.sha256(str(value).encode("utf-8")).hexdigest()[:12]
 
 
 class DashboardAuthError(RuntimeError):
@@ -122,6 +129,7 @@ class DingTalkSSOClient:
         corp_id: str,
         *,
         api_base: str | None = None,
+        legacy_api_base: str | None = None,
         timeout: int = 20,
         request_json: Callable[..., dict[str, Any]] | None = None,
     ):
@@ -129,8 +137,52 @@ class DingTalkSSOClient:
         self.app_secret = str(app_secret or "").strip()
         self.corp_id = str(corp_id or "").strip()
         self.api_base = (api_base or config.DINGTALK_SSO_API_BASE).rstrip("/")
+        self.legacy_api_base = (legacy_api_base or config.DINGTALK_SSO_LEGACY_API_BASE).rstrip("/")
         self.timeout = timeout
         self.request_json = request_json or _request_json
+
+    def _fetch_app_access_token(self) -> str:
+        """Get an app-scoped token for the unionId-to-userId mapping API."""
+        token_result = self.request_json(
+            "POST",
+            f"{self.api_base}/oauth2/accessToken",
+            body={
+                "appKey": self.app_key,
+                "appSecret": self.app_secret,
+            },
+            timeout=self.timeout,
+        )
+        access_token = str(token_result.get("accessToken") or "").strip()
+        if not access_token:
+            raise DashboardAuthError(
+                "DINGTALK_SSO_APP_TOKEN_FAILED",
+                "DingTalk did not issue an application token for identity mapping.",
+            )
+        return access_token
+
+    def _resolve_enterprise_user_id(self, union_id: str) -> str:
+        """Convert the SSO unionId into the enterprise userId stored by YiDa."""
+        app_access_token = self._fetch_app_access_token()
+        mapping_url = (
+            f"{self.legacy_api_base}/topapi/user/getbyunionid?"
+            f"{urlencode({'access_token': app_access_token})}"
+        )
+        mapping_result = self.request_json(
+            "POST",
+            mapping_url,
+            body={"unionid": union_id},
+            timeout=self.timeout,
+        )
+        result = mapping_result.get("result") or {}
+        if not isinstance(result, dict):
+            result = {}
+        user_id = str(result.get("userid") or result.get("userId") or "").strip()
+        if not user_id:
+            raise DashboardAuthError(
+                "DINGTALK_SSO_USER_FAILED",
+                "DingTalk did not return an enterprise user ID.",
+            )
+        return user_id
 
     def exchange_auth_code(self, auth_code: str) -> DashboardPrincipal:
         code = str(auth_code or "").strip()
@@ -158,12 +210,15 @@ class DingTalkSSOClient:
             headers={"x-acs-dingtalk-access-token": access_token},
             timeout=self.timeout,
         )
-        identifiers = _unique_text([
+        raw_identifiers = _unique_text([
             user_info.get("userId"),
             user_info.get("userid"),
             user_info.get("unionId"),
             user_info.get("openId"),
         ])
+        union_id = str(user_info.get("unionId") or "").strip()
+        enterprise_user_id = self._resolve_enterprise_user_id(union_id) if union_id else ""
+        identifiers = _unique_text([enterprise_user_id, *raw_identifiers])
         if not identifiers:
             raise DashboardAuthError("DINGTALK_SSO_USER_FAILED", "DingTalk user identity is unavailable.")
         return DashboardPrincipal(
@@ -250,7 +305,13 @@ class DashboardPermissionChecker:
             from etl import build_client
 
             client = self.client_factory() if self.client_factory else build_client()
-            return frozenset(resolve_dashboard_user_ids(client=client))
+            allowed_ids = frozenset(resolve_dashboard_user_ids(client=client))
+            LOGGER.info(
+                "dashboard_permission_loaded allowed_count=%d allowed_fingerprints=%s",
+                len(allowed_ids),
+                ",".join(sorted(_identity_fingerprint(value) for value in allowed_ids)) or "-",
+            )
+            return allowed_ids
         except DashboardAuthError:
             raise
         except Exception as exc:
@@ -264,7 +325,14 @@ class DashboardPermissionChecker:
         if now >= self._expires_at:
             self._allowed_ids = self._load()
             self._expires_at = now + self.cache_ttl
-        return bool(set(principal.identifiers) & self._allowed_ids)
+        matched = bool(set(principal.identifiers) & self._allowed_ids)
+        if not matched:
+            LOGGER.warning(
+                "dashboard_permission_denied principal_fingerprints=%s allowed_fingerprints=%s",
+                ",".join(sorted(_identity_fingerprint(value) for value in principal.identifiers)) or "-",
+                ",".join(sorted(_identity_fingerprint(value) for value in self._allowed_ids)) or "-",
+            )
+        return matched
 
 
 def dashboard_auth_enabled() -> bool:

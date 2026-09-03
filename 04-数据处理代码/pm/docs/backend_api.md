@@ -52,7 +52,7 @@
 
 ### 驾驶舱钉钉免登配置
 
-驾驶舱使用企业内部 H5 应用的免登授权。现有“宜搭填表”应用的首页可以保持不变，不需要把首页改成驾驶舱：用户直接打开 `/pipeline` 后，可通过“普通浏览器使用钉钉登录”进入 OAuth 授权，回调地址固定为 `/auth/dingtalk/callback`。若希望在钉钉工作台单独显示“研发管线驾驶舱”图标，再新建一个 H5 应用，将它的首页指向 `/pipeline`；不要影响现有填表应用。生产环境使用 HTTPS；测试环境也可使用钉钉设备可访问的 HTTP 公网 IP（不能使用 `localhost`），并将 `DASHBOARD_SESSION_SECURE=false`。应用需在“权限管理 → 个人权限”开通 `Contact.User.Read`（通讯录个人信息读权限），浏览器 OAuth 的 scope 使用 `openid corpid Contact.User.Read`；前端通过钉钉容器获取一次性 `authCode`，后端调用钉钉用户令牌和用户信息接口后，再匹配宜搭“后台推送人ID”表中的 `radioField_mt6s9n3x=dashboard`。
+驾驶舱使用企业内部 H5 应用的免登授权。现有“宜搭填表”应用的首页可以保持不变，不需要把首页改成驾驶舱：用户直接打开 `/pipeline` 后，可通过“普通浏览器使用钉钉登录”进入 OAuth 授权，回调地址固定为 `/auth/dingtalk/callback`。若希望在钉钉工作台单独显示“研发管线驾驶舱”图标，再新建一个 H5 应用，将它的首页指向 `/pipeline`；不要影响现有填表应用。生产环境使用 HTTPS；测试环境也可使用钉钉设备可访问的 HTTP 公网 IP（不能使用 `localhost`），并将 `DASHBOARD_SESSION_SECURE=false`。应用需在“权限管理 → 个人权限”开通 `Contact.User.Read`（通讯录个人信息读权限），并在应用权限中开通“成员信息读权限”（用于 unionId 转企业 userId）；浏览器 OAuth 的 scope 使用 `openid corpid Contact.User.Read`。前端通过钉钉容器获取一次性 `authCode`，后端调用钉钉用户令牌和用户信息接口，先将返回的 unionId 映射成企业 userId，再匹配宜搭“后台推送人ID”表中的 `radioField_mt6s9n3x=dashboard`。
 
 部署环境需要增加：
 
@@ -67,7 +67,7 @@ DASHBOARD_SESSION_MAX_AGE_SECONDS=28800
 DASHBOARD_SESSION_SECURE=true
 ```
 
-`DINGTALK_APP_KEY` 和 `DINGTALK_APP_SECRET` 仍用于现有宜搭/机器人后台接口；SSO 默认复用它们，也可以通过 `DINGTALK_SSO_APP_KEY`、`DINGTALK_SSO_APP_SECRET` 指向新建的独立驾驶舱 H5 应用。`DINGTALK_USER_ID` 仍只用于后台宜搭 API 上下文。业务授权只需在“后台推送人ID”中选择人员、类型 `dashboard`，项目字段留空即可授予全驾驶舱访问权限。撤销时删除该行或修改类型。
+`DINGTALK_APP_KEY` 和 `DINGTALK_APP_SECRET` 仍用于现有宜搭/机器人后台接口；SSO 默认复用它们，也可以通过 `DINGTALK_SSO_APP_KEY`、`DINGTALK_SSO_APP_SECRET` 指向新建的独立驾驶舱 H5 应用。`DINGTALK_SSO_LEGACY_API_BASE` 默认是 `https://oapi.dingtalk.com`，用于把 SSO 返回的 unionId 转成宜搭人员字段使用的企业 userId。`DINGTALK_USER_ID` 仍只用于后台宜搭 API 上下文，不能作为当前驾驶舱访问人的身份。业务授权只需在“后台推送人ID”中选择人员、类型 `dashboard`，项目字段留空即可授予全驾驶舱访问权限。撤销时删除该行或修改类型。
 
 ## 三、接口请求示例
 
