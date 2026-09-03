@@ -74,6 +74,7 @@ class PipelineAiContextTests(unittest.TestCase):
     def test_prompt_describes_yida_form_data_instead_of_internal_fact_package(self):
         self.assertIn("宜搭表单数据", AI_CHAT_SYSTEM_PROMPT)
         self.assertNotIn("事实包", AI_CHAT_SYSTEM_PROMPT)
+        self.assertIn("不要添加操作免责声明", AI_CHAT_SYSTEM_PROMPT)
         messages = build_chat_messages(
             question="请分析成本风险",
             history=[],
