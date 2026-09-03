@@ -122,7 +122,7 @@ class DashboardAuthTests(unittest.TestCase):
 
         self.assertIn("client_id=app-key", url)
         self.assertIn("redirect_uri=https%3A%2F%2Fpm.example.com%2Fauth%2Fdingtalk%2Fcallback", url)
-        self.assertIn("scope=openid+corpid", url)
+        self.assertIn("scope=openid+corpid+Contact.User.Read", url)
         self.assertIn("state=state-001", url)
 
 
