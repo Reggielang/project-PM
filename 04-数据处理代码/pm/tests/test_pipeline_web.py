@@ -339,12 +339,15 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn('实际花费占计划投入的比例', html)
         self.assertNotIn('F1 / F2 / F3 / F5 · 只读展示', html)
 
-    def test_render_exposes_cost_and_data_quality_warning_center_without_progress_claims(self):
+    def test_render_moves_warning_summary_to_cost_view_without_detail_table(self):
         html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
 
-        self.assertIn('id="warning-center"', html)
-        self.assertIn('id="warning-list"', html)
-        self.assertIn('成本风险预警', html)
+        self.assertNotIn('id="warning-center"', html)
+        self.assertIn('id="cost-warning-center"', html)
+        self.assertNotIn('id="warning-list"', html)
+        cost_view = html[html.index('id="cost"'):html.index('id="people"')]
+        self.assertIn('class="warning-summary-grid"', cost_view)
+        self.assertIn('成本预警概览', html)
         self.assertIn('进度风险暂不可判定', html)
 
     def test_render_exposes_person_project_drilldown_and_keeps_department_content_outside_header(self):
@@ -387,10 +390,17 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn("function appendAiMessage", html)
         self.assertIn("function renderAiMarkdown", html)
         self.assertIn("function appendInlineMarkdown", html)
+        self.assertIn("function normalizeAiBusinessTerms", html)
         self.assertIn("function renderAiSource", html)
         self.assertIn("event === 'done'", html)
         self.assertIn("answer.dataset.markdown", html)
         self.assertIn("ai-md-table", html)
+        self.assertIn("ai-rag-red", html)
+        self.assertIn("ai-rag-yellow", html)
+        self.assertIn("ai-rag-green", html)
+        self.assertIn("回答来源：Kimi大模型", html)
+        self.assertIn("回答来源：系统数据摘要", html)
+        self.assertNotIn("本次回答来源：Kimi 大模型流式分析", html)
         self.assertNotIn("ai-chat-answer').innerHTML", html)
         self.assertNotIn("answer.innerHTML", html)
 

@@ -1,6 +1,7 @@
 """Tests for the bounded, snapshot-only Pipeline AI fact package."""
 import unittest
 
+from pipeline.ai_chat import AI_CHAT_SYSTEM_PROMPT, build_chat_messages
 from pipeline.ai_context import AiChatInputError, build_ai_context, validate_ai_chat_request
 from pipeline.web import build_pipeline_payload
 
@@ -69,6 +70,22 @@ class PipelineAiContextTests(unittest.TestCase):
             }],
         }
         self.payload = build_pipeline_payload(self.snapshot, "2026-09-03T10:00:00+08:00")
+
+    def test_prompt_describes_yida_form_data_instead_of_internal_fact_package(self):
+        self.assertIn("宜搭表单数据", AI_CHAT_SYSTEM_PROMPT)
+        self.assertNotIn("事实包", AI_CHAT_SYSTEM_PROMPT)
+        messages = build_chat_messages(
+            question="请分析成本风险",
+            history=[],
+            context={
+                "facts": {"overview": {}},
+                "scope": {"intent": "risk_summary"},
+                "limitations": [],
+            },
+        )
+        self.assertEqual(messages[0]["role"], "system")
+        self.assertEqual(messages[1]["role"], "user")
+        self.assertIn("pipeline_facts", messages[1]["content"])
 
     def test_general_question_uses_only_summary_and_followup_fact_rows(self):
         context = build_ai_context(self.payload, "当前有哪些风险需要关注？")
