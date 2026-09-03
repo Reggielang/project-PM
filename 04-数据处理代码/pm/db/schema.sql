@@ -310,6 +310,33 @@ CREATE TABLE IF NOT EXISTS `ai_report_runs` (
   KEY `idx_period_created` (`period`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- Pipeline AI 对话独立审计；不保存完整事实包和模型原始响应。
+CREATE TABLE IF NOT EXISTS `ai_chat_runs` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `chat_id` CHAR(36) NOT NULL,
+  `conversation_id` CHAR(36) NULL,
+  `sync_id` CHAR(36) NOT NULL,
+  `data_as_of` VARCHAR(40) NOT NULL,
+  `question` TEXT NOT NULL,
+  `scope_json` TEXT NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `user_name` VARCHAR(255) NULL,
+  `permission_type` VARCHAR(64) NOT NULL,
+  `answer_markdown` LONGTEXT NULL,
+  `status` VARCHAR(20) NOT NULL,
+  `model_name` VARCHAR(255) NULL,
+  `input_chars` INT NOT NULL,
+  `output_chars` INT NOT NULL DEFAULT 0,
+  `error_type` VARCHAR(100) NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `completed_at` DATETIME NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_ai_chat_id` (`chat_id`),
+  KEY `idx_ai_chat_user_created` (`user_id`, `created_at`),
+  KEY `idx_ai_chat_sync_created` (`sync_id`, `created_at`),
+  KEY `idx_ai_chat_status_created` (`status`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- Persistent API task queue. A worker claims QUEUED jobs atomically, so an API
 -- process restart cannot discard a request that has already been accepted.
 CREATE TABLE IF NOT EXISTS `api_jobs` (

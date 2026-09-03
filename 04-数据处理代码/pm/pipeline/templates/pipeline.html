@@ -131,6 +131,9 @@
     .user-session strong { color:#234466; }
     .user-logout { border:0; padding:3px 0; background:transparent; color:#1768c8; font:inherit; cursor:pointer; }
     .user-logout:hover { text-decoration:underline; }
+    .ai-trigger{display:inline-flex;align-items:center;gap:6px;padding:9px 13px;border:1px solid #8fcaf0;border-radius:9px;background:#edf8ff;color:#0f68be;font:700 12px var(--body)}.ai-trigger:before{width:7px;height:7px;border-radius:50%;background:#10b8d6;content:""}.ai-trigger:hover{background:#dff3ff}.ai-trigger:focus-visible,.ai-close:focus-visible,.ai-example:focus-visible,.ai-send:focus-visible,.ai-secondary:focus-visible{outline:3px solid rgba(45,128,234,.24);outline-offset:2px}
+    .ai-chat-layer{display:none;position:fixed;z-index:40;inset:0;background:rgba(9,30,57,.34);backdrop-filter:blur(3px)}.ai-chat-layer.open{display:block}.ai-chat-drawer{position:absolute;top:0;right:0;display:flex;flex-direction:column;width:min(468px,100vw);height:100%;border-left:1px solid #d7e5f2;background:#f7fbff;box-shadow:-20px 0 48px rgba(8,38,75,.2)}.ai-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:20px 22px 15px;border-bottom:1px solid #dce8f3;background:#fff}.ai-head h2{margin:0;color:#173554;font-size:19px}.ai-head p{margin:4px 0 0;color:#6b84a2;font-size:11px;line-height:1.5}.ai-close{display:grid;place-items:center;flex:none;width:32px;height:32px;border:0;border-radius:8px;background:#edf4fb;color:#47617f;font-size:21px}.ai-close:hover{background:#dcecf9}.ai-snapshot{margin:13px 18px 0;padding:9px 11px;border:1px solid #d8e9f7;border-radius:9px;background:#edf8ff;color:#527495;font-size:11px}.ai-snapshot b{color:#234a75}.ai-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:10px 18px}.ai-fact{min-height:58px;padding:8px;border:1px solid #dbe8f3;border-radius:9px;background:#fff}.ai-fact span{display:block;color:#728aa5;font-size:10px;line-height:1.35}.ai-fact b{display:block;margin-top:4px;color:#164a84;font:800 14px/1 var(--number);font-variant-numeric:tabular-nums}.ai-examples{display:flex;gap:7px;flex-wrap:wrap;margin:0 18px 10px}.ai-example{border:1px solid #c9e1f4;border-radius:99px;padding:5px 9px;background:#fff;color:#1768c8;font:700 11px var(--body)}.ai-example:hover{background:#edf8ff}.ai-messages{display:flex;flex:1;flex-direction:column;gap:11px;overflow:auto;margin:0;padding:12px 18px 18px;border-top:1px solid #e2edf6;background:#f7fbff}.ai-message{max-width:92%;padding:11px 12px;border-radius:11px;font-size:12px;line-height:1.7;white-space:pre-wrap;word-break:break-word}.ai-message.user{align-self:flex-end;border:1px solid #afd8fa;background:#dff1ff;color:#1c4f7d}.ai-message.assistant{align-self:flex-start;border:1px solid #dce7f2;background:#fff;color:#294968}.ai-message.notice{align-self:stretch;border:1px dashed #ccdcea;background:#f9fcff;color:#667f9c}.ai-message.error{align-self:stretch;border:1px solid #f1c8ca;background:#fff7f7;color:#a84048}.ai-compose{padding:13px 18px 17px;border-top:1px solid #dce8f3;background:#fff}.ai-compose label{display:block;margin-bottom:6px;color:#506f91;font-size:11px;font-weight:800}.ai-input{display:block;width:100%;min-height:74px;resize:vertical;border:1px solid #c8dbea;border-radius:10px;padding:9px 10px;color:#1e3e60;font:12px/1.6 var(--body)}.ai-input:focus{outline:3px solid rgba(55,149,242,.16);border-color:#4d9fe9}.ai-compose-actions{display:flex;align-items:center;gap:8px;margin-top:9px}.ai-send,.ai-secondary{border:1px solid #bdd8ee;border-radius:8px;padding:7px 10px;background:#fff;color:#356184;font:700 12px var(--body)}.ai-send{border-color:#176fcd;background:#176fcd;color:#fff}.ai-send:hover{background:#105fae}.ai-secondary:hover{background:#eef7ff}.ai-stop{display:none;color:#b34b53}.ai-stop.is-visible{display:inline-flex}.ai-compose-note{margin-left:auto;color:#7890aa;font-size:10px}.ai-send:disabled,.ai-secondary:disabled,.ai-trigger:disabled{cursor:not-allowed;opacity:.55}
+    @media(max-width:840px){.ai-trigger{padding:8px 9px;font-size:11px}.ai-chat-drawer{width:100%}.ai-facts{grid-template-columns:repeat(2,minmax(0,1fr))}.ai-compose-note{display:none}}
   </style>
 </head>
 <body>
@@ -153,6 +156,7 @@
         <div><div class="eyebrow">研发项目组合 / PMO</div><div id="topbar-title" class="topbar-title">组合健康度与阶段分布</div></div>
         <div class="topbar-meta"><span><i class="meta-dot"></i>数据快照：<b id="snapshot-time">读取中</b></span><span>统计范围：<b id="scope-text">全部项目</b></span></div>
         <div class="user-session"><strong id="viewer-name">当前用户</strong><button id="logout-user" class="user-logout" type="button">退出</button></div>
+        <button id="open-ai-chat" class="ai-trigger" type="button" aria-haspopup="dialog">AI 分析</button>
         <button id="reload-page" class="refresh" type="button"><span aria-hidden="true">↻</span><span>刷新页面</span></button>
       </header>
       <div class="content">
@@ -266,6 +270,16 @@
       <div id="person-modal-body" class="modal-body"></div>
     </section>
   </div>
+  <div id="ai-chat-drawer" class="ai-chat-layer" aria-hidden="true">
+    <aside class="ai-chat-drawer" role="dialog" aria-modal="true" aria-labelledby="ai-chat-title">
+      <header class="ai-head"><div><h2 id="ai-chat-title">AI 分析助手</h2><p>只读分析当前驾驶舱快照；建议仅供辅助决策。</p></div><button id="close-ai-chat" class="ai-close" type="button" aria-label="关闭 AI 分析">×</button></header>
+      <div id="ai-chat-snapshot" class="ai-snapshot">数据快照：<b id="ai-chat-snapshot-time">读取中</b></div>
+      <div id="ai-chat-facts" class="ai-facts" aria-label="本次回答依据"></div>
+      <div class="ai-examples" aria-label="示例问题"><button class="ai-example" type="button" data-ai-question="请概览当前项目整体情况，并给出优先关注事项。">项目整体情况</button><button class="ai-example" type="button" data-ai-question="当前最需要关注的风险有哪些？请给出建议。">重点风险</button><button class="ai-example" type="button" data-ai-question="当前有哪些问题尚未闭环或已逾期？">问题闭环</button><button class="ai-example" type="button" data-ai-question="请说明人员负载情况。">人员负载</button></div>
+      <div id="ai-chat-messages" class="ai-messages" aria-live="polite" aria-busy="false"></div>
+      <form id="ai-chat-form" class="ai-compose"><label for="ai-chat-input">提问</label><textarea id="ai-chat-input" class="ai-input" maxlength="1000" placeholder="例如：哪些项目存在高风险，下一步建议是什么？" aria-describedby="ai-chat-note"></textarea><div class="ai-compose-actions"><button id="ai-chat-send" class="ai-send" type="submit">开始分析</button><button id="ai-chat-stop" class="ai-secondary ai-stop" type="button">停止生成</button><button id="ai-chat-retry" class="ai-secondary" type="button" disabled>重新提问</button><button id="ai-chat-clear" class="ai-secondary" type="button">清空</button><span id="ai-chat-note" class="ai-compose-note">最多 1000 字</span></div></form>
+    </aside>
+  </div>
   <script>
     const data = __PIPELINE_PAYLOAD__;
     const state = { view: 'overview', type: '', planStage: '', status: '', health: '', search: '' };
@@ -284,6 +298,7 @@
     let lastFocusedElement = null;
     let lastPersonFocusedElement = null;
     const $ = id => document.getElementById(id);
+    const aiState = { controller: null, history: [], lastQuestion: '', conversationId: '', lastFocusedElement: null };
     const text = value => value === null || value === undefined || value === '' ? '未配置' : String(value);
     const esc = value => text(value).replace(/[&<>'"]/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;' }[char]));
     const number = value => Number.isFinite(Number(value)) ? Number(value) : 0;
@@ -306,6 +321,140 @@
     const projectSearchText = project => [project.project_code, project.project_name, project.owner_name, project.department_name, project.project_status, projectStage(project).name].join(' ').toLowerCase();
     const projectOptions = values => Array.from(new Set(values.map(value => String(value || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN'));
     const memberKey = member => member.memberUserId ? 'userid:' + member.memberUserId : 'name:' + member.memberName;
+    function newConversationId() {
+      if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+      return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, char => {
+        const value = Math.floor(Math.random() * 16);
+        return (char === 'x' ? value : ((value & 3) | 8)).toString(16);
+      });
+    }
+    function appendAiMessage(kind, content) {
+      const answer = document.createElement('article');
+      answer.className = 'ai-message ' + kind;
+      answer.textContent = content;
+      $('ai-chat-messages').appendChild(answer);
+      $('ai-chat-messages').scrollTop = $('ai-chat-messages').scrollHeight;
+      return answer;
+    }
+    function renderAiFacts(cards, limitations) {
+      const target = $('ai-chat-facts');
+      target.replaceChildren();
+      (cards || []).forEach(item => {
+        const card = document.createElement('div');
+        card.className = 'ai-fact';
+        const label = document.createElement('span');
+        label.textContent = item.label || '快照指标';
+        const value = document.createElement('b');
+        value.textContent = item.value || '--';
+        card.append(label, value);
+        target.appendChild(card);
+      });
+      if (limitations && limitations.length) $('ai-chat-snapshot').title = limitations.join('\n');
+    }
+    function setAiWorking(working) {
+      $('ai-chat-messages').setAttribute('aria-busy', working ? 'true' : 'false');
+      $('ai-chat-send').disabled = working || !data.available;
+      $('ai-chat-stop').classList.toggle('is-visible', working);
+      $('ai-chat-stop').disabled = !working;
+      $('ai-chat-retry').disabled = working || !aiState.lastQuestion;
+      $('ai-chat-input').disabled = working || !data.available;
+    }
+    function openAiChat() {
+      aiState.lastFocusedElement = document.activeElement;
+      $('ai-chat-drawer').classList.add('open');
+      $('ai-chat-drawer').setAttribute('aria-hidden', 'false');
+      $('close-ai-chat').focus();
+    }
+    function closeAiChat() {
+      if (aiState.controller) aiState.controller.abort();
+      $('ai-chat-drawer').classList.remove('open');
+      $('ai-chat-drawer').setAttribute('aria-hidden', 'true');
+      if (aiState.lastFocusedElement) aiState.lastFocusedElement.focus();
+    }
+    function clearAiChat() {
+      if (aiState.controller) aiState.controller.abort();
+      aiState.history = [];
+      aiState.lastQuestion = '';
+      aiState.conversationId = newConversationId();
+      $('ai-chat-messages').replaceChildren();
+      appendAiMessage('notice', data.available ? '可询问项目概览、项目代码、阶段计划、成本、问题闭环、风险预警或人员项目范围。' : '当前没有已发布快照，请先刷新驾驶舱后再发起分析。');
+      setAiWorking(false);
+      $('ai-chat-input').focus();
+    }
+    function parseAiSseBlock(block, answer) {
+      const lines = block.split('\n');
+      const eventLine = lines.find(line => line.startsWith('event:'));
+      const dataLine = lines.find(line => line.startsWith('data:'));
+      if (!eventLine || !dataLine) return;
+      let payload;
+      try { payload = JSON.parse(dataLine.slice(5).trim()); } catch (_error) { return; }
+      const event = eventLine.slice(6).trim();
+      if (event === 'facts') renderAiFacts(payload.cards, payload.limitations);
+      if (event === 'meta') $('ai-chat-snapshot-time').textContent = payload.dataAsOf || '数据时点待补全';
+      if (event === 'delta') {
+        answer.textContent += payload.text || '';
+        $('ai-chat-messages').scrollTop = $('ai-chat-messages').scrollHeight;
+      }
+      if (event === 'error') answer.classList.add('error');
+      if (event === 'error') answer.textContent += (answer.textContent ? '\n\n' : '') + (payload.message || '本次回答未完整生成。');
+      return event;
+    }
+    async function submitAiQuestion(questionOverride) {
+      if (aiState.controller || !data.available) return;
+      const question = String(questionOverride || $('ai-chat-input').value || '').trim();
+      if (!question) { $('ai-chat-input').focus(); return; }
+      const userMessage = appendAiMessage('user', question);
+      aiState.lastQuestion = question;
+      $('ai-chat-input').value = '';
+      const answer = appendAiMessage('assistant', '正在基于当前快照分析…');
+      const controller = new AbortController();
+      aiState.controller = controller;
+      setAiWorking(true);
+      let completed = false;
+      let streamErrored = false;
+      try {
+        const response = await fetch('/pipeline/ai/stream', {
+          method: 'POST', credentials: 'same-origin', signal: controller.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question, history: aiState.history, conversationId: aiState.conversationId })
+        });
+        if (!response.ok || !response.body) throw new Error(response.status === 401 ? '登录状态已失效，请重新从钉钉打开驾驶舱。' : 'AI 服务暂不可用，请稍后重试。');
+        answer.textContent = '';
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        while (true) {
+          const result = await reader.read();
+          if (result.done) break;
+          buffer += decoder.decode(result.value, { stream: true });
+          let boundary = buffer.indexOf('\n\n');
+          while (boundary !== -1) {
+            if (parseAiSseBlock(buffer.slice(0, boundary), answer) === 'error') streamErrored = true;
+            buffer = buffer.slice(boundary + 2);
+            boundary = buffer.indexOf('\n\n');
+          }
+        }
+        if (buffer.trim() && parseAiSseBlock(buffer, answer) === 'error') streamErrored = true;
+        completed = !streamErrored;
+      } catch (error) {
+        if (error && error.name === 'AbortError') {
+          answer.classList.add('notice');
+          answer.textContent += (answer.textContent ? '\n\n' : '') + '本次回答已停止。';
+        } else {
+          answer.classList.add('error');
+          answer.textContent = error && error.message ? error.message : 'AI 服务暂不可用，请稍后重试。';
+        }
+      } finally {
+        if (completed && answer.textContent.trim()) {
+          aiState.history = aiState.history.concat([
+            { role: 'user', content: question },
+            { role: 'assistant', content: answer.textContent.trim() }
+          ]).slice(-12);
+        }
+        aiState.controller = null;
+        setAiWorking(false);
+      }
+    }
     function projectMembers(project) {
       const names = String(project.team_member_names || '').split('、').map(name => name.trim()).filter(Boolean);
       let userIds = [];
@@ -658,6 +807,9 @@
       $('empty-banner').classList.toggle('hidden', data.available);
       $('overview-chip').textContent = data.available ? '最新数据' : '尚无可用数据';
       $('project-view-chip').textContent = data.projectCount + ' 项';
+      $('ai-chat-snapshot-time').textContent = data.available ? displayDateTime(sync.publishedAt) : '尚未生成';
+      aiState.conversationId = newConversationId();
+      clearAiChat();
       appendOptions('filter-type', data.projects.map(item => item.project_type), '全部类型');
       appendOptions('filter-plan-stage', data.projects.map(item => projectStage(item).code ? projectStage(item).code + '|' + projectStage(item).name : ''), '全部计划阶段');
       const planControl = $('filter-plan-stage');
@@ -706,6 +858,7 @@
         if (personTarget) openPerson(personTarget.dataset.personKey);
       });
       document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && $('ai-chat-drawer').classList.contains('open')) { closeAiChat(); return; }
         const projectRow = event.target.closest && event.target.closest('.project-row[data-project-code]');
         if (projectRow && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openProject(projectRow.dataset.projectCode); }
         const personRow = event.target.closest && event.target.closest('.project-row[data-person-key]');
@@ -719,6 +872,17 @@
       $('person-dialog').addEventListener('click', event => { if (event.target === $('person-dialog')) closePerson(); });
       $('reload-page').addEventListener('click', () => window.location.reload());
       $('logout-user').addEventListener('click', logout);
+      $('open-ai-chat').addEventListener('click', openAiChat);
+      $('close-ai-chat').addEventListener('click', closeAiChat);
+      $('ai-chat-drawer').addEventListener('click', event => { if (event.target === $('ai-chat-drawer')) closeAiChat(); });
+      $('ai-chat-form').addEventListener('submit', event => { event.preventDefault(); submitAiQuestion(); });
+      $('ai-chat-stop').addEventListener('click', () => { if (aiState.controller) aiState.controller.abort(); });
+      $('ai-chat-retry').addEventListener('click', () => submitAiQuestion(aiState.lastQuestion));
+      $('ai-chat-clear').addEventListener('click', clearAiChat);
+      document.querySelectorAll('[data-ai-question]').forEach(button => button.addEventListener('click', () => {
+        $('ai-chat-input').value = button.dataset.aiQuestion || '';
+        $('ai-chat-input').focus();
+      }));
     }
     initialize();
     bind();

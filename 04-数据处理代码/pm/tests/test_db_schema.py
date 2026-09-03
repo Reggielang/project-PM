@@ -30,6 +30,16 @@ class SchemaStatementTests(unittest.TestCase):
 
         self.assertIn("`priority_order` DECIMAL(12,4) NULL", schema)
 
+    def test_ai_chat_audit_keeps_snapshot_identity_and_not_full_fact_package(self):
+        schema_path = Path(__file__).resolve().parents[1] / "db" / "schema.sql"
+        schema = schema_path.read_text(encoding="utf-8")
+
+        start = schema.index("CREATE TABLE IF NOT EXISTS `ai_chat_runs`")
+        definition = schema[start:schema.index(") ENGINE=InnoDB", start)]
+        for column in ("`chat_id`", "`sync_id`", "`question`", "`scope_json`", "`status`", "`answer_markdown`"):
+            self.assertIn(column, definition)
+        self.assertNotIn("fact_package", definition)
+
 
 if __name__ == "__main__":
     unittest.main()

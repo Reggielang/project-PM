@@ -29,6 +29,7 @@
 | GET | `/readyz` | 无 | 无 | 检查 API 配置和 MySQL 是否可用 |
 | POST | `/api/v1/dashboard/refresh` | 无 | `X-API-Key` | 手动异步刷新宜搭数据、驾驶舱指标与研发管线快照（生产环境另有每小时定时刷新） |
 | GET | `/pipeline` | 钉钉免登会话（`dashboard` 类型） | Cookie | 读取最新完整快照的研发管线动态看板；未登录先返回钉钉免登壳，无授权返回 403 |
+| POST | `/pipeline/ai/stream` | 钉钉免登会话（`dashboard` 类型） | Cookie | 基于同一份已发布 Pipeline 快照的只读 SSE 分析；不写宜搭业务表 |
 | POST | `/auth/dingtalk/login` | 无（请求体为一次性 H5 authCode） | Cookie | 用钉钉免登授权码换取当前人员身份，并在“后台推送人ID”中匹配 `dashboard` 类型 |
 | GET | `/auth/me` | 钉钉免登会话（`dashboard` 类型） | Cookie | 返回当前登录人员，不返回钉钉访问令牌 |
 | POST | `/auth/logout` | 无 | Cookie | 清除驾驶舱会话 Cookie |

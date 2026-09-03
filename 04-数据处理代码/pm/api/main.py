@@ -7,12 +7,13 @@ import hmac
 import logging
 import time
 from datetime import datetime
-from typing import Any
+from threading import Lock
+from typing import Any, Literal
 from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.auth import require_api_key
@@ -35,12 +36,66 @@ from dashboard.auth import (
 )
 from dashboard.web import render_dashboard_page
 from gantt.f7_export import _validate_project_code
-from pipeline.web import render_pipeline_auth_page, render_pipeline_denied_page, render_pipeline_page
+from pipeline.ai_chat import fallback_ai_answer, stream_kimi_reply
+from pipeline.ai_context import AiChatInputError, build_ai_context, validate_ai_chat_request
+from pipeline.web import (
+    build_pipeline_payload,
+    render_pipeline_auth_page,
+    render_pipeline_denied_page,
+    render_pipeline_page,
+)
+from reporting.kimi import KimiOutputLimitError, KimiRequestError
 import config
 
 app = FastAPI(title="PM Dashboard API", version="1.0.0", docs_url=None, redoc_url=None)
 LOGGER = logging.getLogger(__name__)
 DASHBOARD_PERMISSION_CHECKER = DashboardPermissionChecker()
+
+
+class AiChatHistoryMessage(BaseModel):
+    """One browser-held turn; histories are validated again by the chat service."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class PipelineAiChatRequest(BaseModel):
+    """Only chat text and an optional exact project code are browser-controlled."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    question: str = Field(min_length=1, max_length=1000)
+    project_code: str | None = Field(default=None, alias="projectCode", min_length=1, max_length=100)
+    history: list[AiChatHistoryMessage] = Field(default_factory=list, max_length=12)
+    conversation_id: str | None = Field(default=None, alias="conversationId", min_length=1, max_length=36)
+
+
+class AiChatLimiter:
+    """Small in-process guard for expensive concurrent streams from one signed user."""
+
+    def __init__(self, maximum_per_user: int):
+        self.maximum_per_user = maximum_per_user
+        self._active: dict[str, int] = {}
+        self._lock = Lock()
+
+    def acquire(self, user_id: str) -> bool:
+        with self._lock:
+            active = self._active.get(user_id, 0)
+            if active >= self.maximum_per_user:
+                return False
+            self._active[user_id] = active + 1
+            return True
+
+    def release(self, user_id: str) -> None:
+        with self._lock:
+            active = self._active.get(user_id, 0)
+            if active <= 1:
+                self._active.pop(user_id, None)
+            else:
+                self._active[user_id] = active - 1
+
+
+AI_CHAT_LIMITER = AiChatLimiter(config.AI_CHAT_MAX_CONCURRENT_PER_USER)
 
 
 class ReportRequest(BaseModel):
@@ -187,6 +242,26 @@ def _dashboard_principal(request: Request) -> DashboardPrincipal | None:
     if not dashboard_auth_enabled():
         return _local_development_principal()
     return session_from_request(request)
+
+
+def _require_dashboard_api_principal(request: Request) -> DashboardPrincipal:
+    """Apply the same server-side ``dashboard`` authorization to non-page routes."""
+    principal = _dashboard_principal(request)
+    if principal is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="DingTalk authentication is required.")
+    if dashboard_auth_enabled():
+        try:
+            allowed = DASHBOARD_PERMISSION_CHECKER.has_permission(principal)
+        except DashboardAuthError as exc:
+            raise HTTPException(status_code=_auth_error_status(exc.code), detail=str(exc)) from exc
+        if not allowed:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="当前人员没有 dashboard 访问权限。")
+    return principal
+
+
+def _sse_event(event: str, payload: dict[str, Any]) -> str:
+    """Serialize server-owned event data without treating it as HTML or browser code."""
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n"
 
 
 def _auth_error_status(code: str) -> int:
@@ -433,6 +508,142 @@ def pipeline_page(request: Request):
     return HTMLResponse(
         content=render_pipeline_page(snapshot, served_at, principal),
         headers=_dashboard_response_headers(),
+    )
+
+
+@app.post("/pipeline/ai/stream", include_in_schema=False)
+def pipeline_ai_stream(payload: PipelineAiChatRequest, request: Request):
+    """Stream a bounded, read-only analysis of one immutable Pipeline snapshot."""
+    principal = _require_dashboard_api_principal(request)
+    try:
+        validated = validate_ai_chat_request(
+            payload.question,
+            [item.model_dump() for item in payload.history],
+        )
+    except AiChatInputError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    try:
+        snapshot = engine.fetch_latest_pipeline_snapshot()
+    except Exception as exc:
+        LOGGER.error("pipeline_ai_snapshot_unavailable error_type=%s", type(exc).__name__)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Dashboard snapshot is unavailable.") from exc
+    served_at = datetime.now().astimezone().isoformat()
+    try:
+        display_payload = build_pipeline_payload(snapshot, served_at)
+        context = build_ai_context(
+            display_payload, validated["question"], project_code=payload.project_code
+        )
+    except AiChatInputError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not AI_CHAT_LIMITER.acquire(principal.user_id):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="当前 AI 对话请求较多，请等待已有回答完成后再试。",
+        )
+
+    chat_id = str(uuid4())
+    input_chars = len(validated["question"]) + sum(
+        len(item["content"]) for item in validated["history"]
+    )
+    audit_created = False
+    try:
+        engine.create_ai_chat_run({
+            "chat_id": chat_id,
+            "conversation_id": payload.conversation_id,
+            "sync_id": context["snapshot"]["syncId"],
+            "data_as_of": context["snapshot"]["dataAsOf"],
+            "question": validated["question"],
+            "scope_json": json.dumps(context["scope"], ensure_ascii=False, separators=(",", ":")),
+            "user_id": principal.user_id,
+            "user_name": principal.display_name,
+            "permission_type": "dashboard",
+            "model_name": config.KIMI.get("model") or None,
+            "input_chars": input_chars,
+        })
+        audit_created = True
+    except Exception as exc:
+        # A model answer remains read-only; do not expose database details or question text in logs.
+        LOGGER.error("pipeline_ai_audit_create_failed error_type=%s", type(exc).__name__)
+
+    def event_stream():
+        answer_parts: list[str] = []
+        outcome = "OK"
+        error_type = None
+        try:
+            yield _sse_event("meta", {
+                "chatId": chat_id,
+                "syncId": context["snapshot"]["syncId"],
+                "dataAsOf": context["snapshot"]["dataAsOf"],
+                "intent": context["scope"]["intent"],
+            })
+            yield _sse_event("facts", {
+                "cards": context["cards"],
+                "limitations": context["limitations"],
+            })
+            try:
+                for chunk in stream_kimi_reply(
+                    question=validated["question"],
+                    history=validated["history"],
+                    context=context,
+                    max_output_chars=config.AI_CHAT_MAX_OUTPUT_CHARS,
+                ):
+                    answer_parts.append(chunk)
+                    yield _sse_event("delta", {"text": chunk})
+            except KimiOutputLimitError:
+                outcome = "FAILED"
+                error_type = "OUTPUT_LIMIT"
+                yield _sse_event("error", {
+                    "code": "OUTPUT_LIMIT",
+                    "message": "本次回答已达到安全输出上限，请缩小问题范围后重试。",
+                })
+                return
+            except KimiRequestError:
+                outcome = "FALLBACK"
+                error_type = "KIMI_UNAVAILABLE"
+                fallback = fallback_ai_answer(context)
+                answer_parts.append(fallback)
+                yield _sse_event("delta", {"text": fallback})
+            yield _sse_event("done", {
+                "chatId": chat_id,
+                "status": outcome.lower(),
+                "outputChars": sum(len(part) for part in answer_parts),
+            })
+        except GeneratorExit:
+            outcome = "ABORTED"
+            error_type = "CLIENT_DISCONNECTED"
+            raise
+        except Exception as exc:
+            outcome = "FAILED"
+            error_type = "INTERNAL_ERROR"
+            LOGGER.error("pipeline_ai_stream_failed error_type=%s", type(exc).__name__)
+            yield _sse_event("error", {
+                "code": "AI_RESPONSE_UNAVAILABLE",
+                "message": "本次回答暂不可用，请稍后重试。",
+            })
+        finally:
+            if audit_created:
+                answer = "".join(answer_parts)[:config.AI_CHAT_MAX_OUTPUT_CHARS]
+                try:
+                    engine.finish_ai_chat_run(
+                        chat_id,
+                        status=outcome,
+                        answer_markdown=answer or None,
+                        output_chars=len(answer),
+                        error_type=error_type,
+                    )
+                except Exception as exc:
+                    LOGGER.error("pipeline_ai_audit_finish_failed error_type=%s", type(exc).__name__)
+            AI_CHAT_LIMITER.release(principal.user_id)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-store, no-transform",
+            "X-Accel-Buffering": "no",
+            "Referrer-Policy": "same-origin",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
