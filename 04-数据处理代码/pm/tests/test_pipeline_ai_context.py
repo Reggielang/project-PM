@@ -7,7 +7,7 @@ from pipeline.ai_context import (
     build_ai_run_context,
     validate_ai_chat_request,
 )
-from pipeline.web import build_pipeline_payload
+from pipeline.payload import build_pipeline_payload
 
 
 class PipelineAiContextTests(unittest.TestCase):

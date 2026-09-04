@@ -7,7 +7,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from pipeline.web import build_pipeline_payload
+from pipeline.payload import build_pipeline_payload
 
 
 TEMPLATE_PATH = Path(__file__).with_name("templates") / "dashboard.html"
