@@ -128,3 +128,58 @@ class DingTalkStreamBotTests(unittest.TestCase):
             result = asyncio.run(handle_incoming_message(handler, incoming))
         self.assertEqual(result, "forbidden")
         self.assertIn("没有该项目的导出F7权限", handler.replies[0][0])
+
+    def test_accepts_one_gantt_project_and_replies_with_job_id(self):
+        handler = _Handler()
+        incoming = SimpleNamespace(
+            message_type="text", text=SimpleNamespace(content="导出甘特图 PA280-A"),
+            sender_staff_id="user-001", sender_id=None, message_id="message-002",
+        )
+        with patch(
+            "dingtalk.stream_bot.submit_gantt_export_command",
+            return_value=(SimpleNamespace(project_code="PA280-A"), {
+                "jobId": "job-002", "created": True,
+            }),
+        ):
+            result = asyncio.run(handle_incoming_message(handler, incoming))
+        self.assertEqual(result, "accepted")
+        self.assertIn("job-002", handler.replies[0][0])
+        self.assertIn("甘特图", handler.replies[0][0])
+
+    def test_replies_with_gantt_help_for_a_malformed_gantt_command(self):
+        handler = _Handler()
+        incoming = SimpleNamespace(
+            message_type="text", text=SimpleNamespace(content="导出 甘特图 PA280-A"),
+            sender_staff_id="user-001", sender_id=None, message_id="message-002",
+        )
+
+        result = asyncio.run(handle_incoming_message(handler, incoming))
+
+        self.assertEqual(result, "invalid")
+        self.assertIn("导出甘特图", handler.replies[0][0])
+
+    def test_replies_with_gantt_project_permission_forbidden(self):
+        handler = _Handler()
+        incoming = SimpleNamespace(
+            message_type="text", text=SimpleNamespace(content="导出甘特图 PA280-A"),
+            sender_staff_id="user-001", sender_id=None, message_id="message-002",
+        )
+        with patch(
+            "dingtalk.stream_bot.submit_gantt_export_command",
+            side_effect=PermissionError("no project permission"),
+        ):
+            result = asyncio.run(handle_incoming_message(handler, incoming))
+        self.assertEqual(result, "forbidden")
+        self.assertIn("无法导出甘特图", handler.replies[0][0])
+
+    def test_gantt_export_attempt_without_sender_identity_is_explained(self):
+        handler = _Handler()
+        incoming = SimpleNamespace(
+            message_type="text", text=SimpleNamespace(content="导出甘特图 PA280-A"),
+            sender_staff_id=None, sender_id=None, message_id="message-002",
+        )
+
+        result = asyncio.run(handle_incoming_message(handler, incoming))
+
+        self.assertEqual(result, "sender_unavailable")
+        self.assertIn("发送人", handler.replies[0][0])

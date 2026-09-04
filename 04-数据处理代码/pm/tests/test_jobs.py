@@ -163,6 +163,29 @@ class JobExecutionTests(unittest.TestCase):
         generate_gantt.assert_called_once_with("gantt-push-job-001", project_code="AC051")
         deliver_gantt.assert_called_once_with("gantt-push-job-001", gantt=generate_gantt.return_value)
 
+    @patch("api.jobs.dingtalk_service.deliver_gantt_export")
+    @patch("api.jobs.gantt_service.generate_f7_gantt_charts")
+    def test_gantt_export_push_generates_and_sends_only_to_the_command_sender(
+        self, generate_gantt, deliver_gantt_export
+    ):
+        generate_gantt.return_value = {
+            "chartCount": 1, "charts": [{"chartId": "chart-001", "projectName": "PA280-A"}]
+        }
+        deliver_gantt_export.return_value = {"status": "SENT", "total": 1, "sent": 1, "failed": 0}
+
+        result = execute_job({
+            "job_id": "gantt-export-push-001", "job_type": "GANTT_EXPORT_PUSH",
+            "project_code": "PA280-A", "requested_by_user_id": "user-001",
+        })
+
+        self.assertEqual(result["gantt"]["chartCount"], 1)
+        self.assertEqual(result["delivery"]["status"], "SENT")
+        generate_gantt.assert_called_once_with("gantt-export-push-001", project_code="PA280-A")
+        deliver_gantt_export.assert_called_once_with(
+            "gantt-export-push-001", gantt=generate_gantt.return_value,
+            recipient_user_id="user-001",
+        )
+
     @patch("api.jobs.dingtalk_service.retry_delivery")
     def test_delivery_retry_only_retries_prior_delivery(self, retry_delivery):
         retry_delivery.return_value = {
@@ -232,5 +255,33 @@ class JobExecutionTests(unittest.TestCase):
         )
         notify_failure.assert_called_once_with(
             "f7-export-push-001", recipient_user_id="user-001"
+        )
+        self.assertEqual(events, ["artifact_deleted", "job_failed", "sender_notified"])
+
+    @patch("api.worker.engine.delete_gantt_chart_artifacts")
+    @patch("api.worker.engine.fail_api_job")
+    @patch("api.worker.execute_job", side_effect=RuntimeError("draw failed"))
+    @patch("api.worker.dingtalk_service.deliver_gantt_export_failure")
+    @patch("api.worker.engine.claim_next_api_job")
+    def test_failed_gantt_export_push_removes_charts_and_notifies_the_sender(
+        self, claim_job, notify_failure, execute_job_mock, fail_job, delete_artifacts
+    ):
+        claim_job.return_value = {
+            "job_id": "gantt-export-push-001", "job_type": "GANTT_EXPORT_PUSH",
+            "requested_by_user_id": "user-001",
+        }
+        events = []
+        delete_artifacts.side_effect = lambda _job_id: events.append("artifact_deleted")
+        fail_job.side_effect = lambda _job_id, **_kwargs: events.append("job_failed")
+        notify_failure.side_effect = lambda _job_id, **_kwargs: events.append("sender_notified")
+
+        self.assertTrue(run_once())
+
+        delete_artifacts.assert_called_once_with("gantt-export-push-001")
+        fail_job.assert_called_once_with(
+            "gantt-export-push-001", error_message="Job execution failed."
+        )
+        notify_failure.assert_called_once_with(
+            "gantt-export-push-001", recipient_user_id="user-001"
         )
         self.assertEqual(events, ["artifact_deleted", "job_failed", "sender_notified"])

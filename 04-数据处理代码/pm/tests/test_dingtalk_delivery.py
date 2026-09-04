@@ -9,7 +9,7 @@ from zipfile import ZipFile
 # Keep API authentication tests deterministic when unittest loads modules in another order.
 os.environ.setdefault("PM_API_KEY", "test-api-key")
 
-from dingtalk.service import deliver_gantt, deliver_report
+from dingtalk.service import deliver_gantt, deliver_gantt_export, deliver_report
 from dingtalk.recipients import RecipientRoutes
 from errors import JobInputError
 
@@ -226,4 +226,56 @@ class DingTalkDeliveryTests(unittest.TestCase):
             deliver_gantt("gantt-push-job-001", gantt={"charts": [
                 {"chartId": "chart-001", "projectName": "PA280-A"},
             ]})
+        create_log.assert_not_called()
+
+    @patch("dingtalk.service.engine.fetch_dingtalk_delivery_logs")
+    @patch("dingtalk.service.engine.mark_dingtalk_delivery_sent")
+    @patch("dingtalk.service.engine.begin_dingtalk_delivery")
+    @patch("dingtalk.service.engine.fetch_gantt_chart_artifact")
+    @patch("dingtalk.service.engine.create_dingtalk_delivery_log")
+    @patch("dingtalk.service.DingTalkRobotClient")
+    def test_gantt_export_sends_one_html_zip_only_to_the_command_sender(
+        self, client_class, create_log, fetch_artifact, begin_delivery, mark_sent, fetch_logs
+    ):
+        """The command variant replies to the sender, not the broadcast audience."""
+        client = client_class.return_value
+        client.send_file.return_value = "chart-message"
+        create_log.return_value = {
+            "delivery_id": "delivery-chart-1", "recipient_user_id": "user-001",
+            "delivery_type": "GANTT", "artifact_key": "chart-001", "status": "PENDING",
+        }
+        html = b"<!doctype html>interactive-gantt"
+        fetch_artifact.return_value = {
+            "chart_id": "chart-001", "project_name": "PA280-A",
+            "html_blob": html, "html_sha256": hashlib.sha256(html).hexdigest(),
+        }
+        fetch_logs.return_value = [{"status": "SENT"}]
+
+        result = deliver_gantt_export(
+            "gantt-export-push-001",
+            gantt={"charts": [{"chartId": "chart-001", "projectName": "PA280-A"}]},
+            recipient_user_id="user-001",
+        )
+
+        self.assertEqual(result, {"status": "SENT", "total": 1, "sent": 1, "failed": 0, "unknown": 0})
+        client.send_markdown.assert_not_called()
+        client.send_png.assert_not_called()
+        client.send_file.assert_called_once()
+        self.assertEqual(client.send_file.call_args.kwargs["recipients"], ("user-001",))
+        self.assertEqual(client.send_file.call_args.kwargs["file_type"], "zip")
+        self.assertEqual(create_log.call_args.kwargs["recipient_user_id"], "user-001")
+        self.assertEqual(create_log.call_args.kwargs["delivery_type"], "GANTT")
+        with ZipFile(BytesIO(client.send_file.call_args.args[1])) as archive:
+            self.assertEqual(archive.namelist(), ["PA280-A-甘特图.html"])
+            self.assertEqual(archive.read("PA280-A-甘特图.html"), html)
+
+    @patch("dingtalk.service.engine.create_dingtalk_delivery_log")
+    @patch("dingtalk.service.DingTalkRobotClient")
+    def test_gantt_export_requires_a_recipient(self, client_class, create_log):
+        with self.assertRaises(ValueError):
+            deliver_gantt_export(
+                "gantt-export-push-001",
+                gantt={"charts": [{"chartId": "chart-001", "projectName": "PA280-A"}]},
+                recipient_user_id="",
+            )
         create_log.assert_not_called()

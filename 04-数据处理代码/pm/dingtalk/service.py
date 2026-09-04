@@ -202,6 +202,62 @@ def deliver_gantt(job_id: str, *, gantt: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
+def deliver_gantt_export(
+    job_id: str, *, gantt: dict[str, Any], recipient_user_id: str | None
+) -> dict[str, Any]:
+    """Send one commanded project's interactive HTML Gantt only to the sender.
+
+    Unlike ``deliver_gantt`` (which fans a batch out to the configured audience),
+    this replies to the person who issued the DingTalk command, mirroring the F7
+    export command. The chart is delivered as a zip wrapping the HTML page.
+    """
+    recipient = str(recipient_user_id or "").strip()
+    if not recipient:
+        raise ValueError("Gantt export delivery result is invalid.")
+    client = _new_client(())
+    prepared: list[dict[str, Any]] = []
+    for chart in gantt.get("charts") or []:
+        chart_id = str(chart.get("chartId") or "")
+        project_name = str(chart.get("projectName") or "").strip()
+        if not chart_id or not project_name:
+            raise ValueError("Gantt export result is invalid.")
+        prepared.append(engine.create_dingtalk_delivery_log(
+            job_id=job_id,
+            recipient_user_id=recipient,
+            delivery_type="GANTT",
+            artifact_key=chart_id,
+        ))
+    for record in prepared:
+        _send_record(client, record, report_title="", report_markdown="")
+    return _delivery_summary(job_id)
+
+
+def deliver_gantt_export_failure(job_id: str, *, recipient_user_id: str | None) -> dict[str, Any]:
+    """Tell the command sender that a queued Gantt export could not complete."""
+    recipient = str(recipient_user_id or "").strip()
+    if not recipient:
+        raise ValueError("Gantt export failure recipient is missing.")
+    client = _new_client(())
+    record = engine.create_dingtalk_delivery_log(
+        job_id=job_id,
+        recipient_user_id=recipient,
+        delivery_type="F7_EXPORT_NOTICE",
+        artifact_key=job_id,
+    )
+    _send_record(
+        client,
+        record,
+        report_title="甘特图导出未完成",
+        report_markdown=(
+            "甘特图导出未完成。\n"
+            "请确认“关联项目”与 F7 表单中已保存的值完全一致，且该项目已保存任务进度数据；"
+            "如仍失败，请将任务编号提供给管理员。\n"
+            f"任务编号：{job_id}"
+        ),
+    )
+    return _delivery_summary(job_id)
+
+
 def deliver_f7_export(
     job_id: str, *, export: dict[str, Any], recipient_user_id: str | None
 ) -> dict[str, Any]:
