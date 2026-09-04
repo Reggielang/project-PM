@@ -70,7 +70,7 @@ class GanttRenderHtmlDocumentTests(unittest.TestCase):
     def test_escapes_the_payload_island_against_markup_injection(self):
         html = render_gantt_html("<script&", [_task("组</script>", "<b>任务</b>", "2026-01-01", "2026-01-02")])
 
-        island = re.search(r"var DATA = (.*?);\nvar PXD", html, re.S).group(1)
+        island = re.search(r"var DATA = (.*?);\n", html, re.S).group(1)
         self.assertNotIn("<", island)
         payload = json.loads(island)
         self.assertEqual(payload["projectName"], "<script&")
