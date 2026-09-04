@@ -1,5 +1,3 @@
-    let lastFocusedElement = null;
-    let lastPersonFocusedElement = null;
     function projectMembers(project) {
       const names = String(project.team_member_names || '').split('、').map(name => name.trim()).filter(Boolean);
       let userIds = [];
