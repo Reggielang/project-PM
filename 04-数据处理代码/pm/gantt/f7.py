@@ -110,10 +110,32 @@ def _sequence_key(value: Any) -> tuple[int, tuple[int, ...], str]:
 
 
 def _milestone_key(value: Any) -> tuple[int, str]:
-    """Sort M1..M6 before non-standard milestone values."""
+    """Sort M1..M6 first; option values may append a title after the code."""
     text = str(value or "").strip()
-    match = re.fullmatch(r"[Mm](\d+)", text)
+    match = re.match(r"^[Mm](\d+)", text)
     return (int(match.group(1)), text) if match else (10**9, text)
+
+
+# Canonical milestone node titles. YiDa option values now carry the title
+# (e.g. "M1 - 工艺路线"), but instances saved before that edit still hold the
+# bare code, so both spellings are merged onto one canonical group label.
+MILESTONE_TITLES = {
+    "M1": "M1 - 工艺路线",
+    "M2": "M2 - 非临床研究",
+    "M3": "M3 - BE/临床研究",
+    "M4": "M4 - 技术转移",
+    "M5": "M5 - 递交申报",
+    "M6": "M6 - 获得批件",
+}
+
+
+def _milestone_display(value: Any) -> str:
+    """Map any spelling of one milestone node onto its canonical full title."""
+    text = str(value or "").strip()
+    match = re.match(r"^[Mm](\d+)", text)
+    if match:
+        return MILESTONE_TITLES.get(f"M{match.group(1)}", text)
+    return text
 
 
 def _is_other_work(value: Any) -> bool:
@@ -168,7 +190,7 @@ def _normalize_flat_f7_instance(instance: Mapping[str, Any]) -> dict[str, Any]:
         "project_name": project_code,
         "project_code": project_code,
         "milestone": milestone,
-        "task_group": milestone,
+        "task_group": _milestone_display(milestone),
         "task_name": task_name,
         "sequence": sequence,
         "deliverable": str(values.get(field["deliverable"]) or "").strip(),

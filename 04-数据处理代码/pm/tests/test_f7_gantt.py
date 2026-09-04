@@ -243,6 +243,40 @@ class F7GanttTests(unittest.TestCase):
         self.assertEqual(result["skipped_rows"], [])
         self.assertEqual(result["tasks"][0]["project_name"], "PM-001")
 
+    def test_orders_flat_milestones_with_appended_titles_by_code(self):
+        """Milestone options may append a node title after the code; keep numeric order."""
+        class FakeClient:
+            def fetch_definition(self, form_uuid):
+                return {"result": [
+                    {"fieldId": "selectField_mt2lm5uo", "componentName": "SelectField"},
+                ]}
+
+            def fetch_all(self, form_uuid):
+                def row(milestone, start):
+                    return {
+                        "inst_id": f"F7-{milestone}",
+                        "instance_value": [
+                            {"fieldId": "selectField_mt2lm5uo", "fieldData": {"value": "PA280-A"}},
+                            {"fieldId": "selectField_mtcrac0h", "fieldData": {"value": milestone}},
+                            {"fieldId": "textField_mtcrac0j", "fieldData": {"value": "1.1"}},
+                            {"fieldId": "selectField_mtcrac0m", "fieldData": {"value": "处方筛选"}},
+                            {"fieldId": "dateField_mtgjy18x", "fieldData": {"value": start}},
+                            {"fieldId": "dateField_mtgjy18y", "fieldData": {"value": "2026-03-01"}},
+                        ],
+                    }
+                return [
+                    row("M10-临床研究", "2026-02-01"),
+                    row("M2-制剂工艺开发", "2026-01-05"),
+                    row("M1-原料药药学研究", "2025-11-03"),
+                ]
+
+        result = fetch_f7_gantt_tasks(FakeClient())
+
+        self.assertEqual(
+            [task["task_group"] for task in result["tasks"]],
+            ["M1 - 工艺路线", "M2 - 非临床研究", "M10-临床研究"],
+        )
+
     def test_fetch_keeps_f7_subtable_order_when_dates_are_out_of_order(self):
         class FakeClient:
             def fetch_definition(self, form_uuid):

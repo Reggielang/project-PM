@@ -147,6 +147,7 @@ header{padding:18px 22px 12px}
   color:#fff;font-size:12px;font-weight:600;border-left:1px solid rgba(255,255,255,.6)}
 .prow{position:absolute;top:24px;height:28px;display:flex;align-items:center;padding-left:6px;
   color:#475569;font-size:12px;border-left:1px solid #dce5ef}
+.prow.m{justify-content:center;padding-left:0;font-size:11px;color:#94a3b8}
 .lrow{display:flex;align-items:center;gap:8px;height:var(--row);padding:0 10px;
   border-bottom:1px solid var(--grid);white-space:nowrap;overflow:hidden}
 .lrow.g{background:#f8fafc;font-weight:600;cursor:pointer}
@@ -201,7 +202,9 @@ footer{color:var(--muted);font-size:12px;padding:10px 22px;border-top:1px solid 
 <script>
 "use strict";
 var DATA = __PAYLOAD__;
-var PXD = {month:6.5, quarter:2.3, year:0.78};
+// Pixels per day per zoom: month/quarter cells land near ~100px, keeping the
+// whole plan on a short horizontal scroll instead of a very wide strip.
+var PXD = {month:3.4, quarter:1.15, year:0.78};
 var zoom = "month";
 var collapsed = {};
 
@@ -213,6 +216,8 @@ function d(iso){var p=iso.split("-");return Date.UTC(+p[0],+p[1]-1,+p[2]);}
 function days(a,b){return Math.round((b-a)/MS);}
 function addMonth(t,n){var x=new Date(t);return Date.UTC(x.getUTCFullYear(),x.getUTCMonth()+n,1);}
 function fmt(iso){var p=iso.split("-");return p[0]+"."+p[1]+"."+p[2];}
+function fmtRange(a,b){var fa=fmt(a),fb=fmt(b);
+  return fa.slice(0,4)===fb.slice(0,4)? fa+" — "+fb.slice(5) : fa+" — "+fb;}
 
 var planStart=d(DATA.planStart), planEnd=d(DATA.planEnd);
 // Pad the visible window to whole months around the plan range.
@@ -238,8 +243,10 @@ function periodSegs(){
     var y=new Date(t0).getUTCFullYear(),m=new Date(t0).getUTCMonth();var qm=m-(m%3);var s=Date.UTC(y,qm,1);
     while(s<endEx){var e=addMonth(s,3);segs.push({label:"Q"+(Math.floor(new Date(s).getUTCMonth()/3)+1),a:Math.max(s,t0),b:Math.min(e,endEx)});s=e;}
   }else{
-    var s=Date.UTC(new Date(t0).getUTCFullYear(),0,1);
-    while(s<endEx){var e=Date.UTC(new Date(s).getUTCFullYear()+1,0,1);segs.push({label:new Date(s).getUTCFullYear(),a:Math.max(s,t0),b:Math.min(e,endEx)});s=e;}
+    // Year zoom keeps the year bands on top and marks every month below, so a
+    // collapsed group bar still shows when its milestone completes.
+    var s=t0;while(s<endEx){var nm=addMonth(s,1);
+      segs.push({label:String(new Date(s).getUTCMonth()+1),a:Math.max(s,t0),b:Math.min(nm,endEx)});s=nm;}
   }
   return segs;
 }
@@ -259,14 +266,14 @@ function build(){
     el.style.left=xOf(seg.a)+"px";el.style.width=(xOf(seg.b)-xOf(seg.a))+"px";
     el.style.background=YC[i%YC.length];el.textContent=seg.label;ar.appendChild(el);});
   var ps=periodSegs();
-  ps.forEach(function(seg,i){var el=document.createElement("div");el.className="prow";
+  ps.forEach(function(seg,i){var el=document.createElement("div");el.className="prow"+(zoom==="year"?" m":"");
     el.style.left=xOf(seg.a)+"px";el.style.width=(xOf(seg.b)-xOf(seg.a))+"px";
     el.textContent=seg.label;ar.appendChild(el);});
   rp.appendChild(ar);
 
   // grid bands + vertical lines spanning the whole body height
   ps.forEach(function(seg,i){
-    if(i%2===1){var b=document.createElement("div");b.className="grid-band";
+    if(zoom!=="year" && i%2===1){var b=document.createElement("div");b.className="grid-band";
       b.style.left=xOf(seg.a)+"px";b.style.width=(xOf(seg.b)-xOf(seg.a))+"px";rp.appendChild(b);}
     var v=document.createElement("div");v.className="grid-v";v.style.left=xOf(seg.a)+"px";rp.appendChild(v);
   });
@@ -277,6 +284,7 @@ function build(){
     var isC=isCollapsed(g.name);
     // group header rows (left + right)
     var lg=document.createElement("div");lg.className="lrow g"+(isC?" collapsed":"");lg.dataset.g=gi;
+    lg.title=g.name;
     lg.innerHTML='<span class="tri">▾</span><span class="chip" style="background:'+g.color+'"></span><span class="tw">'+esc(g.name)+'</span><span class="owner">'+g.tasks.length+' 项</span>';
     lg.onclick=function(){collapsed[g.name]=!collapsed[g.name];build();};
     lp.appendChild(lg);
@@ -289,7 +297,7 @@ function build(){
 
     if(isC)return;
     g.tasks.forEach(function(t){
-      var lr=document.createElement("div");lr.className="lrow";
+      var lr=document.createElement("div");lr.className="lrow";lr.title=t.name;
       lr.innerHTML='<span class="chip" style="background:'+g.color+';opacity:.55"></span><span class="tw">'+esc(t.name)+'</span>'+(t.owner?'<span class="owner">'+esc(t.owner)+'</span>':'');
       lp.appendChild(lr);
       var rr=document.createElement("div");rr.className="rrow";
@@ -298,7 +306,7 @@ function build(){
       bar.style.left=xOf(bs)+"px";bar.style.width=Math.max(6,xOf(be+MS)-xOf(bs))+"px";
       var pct=parseInt((t.completion||"").replace(/[^0-9]/g,""),10);
       if(pct>0){var f=document.createElement("div");f.className="fill";f.style.width=Math.min(100,pct)+"%";bar.appendChild(f);}
-      if((xOf(be+MS)-xOf(bs))>=140){var lab=document.createElement("div");lab.className="lab";lab.textContent=fmt(t.start)+" — "+fmt(t.end);bar.appendChild(lab);}
+      if((xOf(be+MS)-xOf(bs))>=115){var lab=document.createElement("div");lab.className="lab";lab.textContent=fmtRange(t.start,t.end);bar.appendChild(lab);}
       bar.onmousemove=function(e){showTip(e,g.name,t);};
       bar.onmouseleave=hideTip;
       rr.appendChild(bar);rp.appendChild(rr);
