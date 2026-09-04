@@ -51,7 +51,7 @@ class _Connection:
 
 
 class PipelineSnapshotPersistenceTests(unittest.TestCase):
-    @patch("db.engine.get_conn")
+    @patch("db.engine.core.get_conn")
     def test_snapshot_is_published_only_after_project_and_milestone_inserts(self, get_conn):
         conn = _Connection()
         get_conn.return_value = conn
@@ -92,7 +92,7 @@ class PipelineSnapshotPersistenceTests(unittest.TestCase):
         self.assertIn("INSERT INTO `pipeline_milestone_snapshots`", statements[2])
         self.assertIn("SET `status`='PUBLISHED'", statements[3])
 
-    @patch("db.engine.get_conn")
+    @patch("db.engine.core.get_conn")
     def test_person_rows_are_bound_to_the_snapshot_sync_id(self, get_conn):
         conn = _Connection()
         get_conn.return_value = conn
@@ -133,7 +133,7 @@ class PipelineSnapshotPersistenceTests(unittest.TestCase):
         self.assertIn("pipeline_person_snapshots", person_insert[1])
         self.assertEqual(person_insert[2][0][0], "sync-002")
 
-    @patch("db.engine.get_conn")
+    @patch("db.engine.core.get_conn")
     def test_raw_rows_are_inserted_before_normalized_snapshot_rows(self, get_conn):
         conn = _Connection()
         get_conn.return_value = conn
@@ -169,7 +169,7 @@ class PipelineSnapshotPersistenceTests(unittest.TestCase):
         self.assertIn("pipeline_project_snapshots", statements[2])
         self.assertIn("pipeline_milestone_snapshots", statements[3])
 
-    @patch("db.engine.get_conn")
+    @patch("db.engine.core.get_conn")
     def test_upsert_person_directory_is_keyed_by_userid(self, get_conn):
         conn = _Connection()
         get_conn.return_value = conn
@@ -189,7 +189,7 @@ class PipelineSnapshotPersistenceTests(unittest.TestCase):
         self.assertIn("ON DUPLICATE KEY UPDATE", statement[1])
         self.assertIn("NO_LAB_DEPARTMENT", statement[1])
 
-    @patch("db.engine.get_conn")
+    @patch("db.engine.core.get_conn")
     def test_empty_project_snapshot_is_rejected_before_opening_a_connection(self, get_conn):
         with self.assertRaisesRegex(ValueError, "at least one project"):
             engine.save_pipeline_snapshot(
@@ -197,7 +197,7 @@ class PipelineSnapshotPersistenceTests(unittest.TestCase):
             )
         get_conn.assert_not_called()
 
-    @patch("db.engine.get_conn")
+    @patch("db.engine.core.get_conn")
     def test_raw_archive_count_mismatch_is_rejected_before_opening_connection(self, get_conn):
         with self.assertRaisesRegex(ValueError, "row count mismatch"):
             engine.save_pipeline_snapshot(
@@ -206,7 +206,7 @@ class PipelineSnapshotPersistenceTests(unittest.TestCase):
             )
         get_conn.assert_not_called()
 
-    @patch("db.engine.get_conn")
+    @patch("db.engine.core.get_conn")
     def test_raw_archive_can_be_read_by_sync_and_form(self, get_conn):
         conn = _Connection()
         conn.cursor_value.fetchall_value = [{"sync_id": "sync-004", "form_key": "F3"}]

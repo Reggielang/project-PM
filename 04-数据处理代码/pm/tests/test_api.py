@@ -34,9 +34,10 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn("iFrame", response.text)
         self.assertNotIn("X-Frame-Options", response.headers)
 
-    @patch("api.main.dashboard_auth_enabled", return_value=False)
-    @patch("api.main.engine.fetch_latest_pipeline_snapshot")
-    def test_pipeline_page_renders_latest_complete_snapshot_without_api_key(self, fetch_snapshot, _auth_enabled):
+    @patch("api.deps.dashboard_auth_enabled", return_value=False)
+    @patch("api.routes_pages.dashboard_auth_enabled", return_value=False)
+    @patch("api.routes_pages.engine.fetch_latest_pipeline_snapshot")
+    def test_pipeline_page_renders_latest_complete_snapshot_without_api_key(self, fetch_snapshot, _auth_enabled, _deps_auth_enabled):
         fetch_snapshot.return_value = {
             "run": {"sync_id": "sync-001", "quality_json": "{}"},
             "projects": [{
@@ -64,7 +65,7 @@ class ApiContractTests(unittest.TestCase):
         self.assertNotIn('data-page="pipeline-dashboard"', response.text)
         self.assertNotIn('API-001', response.text)
 
-    @patch("api.main.engine.fetch_latest_pipeline_snapshot")
+    @patch("api.routes_pipeline.engine.fetch_latest_pipeline_snapshot")
     def test_pipeline_ai_stream_requires_a_dashboard_session_before_reading_snapshot(self, fetch_snapshot):
         response = self.client.post("/pipeline/ai/stream", json={"question": "当前风险有哪些？"})
 
@@ -72,11 +73,11 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(response.json(), {"detail": "DingTalk authentication is required."})
         fetch_snapshot.assert_not_called()
 
-    @patch("api.main.engine.finish_ai_chat_run")
-    @patch("api.main.engine.create_ai_chat_run")
-    @patch("api.main.PipelineSnapshotAgent")
-    @patch("api.main.engine.fetch_latest_pipeline_snapshot")
-    @patch("api.main.dashboard_auth_enabled", return_value=False)
+    @patch("api.routes_pipeline.engine.finish_ai_chat_run")
+    @patch("api.routes_pipeline.engine.create_ai_chat_run")
+    @patch("api.routes_pipeline.PipelineSnapshotAgent")
+    @patch("api.routes_pipeline.engine.fetch_latest_pipeline_snapshot")
+    @patch("api.deps.dashboard_auth_enabled", return_value=False)
     def test_pipeline_ai_stream_returns_facts_then_incremental_answer(
         self, _auth_enabled, fetch_snapshot, agent_cls, create_audit, finish_audit
     ):
@@ -113,11 +114,11 @@ class ApiContractTests(unittest.TestCase):
         create_audit.assert_called_once()
         finish_audit.assert_called_once()
 
-    @patch("api.main.engine.finish_ai_chat_run")
-    @patch("api.main.engine.create_ai_chat_run")
-    @patch("api.main.PipelineSnapshotAgent")
-    @patch("api.main.engine.fetch_latest_pipeline_snapshot")
-    @patch("api.main.dashboard_auth_enabled", return_value=False)
+    @patch("api.routes_pipeline.engine.finish_ai_chat_run")
+    @patch("api.routes_pipeline.engine.create_ai_chat_run")
+    @patch("api.routes_pipeline.PipelineSnapshotAgent")
+    @patch("api.routes_pipeline.engine.fetch_latest_pipeline_snapshot")
+    @patch("api.deps.dashboard_auth_enabled", return_value=False)
     def test_pipeline_ai_stream_delegates_question_to_readonly_snapshot_agent(
         self, _auth_enabled, fetch_snapshot, agent_cls, create_audit, finish_audit
     ):
@@ -161,9 +162,9 @@ class ApiContractTests(unittest.TestCase):
         create_audit.assert_called_once()
         finish_audit.assert_called_once()
 
-    @patch("api.main.engine.create_pipeline_directive")
-    @patch("api.main.engine.fetch_latest_pipeline_snapshot", return_value={"run": {"sync_id": "sync-directive-001"}})
-    @patch("api.main.dashboard_auth_enabled", return_value=False)
+    @patch("api.routes_pipeline.engine.create_pipeline_directive")
+    @patch("api.routes_pipeline.engine.fetch_latest_pipeline_snapshot", return_value={"run": {"sync_id": "sync-directive-001"}})
+    @patch("api.deps.dashboard_auth_enabled", return_value=False)
     def test_pipeline_directive_is_saved_against_current_snapshot(
         self, _auth_enabled, fetch_snapshot, create_directive
     ):
@@ -175,9 +176,9 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(create_directive.call_args.args[0]["content"], "请优先核查红色成本预警。")
         fetch_snapshot.assert_called_once()
 
-    @patch("api.main.DASHBOARD_PERMISSION_CHECKER.has_permission", return_value=False)
-    @patch("api.main.session_from_request")
-    @patch("api.main.engine.fetch_latest_pipeline_snapshot")
+    @patch("api.deps.DASHBOARD_PERMISSION_CHECKER.has_permission", return_value=False)
+    @patch("api.deps.session_from_request")
+    @patch("api.routes_pages.engine.fetch_latest_pipeline_snapshot")
     def test_pipeline_page_denies_logged_in_user_without_dashboard_type(
         self, fetch_snapshot, session_from_request, has_permission
     ):
@@ -192,9 +193,9 @@ class ApiContractTests(unittest.TestCase):
         self.assertNotIn("API-001", response.text)
         fetch_snapshot.assert_not_called()
 
-    @patch("api.main.set_session_cookie")
-    @patch("api.main.DASHBOARD_PERMISSION_CHECKER.has_permission", return_value=True)
-    @patch("api.main.DingTalkSSOClient")
+    @patch("api.routes_auth.set_session_cookie")
+    @patch("api.deps.DASHBOARD_PERMISSION_CHECKER.has_permission", return_value=True)
+    @patch("api.deps.DingTalkSSOClient")
     def test_dingtalk_login_issues_session_after_dashboard_permission(
         self, sso_client_class, has_permission, set_session_cookie
     ):
@@ -210,10 +211,10 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(response.json(), {"userId": "user-001", "displayName": "张三"})
         set_session_cookie.assert_called_once()
 
-    @patch("api.main.dashboard_auth_enabled", return_value=True)
-    @patch("api.main.set_sso_state_cookie")
-    @patch("api.main.build_authorization_url", return_value="https://login.example.test/oauth2/auth?state=state-001")
-    @patch("api.main.create_sso_state", return_value="state-001")
+    @patch("api.routes_auth.dashboard_auth_enabled", return_value=True)
+    @patch("api.routes_auth.set_sso_state_cookie")
+    @patch("api.routes_auth.build_authorization_url", return_value="https://login.example.test/oauth2/auth?state=state-001")
+    @patch("api.routes_auth.create_sso_state", return_value="state-001")
     def test_dingtalk_browser_start_sets_state_and_redirects(
         self, create_state, build_url, set_state_cookie, _auth_enabled
     ):
@@ -225,9 +226,9 @@ class ApiContractTests(unittest.TestCase):
         build_url.assert_called_once_with("state-001")
         set_state_cookie.assert_called_once()
 
-    @patch("api.main.set_session_cookie")
-    @patch("api.main.clear_sso_state_cookie")
-    @patch("api.main._authenticate_dashboard_code")
+    @patch("api.routes_auth.set_session_cookie")
+    @patch("api.routes_auth.clear_sso_state_cookie")
+    @patch("api.routes_auth._authenticate_dashboard_code")
     def test_dingtalk_browser_callback_validates_state_and_issues_session(
         self, authenticate, clear_state_cookie, set_session_cookie
     ):
@@ -260,7 +261,7 @@ class ApiContractTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
 
-    @patch("api.main.engine.fetch_dashboard_snapshot_tables")
+    @patch("api.routes_pages.engine.fetch_dashboard_snapshot_tables")
     def test_dashboard_page_renders_live_kpi_and_tabs(self, fetch_tables):
         fetch_tables.return_value = {
             "kpi_overview": [{
@@ -301,7 +302,7 @@ class ApiContractTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 401)
 
-    @patch("api.main.engine.fetch_dashboard_snapshot_tables")
+    @patch("api.routes_jobs.engine.fetch_dashboard_snapshot_tables")
     def test_dashboard_snapshot_rows_returns_flat_rows(self, fetch_tables):
         fetch_tables.return_value = {
             "kpi_overview": [{"id": 1, "project_total": 139}],
@@ -324,7 +325,7 @@ class ApiContractTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 401)
 
-    @patch("api.main.engine.fetch_dashboard_snapshot_tables")
+    @patch("api.routes_jobs.engine.fetch_dashboard_snapshot_tables")
     def test_dashboard_snapshot_rows_hides_database_errors(self, fetch_tables):
         fetch_tables.side_effect = RuntimeError("database password must not leak")
 
@@ -335,7 +336,7 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json(), {"detail": "Dashboard snapshot is unavailable."})
 
-    @patch("api.main.engine.create_api_job")
+    @patch("api.routes_jobs.engine.create_api_job")
     def test_gantt_endpoint_enqueues_durable_job(self, create_api_job):
         create_api_job.return_value = ({"job_id": "gantt-job-001", "status": "QUEUED"}, True)
 
@@ -351,7 +352,7 @@ class ApiContractTests(unittest.TestCase):
             job_type="GANTT", project_code="AC051", idempotency_key=None
         )
 
-    @patch("api.main.engine.create_api_job")
+    @patch("api.routes_jobs.engine.create_api_job")
     def test_gantt_endpoint_keeps_all_project_behavior_without_a_body(self, create_api_job):
         create_api_job.return_value = ({"job_id": "gantt-job-001", "status": "QUEUED"}, True)
 
@@ -362,7 +363,7 @@ class ApiContractTests(unittest.TestCase):
             job_type="GANTT", project_code=None, idempotency_key=None
         )
 
-    @patch("api.main.engine.create_api_job")
+    @patch("api.routes_jobs.engine.create_api_job")
     def test_f7_export_endpoint_requires_one_project_code(self, create_api_job):
         create_api_job.return_value = ({"job_id": "f7-export-job-001", "status": "QUEUED"}, True)
 
@@ -417,7 +418,7 @@ class ApiContractTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 410)
 
-    @patch("api.main.engine.create_api_job")
+    @patch("api.routes_jobs.engine.create_api_job")
     def test_f7_task_backfill_requires_explicit_confirmation_and_only_enqueues(self, create_api_job):
         create_api_job.return_value = ({"job_id": "f7-backfill-job-001", "status": "QUEUED"}, True)
 
@@ -442,8 +443,8 @@ class ApiContractTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 422)
 
-    @patch("api.main.engine.fetch_gantt_chart_artifact")
-    @patch("api.main.engine.get_api_job")
+    @patch("api.routes_jobs.engine.fetch_gantt_chart_artifact")
+    @patch("api.routes_jobs.engine.get_api_job")
     def test_gantt_image_is_returned_from_database(self, get_api_job, fetch_artifact):
         get_api_job.return_value = {
             "job_id": "gantt-job-001",
@@ -469,8 +470,8 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(response.headers["content-type"], "image/png")
         self.assertEqual(response.content, b"\x89PNG\r\n\x1a\nmock-image")
 
-    @patch("api.main.engine.fetch_f7_export_artifact")
-    @patch("api.main.engine.get_api_job")
+    @patch("api.routes_jobs.engine.fetch_f7_export_artifact")
+    @patch("api.routes_jobs.engine.get_api_job")
     def test_f7_export_file_is_returned_only_after_success(self, get_api_job, fetch_artifact):
         payload = b"PK\x03\x04mock-xlsx"
         get_api_job.return_value = {
@@ -494,7 +495,7 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(response.content, payload)
         self.assertIn("F7-AC051.xlsx", response.headers["content-disposition"])
 
-    @patch("api.main.engine.create_api_job")
+    @patch("api.routes_jobs.engine.create_api_job")
     def test_report_enqueues_durable_job(self, create_api_job):
         create_api_job.return_value = ({"job_id": "job-001", "status": "QUEUED"}, True)
 
@@ -510,7 +511,7 @@ class ApiContractTests(unittest.TestCase):
             job_type="REPORT", period="weekly", dry_run=False, idempotency_key=None
         )
 
-    @patch("api.main.engine.create_api_job")
+    @patch("api.routes_jobs.engine.create_api_job")
     def test_dingtalk_report_enqueues_a_separate_durable_job(self, create_api_job):
         create_api_job.return_value = ({"job_id": "report-push-job-001", "status": "QUEUED"}, True)
 
@@ -526,7 +527,7 @@ class ApiContractTests(unittest.TestCase):
             job_type="REPORT_PUSH", period="weekly", dry_run=False, idempotency_key=None
         )
 
-    @patch("api.main.engine.create_api_job")
+    @patch("api.routes_jobs.engine.create_api_job")
     def test_dingtalk_gantt_enqueues_a_separate_durable_job(self, create_api_job):
         create_api_job.return_value = ({"job_id": "gantt-push-job-001", "status": "QUEUED"}, True)
 
@@ -542,8 +543,8 @@ class ApiContractTests(unittest.TestCase):
             job_type="GANTT_PUSH", project_code="AC051", idempotency_key=None
         )
 
-    @patch("api.main.engine.create_api_job")
-    @patch("api.main.engine.get_api_job")
+    @patch("api.routes_jobs.engine.create_api_job")
+    @patch("api.routes_jobs.engine.get_api_job")
     def test_dingtalk_delivery_retry_creates_a_retry_job(self, get_api_job, create_api_job):
         get_api_job.return_value = {"job_id": "report-push-job-001", "job_type": "REPORT_PUSH"}
         create_api_job.return_value = ({"job_id": "retry-job-001", "status": "QUEUED"}, True)

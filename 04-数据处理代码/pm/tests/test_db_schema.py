@@ -2,7 +2,7 @@
 import unittest
 from pathlib import Path
 
-from db.engine import _schema_statements
+from db.engine.core import _schema_statements
 
 
 class SchemaStatementTests(unittest.TestCase):

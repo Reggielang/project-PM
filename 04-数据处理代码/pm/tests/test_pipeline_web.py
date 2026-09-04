@@ -2,7 +2,18 @@
 from decimal import Decimal
 import unittest
 
-from pipeline.web import build_pipeline_payload, render_pipeline_page
+from pipeline import web as pipeline_web
+from pipeline.payload import build_pipeline_payload
+from pipeline.web import render_pipeline_page
+
+
+def _rendered_page(snapshot, served_at):
+    """Render the HTML plus every linked static asset, mirroring the browser view."""
+    html = render_pipeline_page(snapshot, served_at)
+    for name in pipeline_web.PIPELINE_STATIC_FILES:
+        content, _media_type = pipeline_web.read_pipeline_static(name)
+        html += content
+    return html
 
 
 class PipelineWebTests(unittest.TestCase):
@@ -306,8 +317,14 @@ class PipelineWebTests(unittest.TestCase):
         self.assertEqual(payload["people"]["memberRows"][0]["departmentName"], "化学研究一室")
 
     def test_render_contains_all_approved_dashboard_views_and_drilldown_surface(self):
-        html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
+        raw_html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
+        html = _rendered_page(self.snapshot, "2026-08-26T10:01:00+08:00")
 
+        self.assertIn('href="/pipeline/static/pipeline.css"', raw_html)
+        for name in ("pipeline-common.js", "pipeline-ai.js", "pipeline-dashboard.js"):
+            self.assertIn(f'src="/pipeline/static/{name}"', raw_html)
+        self.assertIn('window.__PIPELINE_DATA__ = {"available"', raw_html)
+        self.assertEqual(render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00").count('__PIPELINE_PAYLOAD__'), 0)
         for view in ("overview", "progress", "cost", "people", "issues", "risks"):
             self.assertIn(f'data-view="{view}"', html)
             self.assertIn(f'id="{view}"', html)
@@ -331,7 +348,7 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn('id="risk-system-rows"', html)
 
     def test_render_places_cost_context_before_risk_projects_and_exposes_sortable_people_linkage(self):
-        html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
+        html = _rendered_page(self.snapshot, "2026-08-26T10:01:00+08:00")
 
         overview = html[html.index('id="overview"'):html.index('id="progress"')]
         self.assertLess(overview.index('id="health-distribution"'), overview.index('id="focus-heading"'))
@@ -370,7 +387,7 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn('进度风险暂不可判定', html)
 
     def test_render_exposes_person_project_drilldown_and_keeps_department_content_outside_header(self):
-        html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
+        html = _rendered_page(self.snapshot, "2026-08-26T10:01:00+08:00")
 
         self.assertIn('id="person-dialog"', html)
         self.assertIn('data-person-key', html)
@@ -381,7 +398,7 @@ class PipelineWebTests(unittest.TestCase):
         )
 
     def test_render_uses_reference_typography_tokens_for_body_and_numbers(self):
-        html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
+        html = _rendered_page(self.snapshot, "2026-08-26T10:01:00+08:00")
 
         self.assertIn('--body: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", Arial, sans-serif;', html)
         self.assertIn('--number: "Bahnschrift", "DIN Alternate", "Segoe UI", "Microsoft YaHei UI", sans-serif;', html)
@@ -389,7 +406,7 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn('font: 760 34px/1 var(--number);', html)
 
     def test_render_uses_compact_reference_sidebar_with_svg_navigation_icons(self):
-        html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
+        html = _rendered_page(self.snapshot, "2026-08-26T10:01:00+08:00")
 
         self.assertIn('<aside class="sidebar" aria-label="研发管线管理导航">', html)
         self.assertIn('grid-template-columns:236px minmax(0,1fr)', html)
@@ -398,7 +415,7 @@ class PipelineWebTests(unittest.TestCase):
         self.assertIn('<small>数据快照</small>', html)
 
     def test_render_exposes_a_safe_right_side_ai_chat_drawer_without_new_sidebar_item(self):
-        html = render_pipeline_page(self.snapshot, "2026-08-26T10:01:00+08:00")
+        html = _rendered_page(self.snapshot, "2026-08-26T10:01:00+08:00")
 
         self.assertIn('id="open-ai-chat"', html)
         self.assertIn('id="ai-chat-drawer"', html)
