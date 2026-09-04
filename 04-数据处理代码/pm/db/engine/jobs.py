@@ -61,7 +61,7 @@ def get_api_job(job_id):
                 """
                 SELECT `job_id`, `job_type`, `status`, `period`, `dry_run`, `project_code`, `source_job_id`,
                        `source_instance_id`, `source_event`,
-                       `requested_by_user_id`, `report_id`, `result_json`,
+                       `requested_by_user_id`, `report_id`, `result_json`, `error_message`,
                        `created_at`, `started_at`, `completed_at`
                 FROM `api_jobs` WHERE `job_id`=%s
                 """,

@@ -137,3 +137,45 @@ class DingTalkRobotTests(unittest.TestCase):
             "fileName": "F7-AC051.xlsx",
             "fileType": "xlsx",
         })
+
+    @patch("dingtalk.robot.urlopen")
+    def test_sends_gantt_zip_as_sample_file_after_upload(self, urlopen):
+        urlopen.side_effect = [
+            _Response({"accessToken": "access-token"}),
+            _Response({"media_id": "@zip-media-id"}),
+            _Response({"processQueryKey": "file-message"}),
+        ]
+        client = DingTalkRobotClient({
+            "app_key": "app-key",
+            "app_secret": "app-secret",
+            "robot_code": "robot-code",
+            "recipient_user_ids": ("user-001",),
+        })
+
+        zip_bytes = b"PK" + bytes([3, 4]) + b"zipped-gantt"
+        result = client.send_file("PA280-A-甘特图.zip", zip_bytes, recipients=("user-001",), file_type="zip")
+
+        self.assertEqual(result, "file-message")
+        upload_request = urlopen.call_args_list[1].args[0]
+        self.assertIn(zip_bytes, upload_request.data)
+        self.assertIn(b"application/zip", upload_request.data)
+        self.assertIn(b'type=file', upload_request.full_url.encode("ascii"))
+        send_body = json.loads(urlopen.call_args_list[2].args[0].data.decode("utf-8"))
+        self.assertEqual(send_body["msgKey"], "sampleFile")
+        self.assertEqual(json.loads(send_body["msgParam"]), {
+            "mediaId": "@zip-media-id",
+            "fileName": "PA280-A-甘特图.zip",
+            "fileType": "zip",
+        })
+
+    def test_rejects_a_file_type_outside_the_dingtalk_whitelist(self):
+        """DingTalk's sampleFile only whitelists xlsx/pdf/zip/rar/doc/docx; html is not among them."""
+        client = DingTalkRobotClient({
+            "app_key": "app-key",
+            "app_secret": "app-secret",
+            "robot_code": "robot-code",
+            "recipient_user_ids": ("user-001",),
+        })
+
+        with self.assertRaisesRegex(DingTalkRobotError, "not supported"):
+            client.send_file("chart.html", b"<!doctype html>", file_type="html")

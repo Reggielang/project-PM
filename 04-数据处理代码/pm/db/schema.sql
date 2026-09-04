@@ -388,8 +388,10 @@ CREATE TABLE IF NOT EXISTS `api_jobs` (
   KEY `idx_job_report_id` (`report_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- Immutable PNG artifacts generated from F7 tasks. The image is stored with
--- its job and source-form identity so Docker rebuilds cannot lose it.
+-- Immutable Gantt artifacts generated from F7 tasks: the static PNG (kept for
+-- the image download route) and the interactive self-contained HTML page that
+-- GANTT_PUSH delivers. Both are stored with the job and source-form identity
+-- so Docker rebuilds cannot lose them.
 CREATE TABLE IF NOT EXISTS `gantt_chart_artifacts` (
   `chart_id` CHAR(36) NOT NULL,
   `job_id` CHAR(36) NOT NULL,
@@ -398,6 +400,8 @@ CREATE TABLE IF NOT EXISTS `gantt_chart_artifacts` (
   `source_form_uuid` VARCHAR(100) NOT NULL,
   `image_png` LONGBLOB NOT NULL,
   `image_sha256` CHAR(64) NOT NULL,
+  `html_blob` LONGBLOB NULL,
+  `html_sha256` CHAR(64) NULL,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`chart_id`),
   KEY `idx_gantt_job_created` (`job_id`, `created_at`)

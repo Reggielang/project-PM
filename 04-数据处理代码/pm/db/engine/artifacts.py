@@ -6,16 +6,18 @@ from . import core
 
 
 def save_gantt_chart_artifact(
-    *, chart_id, job_id, project_name, task_count, source_form_uuid, image_png
+    *, chart_id, job_id, project_name, task_count, source_form_uuid, image_png, html_blob
 ):
-    """Persist the immutable PNG bytes with a checksum for later authenticated download."""
+    """Persist the immutable PNG and interactive HTML bytes with checksums for delivery."""
     if not isinstance(image_png, bytes) or not image_png:
         raise ValueError("Gantt chart image must be non-empty PNG bytes.")
+    if not isinstance(html_blob, bytes) or not html_blob:
+        raise ValueError("Gantt chart HTML must be non-empty bytes.")
     sql = """
         INSERT INTO `gantt_chart_artifacts`
         (`chart_id`, `job_id`, `project_name`, `task_count`, `source_form_uuid`,
-         `image_png`, `image_sha256`)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+         `image_png`, `image_sha256`, `html_blob`, `html_sha256`)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON DUPLICATE KEY UPDATE `chart_id`=`chart_id`
     """
     values = [
@@ -26,6 +28,8 @@ def save_gantt_chart_artifact(
         source_form_uuid,
         image_png,
         hashlib.sha256(image_png).hexdigest(),
+        html_blob,
+        hashlib.sha256(html_blob).hexdigest(),
     ]
     conn = core.get_conn()
     try:
@@ -99,7 +103,8 @@ def fetch_gantt_chart_artifact(chart_id):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT `chart_id`, `job_id`, `project_name`, `image_png`, `image_sha256`
+                SELECT `chart_id`, `job_id`, `project_name`, `image_png`, `image_sha256`,
+                       `html_blob`, `html_sha256`
                 FROM `gantt_chart_artifacts` WHERE `chart_id`=%s
                 """,
                 [chart_id],

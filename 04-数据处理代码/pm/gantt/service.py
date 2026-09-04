@@ -1,4 +1,4 @@
-"""Generate and resolve persisted F7 Gantt-chart PNG artifacts."""
+"""Generate and resolve persisted F7 Gantt-chart PNG and interactive HTML artifacts."""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -6,9 +6,11 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from db import engine
+from errors import JobInputError
 from etl import build_client
 from gantt.f7 import fetch_f7_gantt_tasks
 from gantt.render import render_gantt_png_bytes
+from gantt.render_html import render_gantt_html_bytes
 
 
 def _project_name(task: dict[str, Any]) -> str:
@@ -25,7 +27,7 @@ def generate_f7_gantt_charts(
     project_code: str | None = None,
     client: Any | None = None,
 ) -> dict[str, Any]:
-    """Fetch F7 once and persist one PNG BLOB per project, optionally filtered by code."""
+    """Fetch F7 once and persist one PNG + interactive HTML BLOB per project, optionally filtered."""
     dataset = fetch_f7_gantt_tasks(client or build_client())
     selected_project = str(project_code or "").strip() or None
     skipped_rows = dataset["skipped_rows"]
@@ -53,12 +55,27 @@ def generate_f7_gantt_charts(
             task_count=len(tasks),
             source_form_uuid=dataset["source_form_uuid"],
             image_png=render_gantt_png_bytes(project_name, tasks),
+            html_blob=render_gantt_html_bytes(project_name, tasks),
         )
         charts.append({
             "chartId": chart_id,
             "projectName": project_name,
             "taskCount": len(tasks),
         })
+
+    if selected_project is not None and not charts:
+        # A targeted request that produces no chart must fail loudly instead of
+        # returning an empty success: the delivery step would then have nothing
+        # to send, which previously logged an identical job_succeeded line.
+        if skipped_rows:
+            raise JobInputError(
+                f"F7 项目「{selected_project}」有 {len(skipped_rows)} 行任务，但全部未通过"
+                "校验（缺少里程碑/工序/计划时间等），未能生成甘特图。"
+            )
+        raise JobInputError(
+            f"F7 中找不到项目「{selected_project}」；请核对项目代码是否与 F7"
+            "「关联项目」字段的值完全一致。"
+        )
 
     return {
         "sourceFormUuid": dataset["source_form_uuid"],

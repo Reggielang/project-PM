@@ -47,6 +47,7 @@ class F7GanttServiceTests(unittest.TestCase):
             self.assertEqual(call.kwargs["job_id"], "job-001")
             self.assertEqual(call.kwargs["source_form_uuid"], "F7")
             self.assertEqual(call.kwargs["image_png"][:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(call.kwargs["html_blob"][:15], b"<!doctype html>")
         self.assertEqual(
             [chart["chartId"] for chart in result["charts"]],
             [call.kwargs["chart_id"] for call in save_artifact.call_args_list],
@@ -88,6 +89,29 @@ class F7GanttServiceTests(unittest.TestCase):
         self.assertEqual(result["skippedRowCount"], 1)
         self.assertEqual(result["charts"][0]["projectName"], "AC051")
         self.assertEqual(save_artifact.call_count, 1)
+
+    @patch("gantt.service.engine.save_gantt_chart_artifact")
+    @patch("gantt.service.fetch_f7_gantt_tasks")
+    def test_missing_requested_project_fails_loudly(self, fetch_tasks, save_artifact):
+        # A wrong project code (here PA028-A vs the real PA280-A) must not report
+        # an empty success that hides the fact nothing was charted or delivered.
+        fetch_tasks.return_value = {
+            "source_form_uuid": "F7",
+            "skipped_rows": [],
+            "tasks": [
+                {
+                    "project_name": "PA280-A",
+                    "task_group": "工艺开发",
+                    "task_name": "中试放大",
+                    "planned_start": "2026-09-01",
+                    "planned_end": "2026-09-12",
+                },
+            ],
+        }
+
+        with self.assertRaises(ValueError):
+            generate_f7_gantt_charts("job-001", project_code="PA028-A", client=object())
+        save_artifact.assert_not_called()
 
 
 if __name__ == "__main__":

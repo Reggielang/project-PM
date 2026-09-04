@@ -1,15 +1,18 @@
-"""Auditable delivery of persisted PM reports and F7 PNG artifacts to DingTalk users."""
+"""Auditable delivery of persisted PM reports and F7 Gantt/report artifacts to DingTalk users."""
 from __future__ import annotations
 
 import hashlib
 import logging
 from collections import Counter
+from io import BytesIO
 from typing import Any
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from config import DINGTALK_ROBOT
 from db import engine
 from dingtalk.recipients import RecipientRoutes, resolve_recipient_routes
 from dingtalk.robot import DingTalkRobotClient, DingTalkRobotError
+from errors import JobInputError
 
 LOGGER = logging.getLogger(__name__)
 
@@ -45,6 +48,18 @@ def _delivery_summary(job_id: str) -> dict[str, Any]:
     }
 
 
+def _gantt_html_zip(project_name: str, html_bytes: bytes) -> bytes:
+    """Bundle the interactive HTML page for DingTalk's whitelisted file types.
+
+    ``sampleFile`` accepts only xlsx/pdf/zip/rar/doc/docx, so the self-contained
+    page is zipped; recipients extract it and open the HTML directly.
+    """
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
+        archive.writestr(f"{project_name}-甘特图.html", html_bytes)
+    return buffer.getvalue()
+
+
 def _send_record(
     client: DingTalkRobotClient,
     record: dict[str, Any],
@@ -64,10 +79,14 @@ def _send_record(
             artifact = engine.fetch_gantt_chart_artifact(record["artifact_key"])
             if artifact is None:
                 raise DingTalkRobotError("Gantt chart artifact is unavailable.")
-            if hashlib.sha256(artifact["image_png"]).hexdigest() != artifact["image_sha256"]:
+            html_blob = artifact.get("html_blob")
+            if not isinstance(html_blob, bytes) or hashlib.sha256(html_blob).hexdigest() != artifact.get("html_sha256"):
                 raise DingTalkRobotError("Gantt chart artifact integrity check failed.")
-            process_key = client.send_png(
-                f"gantt-{artifact['chart_id']}.png", artifact["image_png"], recipients=recipient
+            process_key = client.send_file(
+                f"{artifact['project_name']}-甘特图.zip",
+                _gantt_html_zip(artifact["project_name"], html_blob),
+                recipients=recipient,
+                file_type="zip",
             )
         elif record["delivery_type"] == "F7_EXPORT":
             artifact = engine.fetch_f7_export_artifact(record["artifact_key"])
@@ -143,10 +162,11 @@ def deliver_report(job_id: str, *, report: dict[str, Any]) -> dict[str, Any]:
 
 
 def deliver_gantt(job_id: str, *, gantt: dict[str, Any]) -> dict[str, Any]:
-    """Send each F7 PNG only to the YiDa recipients configured for its project."""
+    """Send each F7 interactive HTML Gantt file only to its project's YiDa recipients."""
     routes = resolve_recipient_routes()
     client = _new_client(())
     prepared: list[dict[str, Any]] = []
+    skipped_projects: list[str] = []
     for chart in gantt.get("charts") or []:
         chart_id = str(chart.get("chartId") or "")
         project_name = str(chart.get("projectName") or "").strip()
@@ -155,6 +175,8 @@ def deliver_gantt(job_id: str, *, gantt: dict[str, Any]) -> dict[str, Any]:
         recipients = routes.gantt_recipient_user_ids_by_project.get(project_name, ())
         if not recipients:
             LOGGER.info("dingtalk_gantt_skipped chart_id=%s project=%s reason=no_recipient_route", chart_id, project_name)
+            if project_name not in skipped_projects:
+                skipped_projects.append(project_name)
             continue
         for recipient in recipients:
             prepared.append(engine.create_dingtalk_delivery_log(
@@ -165,7 +187,19 @@ def deliver_gantt(job_id: str, *, gantt: dict[str, Any]) -> dict[str, Any]:
             ))
     for record in prepared:
         _send_record(client, record, report_title="", report_markdown="")
-    return _delivery_summary(job_id)
+    summary = _delivery_summary(job_id)
+    if summary["status"] == "EMPTY":
+        # Charts were generated but nothing reached anyone: the requested
+        # project(s) have no configured '甘特图' recipient route. Fail loudly so
+        # this stops recording a job_succeeded with an empty delivery. In
+        # all-project mode any project that did resolve a route produced a
+        # delivery row, so this only triggers when nobody was reachable at all.
+        detail = "、".join(skipped_projects) if skipped_projects else "（无可推送的甘特图）"
+        raise JobInputError(
+            f"甘特图已生成但未送达：项目「{detail}」在钉钉推送名单中没有配置"
+            "「甘特图」类型的收件人。请在“后台推送人ID”表单为该项目添加甘特图收件人后重试。"
+        )
+    return summary
 
 
 def deliver_f7_export(
