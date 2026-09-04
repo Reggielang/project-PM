@@ -16,7 +16,7 @@ LOGGER = logging.getLogger(__name__)
 
 def _fail_job(job, error_message):
     """Remove any partial artifacts this job produced, then record it as FAILED."""
-    if job["job_type"] in {"GANTT", "GANTT_PUSH"}:
+    if job["job_type"] in {"GANTT", "GANTT_PUSH", "GANTT_EXPORT_PUSH"}:
         # Image rows are meaningful only with a SUCCEEDED job result. Remove a
         # partial batch so a retried request cannot inherit stale charts.
         engine.delete_gantt_chart_artifacts(job["job_id"])
@@ -30,6 +30,13 @@ def _fail_job(job, error_message):
             )
         except Exception:
             LOGGER.exception("f7_export_failure_notice_failed job_id=%s", job["job_id"])
+    elif job["job_type"] == "GANTT_EXPORT_PUSH":
+        try:
+            dingtalk_service.deliver_gantt_export_failure(
+                job["job_id"], recipient_user_id=job.get("requested_by_user_id")
+            )
+        except Exception:
+            LOGGER.exception("gantt_export_failure_notice_failed job_id=%s", job["job_id"])
 
 
 def run_once():

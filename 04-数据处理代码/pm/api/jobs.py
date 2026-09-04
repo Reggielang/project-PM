@@ -78,6 +78,19 @@ def execute_job(job):
             "gantt": gantt,
             "delivery": dingtalk_service.deliver_gantt(job["job_id"], gantt=gantt),
         }
+    if job_type == "GANTT_EXPORT_PUSH":
+        # A DingTalk command: build one project's chart and send it only to the
+        # sender, never to the configured Gantt broadcast audience.
+        gantt = gantt_service.generate_f7_gantt_charts(
+            job["job_id"], project_code=job.get("project_code")
+        )
+        return {
+            "gantt": gantt,
+            "delivery": dingtalk_service.deliver_gantt_export(
+                job["job_id"], gantt=gantt,
+                recipient_user_id=job.get("requested_by_user_id"),
+            ),
+        }
     if job_type == "DINGTALK_RETRY":
         return dingtalk_service.retry_delivery(job["source_job_id"])
     raise ValueError(f"Unsupported job type: {job_type}")
