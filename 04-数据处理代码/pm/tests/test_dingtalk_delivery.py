@@ -2,13 +2,16 @@
 import hashlib
 import os
 import unittest
+from io import BytesIO
 from unittest.mock import patch
+from zipfile import ZipFile
 
 # Keep API authentication tests deterministic when unittest loads modules in another order.
 os.environ.setdefault("PM_API_KEY", "test-api-key")
 
 from dingtalk.service import deliver_gantt, deliver_report
 from dingtalk.recipients import RecipientRoutes
+from errors import JobInputError
 
 
 class DingTalkDeliveryTests(unittest.TestCase):
@@ -129,7 +132,7 @@ class DingTalkDeliveryTests(unittest.TestCase):
         )
         client = client_class.return_value
         client.recipients = ("user-001", "user-002")
-        client.send_png.side_effect = ["chart-message-1", "chart-message-2"]
+        client.send_file.side_effect = ["chart-message-1", "chart-message-2"]
         create_log.side_effect = [
             {
                 "delivery_id": "delivery-chart-1", "recipient_user_id": "user-001",
@@ -140,10 +143,10 @@ class DingTalkDeliveryTests(unittest.TestCase):
                 "delivery_type": "GANTT", "artifact_key": "chart-001", "status": "PENDING",
             },
         ]
-        image = b"\x89PNG\r\n\x1a\nchart"
+        html = b"<!doctype html>interactive-gantt"
         fetch_artifact.return_value = {
-            "chart_id": "chart-001", "image_png": image,
-            "image_sha256": hashlib.sha256(image).hexdigest(),
+            "chart_id": "chart-001", "project_name": "AC051",
+            "html_blob": html, "html_sha256": hashlib.sha256(html).hexdigest(),
         }
         fetch_logs.return_value = [{"status": "SENT"}, {"status": "SENT"}]
 
@@ -151,9 +154,16 @@ class DingTalkDeliveryTests(unittest.TestCase):
 
         self.assertEqual(result, {"status": "SENT", "total": 2, "sent": 2, "failed": 0, "unknown": 0})
         client.send_markdown.assert_not_called()
-        self.assertEqual(client.send_png.call_count, 2)
-        self.assertEqual(client.send_png.call_args_list[0].kwargs["recipients"], ("user-001",))
-        self.assertEqual(client.send_png.call_args_list[1].kwargs["recipients"], ("user-002",))
+        client.send_png.assert_not_called()
+        self.assertEqual(client.send_file.call_count, 2)
+        self.assertEqual(client.send_file.call_args_list[0].kwargs["recipients"], ("user-001",))
+        self.assertEqual(client.send_file.call_args_list[1].kwargs["recipients"], ("user-002",))
+        for call in client.send_file.call_args_list:
+            self.assertEqual(call.kwargs["file_type"], "zip")
+            self.assertEqual(call.args[0], "AC051-甘特图.zip")
+            with ZipFile(BytesIO(call.args[1])) as archive:
+                self.assertEqual(archive.namelist(), ["AC051-甘特图.html"])
+                self.assertEqual(archive.read("AC051-甘特图.html"), html)
         self.assertEqual(begin_delivery.call_count, 2)
         self.assertEqual(mark_sent.call_count, 2)
 
@@ -174,15 +184,15 @@ class DingTalkDeliveryTests(unittest.TestCase):
         )
         client = client_class.return_value
         client.recipients = ()
-        client.send_png.return_value = "chart-message"
+        client.send_file.return_value = "chart-message"
         create_log.return_value = {
             "delivery_id": "delivery-chart-1", "recipient_user_id": "chart-user-1",
             "delivery_type": "GANTT", "artifact_key": "chart-001", "status": "PENDING",
         }
-        image = b"\x89PNG\r\n\x1a\nchart"
+        html = b"<!doctype html>interactive-gantt"
         fetch_artifact.return_value = {
-            "chart_id": "chart-001", "image_png": image,
-            "image_sha256": hashlib.sha256(image).hexdigest(),
+            "chart_id": "chart-001", "project_name": "AC051",
+            "html_blob": html, "html_sha256": hashlib.sha256(html).hexdigest(),
         }
         fetch_logs.return_value = [{"status": "SENT"}]
 
@@ -192,7 +202,28 @@ class DingTalkDeliveryTests(unittest.TestCase):
         ]})
 
         self.assertEqual(result, {"status": "SENT", "total": 1, "sent": 1, "failed": 0, "unknown": 0})
-        client.send_png.assert_called_once()
+        client.send_file.assert_called_once()
         self.assertEqual(create_log.call_count, 1)
         self.assertEqual(begin_delivery.call_count, 1)
         self.assertEqual(mark_sent.call_count, 1)
+
+    @patch("dingtalk.service.engine.fetch_dingtalk_delivery_logs")
+    @patch("dingtalk.service.engine.create_dingtalk_delivery_log")
+    @patch("dingtalk.service.resolve_recipient_routes")
+    @patch("dingtalk.service.DingTalkRobotClient")
+    def test_gantt_push_fails_when_no_recipient_route_matches(
+        self, client_class, resolve_routes, create_log, fetch_logs
+    ):
+        """A generated chart that reaches nobody must fail, not report an empty success."""
+        resolve_routes.return_value = RecipientRoutes(
+            report_recipient_user_ids=(),
+            gantt_recipient_user_ids_by_project={"AC051": ("chart-user-1",)},
+        )
+        client_class.return_value.recipients = ()
+        fetch_logs.return_value = []
+
+        with self.assertRaises(JobInputError):
+            deliver_gantt("gantt-push-job-001", gantt={"charts": [
+                {"chartId": "chart-001", "projectName": "PA280-A"},
+            ]})
+        create_log.assert_not_called()

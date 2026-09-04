@@ -1,4 +1,4 @@
-"""Minimal DingTalk enterprise-robot client for Markdown, PNG and XLSX messages."""
+"""Minimal DingTalk enterprise-robot client for Markdown, PNG, XLSX and ZIP messages."""
 from __future__ import annotations
 
 import json
@@ -14,7 +14,17 @@ TOKEN_PATH = "/oauth2/accessToken"
 OTO_MESSAGE_PATH = "/robot/oToMessages/batchSend"
 MEDIA_UPLOAD_URL = "https://oapi.dingtalk.com/media/upload"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-XLSX_SIGNATURE = b"PK\x03\x04"
+ZIP_SIGNATURE = b"PK\x03\x04"
+
+# DingTalk's ``sampleFile`` whitelists fileType values; only these two are used.
+_FILE_SPECS = {
+    "xlsx": (
+        ZIP_SIGNATURE,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "F7 export artifact is not a valid XLSX file.",
+    ),
+    "zip": (ZIP_SIGNATURE, "application/zip", "Gantt file artifact is not a valid ZIP file."),
+}
 
 
 class DingTalkRobotError(RuntimeError):
@@ -173,15 +183,15 @@ class DingTalkRobotClient:
             "sampleImageMsg", {"photoURL": self._upload_png(file_name, image_png)}, recipients
         )
 
-    def _upload_file(self, file_name: str, file_bytes: bytes) -> str:
-        """Upload one XLSX from memory; no temporary file is retained locally."""
-        if not file_name.strip() or not isinstance(file_bytes, bytes) or not file_bytes.startswith(XLSX_SIGNATURE):
-            raise DingTalkRobotError("F7 export artifact is not a valid XLSX file.")
+    def _upload_file(self, file_name: str, file_bytes: bytes, *, content_type: str, signature: bytes, error: str) -> str:
+        """Upload one file from memory; no temporary file is retained locally."""
+        if not file_name.strip() or not isinstance(file_bytes, bytes) or not file_bytes.startswith(signature):
+            raise DingTalkRobotError(error)
         boundary = f"----pm-dingtalk-{uuid4().hex}"
         body = b"".join((
             f"--{boundary}\r\n".encode("ascii"),
             f'Content-Disposition: form-data; name="media"; filename="{file_name}"\r\n'.encode("utf-8"),
-            b"Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n",
+            f"Content-Type: {content_type}\r\n\r\n".encode("ascii"),
             file_bytes,
             f"\r\n--{boundary}--\r\n".encode("ascii"),
         ))
@@ -207,12 +217,23 @@ class DingTalkRobotClient:
         return media_id
 
     def send_file(
-        self, file_name: str, file_bytes: bytes, *, recipients: tuple[str, ...] | None = None
+        self,
+        file_name: str,
+        file_bytes: bytes,
+        *,
+        recipients: tuple[str, ...] | None = None,
+        file_type: str = "xlsx",
     ) -> str:
-        """Upload and send one XLSX as a documented ``sampleFile`` message."""
-        media_id = self._upload_file(file_name, file_bytes)
+        """Upload and send one XLSX or ZIP file as a documented ``sampleFile`` message."""
+        spec = _FILE_SPECS.get(file_type)
+        if spec is None:
+            raise DingTalkRobotError("DingTalk file message type is not supported.")
+        signature, content_type, error = spec
+        media_id = self._upload_file(
+            file_name, file_bytes, content_type=content_type, signature=signature, error=error
+        )
         return self._post_message(
             "sampleFile",
-            {"mediaId": media_id, "fileName": file_name, "fileType": "xlsx"},
+            {"mediaId": media_id, "fileName": file_name, "fileType": file_type},
             recipients,
         )

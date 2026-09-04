@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from api.jobs import execute_job
 from api.worker import run_once
+from errors import JobInputError
 
 
 class JobExecutionTests(unittest.TestCase):
@@ -189,6 +190,22 @@ class JobExecutionTests(unittest.TestCase):
 
         delete_artifacts.assert_called_once_with("gantt-job-001")
         fail_job.assert_called_once_with("gantt-job-001", error_message="Job execution failed.")
+
+    @patch("api.worker.engine.fail_api_job")
+    @patch("api.worker.engine.delete_gantt_chart_artifacts")
+    @patch("api.worker.execute_job", side_effect=JobInputError("F7 中找不到项目「PA028-A」"))
+    @patch("api.worker.engine.claim_next_api_job")
+    def test_input_error_stores_the_safe_reason_for_polling(
+        self, claim_job, execute_job_mock, delete_artifacts, fail_job
+    ):
+        claim_job.return_value = {"job_id": "gantt-push-001", "job_type": "GANTT_PUSH"}
+
+        self.assertTrue(run_once())
+
+        delete_artifacts.assert_called_once_with("gantt-push-001")
+        fail_job.assert_called_once_with(
+            "gantt-push-001", error_message="F7 中找不到项目「PA028-A」"
+        )
 
     @patch("api.worker.engine.delete_f7_export_artifacts")
     @patch("api.worker.engine.fail_api_job")

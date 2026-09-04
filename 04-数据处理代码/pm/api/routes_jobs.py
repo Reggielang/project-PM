@@ -212,7 +212,12 @@ def queue_dingtalk_gantt(
 
 @router.get("/api/v1/jobs/{job_id}", dependencies=[Depends(require_api_key)])
 def get_job(job_id: str):
-    """Poll a job without exposing internal failure details or raw task metadata."""
+    """Poll a job; expose only the vetted, caller-safe failure reason, if any.
+
+    ``error_message`` is written solely by the worker: either the fixed generic
+    string for unexpected exceptions or a ``JobInputError`` message that repeats
+    only the caller's own input, so returning it leaks no source-system detail.
+    """
     job = engine.get_api_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
@@ -225,6 +230,7 @@ def get_job(job_id: str):
         "reportId": job["report_id"],
         "projectCode": job.get("project_code"),
         "sourceJobId": job.get("source_job_id"),
+        "errorMessage": job.get("error_message"),
         "createdAt": _to_iso(job["created_at"]),
         "startedAt": _to_iso(job["started_at"]),
         "completedAt": _to_iso(job["completed_at"]),
@@ -317,6 +323,7 @@ def get_gantt_chart_job(job_id: str):
         "jobId": job["job_id"],
         "status": job["status"],
         "projectCode": job.get("project_code"),
+        "errorMessage": job.get("error_message"),
         "createdAt": _to_iso(job["created_at"]),
         "startedAt": _to_iso(job["started_at"]),
         "completedAt": _to_iso(job["completed_at"]),
