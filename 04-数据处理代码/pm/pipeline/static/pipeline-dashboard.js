@@ -108,8 +108,11 @@
       $('modal-chips').innerHTML = '<span class="tag tag-blue">' + esc(project.project_code) + '</span><span class="tag">' + esc(project.project_type) + '</span><span class="tag">' + esc(project.project_status) + '</span>' + projectHealthTag(project);
       const detail = (label, value) => '<div class="detail"><label>' + esc(label) + '</label><b title="' + esc(value) + '">' + esc(value) + '</b></div>';
       const cost = (label, value) => '<div class="cost-item"><label>' + esc(label) + '</label><b>' + esc(value) + '</b></div>';
-      const milestones = (project.milestones || []).map(item => '<div class="milestone ' + (number(item.is_completed) ? 'done' : '') + ' ' + (number(item.is_current) ? 'current' : '') + '"><i class="mile-dot"></i><span>' + esc(item.milestone_name) + (number(item.is_current) ? '（下一个）' : '') + '</span><span class="mile-date">' + esc(displayDate(item.target_date)) + '</span></div>').join('');
-      const completedMilestones = (project.milestones || []).filter(item => number(item.is_completed)).length;
+      const milestoneList = project.milestones || [];
+      const milestoneState = item => number(item.is_completed) ? 'done' : (number(item.is_current) ? 'current' : '');
+      const milestoneSegments = milestoneList.map(item => '<i class="seg ' + milestoneState(item) + '" title="' + esc(text(item.milestone_name) + ' · ' + displayDate(item.target_date)) + '"></i>').join('');
+      const milestoneAxis = milestoneList.map(item => '<span class="' + milestoneState(item) + '">' + esc(item.milestone_name) + (number(item.is_current) ? '（下一个）' : '') + '</span>').join('');
+      const completedMilestones = milestoneList.filter(item => number(item.is_completed)).length;
       $('modal-body').innerHTML =
         '<div class="detail-grid">' +
         detail('项目编码', project.project_code) + detail('项目类型', project.project_type) +
@@ -123,7 +126,7 @@
          cost('累计差额（万元）', signedMoney(project.overspend_yuan)) +
         cost('预算使用率', rate(project.budget_usage_rate)) + '</div>' +
         '<h3 class="modal-section">最近一次项目更新</h3><p class="update">填报周期：' + esc(project.latest_update_period) + '\n改进措施：' + esc(project.latest_corrective_action) + '</p>' +
-        '<h3 class="modal-section">项目节点进度</h3><p class="update">已完成 ' + completedMilestones + ' / ' + number((project.milestones || []).length) + ' 个节点；第一个未完成节点为下一节点。</p><div class="milestones milestone-flow">' + (milestones || '<p class="update">尚未配置项目计划节点。</p>') + '</div>' +
+        '<h3 class="modal-section">项目节点进度</h3><p class="update">已完成 ' + completedMilestones + ' / ' + number(milestoneList.length) + ' 个节点；第一个未完成节点为下一节点。</p>' + (milestoneList.length ? '<div class="milestone-progress"><div class="milestone-bar" role="img" aria-label="项目节点进度，已完成 ' + completedMilestones + ' / ' + milestoneList.length + ' 个节点">' + milestoneSegments + '</div><div class="milestone-axis">' + milestoneAxis + '</div></div>' : '<p class="update">尚未配置项目计划节点。</p>') +
         '<p class="source-note">页面展示最近一次同步的数据。数据更新时间：' + esc(displayDateTime((data.sync || {}).publishedAt)) + '。</p>';
       $('project-dialog').classList.add('open');
       $('project-dialog').setAttribute('aria-hidden', 'false');
