@@ -46,6 +46,15 @@ function makeEnv(bridgeData, presetStorage, ai) {
     fetch(url, options) {
       const body = options && options.body ? JSON.parse(options.body) : null;
       calls.push({ url, method: (options && options.method) || 'GET', body });
+      if (String(url).indexOf('/api/ai/analysis') === 0) {
+        /* 只读缓存的接口：默认「这一页还没人分析过」，用例要测命中就给 ai.stored。 */
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve(
+            ai && ai.stored ? { content: ai.stored, at: ai.storedAt || null } : { content: null, at: null }),
+        });
+      }
       if (url === '/api/ai/analyze') {
         if (ai && ai.fail) {
           return Promise.resolve({
@@ -297,6 +306,26 @@ test('科室未解析时明确提示，而不是显示为可见全部', () => {
 /* ---- 身份展示 ---- */
 
 /* 模拟页头那段 DOM：<span class="ctl">角色 <select id="selRole"></select></span> */
+test('「恢复内置数据」只给管理员看', () => {
+  const page = '<div><button class="btn" onclick="doImport()">导入</button> ' +
+    '<button class="btn gh" onclick="resetImport()">恢复内置数据</button></div>';
+  const env = makeEnv(clone(BASE));          // 角色是科室主任，不是管理员
+  env.sandbox.pgData = () => page;
+  withBoard(env);
+  const html = env.sandbox.pgData();
+  assert.strictEqual(html.indexOf('恢复内置数据'), -1, '底单在服务器上，这按钮对别人只是误导');
+  assert.ok(html.indexOf('doImport()') >= 0, '同一行别的按钮不受影响');
+});
+
+test('管理员仍然看得到「恢复内置数据」', () => {
+  const data = clone(BASE);
+  data.bootstrap.role = 'Admin';
+  const env = makeEnv(data);
+  env.sandbox.pgData = () => '<div><button class="btn gh" onclick="resetImport()">恢复内置数据</button></div>';
+  withBoard(env);
+  assert.ok(env.sandbox.pgData().indexOf('恢复内置数据') >= 0);
+});
+
 function headerWithRoleSelector() {
   const labelText = { nodeType: 3, nodeValue: '角色 ' };
   const select = { nodeType: 1, id: 'selRole' };
@@ -488,6 +517,22 @@ function withBoard(env) {
 }
 
 const aiCalls = (env) => env.calls.filter((c) => c.url === '/api/ai/analyze');
+const cacheCalls = (env) => env.calls.filter((c) => String(c.url).indexOf('/api/ai/analysis') === 0);
+
+/* 渲染一次面板：第一次渲染停在「读取中…」，等读缓存返回后再取一次 HTML 才是最终样子。
+   分析只由「重新分析」触发，所以用例里要真调模型就接着调 reanalyze。 */
+async function paint(env, key, gen) {
+  env.sandbox.aiBox(key, gen);
+  await tick();
+  return env.sandbox.aiBox(key, gen);
+}
+
+async function reanalyze(env, key, gen) {
+  await paint(env, key, gen);
+  env.sandbox.__aiReanalyze(key);
+  await tick();
+  return env.sandbox.aiBox(key, gen);
+}
 
 test('AI 配置不再从本地读取，也不再随看板写回服务端', () => {
   const env = makeEnv(clone(BASE), { pmc_ai: JSON.stringify({ url: 'http://localhost:11434' }) });
@@ -504,16 +549,61 @@ test('AI 设置按钮被摘掉，点击入口随之失效', () => {
   assert.strictEqual(removed, true, 'AI设置按钮应从页头移除');
 });
 
-test('面板打开即自动触发一次分析，不需要人点按钮', async () => {
+test('渲染只读缓存，绝不触发分析——切页面也算渲染', async () => {
   const env = makeEnv(clone(BASE), null, { content: '整体状况：进度落后。' });
   withBoard(env);
   assert.strictEqual(aiCalls(env).length, 0, '打桩后 DOMContentLoaded 本身不应触发 AI');
 
-  env.sandbox.aiBox('overview');
-  await tick();
-  assert.strictEqual(aiCalls(env).length, 1);
-  assert.strictEqual(aiCalls(env)[0].body.prompt, 'prompt-of-overview');
-  assert.strictEqual(aiCalls(env)[0].body.refresh, false);
+  await paint(env, 'overview', () => RULE_HTML);
+  await paint(env, 'overview', () => RULE_HTML);   // 又渲染一次：切筛选、切回来都算
+  await paint(env, 'cost', () => RULE_HTML);
+  assert.strictEqual(aiCalls(env).length, 0, '渲染路径一次都不该调模型');
+  assert.strictEqual(cacheCalls(env).length, 2, '每页读一次缓存，读完记状态，不会反复读');
+});
+
+test('这一页还没有结论时用规则引擎兜底，并指路「重新分析」', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withBoard(env);
+  const html = await paint(env, 'cost', () => RULE_HTML);
+  assert.ok(html.indexOf('WT2206(178%)') >= 0, '规则引擎结论照常展示，面板不留白');
+  assert.ok(html.indexOf('>规则引擎<') >= 0, '徽标说明这段不是 AI 写的');
+  assert.ok(html.indexOf('本页还没有 AI 结论') >= 0);
+  assert.ok(html.indexOf('重新分析') >= 0, '得让人知道去哪儿生成');
+  assert.strictEqual(aiCalls(env).length, 0);
+});
+
+test('有上次的结论就直接显示，连模型都不用碰', async () => {
+  const env = makeEnv(clone(BASE), null, { stored: '上次的结论：进度落后。', storedAt: '2026-09-16T01:23:00+00:00' });
+  withBoard(env);
+  const html = await paint(env, 'progress', () => RULE_HTML);
+  assert.strictEqual(env.sandbox.AICACHE.progress, '上次的结论：进度落后。');
+  assert.ok(html.indexOf('上次的结论：进度落后。') >= 0, '正文是缓存那一份');
+  assert.ok(/分析于 \d\d-\d\d \d\d:\d\d/.test(html), '结论会一直用到下次重新分析，不标时间看不出新旧');
+  assert.strictEqual(aiCalls(env).length, 0);
+});
+
+test('缓存里的结论按看板同一口径转义并保留换行', async () => {
+  const env = makeEnv(clone(BASE), null, { stored: '结论一\n**加粗**<img src=x>' });
+  withBoard(env);
+  env.sandbox.esc = (text) => String(text)
+    .replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  await paint(env, 'cost', () => RULE_HTML);
+  assert.strictEqual(env.sandbox.AICACHE.cost, '结论一<br>加粗&lt;img src=x&gt;',
+    '看板的 runAI 是 esc + <br>，读缓存这条路得对齐，否则换行塌掉、标签还会被当 HTML 执行');
+});
+
+test('换截止月要重读缓存，不能把上个月的结论留在面板上', async () => {
+  const env = makeEnv(clone(BASE), null, { stored: '结论', storedAt: '2026-09-16T01:23:00+00:00' });
+  withBoard(env);
+  env.sandbox.S = { asOf: '2026-06' };
+  await paint(env, 'cost', () => RULE_HTML);
+  assert.strictEqual(cacheCalls(env).length, 1);
+
+  env.sandbox.S.asOf = '2026-07';
+  env.sandbox.AICACHE = {};     // 看板切月时会清 AICACHE，桥接层的状态得跟着重来
+  await paint(env, 'cost', () => RULE_HTML);
+  assert.strictEqual(cacheCalls(env).length, 2, '新月份是另一份结论，得重新读');
+  assert.ok(cacheCalls(env)[1].url.indexOf('asOf=2026-07') > 0);
 });
 
 /* 规则引擎结论：看板在 aiBox(key, gen) 里以 thunk 形式交给桥接层。 */
@@ -525,8 +615,7 @@ test('prompt 带上本页规则引擎要点，模型才有颗粒度可讲', asyn
   const env = makeEnv(clone(BASE), null, { content: '结论' });
   withBoard(env);
   env.sandbox.aiFacts = () => '【口径】截止月 2026-09；可见项目 75 个。';
-  env.sandbox.aiBox('cost', () => RULE_HTML);
-  await tick();
+  await reanalyze(env, 'cost', () => RULE_HTML);
   const prompt = aiCalls(env)[0].body.prompt;
   assert.ok(prompt.indexOf('【「成本分析」页要点】') >= 0, '要点要标明是哪一页');
   assert.ok(prompt.indexOf('WT2206(178%)') >= 0, '项目号这种颗粒度必须带进去');
@@ -539,9 +628,8 @@ test('prompt 带上本页规则引擎要点，模型才有颗粒度可讲', asyn
 test('六个页签的 prompt 各不相同，不会共用一段口径摘要', async () => {
   const env = makeEnv(clone(BASE), null, { content: '结论' });
   withBoard(env);
-  env.sandbox.aiBox('cost', () => RULE_HTML);
-  env.sandbox.aiBox('risk', () => '<div>风险要点</div>');
-  await tick();
+  await reanalyze(env, 'cost', () => RULE_HTML);
+  await reanalyze(env, 'risk', () => '<div>风险要点</div>');
   const prompts = aiCalls(env).map((c) => c.body.prompt);
   assert.strictEqual(prompts.length, 2);
   assert.ok(prompts[0].indexOf('WT2206(178%)') >= 0);
@@ -551,108 +639,89 @@ test('六个页签的 prompt 各不相同，不会共用一段口径摘要', asy
 test('拿不到本页要点时退回看板原来那版 prompt', async () => {
   const env = makeEnv(clone(BASE), null, { content: '结论' });
   withBoard(env);
-  env.sandbox.aiBox('cost');
-  await tick();
+  await reanalyze(env, 'cost');
   assert.strictEqual(aiCalls(env)[0].body.prompt, 'prompt-of-cost');
 });
 
 test('规则引擎生成器抛错时不带要点，也不影响分析', async () => {
   const env = makeEnv(clone(BASE), null, { content: '结论' });
   withBoard(env);
-  env.sandbox.aiBox('cost', () => { throw new Error('boom'); });
-  await tick();
+  await reanalyze(env, 'cost', () => { throw new Error('boom'); });
   assert.strictEqual(aiCalls(env).length, 1);
   assert.strictEqual(aiCalls(env)[0].body.prompt, 'prompt-of-cost');
 });
 
-test('分析失败后立即重渲染一次，面板不会一直停在「分析中…」', async () => {
+test('分析失败后补一次渲染，面板不会一直停在「分析中…」', async () => {
   const env = makeEnv(clone(BASE), null, { fail: '模型服务不可达或超时' });
   const state = withBoard(env);
+  await paint(env, 'cost', () => RULE_HTML);
   const before = state.renders;
-  env.sandbox.aiBox('cost');
-  await tick();
-  assert.strictEqual(state.renders, before + 1, '看板的 runAI 失败不刷，得由桥接层补一次');
+  await reanalyze(env, 'cost', () => RULE_HTML);
+  assert.strictEqual(state.renders, before + 2,
+    '开跑时刷一次（画成「分析中…」），失败时看板不刷，得由桥接层再补一次');
 });
 
 test('模型不可用时用规则引擎结论兜底，并说明来源', async () => {
   const env = makeEnv(clone(BASE), null, { fail: '模型服务不可达或超时' });
   withBoard(env);
-  env.sandbox.aiBox('cost', () => RULE_HTML);
-  await tick();
-  const html = env.sandbox.aiBox('cost', () => RULE_HTML);
+  const html = await reanalyze(env, 'cost', () => RULE_HTML);
   assert.ok(html.indexOf('WT2206(178%)') >= 0, '应显示规则引擎结论');
   assert.ok(html.indexOf('>规则引擎<') >= 0, '徽标要说明来源是规则引擎');
   assert.ok(html.indexOf('AI 分析暂不可用') >= 0, '不静默降级');
 });
 
-test('面板重新渲染不会重复打模型，即使结论还没回来', async () => {
-  const env = makeEnv(clone(BASE), null, { content: '结论' });
-  withBoard(env);
-  env.sandbox.aiBox('overview');
-  env.sandbox.aiBox('overview');
-  env.sandbox.aiBox('overview');
-  await tick();
-  assert.strictEqual(aiCalls(env).length, 1, '同一次分析只应发一个请求');
-});
-
-test('拿到结论后面板渲染 AI 正文，且不再自动重算', async () => {
+test('拿到结论后面板渲染 AI 正文，之后怎么切都不再调模型', async () => {
   const env = makeEnv(clone(BASE), null, { content: '整体状况：进度落后。' });
   withBoard(env);
-  env.sandbox.aiBox('overview');
-  await tick();
+  const html = await reanalyze(env, 'overview', () => RULE_HTML);
   assert.strictEqual(env.sandbox.AICACHE.overview, '整体状况：进度落后。');
-
-  const html = env.sandbox.aiBox('overview');
   assert.ok(html.indexOf('整体状况：进度落后。') >= 0, '应渲染 AI 正文');
   assert.ok(html.indexOf('规则引擎') < 0, '不应再出现规则引擎字样');
-  await tick();
+
+  await paint(env, 'overview', () => RULE_HTML);
+  await paint(env, 'overview', () => RULE_HTML);
   assert.strictEqual(aiCalls(env).length, 1, '已有结论不应再触发');
 });
 
 test('模型输出的 markdown 加粗被剥掉，看板不会显示 ** 号', async () => {
   const env = makeEnv(clone(BASE), null, { content: '1. **启动分级追赶**：PMO 牵头\n## 小结' });
   withBoard(env);
-  env.sandbox.aiBox('progress');
-  await tick();
+  await reanalyze(env, 'progress', () => RULE_HTML);
   assert.strictEqual(env.sandbox.AICACHE.progress, '1. 启动分级追赶：PMO 牵头\n小结');
 });
 
 test('模型不可用时给出明确提示，且不会每次渲染都重打', async () => {
   const env = makeEnv(clone(BASE), null, { fail: '模型服务不可达或超时' });
   withBoard(env);
-  const first = env.sandbox.aiBox('cost');
-  await tick();
+  await reanalyze(env, 'cost', () => RULE_HTML);
   assert.strictEqual(aiCalls(env).length, 1);
 
-  const html = env.sandbox.aiBox('cost');
-  assert.ok(html.indexOf('AI 不可用') >= 0 || first.indexOf('分析中') >= 0);
-  assert.ok(html.indexOf('暂时不可用') >= 0, '失败后应给出可读提示');
-  await tick();
+  const html = await paint(env, 'cost', () => RULE_HTML);
+  assert.ok(html.indexOf('暂不可用') >= 0, '失败后应给出可读提示');
+  await paint(env, 'cost', () => RULE_HTML);
   assert.strictEqual(aiCalls(env).length, 1, '服务挂着时不应反复重打');
 });
 
-test('手动「重新分析」会绕过服务端缓存重算', async () => {
+test('只有点「重新分析」才调模型，且要求服务端跳过缓存', async () => {
   const env = makeEnv(clone(BASE), null, { content: '结论' });
   withBoard(env);
-  env.sandbox.aiBox('risk');
-  await tick();
-  env.sandbox.__aiReanalyze('risk');
-  await tick();
+  await paint(env, 'risk', () => RULE_HTML);
+  assert.strictEqual(aiCalls(env).length, 0, '渲染阶段不调模型');
+
+  await reanalyze(env, 'risk', () => RULE_HTML);
   const calls = aiCalls(env);
-  assert.strictEqual(calls.length, 2);
-  assert.strictEqual(calls[0].body.refresh, false);
-  assert.strictEqual(calls[1].body.refresh, true, '手动重算应要求服务端跳过缓存');
+  assert.strictEqual(calls.length, 1);
+  assert.ok(calls[0].body.prompt.indexOf('【「风险预警」页要点】') >= 0, '走的还是带要点的 prompt');
+  assert.strictEqual(calls[0].body.refresh, true, '带 refresh 服务端才会重算，否则又回缓存');
 });
 
 test('失败后手动重试仍然可用', async () => {
   const env = makeEnv(clone(BASE), null, { fail: '模型服务不可达或超时' });
   withBoard(env);
-  env.sandbox.aiBox('issues');
-  await tick();
+  await reanalyze(env, 'issues', () => RULE_HTML);
   assert.strictEqual(aiCalls(env).length, 1);
-  env.sandbox.__aiReanalyze('issues');
-  await tick();
-  assert.strictEqual(aiCalls(env).length, 2);
+  await reanalyze(env, 'issues', () => RULE_HTML);
+  assert.strictEqual(aiCalls(env).length, 2, '失败态不该把重试一起锁死');
 });
 
 /* ---- AI 明细段 ---- */
@@ -685,8 +754,7 @@ function withData(env, extra) {
 test('明细段把项目逐行给模型，要点里被截断的名单有地方可查', async () => {
   const env = makeEnv(clone(BASE), null, { content: '结论' });
   withData(env);
-  env.sandbox.aiBox('cost', () => RULE_HTML);
-  await tick();
+  await reanalyze(env, 'cost', () => RULE_HTML);
   const prompt = aiCalls(env)[0].body.prompt;
   assert.ok(prompt.indexOf('【明细】') >= 0);
   assert.ok(prompt.indexOf('WT2206|硫代硫酸钠注射液|化学研究一室|杨琳|已获批|100|12.3|20') >= 0,
@@ -698,8 +766,7 @@ test('明细走看板的可见范围函数，不把越权项目塞进 prompt', a
   const env = makeEnv(clone(BASE), null, { content: '结论' });
   const data = withData(env, { role: '科室主任', dept: '化学研究一室' });
   env.sandbox.visProjects = () => [data.projects[0]];    // 看板按科室过滤后只剩一个
-  env.sandbox.aiBox('cost', () => RULE_HTML);
-  await tick();
+  await reanalyze(env, 'cost', () => RULE_HTML);
   const prompt = aiCalls(env)[0].body.prompt;
   assert.ok(prompt.indexOf('WT2206') >= 0);
   assert.strictEqual(prompt.indexOf('FC181'), -1, '读 D.projects 就会漏出别的科室的项目');
@@ -708,10 +775,8 @@ test('明细走看板的可见范围函数，不把越权项目塞进 prompt', a
 test('问题页与风险页的明细带责任人和原始描述', async () => {
   const env = makeEnv(clone(BASE), null, { content: '结论' });
   withData(env);
-  env.sandbox.aiBox('issues', () => '<div>问题要点</div>');
-  await tick();
-  env.sandbox.aiBox('risk', () => '<div>风险要点</div>');
-  await tick();
+  await reanalyze(env, 'issues', () => '<div>问题要点</div>');
+  await reanalyze(env, 'risk', () => '<div>风险要点</div>');
   const [issues, risk] = aiCalls(env).map((c) => c.body.prompt);
   assert.ok(issues.indexOf('FC181|进度|高|张瑜1|化学研究二室|未闭环|2026-09|设备交付延迟') >= 0);
   assert.ok(risk.indexOf('FC181|设备交付进度|-|-|-|张瑜1|化学研究二室|未处理|滞后') >= 0);
@@ -721,8 +786,7 @@ test('人员页明细给科室与人员，科室主任只看本科室', async ()
   const env = makeEnv(clone(BASE), null, { content: '结论' });
   const data = withData(env, { role: '科室主任', dept: '化学研究一室' });
   env.sandbox.visProjects = () => [data.projects[0]];
-  env.sandbox.aiBox('staff', () => '<div>人员要点</div>');
-  await tick();
+  await reanalyze(env, 'staff', () => '<div>人员要点</div>');
   const prompt = aiCalls(env)[0].body.prompt;
   assert.ok(prompt.indexOf('【科室】科室|人数|主任') >= 0);
   assert.ok(prompt.indexOf('化学研究一室|27|王五') >= 0);
@@ -736,8 +800,7 @@ test('明细按行截断，prompt 总长不越过服务端 8000 上限', async (
   const many = [];
   for (let i = 0; i < 400; i += 1) many.push(Object.assign({}, data.projects[0], { code: 'P' + i }));
   env.sandbox.visProjects = () => many;
-  env.sandbox.aiBox('cost', () => RULE_HTML);
-  await tick();
+  await reanalyze(env, 'cost', () => RULE_HTML);
   const prompt = aiCalls(env)[0].body.prompt;
   assert.ok(prompt.length <= 8000, '超了服务端是 422，整个面板会直接失败，实际 ' + prompt.length);
   assert.ok(prompt.indexOf('此处到第') >= 0, '截断要说清楚');
@@ -747,8 +810,7 @@ test('明细按行截断，prompt 总长不越过服务端 8000 上限', async (
 test('看板数据还没注入时不带明细段，prompt 照样发得出去', async () => {
   const env = makeEnv(clone(BASE), null, { content: '结论' });
   withBoard(env);
-  env.sandbox.aiBox('cost', () => RULE_HTML);
-  await tick();
+  await reanalyze(env, 'cost', () => RULE_HTML);
   const prompt = aiCalls(env)[0].body.prompt;
   assert.strictEqual(prompt.indexOf('【明细】'), -1);
   assert.ok(prompt.indexOf('WT2206(178%)') >= 0, '要点段不受影响');
@@ -758,35 +820,28 @@ test('分析请求带上页签和截止月，缓存键才能跨数据变动复�
   const env = makeEnv(clone(BASE), null, { content: '结论' });
   withBoard(env);
   env.sandbox.S = { asOf: '2026-06' };
-  env.sandbox.aiBox('cost', () => RULE_HTML);
-  await tick();
+  await reanalyze(env, 'cost', () => RULE_HTML);
   const body = aiCalls(env)[0].body;
   assert.strictEqual(body.page, 'cost');
   assert.strictEqual(body.asOf, '2026-06');
-  assert.strictEqual(body.refresh, false);
+  assert.strictEqual(body.refresh, true);
 });
 
-test('点「重新分析」才带 refresh，页签与月份照带', async () => {
+test('读缓存用的页签与截止月，和写缓存是同一把钥匙', async () => {
   const env = makeEnv(clone(BASE), null, { content: '结论' });
   withBoard(env);
   env.sandbox.S = { asOf: '2026-06' };
-  env.sandbox.aiBox('risk', () => RULE_HTML);
-  await tick();
-  env.sandbox.__aiReanalyze('risk');
-  await tick();
-  const calls = aiCalls(env);
-  assert.strictEqual(calls[1].body.refresh, true);
-  assert.strictEqual(calls[1].body.page, 'risk');
-  assert.strictEqual(calls[1].body.asOf, '2026-06');
+  await paint(env, 'risk', () => RULE_HTML);
+  const url = cacheCalls(env)[0].url;
+  assert.ok(url.indexOf('page=risk') > 0, url);
+  assert.ok(url.indexOf('asOf=2026-06') > 0, url);
 });
 
-test('面板标出结论是什么时候分析的', async () => {
+test('刚算出来的结论也标上分析时间', async () => {
   const env = makeEnv(clone(BASE), null, { content: '结论', at: '2026-09-16T01:23:00+00:00' });
   withBoard(env);
-  env.sandbox.aiBox('cost', () => RULE_HTML);
-  await tick();
-  const html = env.sandbox.aiBox('cost', () => RULE_HTML);
-  assert.ok(html.indexOf('分析于 ') >= 0, '结论会一直用到下次重新分析，不标时间看不出新旧');
+  const html = await reanalyze(env, 'cost', () => RULE_HTML);
+  assert.ok(/分析于 \d\d-\d\d \d\d:\d\d/.test(html), '结论会一直用到下次重新分析，不标时间看不出新旧');
 });
 
 /* ---- 成本底单金额对齐项目主数据 ---- */

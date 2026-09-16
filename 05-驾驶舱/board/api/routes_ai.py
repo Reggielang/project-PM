@@ -45,19 +45,21 @@ class AnalyzeRequest(BaseModel):
     as_of: str | None = Field(default=None, alias="asOf", max_length=16)
 
 
-def _cache_key(body: AnalyzeRequest, identity) -> str:
-    if body.page:
+def _cache_key(page: str | None, as_of: str | None, prompt: str, identity) -> str:
+    """键里只有「页签 + 截止月 + 可见范围」，不含数据——数据改了不换键，
+    所以切页面读到的是上次那份结论，只有「重新分析」才会重算。"""
+    if page:
         seed = "\n".join([
             config.AI_MODEL,
-            body.page,
-            body.as_of or "",
+            page,
+            as_of or "",
             identity.scope or "",
             identity.department or "",
             identity.person or "",
         ])
     else:
         # 没带页签的调用（早期前端、手工调试）退回按 prompt 摘要缓存。
-        seed = config.AI_MODEL + "\n" + body.prompt
+        seed = config.AI_MODEL + "\n" + prompt
     return CACHE_PREFIX + hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
 
 
@@ -68,6 +70,21 @@ def _cached(key: str) -> dict | None:
         if isinstance(content, str) and content.strip():
             return payload
     return None
+
+
+@router.get("/api/ai/analysis")
+def cached_analysis(request: Request, page: str, asOf: str = ""):  # noqa: N803 - 前端按看板字段名传参
+    """只读上次的结论，**任何情况下都不调模型**。
+
+    看板每次 render 都会走 aiBox，切页面、改筛选都算一次。这个接口让面板
+    默认拿缓存显示，把「要不要花钱重算」这个决定留给用户点「重新分析」。
+    """
+    principal, grant = require_grant(request)
+    key = _cache_key(page, asOf, "", board_identity(principal, grant))
+    cached = _cached(key)
+    if not cached:
+        return {"content": None, "at": None}
+    return {"content": cached["content"], "at": cached.get("at")}
 
 
 @router.post("/api/ai/analyze")
@@ -81,7 +98,7 @@ def analyze(request: Request, body: AnalyzeRequest):
             detail="服务端未配置 AI 服务。",
         )
 
-    key = _cache_key(body, board_identity(principal, grant))
+    key = _cache_key(body.page, body.as_of, body.prompt, board_identity(principal, grant))
     if not body.refresh:
         cached = _cached(key)
         if cached:
