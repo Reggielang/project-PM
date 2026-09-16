@@ -261,6 +261,22 @@
     return input;
   }
 
+  var COST_DATASET = '成本底单';
+  /* 成本底单除项目代码外就这四列，见看板的 IMPMAP['成本底单']。 */
+  var COST_FIELDS = ['totB', 'totS', 'yrB', 'yrS'];
+
+  function alignCost(rows) {
+    var projects = {};
+    ((window.D || {}).projects || []).forEach(function (item) { projects[item.code] = item; });
+    return rows.map(function (row) {
+      var source = projects[row.code];
+      if (!source) return row;      // 成本底单里更细的成本代码（CR287、MT002-1 这类）原样保留
+      var merged = Object.assign({}, row);
+      COST_FIELDS.forEach(function (field) { merged[field] = source[field]; });
+      return merged;
+    });
+  }
+
   function applyPermissions() {
     window.isAll = function () { return !!FLAGS.viewAll; };
     window.canEdit = function () { return !!FLAGS.edit; };
@@ -326,6 +342,18 @@
       };
     }
 
+    var nativeCsvForType = window.csvForType;
+    if (nativeCsvForType) {
+      window.csvForType = function (type, rows) {
+        /* 成本底单和项目主数据底单各存了一份金额，口径定为项目主数据为准。
+           库里的历史缺口已由 scripts/sync_cost_from_projects.py 补齐，但双击编辑
+           改的是编辑覆盖层（只落 D.projects）、导入项目主数据换的也只有 D.projects，
+           成本底单那份不会跟着动——所以导出时按项目代码再对齐一次，两张表才不会又岔开。 */
+        if (type === COST_DATASET) rows = alignCost(rows || (window.D || {}).cost || []);
+        return nativeCsvForType.call(this, type, rows);
+      };
+    }
+
     var nativeDl = window.dl;
     if (nativeDl) {
       window.dl = function (name, text, mime) {
@@ -361,10 +389,20 @@
     staff: '人员效率', issues: '问题闭环', risk: '风险预警'
   };
   var AI_STATE = {};      // key -> 'running' | 'failed'；有结论时以 AICACHE 为准
+  var AI_AT = {};         // key -> 分析时间（服务端给的 ISO 串）；结论会跨数据变动复用，得让人看出新旧
   var AI_RULE = {};       // key -> { html, text }：本页的规则引擎结论，text 当 prompt 的数据段
   var AI_FACTS_LIMIT = 4000;
   var activeAIKey = null;
   var forceNextAI = false;
+
+  function shortTime(iso) {
+    /* 结论会一直用到下次「重新分析」，不标时间就看不出它是哪天算的。 */
+    if (!iso) return '';
+    var when = new Date(iso);
+    if (isNaN(when.getTime())) return '';
+    var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    return (when.getMonth() + 1) + '-' + pad(when.getDate()) + ' ' + pad(when.getHours()) + ':' + pad(when.getMinutes());
+  }
 
   function cleanAI(text) {
     /* 模型会输出 markdown 加粗与标题，看板只做转义 + 换行，** 会原样显示。 */
@@ -536,7 +574,14 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ prompt: buildPrompt(key, String(prompt || '')), refresh: force })
+      body: JSON.stringify({
+        prompt: buildPrompt(key, String(prompt || '')),
+        refresh: force,
+        /* 缓存键用「页签 + 截止月 + 可见范围」在服务端算，跟数据无关：
+           进页面读上次的结论，不重新调模型；点「重新分析」才带 refresh=true 重算。 */
+        page: key || null,
+        asOf: (window.S || {}).asOf || null
+      })
     }).then(function (response) {
       if (!response.ok) {
         return response.json().catch(function () { return {}; }).then(function (payload) {
@@ -547,7 +592,10 @@
     }).then(function (result) {
       var content = cleanAI(result.content);
       if (!content) throw new Error('AI 没有返回内容');
-      if (key) delete AI_STATE[key];    // 有结论就以 AICACHE 为准，别再拦住重算
+      if (key) {
+        delete AI_STATE[key];    // 有结论就以 AICACHE 为准，别再拦住重算
+        AI_AT[key] = result.at || '';
+      }
       return content;
     }).catch(function (error) {
       /* 记成失败，避免服务不可用时每次 render 都重打一遍。手动「重新分析」仍可重试。 */
@@ -571,12 +619,15 @@
 
     var failed = state === 'failed';
     var pill = content ? 'AI 分析' : (failed ? (rule ? '规则引擎' : 'AI 不可用') : '分析中…');
+    var stamp = content ? shortTime(AI_AT[key]) : '';
     var body = content || (failed
       ? (rule
         ? rule.html + '<div class="sm muted" style="margin-top:6px">AI 分析暂不可用，以上是规则引擎按同一份数据给出的结论；可点右侧「重新分析」重试。</div>'
         : 'AI 分析暂时不可用，可点右侧「重新分析」重试。')
       : '正在按本页数据调用 AI，约需数秒…');
-    return '<div class="ai"><h4>🔎 AI 分析结论 <span class="pill">' + pill + '</span><span class="sp"></span>' +
+    return '<div class="ai"><h4>🔎 AI 分析结论 <span class="pill">' + pill + '</span>' +
+      (stamp ? '<span class="sm muted" style="margin-left:8px;font-weight:400">分析于 ' + stamp + '</span>' : '') +
+      '<span class="sp"></span>' +
       '<button class="btn gh" style="padding:3px 9px;font-size:11px" onclick="__aiReanalyze(\'' + key + '\')">重新分析</button></h4>' +
       '<div class="body">' + body + '</div></div>';
   }

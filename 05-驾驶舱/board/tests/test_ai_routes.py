@@ -13,7 +13,8 @@ import config
 from ai import client as ai_client
 from api import deps, routes_ai
 from api.main import app
-from auth.permissions import PERM_VIEW_ALL, BoardGrant
+from auth.identity import DepartmentResolver
+from auth.permissions import PERM_VIEW_ALL, PERM_VIEW_DEPT, BoardGrant
 from auth.session import SESSION_COOKIE_NAME, Principal, encode_session
 from tests.conftest import TEST_SECRET
 from tests.test_api import FakeDirectory
@@ -97,7 +98,10 @@ def test_analyze_returns_the_model_output_and_caches_it(client, monkeypatch, fak
 
     response = client.post("/api/ai/analyze", json={"prompt": "分析项目总览"})
     assert response.status_code == 200
-    assert response.json() == {"content": "整体状况：进度落后。\n1. PMO 牵头追赶。", "cached": False}
+    body = response.json()
+    assert body["content"] == "整体状况：进度落后。\n1. PMO 牵头追赶。"
+    assert body["cached"] is False
+    assert body["at"], "要带上分析时间，面板靠它标明结论是哪天算的"
     assert calls == ["分析项目总览"]
     assert len(fake_engine.saved) == 1
 
@@ -109,7 +113,8 @@ def test_same_prompt_hits_the_cache_and_skips_the_model(client, monkeypatch, fak
 
     client.post("/api/ai/analyze", json={"prompt": "同一份数据"})
     second = client.post("/api/ai/analyze", json={"prompt": "同一份数据"})
-    assert second.json() == {"content": "结论", "cached": True}
+    assert second.json()["content"] == "结论"
+    assert second.json()["cached"] is True
     assert calls == ["同一份数据"], "第二次不应再打模型"
 
 
@@ -130,8 +135,64 @@ def test_refresh_bypasses_the_cache(client, monkeypatch, fake_engine):
 
     client.post("/api/ai/analyze", json={"prompt": "同一份数据"})
     forced = client.post("/api/ai/analyze", json={"prompt": "同一份数据", "refresh": True})
-    assert forced.json() == {"content": "结论", "cached": False}
+    assert forced.json()["cached"] is False
     assert calls == ["同一份数据", "同一份数据"]
+
+
+def test_data_changes_do_not_invalidate_the_cache(client, monkeypatch, fake_engine):
+    """核心诉求：底单改了、编辑了一行，进页面读的还是上次那份结论，不重新调模型。"""
+    _login(client, monkeypatch)
+    calls = []
+    _use_model(monkeypatch, "结论", calls)
+
+    first = {"prompt": "【成本分析】要点…SU083-A 1120.1%", "page": "cost", "asOf": "2026-06"}
+    client.post("/api/ai/analyze", json=first)
+    # 同一页同一个月，但数据变了 —— prompt 完全不同
+    changed = {"prompt": "【成本分析】要点…SU083-A 998.0%（改过预算）", "page": "cost", "asOf": "2026-06"}
+    second = client.post("/api/ai/analyze", json=changed)
+
+    assert second.json()["cached"] is True
+    assert calls == ["【成本分析】要点…SU083-A 1120.1%"], "数据变动不该触发重算"
+    assert len(fake_engine.saved) == 1
+
+
+def test_reanalyze_overwrites_the_cached_conclusion(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch)
+    calls = []
+    _use_model(monkeypatch, "结论", calls)
+    body = {"prompt": "要点", "page": "cost", "asOf": "2026-06"}
+    client.post("/api/ai/analyze", json=body)
+    client.post("/api/ai/analyze", json=dict(body, refresh=True))
+    assert len(calls) == 2
+    assert len(fake_engine.saved) == 1, "重新分析应覆盖同一个键，不是另存一份"
+
+
+def test_each_page_and_month_caches_separately(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch)
+    calls = []
+    _use_model(monkeypatch, "结论", calls)
+    client.post("/api/ai/analyze", json={"prompt": "p", "page": "cost", "asOf": "2026-06"})
+    client.post("/api/ai/analyze", json={"prompt": "p", "page": "risk", "asOf": "2026-06"})
+    client.post("/api/ai/analyze", json={"prompt": "p", "page": "cost", "asOf": "2026-07"})
+    assert len(fake_engine.saved) == 3, "页签、截止月各自一份结论"
+    assert len(calls) == 3
+
+
+def test_visible_scope_comes_from_the_server_not_the_request(client, monkeypatch, fake_engine):
+    """可见范围若能由前端左右，改个参数就能读到别人范围内的结论。"""
+    _login(client, monkeypatch)
+    _use_model(monkeypatch, "全所结论")
+    client.post("/api/ai/analyze", json={"prompt": "p", "page": "cost", "asOf": "2026-06"})
+    key_all = next(iter(fake_engine.saved))
+
+    # 换一个只能看本科室的人，同样的页签与月份
+    fake_engine.saved.clear()
+    _login(client, monkeypatch, permissions=(PERM_VIEW_DEPT,))
+    monkeypatch.setattr(deps, "DEPARTMENTS", DepartmentResolver(resolver=lambda ids: [
+        {"user_id": next(iter(ids)), "department_name": "化学研究一室", "lookup_status": "OK"}]))
+    client.post("/api/ai/analyze", json={"prompt": "p", "page": "cost", "asOf": "2026-06"})
+    key_dept = next(iter(fake_engine.saved))
+    assert key_dept != key_all, "可见范围不同的人不能共用一份结论"
 
 
 def test_unconfigured_ai_reports_503_not_a_model_error(client, monkeypatch, fake_engine):

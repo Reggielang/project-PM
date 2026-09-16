@@ -57,7 +57,7 @@ function makeEnv(bridgeData, presetStorage, ai) {
         return Promise.resolve({
           ok: true,
           status: 200,
-          json: () => Promise.resolve({ content: (ai && ai.content) || 'AI 结论' }),
+          json: () => Promise.resolve({ content: (ai && ai.content) || 'AI 结论', at: ai && ai.at }),
         });
       }
       return Promise.resolve({
@@ -752,6 +752,94 @@ test('看板数据还没注入时不带明细段，prompt 照样发得出去', a
   const prompt = aiCalls(env)[0].body.prompt;
   assert.strictEqual(prompt.indexOf('【明细】'), -1);
   assert.ok(prompt.indexOf('WT2206(178%)') >= 0, '要点段不受影响');
+});
+
+test('分析请求带上页签和截止月，缓存键才能跨数据变动复用', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withBoard(env);
+  env.sandbox.S = { asOf: '2026-06' };
+  env.sandbox.aiBox('cost', () => RULE_HTML);
+  await tick();
+  const body = aiCalls(env)[0].body;
+  assert.strictEqual(body.page, 'cost');
+  assert.strictEqual(body.asOf, '2026-06');
+  assert.strictEqual(body.refresh, false);
+});
+
+test('点「重新分析」才带 refresh，页签与月份照带', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withBoard(env);
+  env.sandbox.S = { asOf: '2026-06' };
+  env.sandbox.aiBox('risk', () => RULE_HTML);
+  await tick();
+  env.sandbox.__aiReanalyze('risk');
+  await tick();
+  const calls = aiCalls(env);
+  assert.strictEqual(calls[1].body.refresh, true);
+  assert.strictEqual(calls[1].body.page, 'risk');
+  assert.strictEqual(calls[1].body.asOf, '2026-06');
+});
+
+test('面板标出结论是什么时候分析的', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论', at: '2026-09-16T01:23:00+00:00' });
+  withBoard(env);
+  env.sandbox.aiBox('cost', () => RULE_HTML);
+  await tick();
+  const html = env.sandbox.aiBox('cost', () => RULE_HTML);
+  assert.ok(html.indexOf('分析于 ') >= 0, '结论会一直用到下次重新分析，不标时间看不出新旧');
+});
+
+/* ---- 成本底单金额对齐项目主数据 ---- */
+
+function withExport(env, projects, cost) {
+  env.sandbox.D = { projects: projects, cost: cost };
+  env.sandbox.csvForType = (type, rows) => JSON.stringify({ type: type, rows: rows });
+  env.sandbox.__fire('DOMContentLoaded');
+  return () => JSON.parse(env.sandbox.csvForType('成本底单', env.sandbox.D.cost)).rows;
+}
+
+test('导出成本底单时金额列取自项目主数据，两张底单对得上', () => {
+  const env = makeEnv(clone(BASE));
+  const rows = withExport(env,
+    [{ code: 'HY-2003-A', totB: 1944, totS: 1798.22, yrB: null, yrS: 397.54 }],
+    [{ code: 'HY-2003-A', totB: null, totS: 1798.22, yrB: null, yrS: 397.54 }])();
+  assert.strictEqual(rows[0].totB, 1944, '成本底单缺的立项总预算要从项目主数据补上');
+});
+
+test('页面双击改过预算后，导出的成本底单跟着变', () => {
+  const env = makeEnv(clone(BASE));
+  const projects = [{ code: 'FC181', totB: 2801, totS: 4161.92, yrB: 128.38, yrS: 280.02 }];
+  const exported = withExport(env, projects,
+    [{ code: 'FC181', totB: 2801, totS: 4161.92, yrB: 128.38, yrS: 280.02 }]);
+  projects[0].totB = 3200;    /* 编辑覆盖层只落在 D.projects 上 */
+  assert.strictEqual(exported()[0].totB, 3200);
+});
+
+test('成本底单里项目主数据没有的成本代码原样保留', () => {
+  const env = makeEnv(clone(BASE));
+  const rows = withExport(env,
+    [{ code: 'CR287/CA288', totB: 23764.23 }],
+    [{ code: 'CR287', totB: 13976.17, totS: 45.68 }])();
+  assert.strictEqual(rows[0].code, 'CR287');
+  assert.strictEqual(rows[0].totB, 13976.17, '拆分记的成本行不能被合并项目的预算盖掉');
+});
+
+test('其它底单的导出不受影响', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.D = { projects: [{ code: 'A', totB: 1 }], cost: [] };
+  let seen = null;
+  env.sandbox.csvForType = (type, rows) => { seen = rows; return ''; };
+  env.sandbox.__fire('DOMContentLoaded');
+  const original = [{ code: 'A', totB: 999 }];
+  env.sandbox.csvForType('项目主数据底单', original);
+  assert.strictEqual(seen, original, '非成本底单应原样透传');
+});
+
+test('看板数据还没注入时导出不报错', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.csvForType = (type, rows) => JSON.stringify(rows);
+  env.sandbox.__fire('DOMContentLoaded');
+  assert.strictEqual(env.sandbox.csvForType('成本底单'), '[]');
 });
 
 async function main() {
