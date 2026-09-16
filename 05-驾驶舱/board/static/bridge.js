@@ -286,6 +286,18 @@
       notify('数据已存放在服务器，无法一键恢复内置数据；如需回退请重新导入底单。');
     };
 
+    /* 「恢复内置数据」只给管理员看。底单已经在服务器上，这个按钮对别人只剩下误导，
+       留着像个人人都能按的清库开关。按钮是拼在 HTML 串里的（看板没给它 id），
+       在页函数出口摘掉这一颗，比渲染完再扫 DOM 稳。 */
+    var nativePgData = window.pgData;
+    if (nativePgData) {
+      window.pgData = function () {
+        var html = nativePgData.apply(this, arguments);
+        if (BOOT.role === 'Admin') return html;
+        return html.replace(/<button[^>]*resetImport\(\)[^>]*>[\s\S]*?<\/button>/, '');
+      };
+    }
+
     var nativeDoImport = window.doImport;
     window.doImport = function () {
       if (!FLAGS.importExport) { notify('没有「导入 / 导出底单」权限，无法导入。'); return; }
@@ -390,6 +402,7 @@
   };
   var AI_STATE = {};      // key -> 'running' | 'failed'；有结论时以 AICACHE 为准
   var AI_AT = {};         // key -> 分析时间（服务端给的 ISO 串）；结论会跨数据变动复用，得让人看出新旧
+  var lastAsOf = null;    // 截止月一变，上面两张表就得重来
   var AI_RULE = {};       // key -> { html, text }：本页的规则引擎结论，text 当 prompt 的数据段
   var AI_FACTS_LIMIT = 4000;
   var activeAIKey = null;
@@ -401,7 +414,8 @@
     var when = new Date(iso);
     if (isNaN(when.getTime())) return '';
     var pad = function (n) { return (n < 10 ? '0' : '') + n; };
-    return (when.getMonth() + 1) + '-' + pad(when.getDate()) + ' ' + pad(when.getHours()) + ':' + pad(when.getMinutes());
+    return pad(when.getMonth() + 1) + '-' + pad(when.getDate()) + ' ' +
+      pad(when.getHours()) + ':' + pad(when.getMinutes());
   }
 
   function cleanAI(text) {
@@ -607,24 +621,83 @@
     });
   }
 
+  function boardHTML(text) {
+    /* 看板的 runAI 写 AICACHE 时是 esc() + <br>；读缓存这条路绕过了 runAI，
+       得按同一口径格式化，否则换行会塌成一段、模型输出里的尖括号还会当标签渲染。 */
+    var safe = window.esc ? window.esc(text) : String(text);
+    return String(safe).replace(/\n/g, '<br>');
+  }
+
+  function loadCached(key) {
+    /* 只读上次的结论，不调模型。看板每次 render 都会走 aiBox（切页面、改筛选都算一次），
+       在这儿发起分析就等于「切一次页面算一次」。要不要重算交给用户点「重新分析」。 */
+    AI_STATE[key] = 'loading';
+    var query = '?page=' + encodeURIComponent(key) + '&asOf=' + encodeURIComponent((window.S || {}).asOf || '');
+    fetch('/api/ai/analysis' + query, { credentials: 'same-origin' })
+      .then(function (response) {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.json();
+      })
+      .then(function (result) {
+        if (result && result.content) {
+          (window.AICACHE || (window.AICACHE = {}))[key] = boardHTML(cleanAI(result.content));
+          AI_AT[key] = result.at || '';
+          delete AI_STATE[key];
+        } else {
+          AI_STATE[key] = 'none';      // 这一页还没人分析过
+        }
+      })
+      .catch(function () {
+        AI_STATE[key] = 'none';        // 读缓存失败按「还没有结论」处理，面板照样给规则引擎兜底
+      })
+      .then(function () {
+        if (window.render) window.render();
+      });
+  }
+
   function aiBox(key, gen) {
     /* 每次渲染都重取一次，筛选条件变了要点跟着变；gen 是纯计算，代价可忽略。 */
     captureRule(key, gen);
+
+    /* 换了截止月就是另一份结论（缓存键里带 asOf）。看板切月时会清空 AICACHE，
+       这两张表在桥接层，得跟着一起清，否则新月份永远停在旧状态上。 */
+    var asOf = (window.S || {}).asOf || '';
+    if (asOf !== lastAsOf) {
+      lastAsOf = asOf;
+      AI_STATE = {};
+      AI_AT = {};
+    }
 
     var cache = window.AICACHE || {};
     var content = cache[key];
     var state = AI_STATE[key];
     var rule = AI_RULE[key];
-    if (!content && !state) startAI(key, false);
+    if (!content && !state) loadCached(key);
 
-    var failed = state === 'failed';
-    var pill = content ? 'AI 分析' : (failed ? (rule ? '规则引擎' : 'AI 不可用') : '分析中…');
-    var stamp = content ? shortTime(AI_AT[key]) : '';
-    var body = content || (failed
-      ? (rule
+    var pill, body;
+    if (content) {
+      pill = 'AI 分析';
+      body = content;
+    } else if (state === 'running') {
+      pill = '分析中…';
+      body = '正在按本页数据调用 AI，约需数秒…';
+    } else if (state === 'failed') {
+      pill = rule ? '规则引擎' : 'AI 不可用';
+      body = rule
         ? rule.html + '<div class="sm muted" style="margin-top:6px">AI 分析暂不可用，以上是规则引擎按同一份数据给出的结论；可点右侧「重新分析」重试。</div>'
-        : 'AI 分析暂时不可用，可点右侧「重新分析」重试。')
-      : '正在按本页数据调用 AI，约需数秒…');
+        : 'AI 分析暂时不可用，可点右侧「重新分析」重试。';
+    } else if (state === 'none') {
+      pill = rule ? '规则引擎' : '待分析';
+      body = (rule ? rule.html : '') +
+        '<div class="sm muted" style="margin-top:6px">本页还没有 AI 结论' +
+        (rule ? '，以上是规则引擎按当前数据给出的结论' : '') +
+        '；点右侧「重新分析」生成。</div>';
+    } else {
+      pill = '读取中…';
+      body = '正在读取上次的分析结论…';
+    }
+
+    var stamp = content ? shortTime(AI_AT[key]) : '';
     return '<div class="ai"><h4>🔎 AI 分析结论 <span class="pill">' + pill + '</span>' +
       (stamp ? '<span class="sm muted" style="margin-left:8px;font-weight:400">分析于 ' + stamp + '</span>' : '') +
       '<span class="sp"></span>' +
@@ -633,12 +706,12 @@
   }
 
   function startAI(key, force) {
-    /* 一次只渲染一个 AI 面板（六页各一个），不需要并发控制。 */
+    /* 只有「重新分析」按钮会走到这里；渲染路径一律只读缓存。 */
     if (AI_PANELS.indexOf(key) < 0 || AI_STATE[key] === 'running') return;
-    if (force) delete AI_STATE[key];
     AI_STATE[key] = 'running';
     activeAIKey = key;
     forceNextAI = !!force;
+    if (window.render) window.render();   // 先把「分析中…」画出来，别让人以为按钮没反应
     window.runAI(key);      // 看板原函数：拼 prompt、写 AICACHE、重新渲染、记日志
   }
 
@@ -651,6 +724,7 @@
     window.aiSettings = function () { notify('AI 服务由后端统一配置，无需在此设置。'); };
     window.callLocalAI = requestAI;
     window.aiBox = aiBox;
+    /* 唯一触发真正分析的入口。渲染、切页面、切筛选都只读缓存，不调模型。 */
     window.__aiReanalyze = function (key) { startAI(key, true); };
   }
 
