@@ -3,7 +3,7 @@
  * 看板 HTML 一个字未改；这里做四件事：
  *   1. 预载：把服务端的状态写进 localStorage，让看板顶层初始化直接读到正确数据；
  *   2. 拦截：包装 localStorage.setItem，把写入同步到后端；
- *   3. 后置：按宜搭权限位覆盖 isAll/canEdit/canDirect，并把角色选择器改为只读展示；
+ *   3. 后置：按宜搭权限位覆盖 isAll/canEdit/canDirect，身份类展示（页头、批示人 / 反馈人、日志操作人）统一成登录人；
  *   4. AI：把浏览器直连模型服务改成走服务端代理，面板打开即自动分析。
  *
  * 顺序很关键：看板顶层有 `JSON.parse(localStorage.getItem(LSK))` 这类同步初始化，
@@ -117,9 +117,10 @@
     lastEdits = JSON.parse(JSON.stringify(edits));
     nativeSet(KEY_EDITS, JSON.stringify(edits));
 
+    /* 库里已有的日志条目也是角色串，装载时一并改写，不然日志页要等下一次写日志才变。 */
     var log = B.log || [];
     lastLogCount = log.length;
-    nativeSet(KEY_LOG, JSON.stringify(log));
+    nativeSet(KEY_LOG, relabelLog(JSON.stringify(log)));
     nativeSet(KEY_DIRECTIVES, JSON.stringify(B.directives || []));
 
     /* AI 配置改成后端配置了；清掉历史遗留的本地配置，免得看起来还在生效。 */
@@ -180,6 +181,18 @@
     if (delta.changes.length) post('/api/edits', { changes: delta.changes });
   }
 
+  function relabelLog(raw) {
+    /* 看板的 log() 填的是 `S.role + '/' + (person 或 dept)`，操作人一列存下来是
+       「科室主任/化学研究一室」这种角色串。服务端不校验这一列，改写只能在这儿做。
+       日志页和导出的填报日志都读本地这份，所以要连着本地一起改。 */
+    if (!BOOT.displayName) return raw;      // 拿不到姓名就保持原样，别写空
+    var entries = parse(raw, null);
+    if (!entries || !entries.length) return raw;
+    return JSON.stringify(entries.map(function (entry) {
+      return Object.assign({}, entry, { who: BOOT.displayName });
+    }));
+  }
+
   function syncLog(raw) {
     var entries = parse(raw, []);
     if (!entries.length) { lastLogCount = 0; return; }
@@ -211,6 +224,7 @@
         syncOverride(key, value);
         return;
       }
+      if (key === KEY_LOG) value = relabelLog(value);
       nativeSet(key, value);
       if (key === KEY_EDITS) syncEdits(value);
       else if (key === KEY_STATE) put('/api/user-state', { state: parse(value, {}) });
@@ -238,6 +252,15 @@
     return '粘贴导入.csv';
   }
 
+  function lockIdentity(id) {
+    /* 批示人 / 反馈人会随记录存下来，可编辑就等于谁能手写谁署名，一律锁成只读。 */
+    var input = document.getElementById(id);
+    if (!input) return null;
+    input.readOnly = true;
+    input.title = '取自钉钉登录身份，不可修改';
+    return input;
+  }
+
   function applyPermissions() {
     window.isAll = function () { return !!FLAGS.viewAll; };
     window.canEdit = function () { return !!FLAGS.edit; };
@@ -259,6 +282,47 @@
         /* 记下原文，等整表写入时一并送去留档；看板本身不保留原始文件。 */
         lastImport = { text: text, filename: importFilename() };
         return nativeParseCSV.apply(this, arguments);
+      };
+    }
+
+    var nativeDvModal = window.dvModal;
+    if (nativeDvModal) {
+      window.dvModal = function () {
+        var result = nativeDvModal.apply(this, arguments);
+        var input = lockIdentity('dvBy');
+        /* 看板原来填的是 S.role，会把「Admin」当成批示人写进批示记录。 */
+        if (input) input.value = BOOT.displayName || '';
+        return result;
+      };
+      /* boot() 里是按函数值绑的 onclick，只换 window.dvModal 改不到它，得重新绑一次。
+         其余入口（kpi 回调、行内 onclick="dvModal()"）都是按名字查全局，不用管。 */
+      var dvButton = document.getElementById('btnDv');
+      if (dvButton) dvButton.onclick = window.dvModal;
+    }
+
+    var nativeFeedback = window.feedback;
+    if (nativeFeedback) {
+      window.feedback = function () {
+        var result = nativeFeedback.apply(this, arguments);
+        var input = lockIdentity('fbBy');
+        /* 看板只在角色是「项目负责人」时才预填反馈人，其余角色留空；锁死之前得先补上登录人，
+           否则这个框永远是空的。已有值的说明是历史记录，保留原值。 */
+        if (input && !input.value) input.value = BOOT.displayName || '';
+        return result;
+      };
+    }
+
+    var nativeTbl = window.tbl;
+    if (nativeTbl) {
+      window.tbl = function (id, cols, rows, options) {
+        /* 日志表 who 列原标题是「角色」——看板往里塞的本来就是角色串。值已经改成登录人姓名了，
+           标题得跟着改。改的是标题，不是 k，那一列的排序照旧。 */
+        if (id === 'log') {
+          cols = cols.map(function (col) {
+            return col.k === 'who' ? Object.assign({}, col, { t: '操作人' }) : col;
+          });
+        }
+        return nativeTbl.call(this, id, cols, rows, options);
       };
     }
 
@@ -380,6 +444,15 @@
       label.style.cssText = 'display:inline-block;padding:3px 10px;border:1px solid #cddcec;' +
         'border-radius:6px;background:#f2f7fd;color:#28476f;font-weight:600';
       select.parentNode.replaceChild(label, select);
+
+      /* 紧跟其后的徽章已经写明角色了，标签再写「角色」是重复的，换成登录人姓名。 */
+      var ctl = label.parentNode;
+      for (var i = 0; i < ctl.childNodes.length; i++) {
+        var node = ctl.childNodes[i];
+        if (node.nodeType === 3 && node.nodeValue.indexOf('角色') >= 0) {
+          node.nodeValue = node.nodeValue.replace('角色', BOOT.displayName || '未授权');
+        }
+      }
     }
     window.buildScope = function () {
       var wrap = document.getElementById('scopeWrap');
