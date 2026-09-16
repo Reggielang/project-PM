@@ -19,8 +19,48 @@ function test(name, fn) { TESTS.push({ name, fn }); }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
+/* 够用的假 DOM 节点：桥接层的对话抽屉是自己 createElement 拼出来的，
+   要测它就得让这些节点能挂 id、能加 class、能读回文字。不追求完整实现。 */
+function makeNode(tag, registry) {
+  const node = {
+    tagName: String(tag || 'div').toUpperCase(),
+    style: {},
+    dataset: {},
+    children: [],
+    className: '',
+    scrollTop: 0,
+    scrollHeight: 0,
+    get firstChild() { return this.children[0] || null; },
+    get textContent() {
+      return this._text != null ? this._text : this.children.map((c) => c.textContent).join('');
+    },
+    set textContent(value) { this._text = String(value); this.children = []; },
+    appendChild(child) { this.children.push(child); return child; },
+    removeChild(child) { this.children = this.children.filter((c) => c !== child); return child; },
+    setAttribute() {},
+    focus() {},
+    classList: {
+      add(name) { if (!node.className.split(' ').includes(name)) node.className = (node.className + ' ' + name).trim(); },
+      remove(name) { node.className = node.className.split(' ').filter((c) => c && c !== name).join(' '); },
+      contains(name) { return node.className.split(' ').includes(name); },
+      toggle(name, on) { if (on) this.add(name); else this.remove(name); },
+    },
+  };
+  Object.defineProperty(node, 'id', {
+    get() { return this._id || ''; },
+    set(value) { this._id = value; if (registry) registry[value] = this; },
+  });
+  return node;
+}
+
+/* 把节点树里所有文字拼起来，用来断言抽屉里显示了什么。 */
+function nodeText(node) {
+  return node ? String(node.textContent || '') : '';
+}
+
 function makeEnv(bridgeData, presetStorage, ai) {
   const calls = [];
+  const made = {};
   const storage = (() => {
     const data = Object.assign({}, presetStorage || {});
     return {
@@ -76,15 +116,19 @@ function makeEnv(bridgeData, presetStorage, ai) {
     },
     document: {
       addEventListener(event, fn) { (listeners[event] = listeners[event] || []).push(fn); },
-      getElementById(id) { return elements[id] || null; },
-      createElement() { return { style: {}, setAttribute() {} }; },
+      /* 桥接层自己建的节点（对话抽屉）挂 id 后也要能查到，否则测不到抽屉的行为。 */
+      getElementById(id) { return elements[id] || made[id] || null; },
+      createElement(tag) { return makeNode(tag, made); },
+      createTextNode(text) { const n = makeNode('#text', null); n.textContent = text; return n; },
+      head: makeNode('head', made),
+      body: makeNode('body', made),
     },
   };
   sandbox.window = sandbox;
   sandbox.window.__BRIDGE__ = bridgeData;
   const context = vm.createContext(sandbox);
   vm.runInContext(BRIDGE, context);
-  return { context, storage, calls, sandbox };
+  return { context, storage, calls, sandbox, made };
 }
 
 const BASE = {
@@ -541,12 +585,17 @@ test('AI 配置不再从本地读取，也不再随看板写回服务端', () =>
   assert.strictEqual(env.calls.filter((c) => c.url === '/api/shared/ai').length, 0);
 });
 
-test('AI 设置按钮被摘掉，点击入口随之失效', () => {
+test('页头的「AI设置」改造成对话抽屉入口，而不是留一个没用的按钮', () => {
   const env = makeEnv(clone(BASE));
-  let removed = false;
-  env.sandbox.__elements.btnAI = { parentNode: { removeChild() { removed = true; } } };
+  const button = { textContent: 'AI设置', onclick: null, title: '' };
+  env.sandbox.__elements.btnAI = button;
   withBoard(env);
-  assert.strictEqual(removed, true, 'AI设置按钮应从页头移除');
+  assert.ok(button.textContent.indexOf('AI 助手') >= 0, '模型地址改由后端配，这个入口该换成对话');
+  assert.strictEqual(typeof button.onclick, 'function', 'onclick 是 boot() 按函数值绑的，必须直接改它');
+
+  assert.strictEqual(env.made.cx.classList.contains('on'), false);
+  button.onclick();
+  assert.strictEqual(env.made.cx.classList.contains('on'), true, '点一下应该把抽屉打开');
 });
 
 test('渲染只读缓存，绝不触发分析——切页面也算渲染', async () => {
@@ -737,6 +786,8 @@ const BOARD_DATA = {
     status: '', targetYm: '2026-09', desc: '设备交付延迟，需协调采购与工程' }],
   risks: [{ code: 'FC181', type: '设备交付进度', level: '', prob: null, impact: null,
     owner: '张瑜1', dept: '化学研究二室', status: '', desc: '滞后' }],
+  goals: [{ code: 'WT2206', name: '硫代硫酸钠注射液', dept: '化学研究一室', owner: '杨琳', goal: '获得批件',
+    planLast: '2026-02-28', fin: '2026-01-30', ontime: '按期', status: '已完成', inKpi: '是' }],
   depts: [{ dept: '化学研究一室', director: '王五', n: 27, inEff: true },
     { dept: '药理室', director: '李四', n: 5, inEff: false }],
   people: [{ name: '杨琳', dept: '化学研究一室', pos: '项目经理', inEff: true },
@@ -842,6 +893,230 @@ test('刚算出来的结论也标上分析时间', async () => {
   withBoard(env);
   const html = await reanalyze(env, 'cost', () => RULE_HTML);
   assert.ok(/分析于 \d\d-\d\d \d\d:\d\d/.test(html), '结论会一直用到下次重新分析，不标时间看不出新旧');
+});
+
+/* ---- AI 对话抽屉 ---- */
+
+/* SSE 打桩：按 chunks 逐块吐，stream 的每一块是「event: x\ndata: {...}\n\n」。 */
+function sseBody(chunks) {
+  const encoder = new TextEncoder();
+  let i = 0;
+  return {
+    getReader() {
+      return {
+        read() {
+          if (i >= chunks.length) return Promise.resolve({ done: true });
+          return Promise.resolve({ done: false, value: encoder.encode(chunks[i++]) });
+        },
+      };
+    },
+  };
+}
+
+const sseDelta = (text) => 'event: delta\ndata: ' + JSON.stringify({ text }) + '\n\n';
+const sseDone = () => 'event: done\ndata: {"chars":1}\n\n';
+const sseError = (message) => 'event: error\ndata: ' + JSON.stringify({ message }) + '\n\n';
+
+function withChat(env, chunks, status) {
+  env.sandbox.TextDecoder = TextDecoder;
+  env.sandbox.AbortController = AbortController;
+  const nativeFetch = env.sandbox.fetch;
+  env.sandbox.fetch = function (url, options) {
+    if (url === '/api/ai/chat') {
+      env.calls.push({ url, method: 'POST', body: JSON.parse(options.body) });
+      if (status && status >= 400) {
+        return Promise.resolve({ ok: false, status, json: () => Promise.resolve({ detail: '模型服务不可达或超时' }) });
+      }
+      return Promise.resolve({ ok: true, status: 200, body: sseBody(chunks || [sseDelta('好的'), sseDone()]) });
+    }
+    return nativeFetch.call(this, url, options);
+  };
+  withBoard(env);
+  return env.made;
+}
+
+const chatCalls = (env) => env.calls.filter((c) => c.url === '/api/ai/chat');
+/* 抽屉里最后一条消息就是本轮回答。 */
+const lastMsg = (made) => made.cxMsgs.children[made.cxMsgs.children.length - 1];
+
+/* 走真实入口：往输入框打字 + 回车，不给生产代码开测试后门。 */
+function type(env, question) {
+  const input = env.made.cxInput;
+  input.value = question;
+  input.onkeydown({ key: 'Enter', shiftKey: false, preventDefault() {} });
+}
+
+async function ask(env, question) {
+  type(env, question);
+  for (let i = 0; i < 12; i += 1) await tick();
+}
+
+test('提问把可见范围内的明细一起送给服务端，模型才答得出具体项目', async () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.D = clone(BOARD_DATA);
+  env.sandbox.S = { role: '所长', asOf: '2026-06', page: 'issues' };
+  const made = withChat(env);
+  env.sandbox.aiFacts = () => '【口径】截止月 2026-06。';
+
+  await ask(env, '哪些项目超支了？');
+  const body = chatCalls(env)[0].body;
+  assert.strictEqual(body.question, '哪些项目超支了？');
+  assert.strictEqual(body.page, 'issues', '当前页签当提示带过去');
+  assert.strictEqual(body.asOf, '2026-06');
+  assert.ok(body.context.indexOf('【口径】') >= 0, '汇总口径要带上，明细可能被截断');
+  assert.ok(body.context.indexOf('WT2206|硫代硫酸钠注射液') >= 0, '项目明细');
+  assert.ok(body.context.indexOf('【年度目标】') >= 0, '对话要能答年度目标，面板没有这一页');
+  assert.ok(body.context.indexOf('【问题闭环】') >= 0);
+  assert.ok(body.context.indexOf('【风险预警】') >= 0);
+  assert.ok(body.context.indexOf('【科室编制与人员名册】') >= 0);
+  assert.ok(nodeText(lastMsg(made)).indexOf('好的') >= 0, '回答要显示出来');
+});
+
+test('对话上下文走可见范围函数，不把越权项目送出去', async () => {
+  const env = makeEnv(clone(BASE));
+  const data = clone(BOARD_DATA);
+  env.sandbox.D = data;
+  env.sandbox.S = { role: '科室主任', dept: '化学研究一室', asOf: '2026-06' };
+  withChat(env);
+  env.sandbox.visProjects = () => [data.projects[0]];   // 看板按科室过滤后只剩一个
+  env.sandbox.visGoals = () => [];
+  env.sandbox.visIssues = () => [];
+  env.sandbox.visRisks = () => [];
+
+  await ask(env, '有哪些项目');
+  const context = chatCalls(env)[0].body.context;
+  assert.ok(context.indexOf('WT2206') >= 0);
+  assert.strictEqual(context.indexOf('FC181'), -1, '直接读 D.projects 就会把别的科室的项目送出去');
+  assert.strictEqual(context.indexOf('药理室'), -1, '人员段也按本科室过滤');
+});
+
+test('流式回答逐块渲染，markdown 拼成 DOM 而不是塞 innerHTML', async () => {
+  const env = makeEnv(clone(BASE));
+  const made = withChat(env, [
+    sseDelta('### 结论\n'),
+    sseDelta('- **WT2206** 超支 '),
+    sseDelta('178%\n- FC181 无预算\n'),
+    sseDone(),
+  ]);
+
+  await ask(env, '超支情况');
+  const answer = lastMsg(made);
+  assert.ok(nodeText(answer).indexOf('WT2206') >= 0);
+  assert.strictEqual(nodeText(answer).indexOf('**'), -1, 'markdown 记号要吃掉，不能原样显示');
+  assert.strictEqual(nodeText(answer).indexOf('###'), -1);
+  const tags = answer.children.map((c) => c.tagName);
+  assert.ok(tags.indexOf('H4') >= 0 || tags.indexOf('H5') >= 0, '### 要渲染成小标题');
+  assert.ok(tags.indexOf('UL') >= 0, '要点要渲染成列表');
+});
+
+test('回答里的尖括号当文字渲染，不会变成标签', async () => {
+  const env = makeEnv(clone(BASE));
+  const made = withChat(env, [sseDelta('问题描述含 <img src=x onerror=alert(1)> 字样'), sseDone()]);
+  await ask(env, '有什么问题');
+  assert.ok(nodeText(lastMsg(made)).indexOf('<img src=x onerror=alert(1)>') >= 0,
+    '原始数据里带尖括号很常见，必须走 textContent 而不是 innerHTML');
+});
+
+test('多轮对话把上一轮带上，但半截的回答不进历史', async () => {
+  const env = makeEnv(clone(BASE));
+  withChat(env, [sseDelta('第一轮答案'), sseDone()]);
+  await ask(env, '第一个问题');
+  await ask(env, '第二个问题');
+  assert.deepStrictEqual(chatCalls(env)[1].body.history, [
+    { role: 'user', content: '第一个问题' },
+    { role: 'assistant', content: '第一轮答案' },
+  ]);
+
+  env.sandbox.fetch = ((native) => function (url, options) {
+    if (url === '/api/ai/chat') {
+      env.calls.push({ url, method: 'POST', body: JSON.parse(options.body) });
+      return Promise.resolve({ ok: true, status: 200, body: sseBody([sseDelta('半截'), sseError('模型服务连接中断')]) });
+    }
+    return native.call(this, url, options);
+  })(env.sandbox.fetch);
+  await ask(env, '第三个问题');
+  await ask(env, '第四个问题');
+  const history = chatCalls(env)[3].body.history;
+  assert.strictEqual(history.length, chatCalls(env)[2].body.history.length, '失败那轮不该让历史变长');
+  assert.strictEqual(JSON.stringify(history).indexOf('半截'), -1,
+    '中断的那轮不该进历史，否则模型会顺着残缺答案往下说');
+});
+
+test('流中途报错时把已生成的部分留住，并说明没答完', async () => {
+  const env = makeEnv(clone(BASE));
+  const made = withChat(env, [sseDelta('已经说到一半'), sseError('模型服务连接中断')]);
+  await ask(env, '问点什么');
+  const answer = lastMsg(made);
+  assert.ok(nodeText(answer).indexOf('已经说到一半') >= 0, '已经生成的别丢');
+  assert.ok(nodeText(answer).indexOf('未完整生成') >= 0);
+  assert.ok(answer.classList.contains('err'));
+});
+
+test('请求直接失败时给出可读提示，而不是留空气泡', async () => {
+  const env = makeEnv(clone(BASE));
+  const made = withChat(env, null, 502);
+  await ask(env, '问点什么');
+  assert.ok(nodeText(lastMsg(made)).indexOf('模型服务不可达') >= 0);
+});
+
+test('上一条还在生成时不并发打模型', async () => {
+  const env = makeEnv(clone(BASE));
+  withChat(env);
+  type(env, '第一个问题');
+  type(env, '第二个问题');
+  for (let i = 0; i < 12; i += 1) await tick();
+  assert.strictEqual(chatCalls(env).length, 1);
+});
+
+/* ---- 问题台账：描述列换行 ---- */
+
+test('问题描述整段展示，不再截成省略号', () => {
+  const env = makeEnv(clone(BASE));
+  const long = '双腔袋项目，1）要求任总下周拿出两套工艺（最终灭菌 vs 袋子辐照灭菌+无菌灌装）的详细工艺图、成本测算与风险评估；2）确认灌装线产能。';
+  env.sandbox.esc = (text) => String(text);
+  env.sandbox.issCols = () => [
+    { k: 'desc', t: '问题描述', r: (r) => '<span class="el2" title="' + r.desc + '">' + r.desc + '</span>' },
+    { k: 'resp', t: '责任人', r: (r) => '<span class="el sm">' + r.resp + '</span>' },
+    { k: 'prio', t: '优先级', cls: 'ctr' },
+  ];
+  withBoard(env);
+
+  const cols = env.sandbox.issCols();
+  const desc = cols.filter((c) => c.k === 'desc')[0];
+  const html = desc.r({ desc: long });
+  assert.strictEqual(html.indexOf('el2'), -1, '.el2 是定宽 + nowrap + 省略号，正是要去掉的那个');
+  assert.ok(html.indexOf('两套工艺') >= 0 && html.indexOf('确认灌装线产能') >= 0, '整段都要在');
+  assert.strictEqual(desc.cls, 'iw-desc', '列宽与换行靠这个类名，配的 CSS 只作用于问题台账');
+
+  const resp = cols.filter((c) => c.k === 'resp')[0];
+  assert.strictEqual(resp.r({ resp: '胡和平、吴明蓉、管静' }).indexOf('class="el '), -1, '责任人常是多人串，也不该截');
+  assert.strictEqual(cols.filter((c) => c.k === 'prio')[0].cls, 'ctr iw-prio', '原有的对齐类要保留');
+});
+
+test('问题台账的表格挂上定宽标记，横向才不会再溢出', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.esc = (text) => String(text);
+  env.sandbox.issCols = () => [{ k: 'desc', t: '问题描述', r: (r) => r.desc }];
+  env.sandbox.tbl = () => '<div class="tw"><table></table></div>';
+  withBoard(env);
+
+  const issues = env.sandbox.tbl('iss', env.sandbox.issCols(), []);
+  assert.ok(issues.indexOf('class="tw tw-iss"') >= 0,
+    'tbl 不给 table 挂 id，定宽只能靠这个标记；:has() 是 Edge 105+ 才有的，钉钉容器内核版本不可控');
+  assert.strictEqual(env.sandbox.tbl('log', [{ k: 'who', t: '角色' }], []).indexOf('tw-iss'), -1,
+    '别的表格不该被定宽');
+});
+
+test('描述里的尖括号照旧转义，换行改造不能顺手开个注入口', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.issCols = () => [
+    { k: 'desc', t: '问题描述', r: (r) => '<span class="el2">' + env.sandbox.esc(r.desc) + '</span>' },
+  ];
+  withBoard(env);
+  /* withBoard 把 esc 打成了恒等函数，转义用例得在它之后换成真的那版。 */
+  env.sandbox.esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const html = env.sandbox.issCols().filter((c) => c.k === 'desc')[0].r({ desc: '<img src=x>' });
+  assert.strictEqual(html, '&lt;img src=x&gt;');
 });
 
 /* ---- 成本底单金额对齐项目主数据 ---- */

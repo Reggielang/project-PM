@@ -79,3 +79,66 @@ def _content(payload) -> str:
         LOGGER.error("ai_empty_content usage=%s", json.dumps(payload.get("usage"), ensure_ascii=False))
         raise AIError("模型没有返回正文（可能被 max_tokens 截断）")
     return content.strip()
+
+
+def stream_chat(messages):
+    """逐块返回模型输出；调用方负责把它转成 SSE 发给浏览器。
+
+    对话答案比面板结论长，等全部生成完再返回要干等十几秒。模型服务支持
+    OpenAI 那套 ``stream: true``（实测首块 0.10s），所以这里边读边吐。
+
+    错误分两种：连不上、HTTP 非 200 在第一次 yield 之前抛 AIError，调用方
+    还能回一个干净的错误；流中途断了也抛 AIError，但那时已经吐过内容，
+    调用方只能把错误当成一条事件补在后面。
+    """
+    if not config.ai_configured():
+        raise AIError("服务端未配置 AI 服务（BOARD_AI_URL / BOARD_AI_MODEL）。")
+
+    body = {
+        "model": config.AI_MODEL,
+        "messages": list(messages),
+        "temperature": 0.3,
+        "stream": True,
+        "chat_template_kwargs": {"thinking": False},
+    }
+    headers = {"Content-Type": "application/json"}
+    if config.AI_KEY:
+        headers["Authorization"] = "Bearer " + config.AI_KEY
+
+    request = urllib.request.Request(
+        _endpoint(), data=json.dumps(body).encode("utf-8"), headers=headers, method="POST"
+    )
+    try:
+        response = urllib.request.urlopen(request, timeout=config.AI_TIMEOUT_SECONDS)
+    except urllib.error.HTTPError as exc:
+        LOGGER.error(
+            "ai_stream_http_error status=%s body=%s",
+            exc.code,
+            exc.read().decode("utf-8", "replace")[:300],
+        )
+        raise AIError(f"模型服务返回 HTTP {exc.code}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        LOGGER.error("ai_stream_unreachable error_type=%s", type(exc).__name__)
+        raise AIError("模型服务不可达或超时") from exc
+
+    with response:
+        try:
+            for raw in response:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                payload = line[5:].strip()
+                if payload == "[DONE]":
+                    return
+                try:
+                    chunk = json.loads(payload)
+                except json.JSONDecodeError:
+                    continue      # 心跳或半行，跳过比中断整条回答划算
+                choices = chunk.get("choices") or []
+                delta = (choices[0].get("delta") or {}) if choices else {}
+                text = delta.get("content")
+                if text:
+                    yield text
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            LOGGER.error("ai_stream_broken error_type=%s", type(exc).__name__)
+            raise AIError("模型服务连接中断") from exc
