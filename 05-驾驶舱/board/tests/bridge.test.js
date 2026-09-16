@@ -81,6 +81,7 @@ function makeEnv(bridgeData, presetStorage, ai) {
 const BASE = {
   bootstrap: {
     role: '科室主任',
+    displayName: '管静',
     scope: 'dept',
     dept: '化学研究一室',
     person: null,
@@ -204,7 +205,57 @@ test('日志只补发新增条目', () => {
   const { storage, calls } = makeEnv(clone(BASE));
   storage.setItem('pmc_log', JSON.stringify([{ act: '登录' }, { act: '编辑项目' }]));
   const body = calls.filter((c) => c.url === '/api/log')[0].body;
-  assert.deepStrictEqual(body.entries, [{ act: '编辑项目' }]);
+  assert.strictEqual(body.entries.length, 1);
+  assert.strictEqual(body.entries[0].act, '编辑项目');
+});
+
+test('日志的操作人改写成登录人姓名，本地那份一起改', () => {
+  const { storage, calls } = makeEnv(clone(BASE));
+  storage.setItem('pmc_log', JSON.stringify([
+    { act: '登录', who: '科室主任/化学研究一室' },
+    { act: '编辑项目', who: '科室主任/化学研究一室' },
+  ]));
+  const body = calls.filter((c) => c.url === '/api/log')[0].body;
+  assert.strictEqual(body.entries[0].who, '管静', '发给服务端的要是人名');
+  const local = JSON.parse(storage.getItem('pmc_log'));
+  assert.deepStrictEqual(local.map((x) => x.who), ['管静', '管静'], '日志页读的是本地这份');
+});
+
+test('装载时就把库里已有的日志条目改写掉，不用等下一次写日志', () => {
+  const env = makeEnv(clone(BASE));
+  assert.strictEqual(JSON.parse(env.storage.getItem('pmc_log'))[0].who, '管静');
+});
+
+test('拿不到姓名时不改日志原值，不写空', () => {
+  const data = clone(BASE);
+  data.bootstrap.displayName = '';
+  const { storage, calls } = makeEnv(data);
+  storage.setItem('pmc_log', JSON.stringify([{ act: '登录', who: '科室主任' }, { act: '编辑项目', who: '科室主任' }]));
+  const body = calls.filter((c) => c.url === '/api/log')[0].body;
+  assert.strictEqual(body.entries[0].who, '科室主任');
+  assert.strictEqual(JSON.parse(storage.getItem('pmc_log'))[1].who, '科室主任');
+});
+
+test('日志表的「角色」列改标题为「操作人」，因为值已经是人名', () => {
+  const env = makeEnv(clone(BASE));
+  const seen = [];
+  env.sandbox.tbl = (id, cols) => { seen.push({ id, cols }); return ''; };
+  env.sandbox.__fire('DOMContentLoaded');
+  env.sandbox.tbl('log', [{ k: 't', t: '时间' }, { k: 'who', t: '角色' }, { k: 'act', t: '操作' }]);
+  const columns = seen[0].cols;
+  assert.strictEqual(columns[1].t, '操作人');
+  assert.strictEqual(columns[1].k, 'who', '只换标题，排序键不能动');
+  assert.deepStrictEqual([columns[0].t, columns[2].t], ['时间', '操作'], '别的列不动');
+});
+
+test('其它表格的列标题不受影响', () => {
+  const env = makeEnv(clone(BASE));
+  const seen = [];
+  env.sandbox.tbl = (id, cols) => { seen.push({ id, cols }); return ''; };
+  env.sandbox.__fire('DOMContentLoaded');
+  env.sandbox.tbl('log', [{ k: 'who', t: '角色' }]);
+  env.sandbox.tbl('dvall', [{ k: 'by', t: '批示人' }]);
+  assert.strictEqual(seen[1].cols[0].t, '批示人');
 });
 
 test('删除本地键不会同步成服务端删除', () => {
@@ -241,6 +292,105 @@ test('科室未解析时明确提示，而不是显示为可见全部', () => {
   env.sandbox.__elements.scopeWrap = wrap;
   env.sandbox.__fire('DOMContentLoaded');
   assert.ok(wrap.innerHTML.indexOf('未能识别') >= 0);
+});
+
+/* ---- 身份展示 ---- */
+
+/* 模拟页头那段 DOM：<span class="ctl">角色 <select id="selRole"></select></span> */
+function headerWithRoleSelector() {
+  const labelText = { nodeType: 3, nodeValue: '角色 ' };
+  const select = { nodeType: 1, id: 'selRole' };
+  const ctl = {
+    childNodes: [labelText, select],
+    replaceChild(next, previous) {
+      const index = this.childNodes.indexOf(previous);
+      this.childNodes[index] = next;
+      next.parentNode = this;
+    },
+  };
+  select.parentNode = ctl;
+  return { labelText, select, ctl };
+}
+
+test('页头标签写登录人姓名，角色交给旁边的徽章表达', () => {
+  const env = makeEnv(clone(BASE));
+  const header = headerWithRoleSelector();
+  env.sandbox.__elements.selRole = header.select;
+  env.sandbox.__fire('DOMContentLoaded');
+  assert.strictEqual(header.labelText.nodeValue, '管静 ', '「角色」应换成登录人姓名');
+  assert.strictEqual(header.ctl.childNodes[1].textContent, '科室主任', '角色改为只读徽章');
+});
+
+test('拿不到姓名时退回「未授权」，而不是留一个空标签', () => {
+  const data = clone(BASE);
+  data.bootstrap.displayName = '';
+  const env = makeEnv(data);
+  const header = headerWithRoleSelector();
+  env.sandbox.__elements.selRole = header.select;
+  env.sandbox.__fire('DOMContentLoaded');
+  assert.strictEqual(header.labelText.nodeValue, '未授权 ');
+});
+
+test('批示弹窗的批示人预填登录人姓名，而不是角色名，且锁成只读', () => {
+  const env = makeEnv(clone(BASE));
+  const field = { value: '科室主任' };
+  env.sandbox.__elements.dvBy = field;
+  env.sandbox.dvModal = () => {};
+  env.sandbox.__fire('DOMContentLoaded');
+  env.sandbox.dvModal();
+  assert.strictEqual(field.value, '管静');
+  assert.strictEqual(field.readOnly, true, '批示人会随记录落库，不能手改');
+  assert.ok(field.title, '要说明为什么改不了');
+});
+
+test('反馈弹窗的反馈人同样只读；看板留空时补上登录人', () => {
+  const env = makeEnv(clone(BASE));
+  /* 非「项目负责人」角色，看板原来填的是空串。 */
+  const field = { value: '' };
+  env.sandbox.__elements.fbBy = field;
+  env.sandbox.feedback = () => {};
+  env.sandbox.__fire('DOMContentLoaded');
+  env.sandbox.feedback(0);
+  assert.strictEqual(field.value, '管静');
+  assert.strictEqual(field.readOnly, true, '反馈人会随记录落库，不能手改');
+});
+
+test('回填历史反馈时保留原来的反馈人，不改写成当前登录人', () => {
+  const env = makeEnv(clone(BASE));
+  const field = { value: '张三' };
+  env.sandbox.__elements.fbBy = field;
+  env.sandbox.feedback = () => {};
+  env.sandbox.__fire('DOMContentLoaded');
+  env.sandbox.feedback(0);
+  assert.strictEqual(field.value, '张三', '覆盖会把别人记的反馈算到我头上');
+  assert.strictEqual(field.readOnly, true);
+});
+
+test('点「批示意见」按钮走的是改过的 dvModal，而不是 boot 时绑下的那份', () => {
+  const env = makeEnv(clone(BASE));
+  const field = { value: '科室主任' };
+  env.sandbox.__elements.dvBy = field;
+  /* 复现 boot() 那一刻：按钮按函数值绑好，全局函数还是原来那个。 */
+  const button = { onclick: () => {} };
+  env.sandbox.__elements.btnDv = button;
+  env.sandbox.dvModal = button.onclick;
+  env.sandbox.__fire('DOMContentLoaded');
+  button.onclick();
+  assert.strictEqual(field.value, '管静');
+});
+
+test('没有下达批示权限的人打开批示弹窗（页面里没有批示人输入框）不报错', () => {
+  const env = makeEnv(clone(BASE));      // flags.direct = false，看板不渲染 #dvBy
+  env.sandbox.dvModal = () => {};
+  env.sandbox.__fire('DOMContentLoaded');
+  env.sandbox.dvModal();
+});
+
+test('没有批示权限时 dvModal 不存在也不会报错', () => {
+  const env = makeEnv(clone(BASE));
+  delete env.sandbox.dvModal;
+  env.sandbox.__fire('DOMContentLoaded');
+  assert.strictEqual(env.sandbox.dvModal, undefined);
 });
 
 /* ---- 导入导出留档 ---- */

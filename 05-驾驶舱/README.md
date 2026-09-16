@@ -77,6 +77,18 @@ localStorage 键与接口的对应：
 | `pmc_state_v4` | `PUT /api/user-state` | 无（按人隔离） |
 | `pmc_log` | `POST /api/log`（只补发新增条目） | 无（actor 由服务端认定） |
 
+身份展示一律按登录人改写，不看板把 `S.role` 当人名用：页头把「角色」二字换成登录人姓名
+（紧跟其后的徽章已经写明角色，标签再写「角色」是重复的）；批示弹窗的「批示人」预填登录人姓名；
+操作日志的「操作人」改写成登录人姓名，列标题也从「角色」改成「操作人」。
+
+「批示人 / 反馈人」两个输入框一律锁成只读（`readOnly`）。这两个值会随批示记录落到
+`board_shared_state`，能编辑就等于谁能手写谁署名。看板对「反馈人」只在角色是项目负责人时才预填，
+其余角色是空，所以锁之前会先补上登录人；已经有值的是历史记录，保留原值不改写。
+
+> `#btnDv` 的 `onclick` 是 `boot()` 按**函数值**绑的，只换 `window.dvModal` 改不到它，
+> 包装完必须重新绑一次；`aiBox` 之类由 `render()` 按名字查全局的则不用。
+> `feedback()` 三个入口（批示卡片按钮、两处历史表格的行点击）都是按名字查全局，直接换 `window.feedback` 即可。
+
 **编辑一律按行增量提交**，不整表覆盖——否则并发编辑时后提交的人会用自己的快照抹掉别人刚写的其它行。
 看板对 issues/risks 用数组下标做编辑键，而每个人看到的数组是裁剪过的，所以服务端会一并下发
 `rowKeys` 映射表，由桥接层在下标与 row_key 之间换算。
@@ -112,6 +124,105 @@ prompt 由看板按**当前登录人可见的数据**生成，所以可见范围
 | **默认开着思考链** | DeepSeek-V4.1-Flash 默认是思考模型，同一条分析 12.6s、1700 多个 token 花在思考上。请求体里带 `chat_template_kwargs: {"thinking": false}` 后降到 2.1s；顶层写 `enable_thinking` 会被忽略 |
 | **`max_tokens` 卡小了会拿到空正文** | 额度被思考吃光时 `content` 直接返回 `null`。看板的解析链里有 `\|\| JSON.stringify(j)` 兜底，`null` 会让它把整个响应体糊在面板上。服务端已把空正文当成错误抛出，不写缓存 |
 
+## 数据库表
+
+库和账号取自 `.env` 的 `PM_MYSQL_*`。看板只用下面 7 张 `board_*` 表，全部由 `db/engine.py`
+的 `ensure_schema()` 在启动时幂等创建（`CREATE TABLE IF NOT EXISTS` + 需要时显式补列），
+所以部署账号得有建表权限。库里其余 `pipeline_*` / `v1_*` / `f7_*` 等表属于旧系统，看板不读不写。
+
+| 表 | 存什么 | 谁在写 |
+|---|---|---|
+| `board_dataset_rows` | 12 张底单的**基线行**，全表一张，用 `dataset` 区分 | 只有首次装载和整表导入 |
+| `board_row_edits` | 行编辑**覆盖层**，对应 V6 的 `EDITS` | 行内编辑（增量） |
+| `board_row_history` | 每次编辑的改动前后值，只增不改 | 编辑时自动留痕 |
+| `board_user_state` | 每人的页签 / 月份 / 筛选 | `PUT /api/user-state` |
+| `board_action_log` | 填报操作日志 | `POST /api/log`（只补发新增条目） |
+| `board_files` | 导入 / 导出原文、覆盖前快照 | 导入、导出、`restore_snapshot.py` |
+| `board_shared_state` | 批示、AI 结论缓存这类全体共用的小块状态 | 批示、AI 分析 |
+
+### 各表结构
+
+**`board_dataset_rows`** — 底单基线。看板全程只读它，唯一的写入口是整表导入
+（`PUT /api/datasets/{name}`，先删该 `dataset` 再整表写入，单事务）和首次装载脚本。
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `dataset` | varchar(32) | 底单名：`projects` `tasks` `goals` `achieve` `cost` `depts` `people` `issues` `risks` `nodes` `directives` `monthly`，外加 `meta`（数据截止时间等看板元信息） |
+| `row_key` | varchar(191) | 行主键，规则见下 |
+| `row_index` | int | 导入顺序，**下发顺序靠它** |
+| `payload` | json | 整行数据 |
+| `updated_by` / `updated_at` | | 最后写它的人和时间 |
+
+唯一键 `(dataset, row_key)`，另建 `(dataset, row_index)` 索引。
+`row_key` 规则在 `data/datasets.py`：`projects` 用 `code`，`goals` 用 `code|srcGoal`，
+`depts` 用 `dept`，其余没有业务主键的按行序号（`#0`、`#7`）；导入时若同一份数据里出现重复键，
+第二个起补 `#1`、`#2` 后缀。
+
+**`board_row_edits`** — 行编辑覆盖层。每人看到的是「基线 + 覆盖层」，基线不动。
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `dataset` / `row_key` | | 定位到基线里的哪一行，唯一键 |
+| `patch` | json | **只存改动的字段**，不是整行 |
+| `edited_by` / `edited_by_name` / `edited_at` | | 谁在什么时候改的 |
+
+撤销一个字段就是把 `patch` 里那个键去掉；撤销整行（`patch` 为 `null`）走 `DELETE`。
+只存增量是必须的：整行覆盖会让并发编辑互相抹掉对方刚写的其它字段。
+
+**`board_row_history`** — 编辑留痕，每次写 `board_row_edits` 时同一事务里插一条。
+
+| 列 | 说明 |
+|---|---|
+| `dataset` / `row_key` | 定位 |
+| `patch_before` / `patch_after` | 改动前后的 patch，`null` 表示「原本没有」或「整行撤销」 |
+| `actor` / `actor_name` / `created_at` | 谁、什么时候 |
+
+查某一行的改动史：`SELECT * FROM board_row_history WHERE dataset='issues' AND row_key='#7' ORDER BY id`。
+
+**`board_user_state`** — 一人一行（`user_id` 主键），`state` 是 JSON：
+`{page, asOf, f, role, dept, person}`。按人隔离，不需要权限；角色和可见范围是服务端下发时
+现填的，本地残留值不采信。
+
+**`board_action_log`** — 填报操作日志。
+
+| 列 | 说明 |
+|---|---|
+| `user_id` | 由**服务端按会话写入**，前端伪造不了，要认人只认这一列 |
+| `actor_name` | 展示名，服务端不校验。看板 `log()` 填的本是 `S.role + '/' + (person 或 dept)`，桥接层在落库前改写成登录人姓名，所以**新写入的行是人名**；早于这次改动、由旧版本写进去的行仍是「科室主任/化学研究三室」这种角色串 |
+| `acted_at` | 看板生成的本地时间串（varchar，不是 DATETIME，原样保留，服务端不做时区换算） |
+| `action` / `detail` | 做了什么、细节 |
+| `created_at` | 入库时间，要按时间排就用这个 |
+
+桥接层只补发新增条目（`lastLogCount` 之后的部分），不重发历史。日志是**按人**存的
+（`fetch_action_log(user_id)`），本地那份就是自己的账，所以改写 `who` 不会串到别人头上。
+
+**`board_files`** — 一份表三种用途，靠 `kind` 区分：
+
+| `kind` | 谁产生 | `content_text` | `content_xlsx` | `row_count` |
+|---|---|---|---|---|
+| `import` | 整表导入 | 导入的原始 CSV | 原文件是 CSV 时另存一份 | 写入行数 |
+| `export` | 导出留档 | 导出内容 | 同上 | 导出时不定，可为空 |
+| `snapshot` | 导入 / 恢复**之前** | 覆盖前全量行的 JSON | 无 | 覆盖前行数 |
+
+`content_hash` 是内容 sha256，只给快照用：同一份底单改一格重导很常见，内容没变就不重复存。
+CSV→xlsx 转换失败只记日志、不影响原文留档——原文才是可回溯的依据。
+读取时 `GET /api/files` 只列元数据不下发正文，下载走 `GET /api/files/{id}`（默认 xlsx，
+`?fmt=csv` 取原文）；带 `owner` 过滤时，别人创建的留档一律当作不存在。
+
+**`board_shared_state`** — 全体共用的小块状态，`k` 为主键（varchar(64)）。目前两个键：
+
+| `k` | 内容 |
+|---|---|
+| `directives` | 批示记录数组。**全所共用一份**，下发时按当前登录人的可见范围过滤 |
+| `ai-<32 位摘要>` | AI 分析结论，键 = `sha256(模型名 + prompt)` 前 32 位。prompt 由看板按登录人可见的数据生成，可见范围不同的人不会串用同一份结论 |
+
+### 两条不能破的约定
+
+1. **基线只有整表导入才动**。日常编辑、新增行都走覆盖层，这是并发不互相覆盖的前提。
+2. **`row_index` 决定下发顺序**。V6 对 `issues` / `risks` 用数组下标做编辑键，服务端下发时
+   按 `(dataset, row_index)` 排序，并由桥接层用 `rowKeys` 映射表在下面与 `row_key` 之间换算。
+   顺序变了，编辑就会写到别的行上。
+
 ## 装载底单
 
 看板 HTML 自带一份内置数据，首次部署时把它灌进 MySQL：
@@ -139,7 +250,7 @@ BOARD_AUTH_ENABLED=false BOARD_SESSION_SECRET=dev \
 
 ```bash
 cd board && python -m pytest tests/ -q      # 服务端 104 个用例
-cd board && node tests/bridge.test.js       # 桥接层 29 个用例（需要 node）
+cd board && node tests/bridge.test.js       # 桥接层 37 个用例（需要 node）
 ```
 
 测试不触达钉钉、宜搭或 MySQL；若某个用例耗时明显变长或返回真实人数，说明打桩失效了。
