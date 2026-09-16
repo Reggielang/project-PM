@@ -1,10 +1,12 @@
 /* 驾驶舱服务端桥接层。
  *
- * 看板 HTML 一个字未改；这里做四件事：
+ * 看板 HTML 一个字未改；这里做六件事：
  *   1. 预载：把服务端的状态写进 localStorage，让看板顶层初始化直接读到正确数据；
  *   2. 拦截：包装 localStorage.setItem，把写入同步到后端；
  *   3. 后置：按宜搭权限位覆盖 isAll/canEdit/canDirect，身份类展示（页头、批示人 / 反馈人、日志操作人）统一成登录人；
- *   4. AI：把浏览器直连模型服务改成走服务端代理，面板打开即自动分析。
+ *   4. AI 分析面板：改走服务端代理；渲染只读缓存，只有「重新分析」才调模型；
+ *   5. AI 对话抽屉：页头右上角那颗按钮 + SSE 流式问答；
+ *   6. 问题台账：描述列换行展示，去掉横向滚动条。
  *
  * 顺序很关键：看板顶层有 `JSON.parse(localStorage.getItem(LSK))` 这类同步初始化，
  * 所以预载必须发生在看板脚本之前；而函数覆盖要发生在它之后（函数声明会提升）。
@@ -350,7 +352,14 @@
             return col.k === 'who' ? Object.assign({}, col, { t: '操作人' }) : col;
           });
         }
-        return nativeTbl.call(this, id, cols, rows, options);
+        var html = nativeTbl.call(this, id, cols, rows, options);
+        /* 问题台账要定宽表格（见 widenIssueDesc），但 tbl 不给 table 挂 id，
+           只能在这儿打个标记。用 :has() 选也行，但那是 Edge 105+ 才有的，
+           钉钉容器里的内核版本不可控，宁可自己加个类。 */
+        if (cols.some(function (col) { return col.cls === 'iw-desc'; })) {
+          html = html.replace('<div class="tw">', '<div class="tw tw-iss">');
+        }
+        return html;
       };
     }
 
@@ -497,6 +506,14 @@
             r.owner || '-', r.dept || '-', r.status || '未处理', clip(r.desc, 30)].join('|');
         }));
     }
+    if (key === 'goals') {
+      /* 只给对话抽屉用；六个分析面板没有「年度目标」这一页。 */
+      return ['项目号|项目名称|科室|负责人|年度目标|计划完成日|实际完成日|是否按期|状态|计入考核'].concat(
+        pick('visGoals', D.goals).map(function (g) {
+          return [g.code, g.name || '-', g.dept || '-', g.owner || '-', g.goal || '-',
+            g.planLast || '-', g.fin || '-', g.ontime || '-', g.status || '-', g.inKpi || '-'].join('|');
+        }));
+    }
     if (key === 'staff') {
       /* 科室表的口径抄的是看板人员页：只算 inEff 的科室；科室主任只看本科室。 */
       var deps = (D.depts || []).filter(function (d) { return d.inEff; });
@@ -519,6 +536,18 @@
       }));
   }
 
+  function clipLines(lines, limit) {
+    /* 按整行截断，不切半行——半行会让模型把残缺的项目号当成真的。 */
+    var out = [], used = 0, i;
+    for (i = 0; i < lines.length; i++) {
+      if (out.length && used + lines[i].length + 1 > limit) break;
+      out.push(lines[i]);
+      used += lines[i].length + 1;
+    }
+    if (i < lines.length) out.push('（明细共 ' + (lines.length - 1) + ' 行，此处到第 ' + (out.length - 1) + ' 行为止）');
+    return out.join('\n');
+  }
+
   function detailText(key, budget) {
     var lines;
     try {
@@ -529,14 +558,7 @@
     if (!lines || lines.length < 2) return '';
     var limit = Math.min(AI_DETAIL_LIMIT, budget || AI_DETAIL_LIMIT);
     if (limit < 500) return '';     // 余量太小就不给明细，宁可少给也别挤掉输出要求
-    var out = [], used = 0, i;
-    for (i = 0; i < lines.length; i++) {
-      if (out.length && used + lines[i].length + 1 > limit) break;
-      out.push(lines[i]);
-      used += lines[i].length + 1;
-    }
-    if (i < lines.length) out.push('（明细共 ' + (lines.length - 1) + ' 行，此处到第 ' + (out.length - 1) + ' 行为止）');
-    return out.join('\n');
+    return clipLines(lines, limit);
   }
 
   var AI_INSTRUCTIONS = [
@@ -716,9 +738,15 @@
   }
 
   function applyAI() {
-    /* 设置弹窗改由后端配置，按钮摘掉。它在 boot() 里已绑过 onclick，此时移除是安全的。 */
+    /* 「AI设置」按钮原来是让人填模型地址的，配置改到后端之后这个入口没意义了。
+       但它的位置（页头右上角）正好，所以不摘掉，改造成对话抽屉的入口。
+       它在 boot() 里按函数值绑过 onclick，所以要直接改 onclick，不能只换 window.aiSettings。 */
     var button = document.getElementById('btnAI');
-    if (button && button.parentNode) button.parentNode.removeChild(button);
+    if (button) {
+      button.textContent = '🤖 AI 助手';
+      button.onclick = openChat;
+      button.title = '就当前可见范围内的看板数据提问';
+    }
 
     /* runAI 保持看板原样——prompt 拼装与「AI分析」日志都靠它，只换掉它调用的 callLocalAI。 */
     window.aiSettings = function () { notify('AI 服务由后端统一配置，无需在此设置。'); };
@@ -726,6 +754,497 @@
     window.aiBox = aiBox;
     /* 唯一触发真正分析的入口。渲染、切页面、切筛选都只读缓存，不调模型。 */
     window.__aiReanalyze = function (key) { startAI(key, true); };
+  }
+
+  /* ---------- 5. AI 对话抽屉 ---------- */
+
+  /* 分析面板是「系统替你看六页数据」，对话是「你自己问」。两者共用同一份可见数据，
+     但走不同接口：面板读缓存，对话每次都实时调模型（同一个问题不会问第二遍，缓存没意义）。
+     答案边生成边显示——一段完整回答十几秒，等全好再显示会让人以为卡死。 */
+
+  var CHAT_CONTEXT_LIMIT = 58000;    // 服务端 MAX_CONTEXT_CHARS = 60000，留点余量
+  var CHAT_HISTORY_TURNS = 10;       // 服务端上限 12 条，这里按「轮」算，一轮两条
+  var CHAT_SECTIONS = [
+    { key: 'cost', title: '项目主数据（含预算使用率）' },
+    { key: 'goals', title: '年度目标' },
+    { key: 'issues', title: '问题闭环' },
+    { key: 'risk', title: '风险预警' },
+    { key: 'staff', title: '科室编制与人员名册' }
+  ];
+  var CHAT_EXAMPLES = [
+    '哪些项目立项预算超支了？分别超了多少',
+    '现在最该督办的三件事是什么',
+    '有哪些问题已经过了目标闭环月还没闭环',
+    '各科室的项目数和人数对不对得上'
+  ];
+
+  var chat = { open: false, controller: null, history: [], lastFocus: null };
+
+  function chatContext() {
+    /* 明细一律走 detailLines —— 它读的是 visProjects()/visIssues() 这些可见范围函数，
+       而且 D 已经套过编辑覆盖层和月度累计，跟用户屏幕上的数字是同一份。
+       在这儿另算一遍聚合就是两套口径，模型说的数会和面板对不上。 */
+    var parts = [];
+    try {
+      if (window.aiFacts) parts.push('【口径】（汇总数字以这一段为准）\n' + window.aiFacts());
+    } catch (error) { /* 口径摘要取不到就不带，明细照给 */ }
+
+    var budget = CHAT_CONTEXT_LIMIT - parts.join('\n\n').length;
+    CHAT_SECTIONS.forEach(function (section) {
+      if (budget < 500) return;
+      var lines;
+      try {
+        lines = detailLines(section.key);
+      } catch (error) {
+        return;
+      }
+      if (!lines || lines.length < 2) return;
+      var text = clipLines(lines, budget);
+      parts.push('【' + section.title + '】\n' + text);
+      budget -= text.length + section.title.length + 6;
+    });
+    return parts.join('\n\n');
+  }
+
+  /* ---- markdown → DOM ---- */
+
+  /* 模型会输出小标题、要点、加粗和表格。面板那边是纯文本渲染所以直接剥掉标记，
+     抽屉这边自己控制渲染，值得认真画。一律用 createElement/textContent 拼，
+     不碰 innerHTML —— 正文里带尖括号的原始数据不该有机会变成标签。 */
+  function mdInline(target, source) {
+    var text = String(source == null ? '' : source);
+    var pattern = /(\*\*[^*\n]+?\*\*|`[^`\n]+?`)/g;
+    var cursor = 0, match;
+    while ((match = pattern.exec(text))) {
+      if (match.index > cursor) target.appendChild(document.createTextNode(text.slice(cursor, match.index)));
+      var token = match[0];
+      var bold = token.slice(0, 2) === '**';
+      var node = document.createElement(bold ? 'strong' : 'code');
+      node.textContent = bold ? token.slice(2, -2) : token.slice(1, -1);
+      target.appendChild(node);
+      cursor = match.index + token.length;
+    }
+    if (cursor < text.length) target.appendChild(document.createTextNode(text.slice(cursor)));
+  }
+
+  function mdCells(line) {
+    return String(line || '').trim().replace(/^\|/, '').replace(/\|$/, '').split('|')
+      .map(function (cell) { return cell.trim(); });
+  }
+
+  function mdIsSeparator(line) {
+    if (!line || line.indexOf('|') < 0) return false;
+    var cells = mdCells(line);
+    return cells.length > 0 && cells.every(function (cell) { return /^:?-{3,}:?$/.test(cell); });
+  }
+
+  function mdTable(target, headerLine, rows) {
+    var wrap = document.createElement('div');
+    wrap.className = 'cx-table';
+    var table = document.createElement('table');
+    var head = document.createElement('tr');
+    var headers = mdCells(headerLine);
+    headers.forEach(function (cell) {
+      var th = document.createElement('th');
+      mdInline(th, cell);
+      head.appendChild(th);
+    });
+    var thead = document.createElement('thead');
+    thead.appendChild(head);
+    var tbody = document.createElement('tbody');
+    rows.forEach(function (row) {
+      var tr = document.createElement('tr');
+      mdCells(row).slice(0, headers.length).forEach(function (cell) {
+        var td = document.createElement('td');
+        mdInline(td, cell);
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(thead);
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    target.appendChild(wrap);
+  }
+
+  function renderMarkdown(target, markdown) {
+    var lines = String(markdown == null ? '' : markdown).replace(/\r/g, '').split('\n');
+    while (target.firstChild) target.removeChild(target.firstChild);
+    var i = 0;
+    while (i < lines.length) {
+      var line = lines[i];
+      if (!line.trim()) { i += 1; continue; }
+
+      var heading = line.match(/^\s*(#{1,4})\s+(.+?)\s*$/);
+      if (heading) {
+        var h = document.createElement(heading[1].length >= 3 ? 'h5' : 'h4');
+        mdInline(h, heading[2]);
+        target.appendChild(h);
+        i += 1;
+        continue;
+      }
+
+      if (line.indexOf('|') >= 0 && mdIsSeparator(lines[i + 1])) {
+        var header = line, rows = [];
+        i += 2;
+        while (i < lines.length && lines[i].trim() && lines[i].indexOf('|') >= 0) rows.push(lines[i++]);
+        mdTable(target, header, rows);
+        continue;
+      }
+
+      if (/^\s*([-*+]|\d+[.、])\s+/.test(line)) {
+        var ordered = /^\s*\d+[.、]\s+/.test(line);
+        var list = document.createElement(ordered ? 'ol' : 'ul');
+        while (i < lines.length) {
+          var item = lines[i].match(/^\s*(?:[-*+]|\d+[.、])\s+(.+)$/);
+          if (!item) break;
+          var li = document.createElement('li');
+          mdInline(li, item[1]);
+          list.appendChild(li);
+          i += 1;
+        }
+        target.appendChild(list);
+        continue;
+      }
+
+      var paragraph = document.createElement('p');
+      var first = true;
+      while (i < lines.length && lines[i].trim() &&
+             !/^\s*(#{1,4}\s|[-*+]\s|\d+[.、]\s)/.test(lines[i]) &&
+             !(lines[i].indexOf('|') >= 0 && mdIsSeparator(lines[i + 1]))) {
+        if (!first) paragraph.appendChild(document.createTextNode(' '));
+        mdInline(paragraph, lines[i].trim());
+        first = false;
+        i += 1;
+      }
+      if (first) { i += 1; continue; }   // 一行都没吃进去就别死循环
+      target.appendChild(paragraph);
+    }
+  }
+
+  /* ---- 抽屉 ---- */
+
+  var CHAT_CSS = [
+    '#cxMask{position:fixed;inset:0;background:rgba(20,40,60,.35);z-index:70;display:none}',
+    '#cxMask.on{display:block}',
+    '#cx{position:fixed;top:0;right:0;bottom:0;width:min(520px,94vw);background:#fff;z-index:71;',
+    '    display:none;flex-direction:column;box-shadow:-8px 0 30px rgba(0,0,0,.18)}',
+    '#cx.on{display:flex}',
+    '#cx .cx-head{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}',
+    '#cx .cx-head h3{margin:0;font-size:14.5px;color:var(--blue)}',
+    '#cx .cx-head p{margin:2px 0 0;font-size:11px;color:var(--mut)}',
+    '#cx .cx-x{margin-left:auto;cursor:pointer;border:0;background:none;color:var(--mut);font-size:20px;line-height:1}',
+    '#cx .cx-eg{padding:9px 16px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:6px;background:var(--bg)}',
+    '#cx .cx-eg button{border:1px solid var(--line);background:#fff;color:var(--blue2);border-radius:12px;',
+    '    padding:3px 10px;font-size:11px;cursor:pointer}',
+    '#cx .cx-eg button:hover{background:var(--xlblue)}',
+    '#cx .cx-msgs{flex:1;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px}',
+    '#cx .cx-m{font-size:12.5px;line-height:1.65;border-radius:8px;padding:9px 12px;max-width:100%;word-break:break-word}',
+    '#cx .cx-m.user{background:var(--blue2);color:#fff;align-self:flex-end;max-width:85%;white-space:pre-wrap}',
+    '#cx .cx-m.bot{background:var(--xlblue);border:1px solid #cfe2f5;color:var(--txt)}',
+    '#cx .cx-m.note{background:#fff;border:1px dashed var(--line);color:var(--mut);font-size:11.5px}',
+    '#cx .cx-m.err{background:#fbe6e5;border:1px solid #f0c8c6;color:#a93b37}',
+    '#cx .cx-m p{margin:0 0 6px} #cx .cx-m p:last-child{margin-bottom:0}',
+    '#cx .cx-m h4,#cx .cx-m h5{margin:8px 0 4px;font-size:12.5px;color:var(--blue)}',
+    '#cx .cx-m ul,#cx .cx-m ol{margin:4px 0;padding-left:20px} #cx .cx-m li{margin:2px 0}',
+    '#cx .cx-m code{background:rgba(31,92,153,.1);border-radius:3px;padding:0 4px;font-size:11.5px}',
+    '#cx .cx-table{overflow-x:auto;margin:6px 0}',
+    '#cx .cx-table table{font-size:11.5px;background:#fff;border:1px solid var(--line)}',
+    '#cx .cx-table th{position:static;padding:4px 8px;cursor:default;white-space:nowrap}',
+    '#cx .cx-table td{padding:4px 8px}',
+    '#cx .cx-dots i{display:inline-block;width:5px;height:5px;margin-right:3px;border-radius:50%;',
+    '    background:var(--blue3);animation:cxb 1s infinite alternate}',
+    '#cx .cx-dots i:nth-child(2){animation-delay:.2s} #cx .cx-dots i:nth-child(3){animation-delay:.4s}',
+    '@keyframes cxb{from{opacity:.25}to{opacity:1}}',
+    '#cx .cx-foot{border-top:1px solid var(--line);padding:10px 16px}',
+    '#cx textarea{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:6px;',
+    '    padding:8px 10px;font-size:12.5px;font-family:inherit;resize:vertical;min-height:58px}',
+    '#cx .cx-act{display:flex;align-items:center;gap:8px;margin-top:8px}',
+    '#cx .cx-act .sm{margin-left:auto;color:var(--mut);font-size:11px}',
+    '#cx .cx-stop{display:none} #cx.busy .cx-stop{display:inline-block}',
+    '#cx.busy .cx-send{display:none}'
+  ].join('\n');
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function buildChat() {
+    var style = el('style');
+    style.textContent = CHAT_CSS;
+    document.head.appendChild(style);
+
+    var mask = el('div');
+    mask.id = 'cxMask';
+    mask.onclick = closeChat;
+
+    var box = el('aside');
+    box.id = 'cx';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', 'AI 助手');
+
+    var head = el('div', 'cx-head');
+    var title = el('div');
+    title.appendChild(el('h3', null, '🤖 AI 助手'));
+    title.appendChild(el('p', null, '只读当前可见范围内的看板数据；结论仅供参考，不写回底单。'));
+    var close = el('button', 'cx-x', '×');
+    close.type = 'button';
+    close.title = '关闭';
+    close.onclick = closeChat;
+    head.appendChild(title);
+    head.appendChild(close);
+
+    var examples = el('div', 'cx-eg');
+    CHAT_EXAMPLES.forEach(function (question) {
+      var item = el('button', null, question);
+      item.type = 'button';
+      item.onclick = function () { sendChat(question); };
+      examples.appendChild(item);
+    });
+
+    var messages = el('div', 'cx-msgs');
+    messages.id = 'cxMsgs';
+
+    var foot = el('div', 'cx-foot');
+    var input = el('textarea');
+    input.id = 'cxInput';
+    input.maxLength = 1000;
+    input.placeholder = '问点什么…（Enter 发送，Shift+Enter 换行）';
+    input.onkeydown = function (event) {
+      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendChat(); }
+    };
+    var actions = el('div', 'cx-act');
+    var send = el('button', 'btn cx-send', '发送');
+    send.type = 'button';
+    send.onclick = function () { sendChat(); };
+    var stop = el('button', 'btn gh cx-stop', '停止生成');
+    stop.type = 'button';
+    stop.onclick = function () { if (chat.controller) chat.controller.abort(); };
+    var clear = el('button', 'btn gh', '清空');
+    clear.type = 'button';
+    clear.onclick = clearChat;
+    actions.appendChild(send);
+    actions.appendChild(stop);
+    actions.appendChild(clear);
+    actions.appendChild(el('span', 'sm', '最多 1000 字'));
+    foot.appendChild(input);
+    foot.appendChild(actions);
+
+    box.appendChild(head);
+    box.appendChild(examples);
+    box.appendChild(messages);
+    box.appendChild(foot);
+    document.body.appendChild(mask);
+    document.body.appendChild(box);
+
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && chat.open) closeChat();
+    });
+    clearChat();
+  }
+
+  function chatMsg(kind, text) {
+    var node = el('div', 'cx-m ' + kind);
+    if (text != null) node.textContent = text;
+    var list = document.getElementById('cxMsgs');
+    list.appendChild(node);
+    list.scrollTop = list.scrollHeight;
+    return node;
+  }
+
+  function chatBusy(busy) {
+    document.getElementById('cx').classList.toggle('busy', !!busy);
+    document.getElementById('cxInput').disabled = !!busy;
+  }
+
+  function openChat() {
+    chat.lastFocus = document.activeElement;
+    chat.open = true;
+    document.getElementById('cxMask').classList.add('on');
+    document.getElementById('cx').classList.add('on');
+    document.getElementById('cxInput').focus();
+  }
+
+  function closeChat() {
+    /* 关抽屉就把没写完的流掐掉：留着它跑完既费额度，回来也没人看。 */
+    if (chat.controller) chat.controller.abort();
+    chat.open = false;
+    document.getElementById('cxMask').classList.remove('on');
+    document.getElementById('cx').classList.remove('on');
+    if (chat.lastFocus && chat.lastFocus.focus) chat.lastFocus.focus();
+  }
+
+  function clearChat() {
+    if (chat.controller) chat.controller.abort();
+    chat.history = [];
+    var list = document.getElementById('cxMsgs');
+    while (list.firstChild) list.removeChild(list.firstChild);
+    chatMsg('note', '可以问项目进度、预算超支、年度目标、问题闭环、风险和人员编制。' +
+      '我只看得到你当前可见范围内的数据（' + (BOOT.displayName || '当前账号') + '·' + (BOOT.role || '—') + '）。');
+    chatBusy(false);
+  }
+
+  function chatDelta(answer, payload) {
+    answer.dataset.md = (answer.dataset.md || '') + (payload.text || '');
+    renderMarkdown(answer, answer.dataset.md);
+    var list = document.getElementById('cxMsgs');
+    list.scrollTop = list.scrollHeight;
+  }
+
+  function chatEvent(block, answer) {
+    /* SSE 一块是「event: x\ndata: {...}」，两个换行分块。 */
+    var lines = block.split('\n');
+    var name = '', data = '';
+    lines.forEach(function (line) {
+      if (line.indexOf('event:') === 0) name = line.slice(6).trim();
+      else if (line.indexOf('data:') === 0) data = line.slice(5).trim();
+    });
+    if (!name || !data) return '';
+    var payload;
+    try { payload = JSON.parse(data); } catch (error) { return ''; }
+    if (name === 'delta') chatDelta(answer, payload);
+    if (name === 'error') {
+      answer.classList.remove('bot');
+      answer.classList.add('err');
+      if (!answer.dataset.md) answer.textContent = payload.message || 'AI 服务暂不可用。';
+      else renderMarkdown(answer, answer.dataset.md + '\n\n（本次回答未完整生成：' + (payload.message || '未知错误') + '）');
+    }
+    return name;
+  }
+
+  function sendChat(override) {
+    if (chat.controller) return;      // 上一条还在跑，别并发打模型
+    var input = document.getElementById('cxInput');
+    var question = String(override || input.value || '').trim();
+    if (!question) { input.focus(); return; }
+    if (!override) input.value = '';
+    if (!chat.open) openChat();
+
+    chatMsg('user', question);
+    var answer = chatMsg('bot');
+    var dots = el('span', 'cx-dots');
+    dots.appendChild(el('i'));
+    dots.appendChild(el('i'));
+    dots.appendChild(el('i'));
+    answer.appendChild(dots);
+    answer.appendChild(document.createTextNode(' 正在读当前看板数据…'));
+
+    var controller = new AbortController();
+    chat.controller = controller;
+    chatBusy(true);
+    var failed = false;
+
+    fetch('/api/ai/chat', {
+      method: 'POST',
+      credentials: 'same-origin',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question: question,
+        context: chatContext(),
+        history: chat.history,
+        page: (window.S || {}).page || null,
+        asOf: (window.S || {}).asOf || null
+      })
+    }).then(function (response) {
+      if (!response.ok || !response.body) {
+        return response.json().catch(function () { return {}; }).then(function (payload) {
+          throw new Error(payload.detail || (response.status === 401
+            ? '登录状态已失效，请重新从钉钉打开驾驶舱。' : 'AI 服务暂不可用（HTTP ' + response.status + '）。'));
+        });
+      }
+      /* 只清累计文本，不动「正在读当前看板数据…」那行占位：首块实测要等两三秒
+         （19500 字上下文），提前清掉会空着一个气泡，看着像卡住了。
+         第一块 delta 到达时 renderMarkdown 会把占位一起换掉。 */
+      answer.dataset.md = '';
+      var reader = response.body.getReader();
+      var decoder = new TextDecoder('utf-8');
+      var buffer = '';
+      function pump() {
+        return reader.read().then(function (result) {
+          if (result.done) {
+            if (buffer.trim() && chatEvent(buffer, answer) === 'error') failed = true;
+            return;
+          }
+          buffer += decoder.decode(result.value, { stream: true });
+          var cut = buffer.indexOf('\n\n');
+          while (cut !== -1) {
+            if (chatEvent(buffer.slice(0, cut), answer) === 'error') failed = true;
+            buffer = buffer.slice(cut + 2);
+            cut = buffer.indexOf('\n\n');
+          }
+          return pump();
+        });
+      }
+      return pump();
+    }).catch(function (error) {
+      failed = true;
+      if (error && error.name === 'AbortError') {
+        answer.classList.remove('bot');
+        answer.classList.add('note');
+        if (!answer.dataset.md) answer.textContent = '本次回答已停止。';
+        else renderMarkdown(answer, answer.dataset.md + '\n\n（已停止生成）');
+        return;
+      }
+      answer.classList.remove('bot');
+      answer.classList.add('err');
+      answer.textContent = error && error.message ? error.message : 'AI 服务暂不可用，请稍后重试。';
+    }).then(function () {
+      var text = String(answer.dataset.md || '').trim();
+      /* 只有完整回答才进历史：把半截的答案带进下一轮，模型会顺着错的往下说。 */
+      if (!failed && text) {
+        chat.history = chat.history
+          .concat([{ role: 'user', content: question }, { role: 'assistant', content: text }])
+          .slice(-CHAT_HISTORY_TURNS * 2);
+      }
+      chat.controller = null;
+      chatBusy(false);
+      if (chat.open) document.getElementById('cxInput').focus();
+    });
+  }
+
+  /* ---------- 6. 问题台账：描述列换行展示 ---------- */
+
+  function widenIssueDesc() {
+    /* 看板给问题描述套了 .el2（定宽 + 省略号），60 多条问题里大半看不全，
+       列一多还挤出横向滚动条。改成定宽表格 + 描述列换行：
+       表格宽度由 table-layout:fixed 锁死，横向就不会再溢出。 */
+    var nativeCols = window.issCols;
+    if (!nativeCols) return;
+    window.issCols = function (cur) {
+      return nativeCols.call(this, cur).map(function (col) {
+        if (col.k === 'desc') {
+          return Object.assign({}, col, {
+            cls: 'iw-desc',
+            r: function (r) { return window.esc(r.desc == null ? '' : r.desc); }
+          });
+        }
+        if (col.k === 'respDept' || col.k === 'resp') {
+          /* 这两列原本也是 nowrap 省略号，责任人常常是「胡和平、吴明蓉、管静」这种多人串。 */
+          return Object.assign({}, col, {
+            cls: 'iw-' + col.k,
+            r: function (r) { return '<span class="sm">' + window.esc(r[col.k] == null ? '' : r[col.k]) + '</span>'; }
+          });
+        }
+        return Object.assign({}, col, { cls: (col.cls || '') + ' iw-' + col.k });
+      });
+    };
+
+    var style = document.createElement('style');
+    style.textContent = [
+      /* .tw-iss 由桥接层包装 tbl() 时打上，只有问题台账那张表有。 */
+      '.tw-iss table{table-layout:fixed}',
+      'th.iw-desc,td.iw-desc{white-space:normal;word-break:break-word;line-height:1.55}',
+      'th.iw-respDept,td.iw-respDept,th.iw-resp,td.iw-resp{white-space:normal;word-break:break-word}',
+      'th.iw-prio{width:62px} th.iw-cat{width:74px} th.iw-code{width:76px}',
+      'th.iw-respDept{width:132px} th.iw-resp{width:104px}',
+      'th.iw-raiseYm{width:78px} th.iw-targetYm{width:84px}',
+      'th.iw-prog{width:96px} th.iw-status{width:74px}'
+    ].join('\n');
+    document.head.appendChild(style);
   }
 
   function lockRoleSelector() {
@@ -770,6 +1289,8 @@
   document.addEventListener('DOMContentLoaded', function () {
     applyPermissions();
     applyAI();
+    buildChat();
+    widenIssueDesc();
     lockRoleSelector();
     if (window.render) window.render();
   });

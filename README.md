@@ -15,7 +15,7 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | `board/auth/dingtalk_sso.py` | authCode → 企业 userId（含 unionId 映射） |
 | `board/auth/identity.py` | 登录人 → 看板 role / dept / person |
 | `board/yida/client.py` | 宜搭 OpenAPI 客户端 |
-| `board/ai/client.py` | 私有化大模型调用（**仅服务端**，前端拿不到模型地址） |
+| `board/ai/client.py` | 私有化大模型调用（**仅服务端**，前端拿不到模型地址）：`chat()` 一问一答、`stream_chat()` 流式 |
 | `board/dingtalk/directory.py` | 钉钉部门路径 → 「化学研究X室」 |
 | `board/data/datasets.py` | 12 张底单的定义与 row_key 规则 |
 | `board/data/visibility.py` | **服务端可见范围过滤**（数据隔离的唯一防线） |
@@ -26,7 +26,7 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | `board/scripts/restore_snapshot.py` | 从覆盖前快照回滚一张底单 |
 | `board/scripts/sync_cost_from_projects.py` | 把成本底单的金额列对齐到项目主数据底单 |
 | `board/static/board.html` | **V6 看板副本**，业务代码一行未改 |
-| `board/static/bridge.js` | **桥接层**：预载服务端状态、拦截写入、按权限位覆盖看板函数 |
+| `board/static/bridge.js` | **桥接层**：预载服务端状态、拦截写入、按权限位覆盖看板函数、AI 分析面板与 AI 助手抽屉 |
 | `board/api/` | FastAPI 路由与页面 |
 
 ## 宜搭权限表与钉钉身份
@@ -104,7 +104,16 @@ localStorage 键与接口的对应：
 > `board/static/board.html` 是 `assets/项目管理驾驶舱_V6.html` 的副本。换新版看板时重新复制一份即可，
 > 服务端只认 `window.__DATA__=` 这一个注入点，不依赖其它结构。
 
-## AI 分析
+## AI：两条互不干扰的路
+
+| 入口 | 是什么 | 接口 | 缓存 |
+|---|---|---|---|
+| 六个页签的「AI 分析结论」面板 | 系统替你把本页数据看一遍 | `GET /api/ai/analysis` 读、`POST /api/ai/analyze` 算 | 有，按页签 + 截止月 + 可见范围 |
+| 页头右上角的「🤖 AI 助手」抽屉 | 你自己就全部可见数据提问 | `POST /api/ai/chat`（SSE 流式） | 无，同一个问题不会问第二遍 |
+
+两者共用同一份可见数据，都只读、都不写业务数据、都不需要额外权限位（有任一查看权限即可）。
+
+## AI 分析（面板）
 
 六个页签各有一个「AI 分析结论」面板。**渲染面板本身从不调模型**——面板只读上次的结论，
 没结论就先用本页规则引擎的结论兜底，并提示点「重新分析」。唯一会调模型的是那颗
@@ -243,6 +252,57 @@ LA114、FC181、SU083、PA023」只列了 5 个，模型把列出的 5 个当成
 规则引擎结论，底下加一句说明。看板的 `runAI` 只在成功时 `render()`，失败不刷，面板会一直卡在
 「分析中…」，所以桥接层在自己的 `catch` 里补了一次 `render()`。失败后不再自动重试
 （`AI_STATE[key]` 记成 `failed`，`aiBox` 只在完全没有状态时才发起），要重试点「重新分析」。
+
+## AI 助手（对话抽屉）
+
+页头右上角原来那颗「AI设置」按钮——模型地址改到后端之后它已经没用了——被改造成对话入口。
+它的 `onclick` 是 `boot()` 按**函数值**绑的，所以桥接层直接改 `button.onclick`，
+只换 `window.aiSettings` 改不到它。
+
+```
+POST /api/ai/chat
+body: { question, context, history[], page, asOf }
+resp: text/event-stream，事件 delta / error / done
+```
+
+### 分工：规则在服务端，数据在前端
+
+| 谁提供 | 内容 | 为什么在这边 |
+|---|---|---|
+| 服务端 | system 提示词（不许编造、不许写回、口径优先于明细……）、登录人姓名 / 角色 / 科室 | 前端送什么都盖不掉；身份取自会话，改请求参数冒充不了别人 |
+| 前端 | `context`：口径摘要 + 五段竖线明细 | `D` 是**套过编辑覆盖层和月度累计**的那份，跟用户屏幕上的数字是同一份 |
+
+上下文一律走 `detailLines()` —— 它读的是 `visProjects()` / `visGoals()` / `visIssues()` / `visRisks()`
+这些可见范围函数。在服务端另算一遍聚合就是两套口径，模型说的数会和面板对不上；
+这正是成本底单双份金额踩过的那个坑。实测上下文约 2 万字，五段：
+
+```
+【口径】（汇总数字以这一段为准）
+【项目主数据（含预算使用率）】 【年度目标】 【问题闭环】 【风险预警】 【科室编制与人员名册】
+```
+
+安全边界：前端只送得出它本来就看得见的行，所以这条路没有新增数据出口；送假数据只骗到它自己。
+服务端卡 `MAX_CONTEXT_CHARS = 60000`、问题 1000 字、历史 12 条，且历史只收 `user` / `assistant`
+两种角色——不然可以靠历史塞一条 `system` 进去。
+
+### 为什么不做 tool-calling
+
+旧版（`04-数据处理代码`）是 3 轮只读工具取数。实测私有模型**确实支持** `tool_calls`，
+但新版全量数据压成竖线明细才约 2 万字，而 `deepseek-v4.1-flash` 的 `max_model_len` 是
+**1048576**——一次性把全量给它更简单，还省掉 3 轮往返和一整套工具参数白名单。
+
+### 流式
+
+模型服务支持 `stream: true`，实测**首块 0.10s**。一段完整回答要十几秒，等全好再显示会让人以为卡死。
+两个细节：
+
+- 流一旦开始就改不了 HTTP 状态码，所以模型中途断了只能补一条 `error` 事件；前端把已生成的部分留在
+  气泡里，末尾缀一句「本次回答未完整生成」，**并且不把这半截答案写进历史**——带进下一轮模型会顺着错的往下说。
+- 当前是 uvicorn 直接对外没有反代。响应里仍带了 `X-Accel-Buffering: no`，以后挂 nginx 时
+  不会因为响应缓冲把流式变成「一次性吐完」。
+
+回答用 markdown 渲染（小标题、要点、加粗、表格），一律 `createElement` + `textContent` 拼，
+**不碰 `innerHTML`**——问题描述这类原始数据里带尖括号很常见，不该有机会变成标签。
 
 ### 两个实测踩过的坑
 
@@ -402,8 +462,8 @@ BOARD_AUTH_ENABLED=false BOARD_SESSION_SECRET=dev \
 ## 测试
 
 ```bash
-cd board && python -m pytest tests/ -q      # 服务端 108 个用例
-cd board && node tests/bridge.test.js       # 桥接层 67 个用例（需要 node）
+cd board && python -m pytest tests/ -q      # 服务端 117 个用例
+cd board && node tests/bridge.test.js       # 桥接层 77 个用例（需要 node）
 ```
 
 测试不触达钉钉、宜搭或 MySQL；若某个用例耗时明显变长或返回真实人数，说明打桩失效了。
@@ -452,6 +512,7 @@ cd 05-驾驶舱 && docker compose --env-file ../.env up -d --build
 | `PUT /api/shared/directives` | 批示 | 下达批示 |
 | `GET /api/ai/analysis` | 只读上次的 AI 结论，**不调模型**（面板渲染走这条） | 任一查看权限 |
 | `POST /api/ai/analyze` | AI 分析（服务端代调模型，结果带缓存），只有「重新分析」会打 | 任一查看权限 |
+| `POST /api/ai/chat` | AI 助手对话，SSE 流式，不缓存 | 任一查看权限 |
 | `PUT /api/user-state` | 个人页面状态 | 无（按人隔离） |
 | `POST /api/log` | 操作日志 | 无（actor 取自会话） |
 | `GET /auth/dingtalk/start`、`/callback`、`POST /auth/dingtalk/login`、`POST /auth/logout` | 钉钉登录 | — |
