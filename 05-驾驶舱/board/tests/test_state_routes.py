@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 from api import deps, routes_state
 from api.main import app
 from auth.permissions import (
-    PERM_CONFIG_AI,
     PERM_DIRECT,
     PERM_EXPORT_MONTHLY,
     PERM_IMPORT_EXPORT,
@@ -178,11 +177,10 @@ def test_directives_need_the_direct_permission(client, monkeypatch, fake_engine)
     assert fake_engine.shared["directives"][0] == [{"txt": "批示"}]
 
 
-def test_ai_config_needs_its_own_permission(client, monkeypatch, fake_engine):
+def test_ai_config_is_no_longer_writable_from_the_board(client, monkeypatch, fake_engine):
+    """AI 配置改由后端 env 下发，前端不再有写入入口。"""
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
-    assert client.put("/api/shared/ai", json={"payload": {"url": "x"}}).status_code == 403
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_CONFIG_AI])
-    assert client.put("/api/shared/ai", json={"payload": {"url": "x"}}).status_code == 200
+    assert client.put("/api/shared/ai", json={"payload": {"url": "x"}}).status_code == 404
 
 
 def test_dataset_import_needs_the_import_permission(client, monkeypatch, fake_engine):

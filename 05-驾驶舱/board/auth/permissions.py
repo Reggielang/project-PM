@@ -30,7 +30,6 @@ PERM_REPORT = "填报任务 / 问题"
 PERM_DIRECT = "下达批示"
 PERM_EXPORT_MONTHLY = "导出月度报告"
 PERM_IMPORT_EXPORT = "导入 / 导出底单"
-PERM_CONFIG_AI = "配置本地 AI"
 
 ALL_PERMISSIONS = (
     PERM_VIEW_ALL,
@@ -40,7 +39,6 @@ ALL_PERMISSIONS = (
     PERM_DIRECT,
     PERM_EXPORT_MONTHLY,
     PERM_IMPORT_EXPORT,
-    PERM_CONFIG_AI,
 )
 
 # 宜搭角色 → V6 看板角色。除 PMO 外同名；Admin 是本次新增的看板角色。

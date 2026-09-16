@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from auth.permissions import (
-    PERM_CONFIG_AI,
     PERM_DIRECT,
     PERM_REPORT,
     PERM_VIEW_ALL,
@@ -61,7 +60,7 @@ def test_reads_the_permission_form_and_splits_each_row_into_people():
 
 
 def test_admin_keeps_its_own_board_role():
-    grants = load_grants(FakeClient([_row("Admin", ["u9"], [PERM_VIEW_ALL, PERM_CONFIG_AI])]))
+    grants = load_grants(FakeClient([_row("Admin", ["u9"], [PERM_VIEW_ALL, PERM_DIRECT])]))
     assert grants["u9"].board_role == "Admin"
 
 

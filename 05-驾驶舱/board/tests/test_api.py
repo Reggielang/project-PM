@@ -116,7 +116,8 @@ def test_bootstrap_returns_role_and_permission_flags(client, monkeypatch):
     assert payload["flags"]["viewAll"] is True
     assert payload["flags"]["edit"] is True
     assert payload["flags"]["direct"] is False
-    assert len(payload["allPermissions"]) == 8
+    assert "configAi" not in payload["flags"], "AI 配置已改由后端 env 下发"
+    assert len(payload["allPermissions"]) == 7
 
 
 def test_view_only_own_scope_carries_the_person_name(client, monkeypatch):

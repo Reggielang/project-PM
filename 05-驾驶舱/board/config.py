@@ -72,6 +72,14 @@ BOARD_PERMISSION_CACHE_SECONDS = max(
     0, int(os.environ.get("BOARD_PERMISSION_CACHE_SECONDS", "60"))
 )
 
+# ---- 私有化大模型（AI 分析）----
+# 只在内网调用，配置留在服务端：模型服务不返回 CORS 头，浏览器直连发不出去；
+# 而且地址与 key 不该交给每个访问者。前端只调 /api/ai/analyze。
+AI_URL = os.environ.get("BOARD_AI_URL", "").strip().rstrip("/")
+AI_MODEL = os.environ.get("BOARD_AI_MODEL", "").strip()
+AI_KEY = os.environ.get("BOARD_AI_KEY", "").strip()
+AI_TIMEOUT_SECONDS = max(5, int(os.environ.get("BOARD_AI_TIMEOUT_SECONDS", "120")))
+
 # ---- MySQL 底单库 ----
 MYSQL = {
     "host": os.environ.get("PM_MYSQL_HOST", ""),
@@ -85,3 +93,7 @@ MYSQL = {
 
 def mysql_configured() -> bool:
     return bool(MYSQL["host"] and MYSQL["user"])
+
+
+def ai_configured() -> bool:
+    return bool(AI_URL and AI_MODEL)

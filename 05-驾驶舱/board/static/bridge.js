@@ -1,9 +1,10 @@
 /* 驾驶舱服务端桥接层。
  *
- * 看板 HTML 一个字未改；这里做三件事：
+ * 看板 HTML 一个字未改；这里做四件事：
  *   1. 预载：把服务端的状态写进 localStorage，让看板顶层初始化直接读到正确数据；
  *   2. 拦截：包装 localStorage.setItem，把写入同步到后端；
- *   3. 后置：按宜搭权限位覆盖 isAll/canEdit/canDirect，并把角色选择器改为只读展示。
+ *   3. 后置：按宜搭权限位覆盖 isAll/canEdit/canDirect，并把角色选择器改为只读展示；
+ *   4. AI：把浏览器直连模型服务改成走服务端代理，面板打开即自动分析。
  *
  * 顺序很关键：看板顶层有 `JSON.parse(localStorage.getItem(LSK))` 这类同步初始化，
  * 所以预载必须发生在看板脚本之前；而函数覆盖要发生在它之后（函数声明会提升）。
@@ -120,7 +121,9 @@
     lastLogCount = log.length;
     nativeSet(KEY_LOG, JSON.stringify(log));
     nativeSet(KEY_DIRECTIVES, JSON.stringify(B.directives || []));
-    nativeSet(KEY_AI, JSON.stringify(B.ai || {}));
+
+    /* AI 配置改成后端配置了；清掉历史遗留的本地配置，免得看起来还在生效。 */
+    nativeRemove(KEY_AI);
 
     /* 底单已由服务端注入，本地残留的导入覆盖层必须清掉，否则会盖住服务端数据。 */
     for (var i = store.length - 1; i >= 0; i--) {
@@ -213,7 +216,6 @@
       else if (key === KEY_STATE) put('/api/user-state', { state: parse(value, {}) });
       else if (key === KEY_LOG) syncLog(value);
       else if (key === KEY_DIRECTIVES) put('/api/shared/directives', { payload: parse(value, []) });
-      else if (key === KEY_AI) put('/api/shared/ai', { payload: parse(value, {}) });
     };
     store.removeItem = function (key) {
       /* 删除一律只作用于本地：看板的“恢复内置数据”不应清空所有人的服务端编辑。 */
@@ -280,6 +282,93 @@
     }
   }
 
+  /* ---------- 4. AI 分析：服务端代调，前端只拿结论 ---------- */
+
+  /* 看板原本在浏览器里直连模型服务，这条路走不通：模型服务不返回 CORS 头，
+     浏览器 fetch 会被直接拦掉，所以面板永远只显示规则引擎的兜底文本。
+     这里把 callLocalAI 改成走服务端代理，并让面板打开即自动分析。 */
+
+  var AI_PANELS = ['overview', 'progress', 'cost', 'staff', 'issues', 'risk'];
+  var AI_STATE = {};      // key -> 'running' | 'failed'；有结论时以 AICACHE 为准
+  var activeAIKey = null;
+  var forceNextAI = false;
+
+  function cleanAI(text) {
+    /* 模型会输出 markdown 加粗与标题，看板只做转义 + 换行，** 会原样显示。 */
+    return String(text == null ? '' : text)
+      .replace(/\*\*(.+?)\*\*/g, '$1')
+      .replace(/^\s{0,3}#{1,6}\s*/gm, '')
+      .trim();
+  }
+
+  function requestAI(prompt) {
+    var force = forceNextAI;
+    var key = activeAIKey;
+    forceNextAI = false;
+    activeAIKey = null;
+    if (key) AI_STATE[key] = 'running';
+
+    return fetch('/api/ai/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ prompt: String(prompt || ''), refresh: force })
+    }).then(function (response) {
+      if (!response.ok) {
+        return response.json().catch(function () { return {}; }).then(function (payload) {
+          throw new Error(payload.detail || ('HTTP ' + response.status));
+        });
+      }
+      return response.json();
+    }).then(function (result) {
+      var content = cleanAI(result.content);
+      if (!content) throw new Error('AI 没有返回内容');
+      if (key) delete AI_STATE[key];    // 有结论就以 AICACHE 为准，别再拦住重算
+      return content;
+    }).catch(function (error) {
+      /* 记成失败，避免服务不可用时每次 render 都重打一遍。手动「重新分析」仍可重试。 */
+      if (key) AI_STATE[key] = 'failed';
+      throw error;
+    });
+  }
+
+  function aiBox(key, gen) {
+    var cache = window.AICACHE || {};
+    var content = cache[key];
+    var state = AI_STATE[key];
+    if (!content && !state) startAI(key, false);
+
+    var pill = content ? 'AI 分析' : (state === 'failed' ? 'AI 不可用' : '分析中…');
+    var body = content || (state === 'failed'
+      ? 'AI 分析暂时不可用，可点右侧「重新分析」重试。'
+      : '正在按本页数据调用 AI，约需数秒…');
+    return '<div class="ai"><h4>🔎 AI 分析结论 <span class="pill">' + pill + '</span><span class="sp"></span>' +
+      '<button class="btn gh" style="padding:3px 9px;font-size:11px" onclick="__aiReanalyze(\'' + key + '\')">重新分析</button></h4>' +
+      '<div class="body">' + body + '</div></div>';
+  }
+
+  function startAI(key, force) {
+    /* 一次只渲染一个 AI 面板（六页各一个），不需要并发控制。 */
+    if (AI_PANELS.indexOf(key) < 0 || AI_STATE[key] === 'running') return;
+    if (force) delete AI_STATE[key];
+    AI_STATE[key] = 'running';
+    activeAIKey = key;
+    forceNextAI = !!force;
+    window.runAI(key);      // 看板原函数：拼 prompt、写 AICACHE、重新渲染、记日志
+  }
+
+  function applyAI() {
+    /* 设置弹窗改由后端配置，按钮摘掉。它在 boot() 里已绑过 onclick，此时移除是安全的。 */
+    var button = document.getElementById('btnAI');
+    if (button && button.parentNode) button.parentNode.removeChild(button);
+
+    /* runAI 保持看板原样——prompt 拼装与「AI分析」日志都靠它，只换掉它调用的 callLocalAI。 */
+    window.aiSettings = function () { notify('AI 服务由后端统一配置，无需在此设置。'); };
+    window.callLocalAI = requestAI;
+    window.aiBox = aiBox;
+    window.__aiReanalyze = function (key) { startAI(key, true); };
+  }
+
   function lockRoleSelector() {
     var select = document.getElementById('selRole');
     if (select) {
@@ -312,6 +401,7 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     applyPermissions();
+    applyAI();
     lockRoleSelector();
     if (window.render) window.render();
   });
