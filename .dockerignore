@@ -1,7 +1,0 @@
-.env
-.git
-.dingtalk_token.json
-04-数据处理代码/pm/token.json
-**/__pycache__/
-**/*.py[cod]
-**/.pytest_cache/
