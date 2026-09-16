@@ -13,6 +13,7 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | `board/auth/dingtalk_sso.py` | authCode → 企业 userId（含 unionId 映射） |
 | `board/auth/identity.py` | 登录人 → 看板 role / dept / person |
 | `board/yida/client.py` | 宜搭 OpenAPI 客户端 |
+| `board/ai/client.py` | 私有化大模型调用（**仅服务端**，前端拿不到模型地址） |
 | `board/dingtalk/directory.py` | 钉钉部门路径 → 「化学研究X室」 |
 | `board/data/datasets.py` | 12 张底单的定义与 row_key 规则 |
 | `board/data/visibility.py` | **服务端可见范围过滤**（数据隔离的唯一防线） |
@@ -73,7 +74,6 @@ localStorage 键与接口的对应：
 | `pmc_ov_<表>` | `PUT /api/datasets/<表>`（连同原始 CSV 留档） | 导入 / 导出底单 |
 | 导出（`dl()`） | `POST /api/files` | 按文件名前缀：底单类走「导入 / 导出底单」，月报类走「导出月度报告」 |
 | `pmc_directives` | `PUT /api/shared/directives` | 下达批示 |
-| `pmc_ai` | `PUT /api/shared/ai` | 配置本地 AI |
 | `pmc_state_v4` | `PUT /api/user-state` | 无（按人隔离） |
 | `pmc_log` | `POST /api/log`（只补发新增条目） | 无（actor 由服务端认定） |
 
@@ -83,6 +83,34 @@ localStorage 键与接口的对应：
 
 > `board/static/board.html` 是 `assets/项目管理驾驶舱_V6.html` 的副本。换新版看板时重新复制一份即可，
 > 服务端只认 `window.__DATA__=` 这一个注入点，不依赖其它结构。
+
+## AI 分析
+
+六个页签各有一个「AI 分析结论」面板，打开页面就自动出结论，不需要点按钮。
+
+**模型调用一律走服务端**（`POST /api/ai/analyze`），前端只拿结论文本。看板原本是
+浏览器直连模型服务，那条路走不通——内网模型服务不返回 `CORS` 头，浏览器 `fetch`
+会被直接拦掉，所以面板永远只显示规则引擎的兜底文本。
+
+配置在后端，改 `.env` 后重启容器生效（前端没有设置入口）：
+
+| 变量 | 说明 |
+|---|---|
+| `BOARD_AI_URL` | 如 `http://172.16.31.200:8112`，末尾带不带 `/v1` 都行 |
+| `BOARD_AI_MODEL` | 必须用 `/v1/models` 返回的 id，如 `deepseek-v4.1-flash` |
+| `BOARD_AI_KEY` | 需要时填，服务端会带 `Authorization: Bearer` |
+| `BOARD_AI_TIMEOUT_SECONDS` | 默认 120 |
+
+结论按 `sha256(模型名 + prompt)` 缓存在 `board_shared_state`（键前缀 `ai-`）。
+prompt 由看板按**当前登录人可见的数据**生成，所以可见范围不同的人不会串用同一份结论；
+范围相同的人只算一次，第一个人等 2 秒左右，后面的人直接命中。
+
+### 两个实测踩过的坑
+
+| 坑 | 说明 |
+|---|---|
+| **默认开着思考链** | DeepSeek-V4.1-Flash 默认是思考模型，同一条分析 12.6s、1700 多个 token 花在思考上。请求体里带 `chat_template_kwargs: {"thinking": false}` 后降到 2.1s；顶层写 `enable_thinking` 会被忽略 |
+| **`max_tokens` 卡小了会拿到空正文** | 额度被思考吃光时 `content` 直接返回 `null`。看板的解析链里有 `\|\| JSON.stringify(j)` 兜底，`null` 会让它把整个响应体糊在面板上。服务端已把空正文当成错误抛出，不写缓存 |
 
 ## 装载底单
 
@@ -110,8 +138,8 @@ BOARD_AUTH_ENABLED=false BOARD_SESSION_SECRET=dev \
 ## 测试
 
 ```bash
-cd board && python -m pytest tests/ -q      # 服务端 86 个用例
-cd board && node tests/bridge.test.js       # 桥接层 20 个用例（需要 node）
+cd board && python -m pytest tests/ -q      # 服务端 104 个用例
+cd board && node tests/bridge.test.js       # 桥接层 29 个用例（需要 node）
 ```
 
 测试不触达钉钉、宜搭或 MySQL；若某个用例耗时明显变长或返回真实人数，说明打桩失效了。
@@ -158,7 +186,7 @@ cd 05-驾驶舱 && docker compose --env-file ../.env up -d --build
 | `POST /api/files` | 导出留档 | 按 category |
 | `GET /api/files`、`GET /api/files/{id}` | 留档列表与下载（默认 xlsx，`?fmt=csv` 取原文） | 导入 / 导出底单 |
 | `PUT /api/shared/directives` | 批示 | 下达批示 |
-| `PUT /api/shared/ai` | 本地 AI 配置 | 配置本地 AI |
+| `POST /api/ai/analyze` | AI 分析（服务端代调模型，结果带缓存） | 任一查看权限 |
 | `PUT /api/user-state` | 个人页面状态 | 无（按人隔离） |
 | `POST /api/log` | 操作日志 | 无（actor 取自会话） |
 | `GET /auth/dingtalk/start`、`/callback`、`POST /auth/dingtalk/login`、`POST /auth/logout` | 钉钉登录 | — |

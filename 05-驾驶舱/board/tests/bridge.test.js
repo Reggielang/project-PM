@@ -13,18 +13,13 @@ const BRIDGE = fs.readFileSync(path.join(__dirname, '..', 'static', 'bridge.js')
 let passed = 0;
 let failed = 0;
 
-function test(name, fn) {
-  try {
-    fn();
-    passed += 1;
-    console.log('  ✓ ' + name);
-  } catch (error) {
-    failed += 1;
-    console.log('  ✗ ' + name + '\n      ' + error.message);
-  }
-}
+/* 先收集再串行跑，好让 AI 那几条 await 异步返回。 */
+const TESTS = [];
+function test(name, fn) { TESTS.push({ name, fn }); }
 
-function makeEnv(bridgeData, presetStorage) {
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+function makeEnv(bridgeData, presetStorage, ai) {
   const calls = [];
   const storage = (() => {
     const data = Object.assign({}, presetStorage || {});
@@ -51,6 +46,20 @@ function makeEnv(bridgeData, presetStorage) {
     fetch(url, options) {
       const body = options && options.body ? JSON.parse(options.body) : null;
       calls.push({ url, method: (options && options.method) || 'GET', body });
+      if (url === '/api/ai/analyze') {
+        if (ai && ai.fail) {
+          return Promise.resolve({
+            ok: false,
+            status: 502,
+            json: () => Promise.resolve({ detail: ai.fail }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ content: (ai && ai.content) || 'AI 结论' }),
+        });
+      }
       return Promise.resolve({
         ok: true,
         json: () => Promise.resolve({ rowKey: 'new-generated', rows: (body && body.rows && body.rows.length) || 0 }),
@@ -308,5 +317,138 @@ test('没有导入权限时 doImport 被拦下', () => {
   assert.strictEqual(downloaded.filter((d) => d.name === '__doImport__').length, 0);
 });
 
-console.log(`\n${passed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);
+/* ---- AI 分析 ---- */
+
+/* 看板不参与测试，用最小替身模拟它那几个与 AI 相关的全局函数。 */
+function withBoard(env) {
+  const state = { renders: 0 };
+  env.sandbox.AICACHE = {};
+  env.sandbox.esc = (text) => String(text);
+  env.sandbox.toast = () => {};
+  env.sandbox.log = () => {};
+  env.sandbox.render = () => { state.renders += 1; };
+  env.sandbox.runAI = function (key) {
+    /* 与看板 runAI 同形：拼 prompt → callLocalAI → 写 AICACHE → render。 */
+    return env.sandbox.callLocalAI('prompt-of-' + key).then((text) => {
+      env.sandbox.AICACHE[key] = text;
+    }).catch(() => {});
+  };
+  env.sandbox.__fire('DOMContentLoaded');
+  return state;
+}
+
+const aiCalls = (env) => env.calls.filter((c) => c.url === '/api/ai/analyze');
+
+test('AI 配置不再从本地读取，也不再随看板写回服务端', () => {
+  const env = makeEnv(clone(BASE), { pmc_ai: JSON.stringify({ url: 'http://localhost:11434' }) });
+  assert.strictEqual(env.storage.getItem('pmc_ai'), null, '历史遗留的本地 AI 配置应被清掉');
+  env.storage.setItem('pmc_ai', JSON.stringify({ url: 'http://x' }));
+  assert.strictEqual(env.calls.filter((c) => c.url === '/api/shared/ai').length, 0);
+});
+
+test('AI 设置按钮被摘掉，点击入口随之失效', () => {
+  const env = makeEnv(clone(BASE));
+  let removed = false;
+  env.sandbox.__elements.btnAI = { parentNode: { removeChild() { removed = true; } } };
+  withBoard(env);
+  assert.strictEqual(removed, true, 'AI设置按钮应从页头移除');
+});
+
+test('面板打开即自动触发一次分析，不需要人点按钮', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '整体状况：进度落后。' });
+  withBoard(env);
+  assert.strictEqual(aiCalls(env).length, 0, '打桩后 DOMContentLoaded 本身不应触发 AI');
+
+  env.sandbox.aiBox('overview');
+  await tick();
+  assert.strictEqual(aiCalls(env).length, 1);
+  assert.strictEqual(aiCalls(env)[0].body.prompt, 'prompt-of-overview');
+  assert.strictEqual(aiCalls(env)[0].body.refresh, false);
+});
+
+test('面板重新渲染不会重复打模型，即使结论还没回来', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withBoard(env);
+  env.sandbox.aiBox('overview');
+  env.sandbox.aiBox('overview');
+  env.sandbox.aiBox('overview');
+  await tick();
+  assert.strictEqual(aiCalls(env).length, 1, '同一次分析只应发一个请求');
+});
+
+test('拿到结论后面板渲染 AI 正文，且不再自动重算', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '整体状况：进度落后。' });
+  withBoard(env);
+  env.sandbox.aiBox('overview');
+  await tick();
+  assert.strictEqual(env.sandbox.AICACHE.overview, '整体状况：进度落后。');
+
+  const html = env.sandbox.aiBox('overview');
+  assert.ok(html.indexOf('整体状况：进度落后。') >= 0, '应渲染 AI 正文');
+  assert.ok(html.indexOf('规则引擎') < 0, '不应再出现规则引擎字样');
+  await tick();
+  assert.strictEqual(aiCalls(env).length, 1, '已有结论不应再触发');
+});
+
+test('模型输出的 markdown 加粗被剥掉，看板不会显示 ** 号', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '1. **启动分级追赶**：PMO 牵头\n## 小结' });
+  withBoard(env);
+  env.sandbox.aiBox('progress');
+  await tick();
+  assert.strictEqual(env.sandbox.AICACHE.progress, '1. 启动分级追赶：PMO 牵头\n小结');
+});
+
+test('模型不可用时给出明确提示，且不会每次渲染都重打', async () => {
+  const env = makeEnv(clone(BASE), null, { fail: '模型服务不可达或超时' });
+  withBoard(env);
+  const first = env.sandbox.aiBox('cost');
+  await tick();
+  assert.strictEqual(aiCalls(env).length, 1);
+
+  const html = env.sandbox.aiBox('cost');
+  assert.ok(html.indexOf('AI 不可用') >= 0 || first.indexOf('分析中') >= 0);
+  assert.ok(html.indexOf('暂时不可用') >= 0, '失败后应给出可读提示');
+  await tick();
+  assert.strictEqual(aiCalls(env).length, 1, '服务挂着时不应反复重打');
+});
+
+test('手动「重新分析」会绕过服务端缓存重算', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withBoard(env);
+  env.sandbox.aiBox('risk');
+  await tick();
+  env.sandbox.__aiReanalyze('risk');
+  await tick();
+  const calls = aiCalls(env);
+  assert.strictEqual(calls.length, 2);
+  assert.strictEqual(calls[0].body.refresh, false);
+  assert.strictEqual(calls[1].body.refresh, true, '手动重算应要求服务端跳过缓存');
+});
+
+test('失败后手动重试仍然可用', async () => {
+  const env = makeEnv(clone(BASE), null, { fail: '模型服务不可达或超时' });
+  withBoard(env);
+  env.sandbox.aiBox('issues');
+  await tick();
+  assert.strictEqual(aiCalls(env).length, 1);
+  env.sandbox.__aiReanalyze('issues');
+  await tick();
+  assert.strictEqual(aiCalls(env).length, 2);
+});
+
+async function main() {
+  for (const { name, fn } of TESTS) {
+    try {
+      await fn();
+      passed += 1;
+      console.log('  ✓ ' + name);
+    } catch (error) {
+      failed += 1;
+      console.log('  ✗ ' + name + '\n      ' + error.message);
+    }
+  }
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+}
+
+main();

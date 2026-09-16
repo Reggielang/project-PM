@@ -17,7 +17,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from api.deps import require_grant, require_permission
 from auth.permissions import (
-    PERM_CONFIG_AI,
     PERM_DIRECT,
     PERM_EXPORT_MONTHLY,
     PERM_IMPORT_EXPORT,
@@ -33,7 +32,6 @@ router = APIRouter()
 LOGGER = logging.getLogger(__name__)
 
 SHARED_DIRECTIVES = "directives"
-SHARED_AI = "ai"
 
 
 class RowEdit(BaseModel):
@@ -148,13 +146,6 @@ def append_log(request: Request, body: LogEntries):
 def save_directives(request: Request, body: SharedPayload):
     principal, _grant = require_permission(request, PERM_DIRECT)
     engine.save_shared_state(SHARED_DIRECTIVES, body.payload, updated_by=principal.user_id)
-    return {"status": "saved"}
-
-
-@router.put("/api/shared/ai")
-def save_ai_config(request: Request, body: SharedPayload):
-    principal, _grant = require_permission(request, PERM_CONFIG_AI)
-    engine.save_shared_state(SHARED_AI, body.payload, updated_by=principal.user_id)
     return {"status": "saved"}
 
 

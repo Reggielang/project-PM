@@ -19,7 +19,7 @@ from api.deps import (
 from api.pages import render_auth_page, render_denied_page, render_whoami_page
 from auth.permissions import ALL_PERMISSIONS, SCOPE_NONE, BoardGrant
 from auth.session import Principal, auth_enabled
-from api.routes_state import SHARED_AI, SHARED_DIRECTIVES
+from api.routes_state import SHARED_DIRECTIVES
 from data.board_html import read_static, render_board
 from data.payload import build_board_data, build_board_payload
 from db import engine
@@ -62,7 +62,6 @@ def build_bootstrap(principal: Principal, grant: BoardGrant) -> dict:
             "direct": grant.can_direct,
             "exportMonthly": grant.has("导出月度报告"),
             "importExport": grant.has("导入 / 导出底单"),
-            "configAi": grant.has("配置本地 AI"),
         },
     }
 
@@ -118,7 +117,6 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         user_state = engine.fetch_user_state(principal.user_id) or {}
         action_log = engine.fetch_action_log(principal.user_id)
         directives = engine.fetch_shared_state(SHARED_DIRECTIVES)
-        ai_config = engine.fetch_shared_state(SHARED_AI)
     except DatabaseNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
@@ -132,7 +130,6 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         "state": user_state,
         "log": action_log,
         "directives": _visible_directives(directives, data.get("projects", [])),
-        "ai": ai_config if isinstance(ai_config, dict) else {},
         "defaultMonth": (data.get("meta") or {}).get("asOf") or "",
     }
     return data, bridge
