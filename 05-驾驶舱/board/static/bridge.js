@@ -261,6 +261,22 @@
     return input;
   }
 
+  var COST_DATASET = '成本底单';
+  /* 成本底单除项目代码外就这四列，见看板的 IMPMAP['成本底单']。 */
+  var COST_FIELDS = ['totB', 'totS', 'yrB', 'yrS'];
+
+  function alignCost(rows) {
+    var projects = {};
+    ((window.D || {}).projects || []).forEach(function (item) { projects[item.code] = item; });
+    return rows.map(function (row) {
+      var source = projects[row.code];
+      if (!source) return row;      // 成本底单里更细的成本代码（CR287、MT002-1 这类）原样保留
+      var merged = Object.assign({}, row);
+      COST_FIELDS.forEach(function (field) { merged[field] = source[field]; });
+      return merged;
+    });
+  }
+
   function applyPermissions() {
     window.isAll = function () { return !!FLAGS.viewAll; };
     window.canEdit = function () { return !!FLAGS.edit; };
@@ -326,6 +342,18 @@
       };
     }
 
+    var nativeCsvForType = window.csvForType;
+    if (nativeCsvForType) {
+      window.csvForType = function (type, rows) {
+        /* 成本底单和项目主数据底单各存了一份金额，口径定为项目主数据为准。
+           库里的历史缺口已由 scripts/sync_cost_from_projects.py 补齐，但双击编辑
+           改的是编辑覆盖层（只落 D.projects）、导入项目主数据换的也只有 D.projects，
+           成本底单那份不会跟着动——所以导出时按项目代码再对齐一次，两张表才不会又岔开。 */
+        if (type === COST_DATASET) rows = alignCost(rows || (window.D || {}).cost || []);
+        return nativeCsvForType.call(this, type, rows);
+      };
+    }
+
     var nativeDl = window.dl;
     if (nativeDl) {
       window.dl = function (name, text, mime) {
@@ -350,12 +378,31 @@
 
   /* 看板原本在浏览器里直连模型服务，这条路走不通：模型服务不返回 CORS 头，
      浏览器 fetch 会被直接拦掉，所以面板永远只显示规则引擎的兜底文本。
-     这里把 callLocalAI 改成走服务端代理，并让面板打开即自动分析。 */
+     这里把 callLocalAI 改成走服务端代理，并让面板打开即自动分析。
+
+     还顺手补了 prompt：看板原来六个页签发的是同一段口径摘要，模型除了页签名没有任何
+     本页数据，只能泛泛而谈。现在把该页规则引擎算出的要点一并带上，见 buildPrompt。 */
 
   var AI_PANELS = ['overview', 'progress', 'cost', 'staff', 'issues', 'risk'];
+  var AI_LABELS = {
+    overview: '项目总览', progress: '项目进度', cost: '成本分析',
+    staff: '人员效率', issues: '问题闭环', risk: '风险预警'
+  };
   var AI_STATE = {};      // key -> 'running' | 'failed'；有结论时以 AICACHE 为准
+  var AI_AT = {};         // key -> 分析时间（服务端给的 ISO 串）；结论会跨数据变动复用，得让人看出新旧
+  var AI_RULE = {};       // key -> { html, text }：本页的规则引擎结论，text 当 prompt 的数据段
+  var AI_FACTS_LIMIT = 4000;
   var activeAIKey = null;
   var forceNextAI = false;
+
+  function shortTime(iso) {
+    /* 结论会一直用到下次「重新分析」，不标时间就看不出它是哪天算的。 */
+    if (!iso) return '';
+    var when = new Date(iso);
+    if (isNaN(when.getTime())) return '';
+    var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    return (when.getMonth() + 1) + '-' + pad(when.getDate()) + ' ' + pad(when.getHours()) + ':' + pad(when.getMinutes());
+  }
 
   function cleanAI(text) {
     /* 模型会输出 markdown 加粗与标题，看板只做转义 + 换行，** 会原样显示。 */
@@ -363,6 +410,157 @@
       .replace(/\*\*(.+?)\*\*/g, '$1')
       .replace(/^\s{0,3}#{1,6}\s*/gm, '')
       .trim();
+  }
+
+  /* 看板给六个页签各配了一个「规则引擎」生成器，`aiBox(key, gen)` 的 gen 就是它。
+     它算出来的正是这一页按真实数据得出的要点——项目号、科室、人名、各项比率都在里面——
+     而且格式就是我们要的（一句话判断 + 【标签】分条动作）。所以：
+       · 拿它当 prompt 的数据段，模型才有颗粒度可讲，不然六个页签只有一句口径摘要，只能泛泛而谈；
+       · 模型不可用时拿原样的 html 兜底，面板不至于开天窗。 */
+  function captureRule(key, gen) {
+    if (typeof gen !== 'function') return;
+    try {
+      var html = gen();
+      AI_RULE[key] = { html: html, text: factsText(html) };
+    } catch (error) {
+      AI_RULE[key] = null;
+    }
+  }
+
+  function factsText(html) {
+    /* 面板要的是 HTML，模型要的是纯文本。去掉标签，但保留分条：<li> 换成「· 」开头的一行。 */
+    var text = String(html == null ? '' : html)
+      .replace(/<li>/g, '\n· ')
+      .replace(/<[^>]*>/g, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    return text.length > AI_FACTS_LIMIT ? text.slice(0, AI_FACTS_LIMIT) + '\n（要点过长，以上已截断）' : text;
+  }
+
+  /* 要点是规则引擎的结论，名单被 slice 过（「9 个项目：a、b、c、d、e」只列 5 个），
+     模型会把列出的当成全部。所以除了要点，再给一份原始明细，让它有名单可点名。
+     明细只取字段、拼行，不做任何聚合——聚合是规则引擎的事，这里再算一遍就是两套口径。 */
+  var AI_DETAIL_LIMIT = 5000;    // 明细段上限；服务端 MAX_PROMPT_CHARS = 8000，超了整个请求 422
+  var AI_PROMPT_LIMIT = 7600;    // 总长兜底，留给服务端校验一点余量
+
+  function clip(text, n) {
+    var s = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    return s.length > n ? s.slice(0, n) + '…' : s;
+  }
+
+  function num(v, digits) {
+    if (v == null || v === '') return '-';
+    var n = +v;
+    if (isNaN(n)) return '-';
+    var p = Math.pow(10, digits == null ? 1 : digits);
+    return String(Math.round(n * p) / p);
+  }
+
+  /* 明细一律走看板的可见范围函数，不能直接读 D.projects：
+     科室主任、项目负责人的可见集合是 visProjects() 过滤出来的，读原始数组等于把全所数据
+     塞给不该看的人。visIssues()/visRisks() 同理（内部还会按可见项目号再过滤一层）。 */
+  function pick(fn, fallback) {
+    try {
+      return (typeof window[fn] === 'function' ? window[fn]() : fallback) || [];
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function detailLines(key) {
+    var D = window.D || {}, S = window.S || {};
+    if (key === 'issues') {
+      return ['项目号|类别|优先级|责任人|责任科室|状态|目标闭环月|问题描述'].concat(
+        pick('visIssues', D.issues).map(function (r) {
+          return [r.code || '全所', r.cat || '-', r.prio || '-', r.resp || '-', r.respDept || '-',
+            r.status || '未闭环', r.targetYm || '-', clip(r.desc, 45)].join('|');
+        }));
+    }
+    if (key === 'risk') {
+      return ['项目号|风险类型|等级|概率%|影响|责任人|科室|处置状态|说明'].concat(
+        pick('visRisks', D.risks).map(function (r) {
+          return [r.code || '—', r.type || '-', r.level || '-', num(r.prob, 0), num(r.impact, 0),
+            r.owner || '-', r.dept || '-', r.status || '未处理', clip(r.desc, 30)].join('|');
+        }));
+    }
+    if (key === 'staff') {
+      /* 科室表的口径抄的是看板人员页：只算 inEff 的科室；科室主任只看本科室。 */
+      var deps = (D.depts || []).filter(function (d) { return d.inEff; });
+      var ppl = D.people || [];
+      if (S.role === '科室主任' && S.dept) {
+        deps = deps.filter(function (d) { return d.dept === S.dept; });
+        ppl = ppl.filter(function (x) { return x.dept === S.dept; });
+      }
+      return ['【科室】科室|人数|主任'].concat(deps.map(function (d) {
+        return [d.dept, d.n, d.director || '-'].join('|');
+      })).concat(['【人员】姓名|科室|岗位|计入人效分母']).concat(ppl.map(function (x) {
+        return [x.name, x.dept || '-', x.pos || '-', x.inEff ? '是' : '否'].join('|');
+      }));
+    }
+    return ['项目号|项目名称|科室|负责人|阶段|目标完成率%|立项预算使用率%|年度预算使用率%'].concat(
+      pick('visProjects', D.projects).map(function (p) {
+        var yr = (p.yrB && p.yrS != null) ? num(p.yrS / p.yrB * 100, 1) : '-';
+        return [p.code, p.name || '-', p.dept || '未定', p.owner || '未定', p.stage || '未定',
+          num(p.cr, 1), num(p.totR, 1), yr].join('|');
+      }));
+  }
+
+  function detailText(key, budget) {
+    var lines;
+    try {
+      lines = detailLines(key);
+    } catch (error) {
+      return '';    // 明细是加分项，取不到就不带，别把整条 prompt 拖垮
+    }
+    if (!lines || lines.length < 2) return '';
+    var limit = Math.min(AI_DETAIL_LIMIT, budget || AI_DETAIL_LIMIT);
+    if (limit < 500) return '';     // 余量太小就不给明细，宁可少给也别挤掉输出要求
+    var out = [], used = 0, i;
+    for (i = 0; i < lines.length; i++) {
+      if (out.length && used + lines[i].length + 1 > limit) break;
+      out.push(lines[i]);
+      used += lines[i].length + 1;
+    }
+    if (i < lines.length) out.push('（明细共 ' + (lines.length - 1) + ' 行，此处到第 ' + (out.length - 1) + ' 行为止）');
+    return out.join('\n');
+  }
+
+  var AI_INSTRUCTIONS = [
+    '【输出要求】',
+    '1. 第一句先给整体判断，一句话说清现状与主要矛盾；随后用 4–6 条管理动作展开。',
+    '2. 每条单独一行，以【标签】开头，标签 2–4 个字，如【超支】【督办】【预警】【治本】【数据】。',
+    '3. 每条必须点名具体的项目号 / 科室 / 责任人，写清动作与责任方（谁、什么时候、做什么）；',
+    '   责任方写岗位或科室（所长、PMO、化学研究一室、财务），不要写成「登录人」或 Admin 这类系统角色。',
+    '4. 数字直接用上面数据里的原值，不要自己重算，更不要编造数据里没有的项目或人名。',
+    '5. 要点段里「N 个……：a、b、c」的名单是节选，数量一律以「N 个」为准，不要按名单长度改写数量；',
+    '   需要完整名单或某个项目 / 人的细节，去明细段查，不要凭印象补。',
+    '6. 不要复述我给你的数据。判断要往前一步：分轻重缓急、指出根因、给出可执行动作。',
+    '7. 明细段是用来点名的，不是用来抄的：只挑与判断直接相关的项目号 / 人名，不要罗列。',
+    '8. 数据不足以支撑判断时，直接说明缺哪项数据、该由谁补，不要绕过去谈别的。',
+    '9. 输出纯文本，一行一条，不要 markdown（** # - 这类符号都不要），不要表格。'
+  ].join('\n');
+
+  function buildPrompt(key, boardPrompt) {
+    var rule = AI_RULE[key];
+    if (!rule || !rule.text) return boardPrompt;   // 拿不到本页要点就退回看板原来那版 prompt
+    var label = AI_LABELS[key] || key;
+    var lines = ['你是制药企业研发项目管理专家。下面是一位管理者在自己可见范围内看到的真实看板数据。', '', '【本期口径】'];
+    try {
+      if (window.aiFacts) lines.push(window.aiFacts());
+    } catch (error) {
+      /* 口径摘要是加分项，拿不到就不带 */
+    }
+    lines.push('', '【「' + label + '」页要点】', rule.text);
+
+    /* 服务端 MAX_PROMPT_CHARS = 8000，超了返回 422 而不是截断——整个面板直接失败。
+       所以明细按剩余额度给：先留出已有段落和输出要求的位置，剩下的才是它的。 */
+    var used = lines.join('\n').length + AI_INSTRUCTIONS.length + 40;
+    var detail = detailText(key, AI_PROMPT_LIMIT - used);
+    if (detail) {
+      lines.push('', '【明细】当前账号可见范围内的全部原始记录，供点名用（要点段的口径优先于明细）。', detail);
+    }
+    lines.push('', AI_INSTRUCTIONS);
+    return lines.join('\n');
   }
 
   function requestAI(prompt) {
@@ -376,7 +574,14 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ prompt: String(prompt || ''), refresh: force })
+      body: JSON.stringify({
+        prompt: buildPrompt(key, String(prompt || '')),
+        refresh: force,
+        /* 缓存键用「页签 + 截止月 + 可见范围」在服务端算，跟数据无关：
+           进页面读上次的结论，不重新调模型；点「重新分析」才带 refresh=true 重算。 */
+        page: key || null,
+        asOf: (window.S || {}).asOf || null
+      })
     }).then(function (response) {
       if (!response.ok) {
         return response.json().catch(function () { return {}; }).then(function (payload) {
@@ -387,26 +592,42 @@
     }).then(function (result) {
       var content = cleanAI(result.content);
       if (!content) throw new Error('AI 没有返回内容');
-      if (key) delete AI_STATE[key];    // 有结论就以 AICACHE 为准，别再拦住重算
+      if (key) {
+        delete AI_STATE[key];    // 有结论就以 AICACHE 为准，别再拦住重算
+        AI_AT[key] = result.at || '';
+      }
       return content;
     }).catch(function (error) {
       /* 记成失败，避免服务不可用时每次 render 都重打一遍。手动「重新分析」仍可重试。 */
       if (key) AI_STATE[key] = 'failed';
+      /* 看板的 runAI 只在成功时 render，失败不刷，面板会一直停在「分析中…」；
+         这里补一次，失败提示（或规则引擎兜底）才会露出来。 */
+      if (window.render) window.render();
       throw error;
     });
   }
 
   function aiBox(key, gen) {
+    /* 每次渲染都重取一次，筛选条件变了要点跟着变；gen 是纯计算，代价可忽略。 */
+    captureRule(key, gen);
+
     var cache = window.AICACHE || {};
     var content = cache[key];
     var state = AI_STATE[key];
+    var rule = AI_RULE[key];
     if (!content && !state) startAI(key, false);
 
-    var pill = content ? 'AI 分析' : (state === 'failed' ? 'AI 不可用' : '分析中…');
-    var body = content || (state === 'failed'
-      ? 'AI 分析暂时不可用，可点右侧「重新分析」重试。'
+    var failed = state === 'failed';
+    var pill = content ? 'AI 分析' : (failed ? (rule ? '规则引擎' : 'AI 不可用') : '分析中…');
+    var stamp = content ? shortTime(AI_AT[key]) : '';
+    var body = content || (failed
+      ? (rule
+        ? rule.html + '<div class="sm muted" style="margin-top:6px">AI 分析暂不可用，以上是规则引擎按同一份数据给出的结论；可点右侧「重新分析」重试。</div>'
+        : 'AI 分析暂时不可用，可点右侧「重新分析」重试。')
       : '正在按本页数据调用 AI，约需数秒…');
-    return '<div class="ai"><h4>🔎 AI 分析结论 <span class="pill">' + pill + '</span><span class="sp"></span>' +
+    return '<div class="ai"><h4>🔎 AI 分析结论 <span class="pill">' + pill + '</span>' +
+      (stamp ? '<span class="sm muted" style="margin-left:8px;font-weight:400">分析于 ' + stamp + '</span>' : '') +
+      '<span class="sp"></span>' +
       '<button class="btn gh" style="padding:3px 9px;font-size:11px" onclick="__aiReanalyze(\'' + key + '\')">重新分析</button></h4>' +
       '<div class="body">' + body + '</div></div>';
   }
