@@ -516,6 +516,75 @@ test('面板打开即自动触发一次分析，不需要人点按钮', async ()
   assert.strictEqual(aiCalls(env)[0].body.refresh, false);
 });
 
+/* 规则引擎结论：看板在 aiBox(key, gen) 里以 thunk 形式交给桥接层。 */
+const RULE_HTML = '<div>纳入统计 <b>75</b> 个项目。</div><ul>' +
+  '<li>【超支】<b>12 个项目</b>立项预算使用率超 100%：WT2206(178%)</li>' +
+  '<li>【预警】5 个项目使用率 80–100%，接近上限</li></ul>';
+
+test('prompt 带上本页规则引擎要点，模型才有颗粒度可讲', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withBoard(env);
+  env.sandbox.aiFacts = () => '【口径】截止月 2026-09；可见项目 75 个。';
+  env.sandbox.aiBox('cost', () => RULE_HTML);
+  await tick();
+  const prompt = aiCalls(env)[0].body.prompt;
+  assert.ok(prompt.indexOf('【「成本分析」页要点】') >= 0, '要点要标明是哪一页');
+  assert.ok(prompt.indexOf('WT2206(178%)') >= 0, '项目号这种颗粒度必须带进去');
+  assert.ok(prompt.indexOf('· 【超支】12 个项目立项预算使用率超 100%') >= 0, 'li 转成一行一条，标签保留');
+  assert.ok(prompt.indexOf('截止月 2026-09') >= 0, '带上本期口径');
+  assert.ok(prompt.indexOf('不要编造') >= 0, '输出要求要跟着走');
+  assert.strictEqual(prompt.indexOf('<'), -1, 'prompt 里不该残留 HTML 标签');
+});
+
+test('六个页签的 prompt 各不相同，不会共用一段口径摘要', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withBoard(env);
+  env.sandbox.aiBox('cost', () => RULE_HTML);
+  env.sandbox.aiBox('risk', () => '<div>风险要点</div>');
+  await tick();
+  const prompts = aiCalls(env).map((c) => c.body.prompt);
+  assert.strictEqual(prompts.length, 2);
+  assert.ok(prompts[0].indexOf('WT2206(178%)') >= 0);
+  assert.ok(prompts[1].indexOf('风险要点') >= 0);
+});
+
+test('拿不到本页要点时退回看板原来那版 prompt', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withBoard(env);
+  env.sandbox.aiBox('cost');
+  await tick();
+  assert.strictEqual(aiCalls(env)[0].body.prompt, 'prompt-of-cost');
+});
+
+test('规则引擎生成器抛错时不带要点，也不影响分析', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withBoard(env);
+  env.sandbox.aiBox('cost', () => { throw new Error('boom'); });
+  await tick();
+  assert.strictEqual(aiCalls(env).length, 1);
+  assert.strictEqual(aiCalls(env)[0].body.prompt, 'prompt-of-cost');
+});
+
+test('分析失败后立即重渲染一次，面板不会一直停在「分析中…」', async () => {
+  const env = makeEnv(clone(BASE), null, { fail: '模型服务不可达或超时' });
+  const state = withBoard(env);
+  const before = state.renders;
+  env.sandbox.aiBox('cost');
+  await tick();
+  assert.strictEqual(state.renders, before + 1, '看板的 runAI 失败不刷，得由桥接层补一次');
+});
+
+test('模型不可用时用规则引擎结论兜底，并说明来源', async () => {
+  const env = makeEnv(clone(BASE), null, { fail: '模型服务不可达或超时' });
+  withBoard(env);
+  env.sandbox.aiBox('cost', () => RULE_HTML);
+  await tick();
+  const html = env.sandbox.aiBox('cost', () => RULE_HTML);
+  assert.ok(html.indexOf('WT2206(178%)') >= 0, '应显示规则引擎结论');
+  assert.ok(html.indexOf('>规则引擎<') >= 0, '徽标要说明来源是规则引擎');
+  assert.ok(html.indexOf('AI 分析暂不可用') >= 0, '不静默降级');
+});
+
 test('面板重新渲染不会重复打模型，即使结论还没回来', async () => {
   const env = makeEnv(clone(BASE), null, { content: '结论' });
   withBoard(env);
@@ -584,6 +653,105 @@ test('失败后手动重试仍然可用', async () => {
   env.sandbox.__aiReanalyze('issues');
   await tick();
   assert.strictEqual(aiCalls(env).length, 2);
+});
+
+/* ---- AI 明细段 ---- */
+
+const BOARD_DATA = {
+  projects: [
+    { code: 'WT2206', name: '硫代硫酸钠注射液', dept: '化学研究一室', owner: '杨琳', stage: '已获批',
+      cr: 100, totR: 12.3, yrB: 100, yrS: 20 },
+    { code: 'FC181', name: '头孢胶囊', dept: '化学研究二室', owner: '张瑜1', stage: '发补',
+      cr: 50, totR: null, yrB: null, yrS: 3 },
+  ],
+  issues: [{ code: 'FC181', cat: '进度', prio: '高', resp: '张瑜1', respDept: '化学研究二室',
+    status: '', targetYm: '2026-09', desc: '设备交付延迟，需协调采购与工程' }],
+  risks: [{ code: 'FC181', type: '设备交付进度', level: '', prob: null, impact: null,
+    owner: '张瑜1', dept: '化学研究二室', status: '', desc: '滞后' }],
+  depts: [{ dept: '化学研究一室', director: '王五', n: 27, inEff: true },
+    { dept: '药理室', director: '李四', n: 5, inEff: false }],
+  people: [{ name: '杨琳', dept: '化学研究一室', pos: '项目经理', inEff: true },
+    { name: '李四', dept: '药理室', pos: '研究员', inEff: false }],
+};
+
+function withData(env, extra) {
+  env.sandbox.D = clone(BOARD_DATA);
+  env.sandbox.S = Object.assign({ role: '所长', asOf: '2026-06' }, extra || {});
+  withBoard(env);
+  env.sandbox.aiFacts = () => '【口径】截止月 2026-09。';
+  return env.sandbox.D;
+}
+
+test('明细段把项目逐行给模型，要点里被截断的名单有地方可查', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withData(env);
+  env.sandbox.aiBox('cost', () => RULE_HTML);
+  await tick();
+  const prompt = aiCalls(env)[0].body.prompt;
+  assert.ok(prompt.indexOf('【明细】') >= 0);
+  assert.ok(prompt.indexOf('WT2206|硫代硫酸钠注射液|化学研究一室|杨琳|已获批|100|12.3|20') >= 0,
+    '一行一条、字段用竖线分隔');
+  assert.ok(prompt.indexOf('FC181|头孢胶囊|化学研究二室|张瑜1|发补|50|-|-') >= 0, '没有值的字段给横杠');
+});
+
+test('明细走看板的可见范围函数，不把越权项目塞进 prompt', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  const data = withData(env, { role: '科室主任', dept: '化学研究一室' });
+  env.sandbox.visProjects = () => [data.projects[0]];    // 看板按科室过滤后只剩一个
+  env.sandbox.aiBox('cost', () => RULE_HTML);
+  await tick();
+  const prompt = aiCalls(env)[0].body.prompt;
+  assert.ok(prompt.indexOf('WT2206') >= 0);
+  assert.strictEqual(prompt.indexOf('FC181'), -1, '读 D.projects 就会漏出别的科室的项目');
+});
+
+test('问题页与风险页的明细带责任人和原始描述', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withData(env);
+  env.sandbox.aiBox('issues', () => '<div>问题要点</div>');
+  await tick();
+  env.sandbox.aiBox('risk', () => '<div>风险要点</div>');
+  await tick();
+  const [issues, risk] = aiCalls(env).map((c) => c.body.prompt);
+  assert.ok(issues.indexOf('FC181|进度|高|张瑜1|化学研究二室|未闭环|2026-09|设备交付延迟') >= 0);
+  assert.ok(risk.indexOf('FC181|设备交付进度|-|-|-|张瑜1|化学研究二室|未处理|滞后') >= 0);
+});
+
+test('人员页明细给科室与人员，科室主任只看本科室', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  const data = withData(env, { role: '科室主任', dept: '化学研究一室' });
+  env.sandbox.visProjects = () => [data.projects[0]];
+  env.sandbox.aiBox('staff', () => '<div>人员要点</div>');
+  await tick();
+  const prompt = aiCalls(env)[0].body.prompt;
+  assert.ok(prompt.indexOf('【科室】科室|人数|主任') >= 0);
+  assert.ok(prompt.indexOf('化学研究一室|27|王五') >= 0);
+  assert.ok(prompt.indexOf('杨琳|化学研究一室|项目经理|是') >= 0);
+  assert.strictEqual(prompt.indexOf('药理室'), -1, '别的科室不该出现在本科室主任的 prompt 里');
+});
+
+test('明细按行截断，prompt 总长不越过服务端 8000 上限', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  const data = withData(env);
+  const many = [];
+  for (let i = 0; i < 400; i += 1) many.push(Object.assign({}, data.projects[0], { code: 'P' + i }));
+  env.sandbox.visProjects = () => many;
+  env.sandbox.aiBox('cost', () => RULE_HTML);
+  await tick();
+  const prompt = aiCalls(env)[0].body.prompt;
+  assert.ok(prompt.length <= 8000, '超了服务端是 422，整个面板会直接失败，实际 ' + prompt.length);
+  assert.ok(prompt.indexOf('此处到第') >= 0, '截断要说清楚');
+  assert.ok(prompt.indexOf('【输出要求】') >= 0, '截断不能把输出要求挤掉');
+});
+
+test('看板数据还没注入时不带明细段，prompt 照样发得出去', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withBoard(env);
+  env.sandbox.aiBox('cost', () => RULE_HTML);
+  await tick();
+  const prompt = aiCalls(env)[0].body.prompt;
+  assert.strictEqual(prompt.indexOf('【明细】'), -1);
+  assert.ok(prompt.indexOf('WT2206(178%)') >= 0, '要点段不受影响');
 });
 
 async function main() {
