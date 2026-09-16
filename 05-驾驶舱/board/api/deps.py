@@ -1,0 +1,110 @@
+# -*- coding: utf-8 -*-
+"""路由共用的身份与授权依赖。"""
+from __future__ import annotations
+
+import logging
+
+from fastapi import HTTPException, Request, status
+
+import config
+from auth.dingtalk_sso import DingTalkSSOClient
+from auth.identity import BoardIdentity, DepartmentResolver, resolve_board_identity
+from auth.permissions import (
+    ALL_PERMISSIONS,
+    SCOPE_NONE,
+    BoardGrant,
+    PermissionDirectory,
+    PermissionSourceError,
+)
+from auth.session import Principal, auth_enabled, session_from_request
+from errors import AuthError
+
+
+PERMISSIONS = PermissionDirectory()
+DEPARTMENTS = DepartmentResolver()
+LOGGER = logging.getLogger(__name__)
+
+
+def auth_error_status(code: str) -> int:
+    """配置缺失与上游不可用是服务端问题，不能报成「未登录」。"""
+    if code in {
+        "DINGTALK_SSO_NOT_CONFIGURED",
+        "SESSION_NOT_CONFIGURED",
+        "DINGTALK_SSO_UPSTREAM",
+        "PERMISSION_SOURCE_UNAVAILABLE",
+    }:
+        return status.HTTP_503_SERVICE_UNAVAILABLE
+    return status.HTTP_401_UNAUTHORIZED
+
+
+def _local_development_grant() -> BoardGrant:
+    """仅本地开发：BOARD_AUTH_ENABLED=false 时给一个全权限身份。"""
+    return BoardGrant(
+        user_id="local-development",
+        display_name="本地开发",
+        role="Admin",
+        board_role="Admin",
+        permissions=frozenset(ALL_PERMISSIONS),
+    )
+
+
+def principal_from_request(request: Request) -> Principal | None:
+    if not auth_enabled():
+        return Principal("local-development", "本地开发")
+    return session_from_request(request)
+
+
+def authenticate_auth_code(auth_code: str) -> Principal:
+    """换取身份并当场校验权限，未授权的人不签发会话。"""
+    client = DingTalkSSOClient(
+        config.DINGTALK_SSO_APP_KEY,
+        config.DINGTALK_SSO_APP_SECRET,
+        config.DINGTALK_CORP_ID,
+    )
+    principal = client.exchange_auth_code(auth_code)
+    grant = grant_for_principal(principal)
+    if grant is None or grant.scope == SCOPE_NONE:
+        raise AuthError("PERMISSION_DENIED", "当前人员没有驾驶舱访问权限。")
+    return principal
+
+
+def grant_for_principal(principal: Principal) -> BoardGrant | None:
+    if not auth_enabled():
+        return _local_development_grant()
+    try:
+        return PERMISSIONS.grant_for(principal.identifiers)
+    except PermissionSourceError as exc:
+        raise AuthError("PERMISSION_SOURCE_UNAVAILABLE", str(exc)) from exc
+
+
+def require_grant(request: Request) -> tuple[Principal, BoardGrant]:
+    """所有受保护路由的统一入口：未登录 401、无权限 403、权限源故障 503。"""
+    principal = principal_from_request(request)
+    if principal is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="需要先用钉钉登录。")
+    try:
+        grant = grant_for_principal(principal)
+    except AuthError as exc:
+        raise HTTPException(status_code=auth_error_status(exc.code), detail=str(exc)) from exc
+    if grant is None or grant.scope == SCOPE_NONE:
+        LOGGER.warning("board_access_denied user_fingerprint=%s", _fingerprint(principal))
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="当前人员没有驾驶舱访问权限。")
+    return principal, grant
+
+
+def require_permission(request: Request, permission: str) -> tuple[Principal, BoardGrant]:
+    """写操作必须独立校验权限位，不依赖前端按钮是否可见。"""
+    principal, grant = require_grant(request)
+    if not grant.has(permission):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"缺少权限：{permission}")
+    return principal, grant
+
+
+def board_identity(principal: Principal, grant: BoardGrant) -> BoardIdentity:
+    return resolve_board_identity(principal, grant, DEPARTMENTS)
+
+
+def _fingerprint(principal: Principal) -> str:
+    from auth.session import identity_fingerprint
+
+    return ",".join(sorted(identity_fingerprint(value) for value in principal.identifiers)) or "-"

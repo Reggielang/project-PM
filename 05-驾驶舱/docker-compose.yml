@@ -1,0 +1,23 @@
+services:
+  # 唯一服务：页面、钉钉登录、宜搭权限与（第 3 期起）底单读写都在这一个进程里。
+  board-web:
+    build:
+      context: .
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      TZ: Asia/Shanghai
+      # 容器内 config.py 推算出的项目根是 /，token 缓存不该写在那里。
+      DINGTALK_TOKEN_FILE: /app/.dingtalk_token.json
+    ports:
+      # 默认 8000 必须与 .env 里 DINGTALK_SSO_REDIRECT_URI 的端口一致，否则钉钉回调打不回来。
+      # 注意：compose 的 ${} 插值只读 shell 环境或本目录的 .env，不读上面 env_file 指定的文件；
+      # deploy.sh 用 --env-file ../.env 让根目录的 BOARD_PORT 生效。
+      - "${BOARD_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s

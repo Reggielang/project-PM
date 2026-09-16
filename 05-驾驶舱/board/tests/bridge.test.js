@@ -1,0 +1,312 @@
+/* bridge.js 的行为测试：用 vm 模拟浏览器环境，不依赖真实浏览器。
+ * 运行：node tests/bridge.test.js（在 board 目录下）
+ *
+ * 重点是增量 diff —— 算错会让并发编辑互相覆盖，或让编辑静默丢失。
+ */
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const assert = require('assert');
+
+const BRIDGE = fs.readFileSync(path.join(__dirname, '..', 'static', 'bridge.js'), 'utf8');
+
+let passed = 0;
+let failed = 0;
+
+function test(name, fn) {
+  try {
+    fn();
+    passed += 1;
+    console.log('  ✓ ' + name);
+  } catch (error) {
+    failed += 1;
+    console.log('  ✗ ' + name + '\n      ' + error.message);
+  }
+}
+
+function makeEnv(bridgeData, presetStorage) {
+  const calls = [];
+  const storage = (() => {
+    const data = Object.assign({}, presetStorage || {});
+    return {
+      get length() { return Object.keys(data).length; },
+      key(i) { return Object.keys(data)[i] ?? null; },
+      getItem(k) { return Object.prototype.hasOwnProperty.call(data, k) ? data[k] : null; },
+      setItem(k, v) { data[k] = String(v); },
+      removeItem(k) { delete data[k]; },
+      _data: data,
+    };
+  })();
+  const listeners = {};
+  const elements = {};
+  const sandbox = {
+    console,
+    JSON,
+    Number,
+    Object,
+    localStorage: storage,
+    __calls: calls,
+    __elements: elements,
+    __fire(event) { (listeners[event] || []).forEach((fn) => fn()); },
+    fetch(url, options) {
+      const body = options && options.body ? JSON.parse(options.body) : null;
+      calls.push({ url, method: (options && options.method) || 'GET', body });
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ rowKey: 'new-generated', rows: (body && body.rows && body.rows.length) || 0 }),
+      });
+    },
+    document: {
+      addEventListener(event, fn) { (listeners[event] = listeners[event] || []).push(fn); },
+      getElementById(id) { return elements[id] || null; },
+      createElement() { return { style: {}, setAttribute() {} }; },
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.window.__BRIDGE__ = bridgeData;
+  const context = vm.createContext(sandbox);
+  vm.runInContext(BRIDGE, context);
+  return { context, storage, calls, sandbox };
+}
+
+const BASE = {
+  bootstrap: {
+    role: '科室主任',
+    scope: 'dept',
+    dept: '化学研究一室',
+    person: null,
+    flags: { viewAll: false, edit: true, direct: false },
+  },
+  rowKeys: {
+    projects: ['P1', 'P2'],
+    goals: ['P1|获批'],
+    issues: ['#0', '#7', 'new-abc'],
+    risks: [],
+  },
+  edits: {
+    projects: { P1: { name: '改过的名字' } },
+    goals: {},
+    issues: { '#7': { prog: 60 } },
+    risks: {},
+  },
+  state: { page: 'cost', asOf: '2026-05', f: { x: 1 } },
+  log: [{ act: '登录' }],
+  directives: [{ txt: '批示一' }],
+  ai: { url: 'http://ai' },
+};
+
+function clone(value) { return JSON.parse(JSON.stringify(value)); }
+
+console.log('bridge.js');
+
+test('预载把服务端角色写进 state，且不接受本地残留角色', () => {
+  const { storage } = makeEnv(clone(BASE));
+  const state = JSON.parse(storage.getItem('pmc_state_v4'));
+  assert.strictEqual(state.role, '科室主任');
+  assert.strictEqual(state.dept, '化学研究一室');
+  assert.strictEqual(state.page, 'cost', '个人页签应来自服务端状态');
+  assert.strictEqual(state.asOf, '2026-05');
+});
+
+test('预载把 row_key 索引的编辑换算成看板用的数组下标', () => {
+  const { storage } = makeEnv(clone(BASE));
+  const edits = JSON.parse(storage.getItem('pmc_edits_v4'));
+  assert.deepStrictEqual(edits.projects, { P1: { name: '改过的名字' } }, 'projects 用 code，不换算');
+  assert.deepStrictEqual(edits.issues, { 1: { prog: 60 } }, '#7 在 rowKeys.issues 的下标是 1');
+});
+
+test('预载清除本地导入覆盖层，避免旧数据盖住服务端底单', () => {
+  const env = makeEnv(clone(BASE), {
+    pmc_ov_projects: JSON.stringify([{ code: '本地旧数据' }]),
+    pmc_ov_issues: JSON.stringify([]),
+    unrelated_key: 'keep-me',
+  });
+  assert.strictEqual(env.storage.getItem('pmc_ov_projects'), null, '旧的导入覆盖层必须清掉');
+  assert.strictEqual(env.storage.getItem('pmc_ov_issues'), null);
+  assert.strictEqual(env.storage.getItem('unrelated_key'), 'keep-me', '不相关的键不应被清');
+});
+
+test('修改一行只提交这一行，不整表覆盖', () => {
+  const { storage, calls } = makeEnv(clone(BASE));
+  const edits = JSON.parse(storage.getItem('pmc_edits_v4'));
+  edits.projects.P2 = { name: '新增的编辑' };
+  storage.setItem('pmc_edits_v4', JSON.stringify(edits));
+  const editCalls = calls.filter((c) => c.url === '/api/edits');
+  assert.strictEqual(editCalls.length, 1);
+  assert.deepStrictEqual(editCalls[0].body.changes, [
+    { dataset: 'projects', rowKey: 'P2', patch: { name: '新增的编辑' } },
+  ], '只提交变化的那一行，P1 不应出现');
+});
+
+test('撤销修改提交 patch=null 而不是静默丢弃', () => {
+  const { storage, calls } = makeEnv(clone(BASE));
+  const edits = JSON.parse(storage.getItem('pmc_edits_v4'));
+  delete edits.projects.P1;
+  storage.setItem('pmc_edits_v4', JSON.stringify(edits));
+  const body = calls.filter((c) => c.url === '/api/edits')[0].body;
+  assert.deepStrictEqual(body.changes, [{ dataset: 'projects', rowKey: 'P1', patch: null }]);
+});
+
+test('issues 的下标编辑换算回 row_key', () => {
+  const { storage, calls } = makeEnv(clone(BASE));
+  const edits = JSON.parse(storage.getItem('pmc_edits_v4'));
+  edits.issues[2] = { status: '已闭环' };
+  storage.setItem('pmc_edits_v4', JSON.stringify(edits));
+  const body = calls.filter((c) => c.url === '/api/edits')[0].body;
+  assert.deepStrictEqual(body.changes, [
+    { dataset: 'issues', rowKey: 'new-abc', patch: { status: '已闭环' } },
+  ]);
+});
+
+test('新增问题走新增行接口，而不是当成对某一行的编辑', () => {
+  const { storage, calls } = makeEnv(clone(BASE));
+  const edits = JSON.parse(storage.getItem('pmc_edits_v4'));
+  edits.issues[3] = { desc: '全新的问题', code: 'P1' };   // 下标 3 超出已有 3 行
+  storage.setItem('pmc_edits_v4', JSON.stringify(edits));
+  const rowCalls = calls.filter((c) => c.url === '/api/rows');
+  assert.strictEqual(rowCalls.length, 1, '应调用新增行接口');
+  assert.strictEqual(rowCalls[0].body.dataset, 'issues');
+  assert.deepStrictEqual(rowCalls[0].body.payload, { desc: '全新的问题', code: 'P1' });
+  assert.strictEqual(calls.filter((c) => c.url === '/api/edits').length, 0, '不应同时发编辑');
+});
+
+test('连续两次编辑不同的行，第二次不会重发第一次的内容', () => {
+  const { storage, calls } = makeEnv(clone(BASE));
+  const edits = JSON.parse(storage.getItem('pmc_edits_v4'));
+  edits.projects.P2 = { name: '第一次' };
+  storage.setItem('pmc_edits_v4', JSON.stringify(edits));
+  edits.goals['P1|获批'] = { status: '已完成' };
+  storage.setItem('pmc_edits_v4', JSON.stringify(edits));
+  const bodies = calls.filter((c) => c.url === '/api/edits').map((c) => c.body.changes);
+  assert.deepStrictEqual(bodies[0], [{ dataset: 'projects', rowKey: 'P2', patch: { name: '第一次' } }]);
+  assert.deepStrictEqual(bodies[1], [{ dataset: 'goals', rowKey: 'P1|获批', patch: { status: '已完成' } }]);
+});
+
+test('导入的整表发到底单接口，且不落本地', () => {
+  const { storage, calls } = makeEnv(clone(BASE));
+  storage.setItem('pmc_ov_projects', JSON.stringify([{ code: 'P9' }]));
+  const call = calls.filter((c) => c.url.indexOf('/api/datasets/') === 0)[0];
+  assert.strictEqual(call.method, 'PUT');
+  assert.deepStrictEqual(call.body.rows, [{ code: 'P9' }]);
+  assert.strictEqual(storage.getItem('pmc_ov_projects'), null, '本地副本会在下次加载盖住服务端数据');
+});
+
+test('日志只补发新增条目', () => {
+  const { storage, calls } = makeEnv(clone(BASE));
+  storage.setItem('pmc_log', JSON.stringify([{ act: '登录' }, { act: '编辑项目' }]));
+  const body = calls.filter((c) => c.url === '/api/log')[0].body;
+  assert.deepStrictEqual(body.entries, [{ act: '编辑项目' }]);
+});
+
+test('删除本地键不会同步成服务端删除', () => {
+  const { storage, calls } = makeEnv(clone(BASE));
+  storage.removeItem('pmc_edits_v4');
+  assert.strictEqual(calls.length, 0, '“恢复内置数据”不应清空所有人的服务端编辑');
+});
+
+test('权限函数按宜搭权限位覆盖，而不是按角色名', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.isAll = () => 'V6原始';
+  env.sandbox.canEdit = () => 'V6原始';
+  env.sandbox.canDirect = () => 'V6原始';
+  env.sandbox.__fire('DOMContentLoaded');
+  assert.strictEqual(env.sandbox.isAll(), false, '科室主任没有查看全部权限');
+  assert.strictEqual(env.sandbox.canEdit(), true);
+  assert.strictEqual(env.sandbox.canDirect(), false);
+});
+
+test('可见范围显示为静态文本而不是下拉选择', () => {
+  const env = makeEnv(clone(BASE));
+  const wrap = { innerHTML: '' };
+  env.sandbox.__elements.scopeWrap = wrap;
+  env.sandbox.__fire('DOMContentLoaded');
+  assert.ok(wrap.innerHTML.indexOf('化学研究一室') >= 0, '应显示服务端下发的科室');
+  assert.ok(wrap.innerHTML.indexOf('<select') < 0, '不应再有可切换的下拉');
+});
+
+test('科室未解析时明确提示，而不是显示为可见全部', () => {
+  const data = clone(BASE);
+  data.bootstrap.dept = null;
+  const env = makeEnv(data);
+  const wrap = { innerHTML: '' };
+  env.sandbox.__elements.scopeWrap = wrap;
+  env.sandbox.__fire('DOMContentLoaded');
+  assert.ok(wrap.innerHTML.indexOf('未能识别') >= 0);
+});
+
+/* ---- 导入导出留档 ---- */
+
+function withBoardFunctions(env) {
+  const downloaded = [];
+  env.sandbox.dl = (name, text) => downloaded.push({ name, text });
+  env.sandbox.parseCSV = (text) => [['表头'], [text.slice(0, 5)]];
+  env.sandbox.doImport = () => { downloaded.push({ name: '__doImport__' }); };
+  env.sandbox.__fire('DOMContentLoaded');
+  return downloaded;
+}
+
+test('导出走留档接口，并保留浏览器本地下载', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = true;
+  const downloaded = withBoardFunctions(env);
+  env.sandbox.dl('底单全量_项目主数据底单_2026-08.csv', 'a,b\n1,2');
+  assert.strictEqual(downloaded.length, 1, '本地下载仍应发生');
+  const archive = env.calls.filter((c) => c.url === '/api/files')[0];
+  assert.strictEqual(archive.body.category, 'dataset');
+  assert.strictEqual(archive.body.dataset, '项目主数据底单');
+  assert.strictEqual(archive.body.content, 'a,b\n1,2');
+});
+
+test('没有导出权限时不下载也不留档', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = false;
+  const downloaded = withBoardFunctions(env);
+  env.sandbox.dl('底单全量_项目主数据底单_2026-08.csv', 'a,b');
+  assert.strictEqual(downloaded.length, 0, '无权限不应下载');
+  assert.strictEqual(env.calls.filter((c) => c.url === '/api/files').length, 0);
+});
+
+test('月报导出按「导出月度报告」权限判定，而不是导入导出权限', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = true;
+  env.sandbox.__BRIDGE__.bootstrap.flags.exportMonthly = false;
+  const downloaded = withBoardFunctions(env);
+  env.sandbox.dl('月度工作报告_2026-08.doc', '<html></html>', 'application/msword');
+  assert.strictEqual(downloaded.length, 0, '缺月报权限应拦下');
+  env.sandbox.__BRIDGE__.bootstrap.flags.exportMonthly = true;
+  env.sandbox.dl('月度工作报告_2026-08.doc', '<html></html>');
+  assert.strictEqual(downloaded.length, 1);
+  assert.strictEqual(env.calls.filter((c) => c.url === '/api/files')[0].body.category, 'report');
+});
+
+test('导出自己的操作日志不需要额外权限，也不重复留档', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = false;
+  const downloaded = withBoardFunctions(env);
+  env.sandbox.dl('填报日志_2026-08.csv', 't,who');
+  assert.strictEqual(downloaded.length, 1);
+  assert.strictEqual(env.calls.filter((c) => c.url === '/api/files').length, 0);
+});
+
+test('导入的原始 CSV 随整表一起送去留档', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = true;
+  env.sandbox.__elements.impFile = { files: [{ name: '我的底单.csv' }] };
+  withBoardFunctions(env);
+  env.sandbox.parseCSV('项目代码,项目名称\nP1,甲');
+  env.storage.setItem('pmc_ov_projects', JSON.stringify([{ code: 'P1' }]));
+  const call = env.calls.filter((c) => c.url.indexOf('/api/datasets/') === 0)[0];
+  assert.strictEqual(call.body.sourceText, '项目代码,项目名称\nP1,甲');
+  assert.strictEqual(call.body.filename, '我的底单.csv');
+});
+
+test('没有导入权限时 doImport 被拦下', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = false;
+  const downloaded = withBoardFunctions(env);
+  env.sandbox.doImport();
+  assert.strictEqual(downloaded.filter((d) => d.name === '__doImport__').length, 0);
+});
+
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

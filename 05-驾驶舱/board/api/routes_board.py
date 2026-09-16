@@ -1,0 +1,209 @@
+# -*- coding: utf-8 -*-
+"""驾驶舱页面、bootstrap 与底单接口。"""
+from __future__ import annotations
+
+import logging
+
+from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi.responses import HTMLResponse
+
+import config
+from api import deps
+from api.deps import (
+    auth_error_status,
+    board_identity,
+    grant_for_principal,
+    principal_from_request,
+    require_grant,
+)
+from api.pages import render_auth_page, render_denied_page, render_whoami_page
+from auth.permissions import ALL_PERMISSIONS, SCOPE_NONE, BoardGrant
+from auth.session import Principal, auth_enabled
+from api.routes_state import SHARED_AI, SHARED_DIRECTIVES
+from data.board_html import read_static, render_board
+from data.payload import build_board_data, build_board_payload
+from db import engine
+from db.engine import DatabaseNotConfigured
+from errors import AuthError
+
+
+router = APIRouter()
+LOGGER = logging.getLogger(__name__)
+
+
+def _page_headers() -> dict[str, str]:
+    return {
+        "Cache-Control": "no-store",
+        "Content-Type": "text/html; charset=utf-8",
+        "Referrer-Policy": "same-origin",
+        "X-Content-Type-Options": "nosniff",
+    }
+
+
+def build_bootstrap(principal: Principal, grant: BoardGrant) -> dict:
+    """bridge.js 启动看板所需的全部身份与权限信息。"""
+    identity = board_identity(principal, grant)
+    return {
+        "userId": identity.user_id,
+        "displayName": identity.display_name,
+        "role": identity.board_role,
+        "yidaRole": grant.role,
+        "scope": identity.scope,
+        "dept": identity.department,
+        "person": identity.person,
+        "directoryStatus": identity.directory_status,
+        "permissions": sorted(grant.permissions),
+        "allPermissions": list(ALL_PERMISSIONS),
+        "flags": {
+            "viewAll": grant.can_view_all,
+            "viewDept": grant.can_view_dept,
+            "viewOwn": grant.can_view_own,
+            "edit": grant.can_edit,
+            "direct": grant.can_direct,
+            "exportMonthly": grant.has("导出月度报告"),
+            "importExport": grant.has("导入 / 导出底单"),
+            "configAi": grant.has("配置本地 AI"),
+        },
+    }
+
+
+def _require_page_grant(request: Request) -> tuple[Principal, BoardGrant] | HTMLResponse:
+    """页面路由的三态：未登录给登录页、无权限给提示页、其余放行。"""
+    principal = principal_from_request(request)
+    if principal is None:
+        return HTMLResponse(
+            content=render_auth_page(config.DINGTALK_SSO_APP_KEY, config.DINGTALK_CORP_ID),
+            headers=_page_headers(),
+        )
+    try:
+        grant = grant_for_principal(principal)
+    except AuthError as exc:
+        raise HTTPException(status_code=auth_error_status(exc.code), detail=str(exc)) from exc
+    if grant is None or grant.scope == SCOPE_NONE:
+        return HTMLResponse(
+            content=render_denied_page(principal.display_name),
+            status_code=status.HTTP_403_FORBIDDEN,
+            headers=_page_headers(),
+        )
+    return principal, grant
+
+
+def _board_data(grant: BoardGrant, principal: Principal) -> dict:
+    """读底单并按可见范围过滤；数据库不可用时明确报错，不显示空看板。"""
+    identity = board_identity(principal, grant)
+    try:
+        return build_board_data(identity.scope, identity.department, identity.person)
+    except DatabaseNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        LOGGER.error("board_data_unavailable error_type=%s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="底单数据暂时不可用。") from exc
+
+
+def _visible_directives(stored, projects: list[dict]) -> list[dict]:
+    """批示同样按可见范围裁剪，与 V6 的 dvModal 过滤规则一致。"""
+    rows = stored if isinstance(stored, list) else []
+    codes = {str(row.get("code")) for row in projects if row.get("code")}
+    return [
+        row for row in rows
+        if isinstance(row, dict) and (not row.get("code") or row.get("code") == "全部" or str(row.get("code")) in codes)
+    ]
+
+
+def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict]:
+    """组装看板数据与桥接层启动数据。"""
+    identity = board_identity(principal, grant)
+    try:
+        payload = build_board_payload(identity.scope, identity.department, identity.person)
+        user_state = engine.fetch_user_state(principal.user_id) or {}
+        action_log = engine.fetch_action_log(principal.user_id)
+        directives = engine.fetch_shared_state(SHARED_DIRECTIVES)
+        ai_config = engine.fetch_shared_state(SHARED_AI)
+    except DatabaseNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        LOGGER.error("board_data_unavailable error_type=%s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="底单数据暂时不可用。") from exc
+    data = payload["data"]
+    bridge = {
+        "bootstrap": build_bootstrap(principal, grant),
+        "rowKeys": payload["rowKeys"],
+        "edits": payload["edits"],
+        "state": user_state,
+        "log": action_log,
+        "directives": _visible_directives(directives, data.get("projects", [])),
+        "ai": ai_config if isinstance(ai_config, dict) else {},
+        "defaultMonth": (data.get("meta") or {}).get("asOf") or "",
+    }
+    return data, bridge
+
+
+@router.get("/", response_class=HTMLResponse, include_in_schema=False)
+def board_page(request: Request):
+    """渲染 V6 看板，数据与权限由服务端按登录人注入。"""
+    outcome = _require_page_grant(request)
+    if isinstance(outcome, HTMLResponse):
+        return outcome
+    principal, grant = outcome
+    data, bridge = _bridge_payload(principal, grant)
+    return HTMLResponse(content=render_board(data, bridge), headers=_page_headers())
+
+
+@router.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    """看板没有站点图标；显式返回空响应，免得控制台总有一条 404 干扰排查。"""
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/static/{name}", include_in_schema=False)
+def board_static(name: str):
+    """桥接脚本等白名单静态资源。"""
+    found = read_static(name)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Not found.")
+    content, media_type = found
+    return Response(content=content, media_type=media_type, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/whoami", response_class=HTMLResponse, include_in_schema=False)
+def whoami_page(request: Request):
+    """权限自检页：把服务端的判定结果摊开显示，便于排查权限问题。"""
+    outcome = _require_page_grant(request)
+    if isinstance(outcome, HTMLResponse):
+        return outcome
+    principal, grant = outcome
+    return HTMLResponse(
+        content=render_whoami_page(build_bootstrap(principal, grant)),
+        headers=_page_headers(),
+    )
+
+
+@router.get("/api/bootstrap")
+def api_bootstrap(request: Request):
+    """当前登录人的角色、权限位与可见范围。"""
+    principal, grant = require_grant(request)
+    return build_bootstrap(principal, grant)
+
+
+@router.get("/api/datasets")
+def api_datasets(request: Request):
+    """底单数据，已按可见范围过滤；行数随登录人不同而不同。"""
+    principal, grant = require_grant(request)
+    return _board_data(grant, principal)
+
+
+@router.get("/api/permissions/summary")
+def api_permission_summary(request: Request):
+    """授权总览（按角色汇总人数），用于核对宜搭配置是否被正确解析。"""
+    require_grant(request)
+    if not auth_enabled():
+        return {"roles": [], "note": "本地开发模式未读取宜搭权限表。"}
+    grants = deps.PERMISSIONS.all_grants()
+    roles: dict[str, dict] = {}
+    for grant in grants.values():
+        bucket = roles.setdefault(
+            grant.role,
+            {"role": grant.role, "boardRole": grant.board_role, "userCount": 0, "permissions": sorted(grant.permissions)},
+        )
+        bucket["userCount"] += 1
+    return {"totalUsers": len(grants), "roles": sorted(roles.values(), key=lambda item: -item["userCount"])}
