@@ -18,6 +18,9 @@
   var BOOT = B.bootstrap || {};
   var FLAGS = BOOT.flags || {};
   var ROW_KEYS = B.rowKeys || {};
+  /* 行版本号，与 ROW_KEYS 同序。提交编辑时带上「我读到这一行时它是第几版」，
+     服务端据此判断中途有没有别人改过；对不上就 409，让人刷新后重来。 */
+  var ROW_VERSIONS = B.rowVersions || {};
   var INDEXED = { issues: true, risks: true };   // 这两张表的编辑 key 是数组下标
   var EDIT_DATASETS = ['projects', 'goals', 'issues', 'risks'];
 
@@ -137,6 +140,19 @@
 
   /* ---------- 2. 拦截写入 ---------- */
 
+  function versionOf(dataset, index) {
+    var list = ROW_VERSIONS[dataset] || [];
+    return (index >= 0 && index < list.length) ? list[index] : null;
+  }
+
+  function bumpVersion(dataset, rowKey) {
+    /* 自己刚写成功的那一版要记下来，否则同一次会话里连改两下，第二下就会撞上 409。 */
+    var keys = ROW_KEYS[dataset] || [];
+    var index = keys.indexOf(rowKey);
+    var list = ROW_VERSIONS[dataset];
+    if (index >= 0 && list && index < list.length) list[index] += 1;
+  }
+
   function diffEdits(next) {
     /* 只提交发生变化的行；整表覆盖会让并发编辑互相抹掉对方的其它行。 */
     var changes = [];
@@ -153,9 +169,11 @@
             creations.push({ dataset: name, editKey: editKey, index: index, payload: after[editKey] });
             return;
           }
-          changes.push({ dataset: name, rowKey: keys[index], patch: after[editKey] });
+          changes.push({ dataset: name, rowKey: keys[index], patch: after[editKey],
+            version: versionOf(name, index) });
         } else {
-          changes.push({ dataset: name, rowKey: editKey, patch: after[editKey] });
+          changes.push({ dataset: name, rowKey: editKey, patch: after[editKey],
+            version: versionOf(name, keys.indexOf(editKey)) });
         }
       });
       Object.keys(before).forEach(function (editKey) {
@@ -180,7 +198,18 @@
         keys[item.index] = result.rowKey;
       });
     });
-    if (delta.changes.length) post('/api/edits', { changes: delta.changes });
+    if (delta.changes.length) {
+      post('/api/edits', { changes: delta.changes }).then(function () {
+        delta.changes.forEach(function (item) { bumpVersion(item.dataset, item.rowKey); });
+      }).catch(function (error) {
+        /* 409 是「别人先改了」，不是故障。看板已经把新值画到屏幕上了，
+           但库里不是这个值——必须让人看见，否则他会以为存上了。 */
+        if (String(error && error.message).indexOf('已被其他人修改') >= 0) {
+          notify('保存失败：这一行已被其他人修改。3 秒后自动刷新，请重新填写。', true);
+          setTimeout(function () { location.reload(); }, 3000);
+        }
+      });
+    }
   }
 
   function relabelLog(raw) {
@@ -342,6 +371,11 @@
       };
     }
 
+    var nativeToast = window.toast;
+    if (nativeToast) {
+      window.toast = function (message) { return nativeToast.call(this, fixWording(message)); };
+    }
+
     var nativeTbl = window.tbl;
     if (nativeTbl) {
       window.tbl = function (id, cols, rows, options) {
@@ -352,7 +386,7 @@
             return col.k === 'who' ? Object.assign({}, col, { t: '操作人' }) : col;
           });
         }
-        var html = nativeTbl.call(this, id, cols, rows, options);
+        var html = fixWording(nativeTbl.call(this, id, cols, rows, options));
         /* 问题台账要定宽表格（见 widenIssueDesc），但 tbl 不给 table 挂 id，
            只能在这儿打个标记。用 :has() 选也行，但那是 Edge 105+ 才有的，
            钉钉容器里的内核版本不可控，宁可自己加个类。 */
@@ -1234,7 +1268,7 @@
       /* V6 是单机版，编辑只落 localStorage，所以原文写「只保存在本机浏览器」。
          现在编辑经桥接层落 board_row_edits，这句话会让人以为白改了——用户就是这么问的。 */
       from: '修改只保存在本机浏览器（覆盖层），不改动底单原文件；导出与日志会体现。',
-      to: '修改即时保存到服务器，所有人可见（保留原始底单，可随时「撤销本条修改」还原）。'
+      to: '修改即时保存到服务器，所有人可见；原始底单保留，误改可再填一次改回来。'
     },
     {
       from: '导入只影响本机浏览器，不改动原始底单文件。',
@@ -1242,25 +1276,178 @@
     }
   ];
 
+  /* 按钮文字 → 从哪个出口的 html 里摘掉。看板这些按钮既没 id 也没类名，
+     onclick 又是 fire('rNNN') 这种每次都变的动态 id，只能按文字摘。 */
+  var DROP_BUTTONS = [
+    /* 「撤销本项目修改」：它紧挨着「保存」，字面像是撤销刚才那一次改动，实际是
+       `delete EDITS.projects[code]` —— 把这个项目**历史上所有**编辑一次清光再整页重载，
+       而且没有二次确认。用户认为没必要，摘掉。 */
+    '撤销本项目修改',
+    /* 「撤销本条修改」：同上，作用域是一条年度目标。在表单系统里「把我对这条记录的
+       修改全部退回去」本来就不是一个动作——记录只有当前值，要改回去就再填一次。 */
+    '撤销本条修改'
+  ];
+
+  /* 按角色名写死的提示。看板是单机版时 canEdit() 就是「PMO 或项目负责人」的同义词，
+     现在判据换成了宜搭权限位——科室主任只要有「填报任务 / 问题」就能编辑，Admin 也能下达批示。
+     再按角色名说话就是在误导人去要一个他并不需要的角色。 */
+  var TEXT_FIXES = [
+    /* 这一条同时覆盖「需 PMO 或项目负责人角色才能编辑」与「双击编辑需 PMO 或项目负责人角色」。 */
+    { from: '需 PMO 或项目负责人角色', to: '需「填报任务 / 问题」权限' },
+    { from: '只有董事长 / 所长可下达批示。', to: '需「下达批示」权限才能下达批示。' },
+    /* 模型早就搬到服务端了，不是「本地 AI」。 */
+    { from: '正在调用本地 AI…', to: '正在调用 AI，稍候…' },
+    /* 编辑现在落服务器；localStorage 只是个镜像，跟用户说「本地存储已满」毫无意义。 */
+    { from: '保存失败：本地存储已满', to: '保存失败，请刷新页面确认这次修改是否已生效' }
+  ];
+
+  function fixWording(text) {
+    if (typeof text !== 'string') return text;
+    TEXT_FIXES.forEach(function (fix) { text = text.split(fix.from).join(fix.to); });
+    return text;
+  }
+
+  function fixScopeDeadEnd() {
+    /* 科室/负责人解析不出来时，看板会让人「在右上角选择科室」——可右上角那个下拉
+       已经被换成只读徽章了，照着做根本做不到。只有真的解析不出来时才装这个补丁。 */
+    var stuck = (BOOT.scope === 'dept' && !BOOT.dept) || (BOOT.scope === 'own' && !BOOT.person);
+    if (!stuck) return;
+    var nativeRender = window.render;
+    if (!nativeRender) return;
+    var need = BOOT.scope === 'dept' ? '所属科室' : '本人身份';
+    window.render = function () {
+      var result = nativeRender.apply(this, arguments);
+      var wrap = document.getElementById('wrap');
+      if (wrap && wrap.innerHTML.indexOf('请在右上角选择') >= 0) {
+        wrap.innerHTML = '<div class="hint">未能识别你的' + need +
+          '，因此没有可见的项目。请联系管理员在宜搭「FZ-权限配置表维护」中确认你的授权，' +
+          '科室则取自钉钉通讯录。</div>';
+      }
+      return result;
+    };
+  }
+
   function fixStaleHints() {
-    /* 这两句在看板里是拼死的字符串，没有 id 也没有类名可以单独抓，
-       所以在两个出口做文本替换：导入面板走 pgData()，编辑弹窗走 modal()。 */
+    /* 这些文案和按钮在看板里都是拼死的字符串，没有 id 也没有类名可以单独抓，
+       所以在两个出口做处理：导入面板走 pgData()，编辑弹窗走 modal()。 */
     var nativePgData = window.pgData;
     if (nativePgData) {
-      window.pgData = function () { return swapHints(nativePgData.apply(this, arguments)); };
+      window.pgData = function () { return cleanHTML(nativePgData.apply(this, arguments)); };
     }
     var nativeModal = window.modal;
     if (nativeModal) {
       window.modal = function (title, html, wide) {
-        return nativeModal.call(this, title, swapHints(html), wide);
+        return nativeModal.call(this, title, cleanHTML(html), wide);
       };
     }
   }
 
-  function swapHints(html) {
+  function cleanHTML(html) {
     if (typeof html !== 'string') return html;
+    html = fixWording(html);
     STALE_HINTS.forEach(function (hint) { html = html.split(hint.from).join(hint.to); });
+    DROP_BUTTONS.forEach(function (label) {
+      html = html.replace(new RegExp('<button[^>]*>' + label + '</button>\\s*', 'g'), '');
+    });
     return html;
+  }
+
+  /* ---------- 7. 支出列取自月度累计支出底单时置灰 ---------- */
+
+  /* 看板 boot() 的顺序是 applyEdits() 之后紧跟 applyMonthly()，后者会用
+     月度累计支出底单覆盖项目的支出：
+         ym 等于当前截止月 且 项目代码对得上 且 cum 非空  -> 覆盖「年度支出」
+         同上但 tcum 非空                                -> 覆盖「项目累计支出」
+     也就是说这两格手填进去，只要该项目当月在月度底单里有数，下次加载就被顶掉，
+     而且不报错、不提示。两列各自独立判定，所以置灰也按格来，不一刀切：
+     月度底单里没这个项目（或该列为空）的，照旧可以手填。 */
+  var MONTHLY_FIELDS = [
+    { id: 'ep_yrS', column: 'cum', label: '年度支出' },
+    { id: 'ep_totS', column: 'tcum', label: '项目累计支出' }
+  ];
+
+  function monthlyRowOf(code) {
+    var asOf = (window.S || {}).asOf;
+    var rows = (window.D || {}).monthly || [];
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].ym === asOf && rows[i].code === code) return rows[i];
+    }
+    return null;
+  }
+
+  function lockMonthlyFields() {
+    var native = window.editProject;
+    if (!native) return;
+    window.editProject = function (code) {
+      var result = native.apply(this, arguments);
+      var row = monthlyRowOf(code);
+      if (!row) return result;
+      MONTHLY_FIELDS.forEach(function (field) {
+        if (row[field.column] == null) return;      // 这一列没数，这一格照旧能填
+        var input = document.getElementById(field.id);
+        if (!input) return;
+        input.readOnly = true;
+        input.style.cssText += ';background:#eef2f6;color:#6b7c8f;cursor:not-allowed';
+        input.title = '取自「月度累计支出底单」' + (window.S || {}).asOf + '，在这里改了下次加载会被顶掉';
+        var label = input.parentNode;
+        if (label && label.insertBefore) {
+          var note = document.createElement('span');
+          note.className = 'sm muted';
+          note.style.marginLeft = '6px';
+          note.textContent = '取自月度累计支出底单';
+          label.insertBefore(note, input);
+        }
+      });
+      return result;
+    };
+  }
+
+  /* ---------- 8. 删除一行（问题 / 风险） ---------- */
+
+  function addDeleteButton() {
+    /* 看板只有「新增」和「编辑」，误建的一条问题原本永远去不掉，只能改描述遮盖。
+       项目与年度目标来自整表导入，不给删除入口——要去掉就重导底单，服务端也这么判。 */
+    [['editIssue', 'issues', '问题'], ['editRisk', 'risks', '风险']].forEach(function (spec) {
+      var native = window[spec[0]];
+      if (!native) return;
+      window[spec[0]] = function (row) {
+        var result = native.apply(this, arguments);
+        injectDelete(spec[1], row, spec[2]);
+        return result;
+      };
+    });
+  }
+
+  function rowKeyOf(dataset, row) {
+    var list = (window.D || {})[dataset] || [];
+    var index = list.indexOf(row);
+    return index >= 0 ? (ROW_KEYS[dataset] || [])[index] : null;
+  }
+
+  function injectDelete(dataset, row, label) {
+    if (!FLAGS.edit) return;                       // 没有填报权限就没有删除权限
+    var box = document.querySelector('#modal .bd');
+    var rowKey = rowKeyOf(dataset, row);
+    if (!box || !rowKey) return;
+    var button = document.createElement('button');
+    button.className = 'btn gh';
+    button.type = 'button';
+    button.textContent = '删除这条' + label;
+    button.style.cssText = 'margin-left:8px;border-color:#d9534f;color:#d9534f';
+    button.onclick = function () {
+      /* 删除不可逆（页面上再也看不到），必须问一句——看板其它地方都没有二次确认，
+         但那些都是改值，改错了还能再改回来。 */
+      if (!window.confirm('确认删除这条' + label + '？删除后页面上不再显示。')) return;
+      var index = (ROW_KEYS[dataset] || []).indexOf(rowKey);
+      var version = versionOf(dataset, index);
+      post('/api/rows/' + encodeURIComponent(dataset) + '/' + encodeURIComponent(rowKey) +
+        (version == null ? '' : '?version=' + version), { __method: 'DELETE', data: null })
+        .then(function () {
+          notify('已删除');
+          setTimeout(function () { location.reload(); }, 600);
+        });
+    };
+    box.appendChild(button);
   }
 
   function widenIssueDesc() {
@@ -1347,6 +1534,9 @@
     buildChat();
     guardModalRepaint();
     fixStaleHints();
+    fixScopeDeadEnd();
+    lockMonthlyFields();
+    addDeleteButton();
     widenIssueDesc();
     lockRoleSelector();
     if (window.render) window.render();

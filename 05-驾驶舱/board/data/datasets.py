@@ -14,6 +14,30 @@ META_DATASET = "meta"
 META_ROW_KEY = "meta"
 
 
+# 每张可编辑底单允许写入的字段。取自 V6 的编辑表单实际会写的键：
+# projects 是 PROJ_FIELDS 22 项加上 saveProject() 重算的 team/teamN/totR/yrBelong；
+# risks 是 RISK_FIELDS 8 项；issues 取「编辑」与「新增」两条路径的并集。
+#
+# 不在表里的字段一律拒收。要紧的是 projects/goals 的**主键字段不可写**：
+# row_key 由 code（goals 还有 srcGoal）算出，放任改 code 会让覆盖层和底单行对不上，
+# 编辑下次加载就凭空消失。issues/risks 的 code 是「这条问题挂在哪个项目」的引用字段，
+# 表单里本来就能改，所以允许——但要另外校验改成的项目在不在可写范围内。
+EDITABLE_FIELDS: dict[str, frozenset[str]] = {
+    "projects": frozenset({
+        "name", "big", "sub", "dept", "owner", "stage", "mkt", "spec", "batch", "shop",
+        "start", "dur", "totB", "totS", "yrB", "yrS", "pw", "cat", "src",
+        "tech", "qa", "pharm",
+        "team", "teamN", "totR", "yrBelong",
+    }),
+    "goals": frozenset({"planLast", "fin", "status", "ontime"}),
+    "issues": frozenset({
+        "cat", "prio", "code", "desc", "respDept", "resp",
+        "raiseYm", "targetYm", "prog", "status", "detail",
+    }),
+    "risks": frozenset({"type", "code", "owner", "level", "prob", "impact", "status", "desc"}),
+}
+
+
 @dataclass(frozen=True)
 class Dataset:
     name: str

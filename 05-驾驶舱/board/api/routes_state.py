@@ -15,16 +15,16 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from api.deps import require_grant, require_permission
+from api.deps import board_identity, require_grant, require_permission
 from auth.permissions import (
     PERM_DIRECT,
     PERM_EXPORT_MONTHLY,
     PERM_IMPORT_EXPORT,
     PERM_REPORT,
 )
-from data.datasets import DATASET_NAMES, DATASETS_BY_NAME, row_key_for
+from data.datasets import DATASET_NAMES, DATASETS_BY_NAME, EDITABLE_FIELDS, row_key_for
 from data import spreadsheet
-from data.payload import EDITABLE_DATASETS
+from data.payload import EDITABLE_DATASETS, build_board_payload
 from db import engine
 
 
@@ -40,6 +40,8 @@ class RowEdit(BaseModel):
     dataset: str = Field(min_length=1, max_length=32)
     row_key: str = Field(alias="rowKey", min_length=1, max_length=191)
     patch: dict | None = None
+    # 提交时带上「我读到这一行时它是第几版」。不带就退回旧的后写覆盖行为。
+    version: int | None = Field(default=None, ge=1)
 
 
 class RowEditBatch(BaseModel):
@@ -90,18 +92,92 @@ def _check_dataset(name: str, editable_only: bool = False) -> None:
         raise HTTPException(status_code=422, detail=f"底单 {name} 不支持行编辑。")
 
 
+def _writable(principal, grant) -> dict:
+    """当前登录人可以写哪些行。
+
+    直接复用 ``build_board_payload()``——它算的就是页面下发的那份可见集合，
+    所以「看得见」与「改得了」永远是同一个判定，不会各算各的。
+    """
+    identity = board_identity(principal, grant)
+    try:
+        payload = build_board_payload(identity.scope, identity.department, identity.person)
+    except Exception as exc:  # noqa: BLE001 - 读不到可见集合时必须拒绝，不能放行
+        LOGGER.error("board_scope_unavailable error_type=%s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="暂时无法确认你的可见范围，请稍后重试。") from exc
+    return {
+        "rowKeys": {name: set(keys) for name, keys in payload["rowKeys"].items()},
+        "codes": {str(row.get("code")) for row in payload["data"].get("projects", []) if row.get("code")},
+    }
+
+
+def _check_fields(dataset: str, patch: dict | None, creating: bool = False) -> None:
+    """只接受该底单的表单真的会写的字段。
+
+    不设白名单就等于开放任意写：实测可以塞进不存在的字段名、把 totB 写成字符串、
+    甚至改掉 projects 的 code —— 而 code 是 row_key 的来源，改了覆盖层就和底单行对不上，
+    这条编辑下次加载直接消失。dept 更要命，它决定谁能看见这条记录。
+    """
+    if not patch:
+        return
+    allowed = EDITABLE_FIELDS.get(dataset, frozenset())
+    if creating:
+        # 主键在建行时必须能写（新项目的 code 就是它的 row_key），建完才锁死。
+        allowed = allowed | set(DATASETS_BY_NAME[dataset].key_fields)
+    unknown = sorted(set(patch) - allowed)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"底单 {dataset} 不接受这些字段：{'、'.join(unknown)}",
+        )
+
+
+def _check_row_visible(dataset: str, row_key: str, scope: dict) -> None:
+    """写之前确认这一行在自己的可见范围内。
+
+    读有隔离、写没有，等于隔离没做：实测科室主任可以直接 POST 改写别的科室的项目。
+    """
+    if row_key not in scope["rowKeys"].get(dataset, set()):
+        raise HTTPException(status_code=403, detail="这一行不在你的可见范围内，无法修改。")
+
+
+def _check_code_visible(dataset: str, code, scope: dict) -> None:
+    """问题 / 风险的 ``code`` 是「这条记录挂在哪个项目」的**引用**，表单里可改——
+    可以留空（全所级事项，与 V6 的 fCode() 语义一致），但不能指向看不见的项目。
+
+    projects / goals 的 ``code`` 是它们自己的**主键**，不是引用，跳过这条校验：
+    新建项目时它本来就还不在任何人的可见集合里。
+    """
+    if "code" in DATASETS_BY_NAME[dataset].key_fields:
+        return
+    text = str(code or "").strip()
+    if text and text not in scope["codes"]:
+        raise HTTPException(status_code=403, detail=f"项目 {text} 不在你的可见范围内。")
+
+
 @router.post("/api/edits")
 def save_edits(request: Request, body: RowEditBatch):
     """提交行编辑；patch 为空表示撤销该行的修改。"""
     principal, grant = require_permission(request, PERM_REPORT)
+    scope = _writable(principal, grant)
     for change in body.changes:
         _check_dataset(change.dataset, editable_only=True)
+        _check_row_visible(change.dataset, change.row_key, scope)
+        _check_fields(change.dataset, change.patch)
+        if change.patch and "code" in change.patch:
+            _check_code_visible(change.dataset, change.patch["code"], scope)
     changes = [
-        {"dataset": item.dataset, "rowKey": item.row_key, "patch": item.patch}
+        {"dataset": item.dataset, "rowKey": item.row_key, "patch": item.patch, "version": item.version}
         for item in body.changes
     ]
     try:
         engine.apply_row_edits(changes, actor=principal.user_id, actor_name=grant.display_name)
+    except engine.RowVersionConflict as exc:
+        # 冲突不是故障：告诉用户刷新后重来，比默默把别人的改动抹掉强。
+        LOGGER.info("board_edit_conflict dataset=%s row=%s", exc.dataset, exc.row_key)
+        raise HTTPException(
+            status_code=409,
+            detail="这一行在你打开之后已被其他人修改，请刷新页面后重新填写。",
+        ) from exc
     except Exception as exc:
         LOGGER.error("board_edit_save_failed error_type=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="编辑保存失败，请稍后重试。") from exc
@@ -111,8 +187,11 @@ def save_edits(request: Request, body: RowEditBatch):
 @router.post("/api/rows")
 def create_row(request: Request, body: NewRow):
     """新增一行底单（V6 的新增问题、批示转问题）。"""
-    principal, _grant = require_permission(request, PERM_REPORT)
+    principal, grant = require_permission(request, PERM_REPORT)
     _check_dataset(body.dataset, editable_only=True)
+    _check_fields(body.dataset, body.payload, creating=True)
+    # 新增行还没有 row_key 可校验，能卡的是它挂在哪个项目上。
+    _check_code_visible(body.dataset, body.payload.get("code"), _writable(principal, grant))
     dataset = DATASETS_BY_NAME[body.dataset]
     # 自然主键（如 projects.code）若存在就沿用，否则给一个不会与序号冲突的新键。
     row_key = row_key_for(dataset, body.payload, -1)
@@ -124,6 +203,39 @@ def create_row(request: Request, body: NewRow):
         LOGGER.error("board_row_create_failed error_type=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="新增失败，请稍后重试。") from exc
     return {"rowKey": row_key}
+
+
+# 只有「能新增的」才谈得上删除：问题与风险是人在页面上建出来的，
+# 项目与年度目标来自整表导入，要去掉就重新导一份底单。
+DELETABLE_DATASETS = ("issues", "risks")
+
+
+@router.delete("/api/rows/{dataset}/{row_key}")
+def delete_row(request: Request, dataset: str, row_key: str, version: int | None = None):
+    """标记删除一行。误增的一条问题原本永远去不掉，只能靠改描述遮盖。"""
+    principal, grant = require_permission(request, PERM_REPORT)
+    _check_dataset(dataset, editable_only=True)
+    if dataset not in DELETABLE_DATASETS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"底单 {dataset} 的行来自整表导入，要去掉请重新导入底单。",
+        )
+    _check_row_visible(dataset, row_key, _writable(principal, grant))
+    try:
+        engine.soft_delete_row(dataset, row_key, actor=principal.user_id,
+                               actor_name=grant.display_name, version=version)
+    except engine.RowVersionConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="这一行在你打开之后已被其他人修改，请刷新页面后再确认删除。",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        LOGGER.error("board_row_delete_failed dataset=%s error_type=%s", dataset, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="删除失败，请稍后重试。") from exc
+    LOGGER.info("board_row_deleted dataset=%s row=%s by=%s", dataset, row_key, principal.user_id)
+    return {"deleted": row_key}
 
 
 @router.put("/api/user-state")
@@ -142,9 +254,34 @@ def append_log(request: Request, body: LogEntries):
     return {"saved": written}
 
 
+def _check_directives_append_only(incoming) -> None:
+    """批示存的是整个数组，一次 PUT 覆盖全部——发一个空数组就能把全所的批示历史清光。
+
+    看板里批示只有两种动作：``ds.push(d)`` 下达新批示、``ds[i].fb = ...`` 回填反馈，
+    **没有删除入口**。所以在服务端把这条业务规则钉死：只许变长、已有条目的
+    「批示内容 + 日期」不许变。真要删只能走数据库，不该是一个 PUT 的副作用。
+    """
+    stored = engine.fetch_shared_state(SHARED_DIRECTIVES)
+    if not isinstance(stored, list) or not stored:
+        return
+    if not isinstance(incoming, list) or len(incoming) < len(stored):
+        raise HTTPException(status_code=409, detail="批示只能新增或回填反馈，不能删除已有记录。")
+    for index, before in enumerate(stored):
+        after = incoming[index]
+        if not isinstance(after, dict) or not isinstance(before, dict):
+            raise HTTPException(status_code=409, detail="批示记录格式不对，已拒绝写入。")
+        for field in ("txt", "date"):
+            if before.get(field) != after.get(field):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"第 {index + 1} 条批示已被改动或顺序错乱，已拒绝写入。",
+                )
+
+
 @router.put("/api/shared/directives")
 def save_directives(request: Request, body: SharedPayload):
     principal, _grant = require_permission(request, PERM_DIRECT)
+    _check_directives_append_only(body.payload)
     engine.save_shared_state(SHARED_DIRECTIVES, body.payload, updated_by=principal.user_id)
     return {"status": "saved"}
 

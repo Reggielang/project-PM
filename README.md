@@ -25,6 +25,7 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | `board/scripts/load_board_data.py` | 一次性把看板内置数据装载进 MySQL |
 | `board/scripts/restore_snapshot.py` | 从覆盖前快照回滚一张底单 |
 | `board/scripts/sync_cost_from_projects.py` | 把成本底单的金额列对齐到项目主数据底单 |
+| `board/scripts/merge_edits_into_rows.py` | 把历史编辑覆盖层一次性合并进底单行 |
 | `board/static/board.html` | **V6 看板副本**，业务代码一行未改 |
 | `board/static/bridge.js` | **桥接层**：预载服务端状态、拦截写入、按权限位覆盖看板函数、AI 分析面板与 AI 助手抽屉 |
 | `board/api/` | FastAPI 路由与页面 |
@@ -96,21 +97,94 @@ localStorage 键与接口的对应：
 看板对 issues/risks 用数组下标做编辑键，而每个人看到的数组是裁剪过的，所以服务端会一并下发
 `rowKeys` 映射表，由桥接层在下标与 row_key 之间换算。
 
-### 编辑之后，四个地方必须是同一个值
+### 写入的三道校验
 
-| 位置 | 怎么拿到编辑后的值 |
+每个写接口都独立校验**权限位**（这一条一直有），从第 13 期起再加两道：
+
+| 校验 | 拦什么 | 失败码 |
+|---|---|---|
+| 可见范围 | 这一行在不在你看得见的集合里 | 403 |
+| 字段白名单 | `EDITABLE_FIELDS`（`data/datasets.py`）——只收该底单的表单真会写的字段 | 422 |
+| 引用完整性 | 问题 / 风险的 `code` 指向的项目在不在你可见范围内 | 403 |
+
+可见集合直接复用 `build_board_payload()`，和页面下发的是同一份，**「看得见」与「改得了」
+永远是同一个判定**，不会各算各的。算不出来时（数据库抖动）一律 503 拒绝，不放行。
+
+> 修之前实测：以「科室主任·化学研究一室」身份 POST 改写化学研究二室的项目，
+> 服务端回 `200 {"saved":1}` 并真的落库——**读有隔离，写完全没有**。
+> 同一批探针还证实能塞进不存在的字段名、把 `totB` 写成字符串、改掉 `projects` 的 `code`
+> （row_key 的来源，改了这条编辑下次加载就凭空消失）、往根本不存在的 row_key 建孤儿行。
+
+主键与引用的区别要记住：`projects`/`goals` 的 `code` 是**主键**，建行时可写、建完锁死；
+`issues`/`risks` 的 `code` 是**引用**（这条问题挂在哪个项目），随时可改，但不能指向看不见的项目，
+留空则是全所级事项（与 V6 的 `fCode()` 语义一致）。
+
+**批示只能新增与回填，不能删除。** 它存的是整个数组、一次 PUT 覆盖全部，
+发一个空数组就能把全所的批示历史清光；而看板里根本没有删除入口。
+所以服务端钉死：只许变长，已有条目的「批示内容 + 日期」不许变，否则 409。
+
+### 一条记录只有一个当前值
+
+编辑直接改 `board_dataset_rows` 的 `payload`。数据库、`GET /api/datasets`、页面、
+导出的 CSV 看到的是同一个值，没有第二个来源。
+
+> 原来是两层：基线 `board_dataset_rows` + 覆盖层 `board_row_edits`，合并在浏览器里由
+> 看板的 `applyEdits()` 做。不符合表单系统的常识——直接查底单表看到的是旧值，
+> 整表导入只换基线、旧覆盖层会把导入的新值盖回去，「撤销本条修改」这种按钮也是它的产物。
+
+| 位置 | 现在 |
 |---|---|
-| 看板页面 | 桥接层把覆盖层预载进 `pmc_edits_v4`，看板自己的 `applyEdits()` 合并 |
-| 导出的 CSV / 底单 | `csvForType()`、`expCsv()` 读的都是 `D[...]`，已经合并过 |
-| `GET /api/datasets` | 服务端用 `build_merged_board_data()` 合并后再下发 |
-| MySQL | 基线在 `board_dataset_rows`，**编辑在 `board_row_edits`**，两张表分开 |
+| `board_dataset_rows.payload` | **当前值**，编辑直接落这里 |
+| `board_row_history` | 每次改动的整行前后值 + 操作人（列名仍叫 `patch_before/after`） |
+| `board_row_edits` | **历史遗留**，不再写。读取时仍会合并（兜底），每次编辑顺手清掉该行那条 |
+| 页面下发的 `edits` | 恒为空——合并已在服务端做完，再发一份会被前端叠第二次 |
 
-最后一行是有意的：基线不动，「撤销本条修改」才能还原，整表导入也才有东西可回退。
-代价是**直接查 `board_dataset_rows` 看不到编辑**——要一份「当前值」请走 `/api/datasets`
-或用 `build_merged_board_data()`，别直接读基线表。
+**自愈**：写入时把该行的残留覆盖层一并吸收进 payload 再删掉，所以老数据随编辑自然排空。
+`scripts/merge_edits_into_rows.py` 可以一次性排干（默认预检，`--apply` 才写，写前存快照）。
 
-> 曾经的 bug：`/api/datasets` 只下发基线。页面上改完的值在接口里查不到，
-> 同一条数据在看板上是新值、在接口里是旧值。现在合并后再下发，有用例盯着。
+### 并发：行版本号
+
+`board_dataset_rows.version` 每次写入 +1。页面下发 `rowVersions`（与 `rowKeys` 同序），
+提交编辑时带上「我读到这一行时它是第几版」，对不上就 **409**，前端提示并刷新。
+
+不做这件事的后果很具体：两个人同时打开同一个项目的编辑弹窗，**各自提交的是整张表单**
+（`saveProject()` 会把 26 个字段全写一遍），后保存的人会用自己那份过期快照
+把前一个人的全部改动抹掉，双方都不知情。
+
+实测：
+
+```
+甲、乙同时读到 version=1
+甲先保存 -> {"name": "甲改的名字", "owner": "甲"} version = 2
+乙后保存 -> 被拦下：已被其他人修改
+乙刷新拿到 version=2 重填 -> 正常保存，甲的改动还在
+```
+
+### 支出列取自月度累计支出底单时置灰
+
+看板 `boot()` 的顺序是 `applyEdits()` 之后紧跟 `applyMonthly()`，后者会覆盖项目的支出：
+
+| 条件 | 覆盖哪一格 |
+|---|---|
+| `ym` = 当前截止月 **且** 项目代码对得上 **且** `cum` 非空 | 年度支出 `yrS` |
+| 同上但 `tcum` 非空 | 项目累计支出 `totS` |
+
+也就是这两格手填进去，只要该项目当月在月度底单里有数，下次加载就被顶掉，不报错也不提示。
+桥接层按**格**置灰（`readOnly` + 灰底 + 标签旁注明来源）：两列各自判定，
+月度底单里没这个项目、或那一列是空的，照旧能手填。
+
+> 用 `readOnly` 不用 `disabled`：`saveProject()` 要读这一格的值，
+> `disabled` 会让提交上去的那份表单缺这一列。
+
+### 删除一行
+
+`DELETE /api/rows/{dataset}/{rowKey}?version=N`，**软删除**（置 `deleted_at`，所有读取带
+`deleted_at IS NULL`）。留着行本身，是因为 `board_row_history` 的留痕和导出的历史文件
+都还指向它，真删之后这些引用就断了。
+
+只有 `issues` / `risks` 能删——它们是人在页面上建出来的，误建一条原本永远去不掉，
+只能靠改描述遮盖。`projects` / `goals` 来自整表导入，要去掉就重导底单，服务端也这么判（422）。
+入口是桥接层往问题 / 风险编辑弹窗里注入的「删除这条…」按钮，点了要二次确认。
 
 ### 后台重绘不能踩正开着的弹窗
 
@@ -120,6 +194,13 @@ localStorage 键与接口的对应：
 
 桥接层引入的 AI 读缓存是异步的，返回后要重绘面板，正好会撞上这个。所以重绘统一走 `repaint()`：
 弹窗开着就先记账，等 `closeModal()` 时再补画。
+
+**「撤销本项目修改」按钮已摘掉**。它紧挨着「保存」，字面像是撤销刚才那一次改动，
+实际是 `delete EDITS.projects[code]` —— 把该项目**历史上所有**编辑一次清光再整页重载，
+而且没有二次确认。年度目标弹窗的「撤销本条修改」保留（那一颗的作用域就是当前这一条目标，
+名副其实）。摘法：`bridge.js` 的 `DROP_BUTTONS` 登记按钮文字，在 `modal()` 出口按文字摘掉——
+看板这些按钮既没 id 也没类名，`onclick` 又是每次都变的 `fire('rNNN')`。
+有用例盯着这些文字在 `board.html` 里还存不存在，换新版副本时会先红。
 
 **「恢复内置数据」按钮只对管理员展示**（`BOOT.role === 'Admin'`）。底单已经在服务器上，
 这个按钮对别人只剩下误导——点下去只会提示「数据已存放在服务器」，留着像个人人都能按的清库开关。
@@ -506,8 +587,8 @@ BOARD_AUTH_ENABLED=false BOARD_SESSION_SECRET=dev \
 ## 测试
 
 ```bash
-cd board && python -m pytest tests/ -q      # 服务端 125 个用例
-cd board && node tests/bridge.test.js       # 桥接层 84 个用例（需要 node）
+cd board && python -m pytest tests/ -q      # 服务端 142 个用例
+cd board && node tests/bridge.test.js       # 桥接层 96 个用例（需要 node）
 ```
 
 测试不触达钉钉、宜搭或 MySQL；若某个用例耗时明显变长或返回真实人数，说明打桩失效了。
@@ -551,6 +632,7 @@ cd 05-驾驶舱 && docker compose --env-file ../.env up -d --build
 | `POST /api/edits` | 行编辑（增量，patch 为空表示撤销） | 填报任务 / 问题 |
 | `POST /api/rows` | 新增一行底单 | 填报任务 / 问题 |
 | `PUT /api/datasets/{name}` | 整表导入（覆盖前自动存快照） | 导入 / 导出底单 |
+| `DELETE /api/rows/{dataset}/{rowKey}` | 软删除一行（仅 issues / risks） | 填报任务 / 问题 |
 | `POST /api/files` | 导出留档 | 按 category |
 | `GET /api/files`、`GET /api/files/{id}` | 留档列表与下载（默认 xlsx，`?fmt=csv` 取原文） | 导入 / 导出底单 |
 | `PUT /api/shared/directives` | 批示 | 下达批示 |

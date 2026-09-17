@@ -146,6 +146,13 @@ const BASE = {
     issues: ['#0', '#7', 'new-abc'],
     risks: [],
   },
+  /* 与 rowKeys 同序的行版本号，提交编辑时要原样带回服务端。 */
+  rowVersions: {
+    projects: [3, 1],
+    goals: [1],
+    issues: [1, 5, 1],
+    risks: [],
+  },
   edits: {
     projects: { P1: { name: '改过的名字' } },
     goals: {},
@@ -197,7 +204,7 @@ test('修改一行只提交这一行，不整表覆盖', () => {
   const editCalls = calls.filter((c) => c.url === '/api/edits');
   assert.strictEqual(editCalls.length, 1);
   assert.deepStrictEqual(editCalls[0].body.changes, [
-    { dataset: 'projects', rowKey: 'P2', patch: { name: '新增的编辑' } },
+    { dataset: 'projects', rowKey: 'P2', patch: { name: '新增的编辑' }, version: 1 },
   ], '只提交变化的那一行，P1 不应出现');
 });
 
@@ -217,7 +224,7 @@ test('issues 的下标编辑换算回 row_key', () => {
   storage.setItem('pmc_edits_v4', JSON.stringify(edits));
   const body = calls.filter((c) => c.url === '/api/edits')[0].body;
   assert.deepStrictEqual(body.changes, [
-    { dataset: 'issues', rowKey: 'new-abc', patch: { status: '已闭环' } },
+    { dataset: 'issues', rowKey: 'new-abc', patch: { status: '已闭环' }, version: 1 },
   ]);
 });
 
@@ -241,8 +248,8 @@ test('连续两次编辑不同的行，第二次不会重发第一次的内容',
   edits.goals['P1|获批'] = { status: '已完成' };
   storage.setItem('pmc_edits_v4', JSON.stringify(edits));
   const bodies = calls.filter((c) => c.url === '/api/edits').map((c) => c.body.changes);
-  assert.deepStrictEqual(bodies[0], [{ dataset: 'projects', rowKey: 'P2', patch: { name: '第一次' } }]);
-  assert.deepStrictEqual(bodies[1], [{ dataset: 'goals', rowKey: 'P1|获批', patch: { status: '已完成' } }]);
+  assert.deepStrictEqual(bodies[0], [{ dataset: 'projects', rowKey: 'P2', patch: { name: '第一次' }, version: 1 }]);
+  assert.deepStrictEqual(bodies[1], [{ dataset: 'goals', rowKey: 'P1|获批', patch: { status: '已完成' }, version: 1 }]);
 });
 
 test('导入的整表发到底单接口，且不落本地', () => {
@@ -546,8 +553,10 @@ test('没有导入权限时 doImport 被拦下', () => {
 function withBoard(env) {
   const state = { renders: 0 };
   env.sandbox.AICACHE = {};
-  env.sandbox.esc = (text) => String(text);
-  env.sandbox.toast = () => {};
+  /* 用例已经自己打过桩就别覆盖——桥接层是在 DOMContentLoaded 里包 toast 的，
+     装好之后再换掉 window.toast 就把包装丢了。 */
+  if (!env.sandbox.esc) env.sandbox.esc = (text) => String(text);
+  if (!env.sandbox.toast) env.sandbox.toast = () => {};
   env.sandbox.log = () => {};
   env.sandbox.render = () => { state.renders += 1; };
   env.sandbox.closeModal = () => {};      // 桥接层要包它，用来补上弹窗期间欠下的重绘
@@ -1131,6 +1140,85 @@ test('编辑弹窗不再说「只保存在本机浏览器」——编辑早就�
   assert.ok(shown[0].indexOf('清空实际完成日即视为未完成') >= 0, '同一句里其余部分不能被吃掉');
 });
 
+test('「撤销本项目修改」按钮被摘掉，「保存」不受影响', () => {
+  /* 它紧挨着「保存」，字面像是撤销刚才那一次改动，实际是把该项目历史上所有编辑
+     一次清光再整页重载，而且没有二次确认。 */
+  const env = makeEnv(clone(BASE));
+  const shown = [];
+  env.sandbox.modal = (title, html) => shown.push(html);
+  withBoard(env);
+  env.sandbox.modal('编辑项目信息 · SU083',
+    '<div class="hint">保存后自动重算：立项/年度预算使用率。</div>' +
+    "<button class='btn' onclick=\"fire('r12')\">保存</button> " +
+    "<button class='btn gh' onclick=\"fire('r13')\">撤销本项目修改</button>");
+  assert.strictEqual(shown[0].indexOf('撤销本项目修改'), -1);
+  assert.ok(shown[0].indexOf('>保存</button>') >= 0, '同一行的保存按钮不能被顺手摘掉');
+  assert.ok(shown[0].indexOf('保存后自动重算') >= 0, '提示文字也要留着');
+});
+
+test('年度目标弹窗的「撤销本条修改」也摘掉——表单系统里没有「退回我的全部修改」这个动作', () => {
+  const env = makeEnv(clone(BASE));
+  const shown = [];
+  env.sandbox.modal = (title, html) => shown.push(html);
+  withBoard(env);
+  env.sandbox.modal('编辑年度目标进度',
+    "<button class='btn' onclick=\"fire('r1')\">保存</button> " +
+    "<button class='btn gh' onclick=\"fire('r2')\">撤销本条修改</button>");
+  assert.strictEqual(shown[0].indexOf('撤销本条修改'), -1);
+  assert.ok(shown[0].indexOf('>保存</button>') >= 0, '保存要留着');
+});
+
+test('按角色名写死的提示改成按权限位说话', () => {
+  const env = makeEnv(clone(BASE));
+  const said = [];
+  const shown = [];
+  env.sandbox.toast = (m) => said.push(m);
+  env.sandbox.modal = (title, html) => shown.push(html);
+  env.sandbox.tbl = () => '<div class="tw"><table></table></div>' +
+    '<div class="sm muted">单击行看详情 ｜ 双击编辑需 PMO 或项目负责人角色</div>';
+  withBoard(env);
+
+  /* canEdit() 现在看的是宜搭的「填报任务 / 问题」权限位，科室主任有这个位也能编辑，
+     再让人去要「PMO 或项目负责人角色」就是把人指到错的地方。 */
+  env.sandbox.toast('需 PMO 或项目负责人角色才能编辑');
+  env.sandbox.toast('正在调用本地 AI…');
+  env.sandbox.toast('保存失败：本地存储已满');
+  assert.strictEqual(said.filter((m) => m.indexOf('PMO 或项目负责人角色') >= 0).length, 0, said.join(' / '));
+  assert.ok(said[0].indexOf('「填报任务 / 问题」权限') >= 0);
+  assert.strictEqual(said[1].indexOf('本地'), -1, '模型早就搬到服务端了');
+  assert.strictEqual(said[2].indexOf('本地存储'), -1, '编辑落服务器，跟本地配额无关');
+
+  assert.strictEqual(env.sandbox.tbl('iss', [], []).indexOf('PMO 或项目负责人角色'), -1,
+    '表格底下那行提示同样要改');
+
+  env.sandbox.modal('下达批示', '<div class="hint">只有董事长 / 所长可下达批示。</div>');
+  assert.strictEqual(shown[0].indexOf('只有董事长 / 所长'), -1, 'Admin 也有下达批示权限');
+  assert.ok(shown[0].indexOf('「下达批示」权限') >= 0);
+});
+
+test('可见范围没解析出来时，不让人去点一个已经不存在的下拉', () => {
+  /* 看板会说「请在右上角选择科室」，但那个下拉早被换成只读徽章了，照着做做不到。 */
+  const data = clone(BASE);
+  data.bootstrap.dept = null;          // 钉钉通讯录里没对上
+  const env = makeEnv(data);
+  const wrap = { innerHTML: '<div class="hint">请在右上角选择科室，以确定数据可见范围。</div>' };
+  env.sandbox.__elements.wrap = wrap;
+  withBoard(env);
+  env.sandbox.render();
+  assert.strictEqual(wrap.innerHTML.indexOf('请在右上角选择'), -1);
+  assert.ok(wrap.innerHTML.indexOf('未能识别你的所属科室') >= 0);
+  assert.ok(wrap.innerHTML.indexOf('FZ-权限配置表维护') >= 0, '要说清去哪儿改');
+});
+
+test('可见范围正常时不装这个补丁，render 不被包一层', () => {
+  const env = makeEnv(clone(BASE));      // dept 是「化学研究一室」
+  const wrap = { innerHTML: '<div class="hint">请在右上角选择科室，以确定数据可见范围。</div>' };
+  env.sandbox.__elements.wrap = wrap;
+  withBoard(env);
+  env.sandbox.render();
+  assert.ok(wrap.innerHTML.indexOf('请在右上角选择') >= 0, '正常情况下不该有额外开销');
+});
+
 test('要替换的原文必须在 board.html 里真实存在——换一版看板副本就会静默失效', () => {
   /* 这是文本替换，匹配不上就悄悄不生效、旧文案原地复活，页面上看不出任何异常。
      所以把「原文还在不在」钉成用例：换新版 V6 副本时这里先红，而不是等用户来问。 */
@@ -1139,6 +1227,16 @@ test('要替换的原文必须在 board.html 里真实存在——换一版看�
   assert.ok(froms.length >= 2, '至少登记了编辑弹窗与导入面板两句');
   froms.forEach((text) => {
     assert.ok(board.includes(text), 'board.html 里找不到这句原文，替换会静默失效：' + text.slice(0, 30));
+  });
+
+  /* 要摘掉的按钮同理：按文字匹配，看板改一个字就摘不掉了，还不报错。 */
+  /* 非贪婪要匹配到 `];`，不能只写 `]` —— 注释里的 EDITS.projects[code] 会先把它截断。 */
+  const drops = (BRIDGE.match(/var DROP_BUTTONS = \[([\s\S]*?)\n\s*\];/) || ['', ''])[1];
+  const labels = [...drops.matchAll(/^\s*'([^']+)'/gm)].map((m) => m[1]);
+  assert.ok(labels.length >= 1, '至少登记了一颗要摘的按钮');
+  labels.forEach((label) => {
+    assert.ok(board.includes('>' + label + '</button>'),
+      'board.html 里已经没有这颗按钮了，登记的文字该更新：' + label);
   });
   /* 反过来也查一遍：看板里凡是提「本机浏览器」的地方都得被登记，别漏第三处。 */
   const mentions = board.match(/[^'"<>]{0,10}本机浏览器[^'"<>]{0,60}/g) || [];
@@ -1277,3 +1375,123 @@ async function main() {
 }
 
 main();
+
+
+/* ---- 并发：行版本号 ---- */
+
+test('提交编辑时带上这一行的版本号', () => {
+  const { storage, calls } = makeEnv(clone(BASE));
+  const edits = JSON.parse(storage.getItem('pmc_edits_v4'));
+  edits.projects.P1 = { name: '改了' };        // rowVersions.projects[0] = 3
+  edits.issues['1'] = { prog: 80 };            // rowVersions.issues[1] = 5
+  storage.setItem('pmc_edits_v4', JSON.stringify(edits));
+  const changes = calls.filter((c) => c.url === '/api/edits')[0].body.changes;
+  const byKey = {};
+  changes.forEach((c) => { byKey[c.rowKey] = c.version; });
+  assert.strictEqual(byKey.P1, 3, '版本号按 rowKeys 的下标对齐取');
+  assert.strictEqual(byKey['#7'], 5);
+});
+
+test('自己刚存成功就把版本号加一，同一次会话里连改两下不会自己撞自己', async () => {
+  const env = makeEnv(clone(BASE));
+  const edits = JSON.parse(env.storage.getItem('pmc_edits_v4'));
+  edits.projects.P1 = { name: '第一次' };
+  env.storage.setItem('pmc_edits_v4', JSON.stringify(edits));
+  await tick();
+  edits.projects.P1 = { name: '第二次' };
+  env.storage.setItem('pmc_edits_v4', JSON.stringify(edits));
+  const bodies = env.calls.filter((c) => c.url === '/api/edits').map((c) => c.body.changes[0]);
+  assert.strictEqual(bodies[0].version, 3);
+  assert.strictEqual(bodies[1].version, 4, '不加一的话第二次必然 409');
+});
+
+test('撞上别人先改了（409）要提示并刷新，不能当成存好了', async () => {
+  const env = makeEnv(clone(BASE));
+  const said = [];
+  env.sandbox.toast = (m) => said.push(m);
+  let reloaded = false;
+  env.sandbox.location = { reload() { reloaded = true; } };
+  env.sandbox.setTimeout = (fn) => fn();
+  const nativeFetch = env.sandbox.fetch;
+  env.sandbox.fetch = function (url, options) {
+    if (url === '/api/edits') {
+      env.calls.push({ url, method: 'POST', body: JSON.parse(options.body) });
+      return Promise.resolve({
+        ok: false, status: 409,
+        json: () => Promise.resolve({ detail: '这一行在你打开之后已被其他人修改，请刷新页面后重新填写。' }),
+      });
+    }
+    return nativeFetch.call(this, url, options);
+  };
+  const edits = JSON.parse(env.storage.getItem('pmc_edits_v4'));
+  edits.projects.P1 = { name: '我改的' };
+  env.storage.setItem('pmc_edits_v4', JSON.stringify(edits));
+  for (let i = 0; i < 6; i += 1) await tick();
+  assert.ok(said.some((m) => m.indexOf('已被其他人修改') >= 0), said.join(' / '));
+  assert.strictEqual(reloaded, true, '屏幕上已经画成新值了，不刷新他会以为存上了');
+});
+
+
+/* ---- 支出列取自月度累计支出底单时置灰 ---- */
+
+/* 假 input：够用就行，只要能读回 readOnly / title / style。 */
+function fakeInput(env, id) {
+  const node = { readOnly: false, title: '', style: { cssText: '' }, value: '' };
+  node.parentNode = { insertBefore(child) { node.noteText = child.textContent; } };
+  env.sandbox.__elements[id] = node;
+  return node;
+}
+
+function withMonthly(env, monthly, asOf) {
+  env.sandbox.D = { monthly: monthly, projects: [], issues: [], risks: [] };
+  env.sandbox.S = { asOf: asOf || '2026-06' };
+  env.sandbox.editProject = () => {};
+  withBoard(env);
+}
+
+test('当月月度底单里有这个项目时，对应的支出格置灰', () => {
+  const env = makeEnv(clone(BASE));
+  withMonthly(env, [{ ym: '2026-06', code: 'SU083', cum: 147.72, tcum: 2389.78 }]);
+  const yrS = fakeInput(env, 'ep_yrS');
+  const totS = fakeInput(env, 'ep_totS');
+  env.sandbox.editProject('SU083');
+  assert.strictEqual(yrS.readOnly, true);
+  assert.strictEqual(totS.readOnly, true);
+  assert.ok(yrS.title.indexOf('月度累计支出底单') >= 0, yrS.title);
+  assert.ok(yrS.title.indexOf('下次加载会被顶掉') >= 0, '得说清为什么不让填');
+  assert.strictEqual(yrS.noteText, '取自月度累计支出底单');
+});
+
+test('两列各自判定：只有 cum 有数时，只锁年度支出', () => {
+  const env = makeEnv(clone(BASE));
+  withMonthly(env, [{ ym: '2026-06', code: 'SU083', cum: 147.72, tcum: null }]);
+  const yrS = fakeInput(env, 'ep_yrS');
+  const totS = fakeInput(env, 'ep_totS');
+  env.sandbox.editProject('SU083');
+  assert.strictEqual(yrS.readOnly, true, 'cum 有数 → 年度支出会被覆盖');
+  assert.strictEqual(totS.readOnly, false, 'tcum 是空的 → 项目累计支出照旧能填');
+});
+
+test('月度底单里没有这个项目，或不是当月，就不锁', () => {
+  for (const monthly of [
+    [{ ym: '2026-06', code: '别的项目', cum: 1, tcum: 2 }],   // 项目对不上
+    [{ ym: '2026-05', code: 'SU083', cum: 1, tcum: 2 }],      // 不是当前截止月
+    [],                                                       // 底单是空的
+  ]) {
+    const env = makeEnv(clone(BASE));
+    withMonthly(env, monthly);
+    const yrS = fakeInput(env, 'ep_yrS');
+    env.sandbox.editProject('SU083');
+    assert.strictEqual(yrS.readOnly, false, JSON.stringify(monthly));
+  }
+});
+
+test('置灰用 readOnly 而不是 disabled——saveProject 还要读这一格的值', () => {
+  const env = makeEnv(clone(BASE));
+  withMonthly(env, [{ ym: '2026-06', code: 'SU083', cum: 147.72, tcum: 2389.78 }]);
+  const yrS = fakeInput(env, 'ep_yrS');
+  yrS.value = '147.72';
+  env.sandbox.editProject('SU083');
+  assert.strictEqual(yrS.disabled, undefined, 'disabled 会让提交上去的那份表单缺这一列');
+  assert.strictEqual(yrS.value, '147.72');
+});

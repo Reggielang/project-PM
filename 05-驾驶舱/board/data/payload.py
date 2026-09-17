@@ -14,8 +14,14 @@ EDITABLE_DATASETS = ("projects", "goals", "issues", "risks")
 
 
 def build_board_payload(scope: str, department: str | None, person: str | None) -> dict[str, Any]:
-    """返回看板启动所需的三件套：数据、下标↔主键映射、编辑覆盖层。"""
-    grouped = engine.fetch_dataset_rows_with_keys()
+    """返回看板启动所需的三件套：数据、下标↔主键映射、编辑覆盖层。
+
+    ``data`` 里已经是**当前值**——一条记录一个值，不再由前端合并。
+    ``edits`` 恒为空，保留这个字段只是为了不改动 bridge.js 预载的形状。
+    """
+    versioned = engine.fetch_dataset_rows_with_versions()
+    grouped = {name: [(key, row) for key, row, _v in rows] for name, rows in versioned.items()}
+    versions = {name: {key: v for key, _row, v in rows} for name, rows in versioned.items()}
     pairs = {name: grouped.get(name, []) for name in DATASET_NAMES}
     visible = filter_dataset_pairs(pairs, scope, department, person)
 
@@ -23,49 +29,51 @@ def build_board_payload(scope: str, department: str | None, person: str | None) 
     meta_pairs = grouped.get(META_DATASET) or []
     data["meta"] = meta_pairs[0][1] if meta_pairs else {}
 
+    row_keys = {name: [key for key, _row in visible.get(name, [])] for name in EDITABLE_DATASETS}
+
+    # 历史遗留的覆盖层：正常情况下是空的（写入直接改 payload，并顺手清掉这一行的
+    # 覆盖层）。merge_edits_into_rows.py 没跑、或者存在对不上底单行的孤儿时，
+    # 这里兜住——宁可多合并一次，也不能让谁的编辑凭空消失。
+    _apply_residual_overlay(data, row_keys)
+
     # depts / people / achieve / meta 上没有项目号，按可见项目裁剪够不着它们。
     # 不收口就等于把全所名册、各科室编制、全所预算盘子发给只该看本科室的人。
     restrict_org_wide(data, scope, department)
 
-    row_keys = {name: [key for key, _row in visible.get(name, [])] for name in EDITABLE_DATASETS}
+    # 行版本号跟 rowKeys 同序下发：提交编辑时带上它，服务端才能判断「我读到之后
+    # 有没有别人改过这一行」。不带的话，两个人同开一个弹窗、后保存的会整表抹掉前一个人。
+    row_versions = {
+        name: [versions.get(name, {}).get(key, 1) for key in keys]
+        for name, keys in row_keys.items()
+    }
+    return {
+        "data": data,
+        "rowKeys": row_keys,
+        "rowVersions": row_versions,
+        "edits": {name: {} for name in EDITABLE_DATASETS},
+    }
 
-    # 编辑覆盖层只下发可见行的部分，避免泄漏不可见项目被改成了什么。
-    stored_edits = engine.fetch_row_edits()
-    edits: dict[str, dict[str, Any]] = {}
+
+def _apply_residual_overlay(data: dict[str, Any], row_keys: dict[str, list[str]]) -> None:
+    stored = engine.fetch_row_edits()
+    if not stored:
+        return
     for name in EDITABLE_DATASETS:
-        visible_keys = set(row_keys.get(name, []))
-        edits[name] = {
-            key: patch
-            for key, patch in (stored_edits.get(name) or {}).items()
-            if key in visible_keys
-        }
-    return {"data": data, "rowKeys": row_keys, "edits": edits}
-
-
-def build_board_data(scope: str, department: str | None, person: str | None) -> dict[str, Any]:
-    """只要数据部分，与 V6 内置结构完全一致。
-
-    这是**基线**，不含编辑覆盖层——看板页面要的就是它，因为覆盖层由 bridge 预载进
-    localStorage，再由看板自己的 applyEdits() 合并（「撤销本条修改」靠的就是两者分开）。
-    """
-    return build_board_payload(scope, department, person)["data"]
-
-
-def build_merged_board_data(scope: str, department: str | None, person: str | None) -> dict[str, Any]:
-    """基线 + 编辑覆盖层合并后的数据，和看板屏幕上、导出 CSV 里看到的是同一份。
-
-    给 ``GET /api/datasets`` 这类「我要一份当前数据」的调用方用。它们不会执行看板的
-    applyEdits()，只给基线等于把人家的编辑全丢了——页面上改完的值在接口里查不到。
-    """
-    payload = build_board_payload(scope, department, person)
-    data = payload["data"]
-    for name in EDITABLE_DATASETS:
-        patches = payload["edits"].get(name) or {}
+        patches = stored.get(name) or {}
         if not patches:
             continue
-        keys = payload["rowKeys"].get(name) or []
+        keys = row_keys.get(name) or []
         for index, row in enumerate(data.get(name) or []):
             patch = patches.get(keys[index]) if index < len(keys) else None
             if patch:
                 row.update(patch)
-    return data
+
+
+def build_board_data(scope: str, department: str | None, person: str | None) -> dict[str, Any]:
+    """只要数据部分，与 V6 内置结构完全一致；值即当前值。"""
+    return build_board_payload(scope, department, person)["data"]
+
+
+# 两层模型时期 /api/datasets 要单独合并一次覆盖层，现在 build_board_data 给的就是
+# 当前值。名字先留着，调用方不用跟着改。
+build_merged_board_data = build_board_data
