@@ -1,0 +1,699 @@
+/* 关键指标模块（V8）前端。
+ *
+ * 和 bridge.js 一样，看板 HTML 一个字未改：这里只做三件事——
+ *   1. 往 NAV 里塞一个页签，并包一层 window.render 接管它的渲染；
+ *   2. 在页头右上角插一个到期预警铃铛（需求 3）；
+ *   3. 台账一律按需拉取（决策 1），进哪个项目的哪个专项才发哪个请求。
+ *
+ * 为什么必须包 render：看板的 render() 里那句
+ *     body = ({ overview: pgOverview, …, data: pgData })[S.page]();
+ * 是**硬编码**的页面映射，新页签的 key 不在里面会直接抛 TypeError。
+ * 只往 NAV 里 push 是不够的，这一点踩过。
+ *
+ * 样式全用看板已有的类（.sec/.tw/.tag/.chip/.kpi/.bar/.hint/.empty/.btn），
+ * 只补矩阵、进度链、铃铛三处专用样式，配色取看板的 CSS 变量，不另起一套。
+ */
+(function () {
+  'use strict';
+
+  var PAGE = 'km';
+  var B = window.__BRIDGE__ || {};
+  var FLAGS = (B.bootstrap || {}).flags || {};
+
+  var META = null;          // /api/km/meta 的结果
+  var ALERTS = { alerts: [], counts: {} };
+  var ROWS = {};            // "模块|项目代码" → 行数组，按需拉来就缓存
+  var ST = { proj: '', mod: 'ref', loading: false, err: '', showGray: false };
+  var EDIT = null;          // 详情弹窗里正在编辑的那一行
+
+  function $(s) { return document.querySelector(s); }
+  function $$(s) { return Array.prototype.slice.call(document.querySelectorAll(s)); }
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+  function toast(m) { if (window.toast) window.toast(m); }
+  function mod(k) {
+    var list = (META && META.modules) || [];
+    for (var i = 0; i < list.length; i++) if (list[i].key === k) return list[i];
+    return null;
+  }
+  function cacheKey(m, code) { return m + '|' + code; }
+  function chainKey(m) {
+    /* 进度链存在哪个字段里由 schema 决定（真实字段是 steps），不能硬编码。 */
+    for (var i = 0; i < (m.fields || []).length; i++) {
+      if (m.fields[i].kind === 'chain') return m.fields[i].key;
+    }
+    return '';
+  }
+  function normChain(value, length) {
+    /* 与服务端 km.normalize_chain 同语义：定长日期数组，空串=未完成；
+     * 旧版本存的是"完成到第 N 步"的整数，这里一并升级，免得老行显示成一步没做。 */
+    var out = [], i;
+    for (i = 0; i < length; i++) out.push('');
+    if (typeof value === 'number') return out;
+    if (Object.prototype.toString.call(value) === '[object Array]') {
+      for (i = 0; i < Math.min(value.length, length); i++) {
+        var it = value[i];
+        out[i] = String((it && (it.date || it.d)) || (typeof it === 'string' ? it : '') || '').trim();
+      }
+    }
+    return out;
+  }
+  function today() {
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+
+  /* ---------- 请求 ---------- */
+
+  function api(path, options) {
+    return fetch(path, Object.assign({
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }
+    }, options || {})).then(function (r) {
+      if (r.ok) return r.json();
+      return r.json().catch(function () { return {}; }).then(function (p) {
+        throw new Error(p.detail || ('请求失败（HTTP ' + r.status + '）'));
+      });
+    });
+  }
+
+  function loadMeta() {
+    return api('/api/km/meta').then(function (data) {
+      META = data;
+      if (!ST.proj && data.projects && data.projects.length) ST.proj = data.projects[0].code;
+      return data;
+    });
+  }
+
+  function loadAlerts() {
+    return api('/api/alerts').then(function (data) {
+      ALERTS = data; drawBell(); return data;
+    }).catch(function () { /* 铃铛拿不到不该影响主页面，静默 */ });
+  }
+
+  function loadRows(moduleKey, code, force) {
+    var key = cacheKey(moduleKey, code);
+    if (ROWS[key] && !force) return Promise.resolve(ROWS[key]);
+    ST.loading = true; paint();
+    return api('/api/km/' + encodeURIComponent(moduleKey) + '?code=' + encodeURIComponent(code))
+      .then(function (data) {
+        ROWS[key] = data.rows || []; ST.loading = false; ST.err = '';
+        return ROWS[key];
+      })
+      .catch(function (e) { ST.loading = false; ST.err = e.message; return []; });
+  }
+
+  /* ---------- 页面渲染 ---------- */
+
+  function ensureRows() {
+    /* 从导航进页面时也要把当前专项的行取回来——只画不取的话台账永远是空的。
+     * 缓存命中就不重复发请求，这是按需拉取的另一半。 */
+    var m = mod(ST.mod);
+    if (!META || !m || !m.enabled || !ST.proj) return;
+    if (ROWS[cacheKey(m.key, ST.proj)]) return;
+    loadRows(m.key, ST.proj).then(paint);
+  }
+
+  function paint() {
+    if (!window.S || window.S.page !== PAGE) return;
+    var wrap = $('#wrap');
+    if (wrap) wrap.innerHTML = pageHtml();
+    bindPage();
+  }
+
+  function pageHtml() {
+    if (!META) return '<div class="empty">正在加载关键指标…</div>';
+    if (!META.projects.length) {
+      return '<div class="empty">当前可见范围内没有项目。<br>' +
+             '<span class="sm">关键指标台账按项目归集，看不到项目就看不到台账。</span></div>';
+    }
+    return projPicker() + kpiRow() + matrixSec() + ledgerSec();
+  }
+
+  function projPicker() {
+    /* 用下拉而不是一排 chip：全所 75 个项目铺成 chip 会占掉六行、把矩阵挤到屏外。 */
+    var opts = META.projects.map(function (p) {
+      var label = p.code + (p.name ? ' · ' + p.name : '');
+      /* 拆分项目（CR287 / CA288）标出它在项目主数据里的归属，免得以为是新项目。 */
+      if (p.parent) label += '（主数据 ' + p.parent + '）';
+      return '<option value="' + esc(p.code) + '"' +
+             (ST.proj === p.code ? ' selected' : '') + '>' + esc(label) + '</option>';
+    }).join('');
+    return '<div class="kmpick"><span class="ctl">项目 <select id="kmProjSel">' + opts +
+      '</select></span><span class="sm muted">共 ' + META.projects.length + ' 个可见项目' +
+      (META.scope === 'all' ? '' : '（已按可见范围过滤）') + '</span></div>';
+  }
+
+  function kpiRow() {
+    var mine = ALERTS.alerts.filter(function (a) { return a.code === ST.proj; });
+    var bad = mine.filter(function (a) { return a.level === 'bad'; }).length;
+    var warn = mine.filter(function (a) { return a.level === 'warn'; }).length;
+    var gray = mine.filter(function (a) { return a.level === 'gray'; }).length;
+    var ready = META.modules.filter(function (m) { return m.enabled; }).length;
+    function kpi(cls, lb, vl, unit, sub) {
+      return '<div class="kpi ' + cls + '"><div class="lb">' + lb + '</div><div class="vl">' +
+             vl + '<small>' + unit + '</small></div><div class="sub">' + sub + '</div></div>';
+    }
+    return '<div class="kpis">' +
+      kpi('', '专项台账', META.modules.length, '个', ready + ' 个已开放填报') +
+      kpi(bad ? 'bad' : (warn ? 'warn' : 'ok'), '本项目到期预警', bad + warn, '条',
+          bad + ' 条已逾期 / ' + warn + ' 条临近') +
+      kpi(gray ? 'warn' : '', '缺日期锚点', gray, '条', gray ? '这些行不会自动提醒' : '锚点齐全') +
+      kpi('', '当前项目', esc(ST.proj), '', META.scope === 'all' ? '可见全部项目' : '按可见范围过滤') +
+      '</div>';
+  }
+
+  function matrixSec() {
+    var byMod = {};
+    ALERTS.alerts.forEach(function (a) {
+      if (a.code !== ST.proj) return;
+      byMod[a.module] = (byMod[a.module] || 0) + (a.level === 'gray' ? 0 : 1);
+    });
+    var cards = META.modules.map(function (m) {
+      var n = (ROWS[cacheKey(m.key, ST.proj)] || []).length;
+      var cls = 'kmc' + (ST.mod === m.key ? ' on' : '') +
+                (byMod[m.key] ? ' alert' : (m.draft ? ' draft' : ' ready'));
+      return '<button type="button" class="' + cls + '" data-k="' + esc(m.key) + '">' +
+        '<div class="nm"><i>' + m.icon + '</i>' + esc(m.title) +
+          (byMod[m.key] ? ' <span class="tag t-bad">' + byMod[m.key] + '</span>' : '') +
+          (m.draft ? ' <span class="tag t-warn">建议稿</span>' : '') + '</div>' +
+        '<div class="an"><b>锚点</b> ' + esc(m.anchorLabel) + '</div>' +
+      '</button>';
+    }).join('');
+    return '<div class="sec"><h3>十四个专项 <span class="note">' + esc(ST.proj) +
+      '</span><span class="sp"></span><span class="note">点卡片切换下方台账</span></h3>' +
+      '<div class="bd"><div class="kmmx" id="kmMatrix">' + cards + '</div></div></div>';
+  }
+
+  function ledgerSec() {
+    var m = mod(ST.mod);
+    if (!m) return '';
+    var head = '<div class="sec"><h3>' + m.icon + ' ' + esc(m.title) + ' · 台账 ' +
+      '<span class="note">' + esc(ST.proj) + '</span><span class="sp"></span>' +
+      (m.draft ? '<span class="tag t-warn">字段为建议稿</span>' : '') +
+      (FLAGS.edit
+        ? '<button class="btn" id="kmAdd">＋ 新增一行</button>'
+        : '<span class="note">没有「填报任务 / 问题」权限，只能查看</span>') +
+      '</h3><div class="bd" id="kmLedger">';
+
+    if (ST.err) return head + '<div class="hint">读取失败：' + esc(ST.err) + '</div></div></div>';
+    if (ST.loading) return head + '<div class="empty">加载中…</div></div></div>';
+
+    var rows = ROWS[cacheKey(m.key, ST.proj)] || [];
+    var body = '';
+    if (m.draft) {
+      body += '<div class="hint"><b>字段为建议稿</b>，各专业确认前可以试填，但确认时字段可能调整。' +
+        '请' + esc(m.title) + '口径负责人确认三件事：填哪些字段、哪个日期字段驱动预警、提前多久报警。' +
+        '当前锚点是<b>' + esc(labelOf(m, m.anchorField)) + '</b>。</div>';
+    }
+    if (m.chain.length) {
+      body += '<div class="hint">采购进度十步：' + m.chain.join(' → ') +
+        '。点行打开详情逐步勾选。<b>' + esc(labelOf(m, m.anchorField)) + '</b>驱动预警：' +
+        esc(m.anchorLabel) + '</div>';
+    }
+    if (!rows.length) {
+      return head + body + '<div class="empty">本项目还没有这个专项的记录。' +
+        (FLAGS.edit ? '<br><span class="sm">点右上角「新增一行」开始填报。</span>' : '') +
+        '</div></div></div>';
+    }
+    var cols = m.fields.filter(function (f) { return f.kind !== 'longtext' || f.key === 'desc'; });
+    body += '<div class="tw"><table><thead><tr>' +
+      cols.map(function (f) { return '<th>' + esc(f.label) + '</th>'; }).join('') +
+      '</tr></thead><tbody>' +
+      rows.map(function (r, i) {
+        return '<tr class="kmrow" data-i="' + i + '">' +
+          cols.map(function (f) { return '<td>' + cellHtml(m, f, r) + '</td>'; }).join('') +
+        '</tr>';
+      }).join('') + '</tbody></table></div>' +
+      '<div class="sm muted" style="margin-top:8px">点任意一行打开详情编辑。共 ' + rows.length + ' 行。</div>';
+    return head + body + '</div></div>';
+  }
+
+  function labelOf(m, key) {
+    for (var i = 0; i < m.fields.length; i++) if (m.fields[i].key === key) return m.fields[i].label;
+    return key;
+  }
+
+  function cellHtml(m, f, row) {
+    var v = row[f.key];
+    if (f.kind === 'chain') {
+      var chain = normChain(v, m.chain.length);
+      var done = chain.filter(function (d) { return d; }).length;
+      var total = m.chain.length;
+      var pct = total ? Math.round(done / total * 100) : 0;
+      /* 最近完成的一步是哪天，一眼看出停没停 */
+      var last = chain.filter(function (d) { return d; }).sort().pop() || '';
+      return '<span class="bar"><i style="width:' + pct + '%"></i></span> ' +
+             '<span class="sm">' + done + '/' + total + '</span>' +
+             (last ? '<div class="sm muted">最近 ' + esc(last) + '</div>' : '');
+    }
+    if (f.kind === 'attach') {
+      var n = (v && v.length) || 0;
+      return n ? ('<span class="tag t-blue">' + n + ' 张</span>')
+               : '<span class="sm muted">P2 提供</span>';
+    }
+    if (!v) return '<span class="sm muted">—</span>';
+    if (f.key === m.anchorField) return '<b>' + esc(v) + '</b>';
+    if (f.kind === 'enum') {
+      var tone = (v === '已办理' || v === '已解除') ? 't-ok'
+               : (v === '待决策' ? 't-warn' : 't-gray');
+      return '<span class="tag ' + tone + '">' + esc(v) + '</span>';
+    }
+    var text = String(v);
+    return esc(text.length > 40 ? text.slice(0, 40) + '…' : text);
+  }
+
+  /* ---------- 详情弹窗 ---------- */
+
+  function openRow(index) {
+    var m = mod(ST.mod);
+    var rows = ROWS[cacheKey(m.key, ST.proj)] || [];
+    EDIT = { module: m, index: index, row: Object.assign({}, index < 0 ? blankRow(m) : rows[index]) };
+    drawModal();
+  }
+
+  function blankRow(m) {
+    var row = {};
+    m.fields.forEach(function (f) {
+      row[f.key] = f.kind === 'chain' ? normChain(null, m.chain.length)
+                 : (f.kind === 'attach' ? [] : '');
+    });
+    return row;
+  }
+
+  function drawModal() {
+    var m = EDIT.module, row = EDIT.row, isNew = EDIT.index < 0;
+    var h = '';
+    m.fields.forEach(function (f) {
+      if (f.kind === 'chain' || f.kind === 'attach') return;
+      h += '<div class="kmf"><span>' + esc(f.label) +
+        (f.required ? ' <b class="req">*</b>' : '') +
+        (f.hint ? ' <i class="sm muted">' + esc(f.hint) + '</i>' : '') + '</span>';
+      if (f.kind === 'enum') {
+        h += '<select data-f="' + f.key + '"><option value="">—</option>' +
+          f.options.map(function (o) {
+            return '<option' + (row[f.key] === o ? ' selected' : '') + '>' + esc(o) + '</option>';
+          }).join('') + '</select>';
+      } else if (f.kind === 'longtext') {
+        h += '<textarea data-f="' + f.key + '" rows="3">' + esc(row[f.key] || '') + '</textarea>';
+      } else if (f.key === m.chainGateField) {
+        /* 这个值就是卡点那一步的完成日期，由服务端同步，不让人手填两遍。 */
+        h += '<input data-derived="1" value="' + esc(row[f.key] || '') +
+             '" placeholder="填下方第 ' + (m.chainGate + 1) + ' 步即自动带出" readonly>';
+      } else {
+        var ph = f.kind === 'date' ? 'YYYY-MM-DD' : (f.kind === 'month' ? 'YYYY-MM' : '');
+        h += '<input data-f="' + f.key + '" value="' + esc(row[f.key] || '') + '"' +
+             (ph ? ' placeholder="' + ph + '"' : '') + '>';
+      }
+      h += '</div>';
+    });
+
+    var body = '<div class="kmform">' + h + '</div>';
+    if (m.chain.length) {
+      body += '<div class="kmsh">采购进度 · 每一步填完成日期（留空＝未完成）</div>' +
+              '<div class="hint">预警靠这些日期算「停滞多久」「有没有跳步」，所以完成一步就把日期补上。点「今天」可快速填入。</div>' +
+              '<div class="kmchain" id="kmChain"></div>';
+    }
+    var att = m.fields.filter(function (f) { return f.kind === 'attach'; })[0];
+    if (att) {
+      body += '<div class="kmsh">' + esc(att.label) + '</div>' +
+        '<div class="hint">附件上传是 V8 唯一要新建的基础能力（需加 python-multipart 依赖、' +
+        '加存储卷、服务端压缩）。计划 P2 交付，此处先留位置。</div>';
+    }
+    body += '<div class="kmbar">' +
+      (FLAGS.edit ? '<button class="btn" id="kmSave">保存</button>' : '') +
+      (FLAGS.edit && !isNew ? '<button class="btn gh" id="kmDel">删除本行</button>' : '') +
+      '<span class="sp" style="flex:1"></span>' +
+      '<span class="sm muted">' + (FLAGS.edit ? '保存即写入服务器并留痕' : '只读：缺少「填报任务 / 问题」权限') +
+      '</span></div>';
+
+    window.modal((isNew ? '新增 · ' : '') + m.icon + ' ' + m.title + ' · ' + ST.proj, body, true);
+    if (m.chain.length) drawChain();
+    var save = document.getElementById('kmSave');
+    if (save) save.onclick = submitRow;
+    var del = document.getElementById('kmDel');
+    if (del) del.onclick = deleteRow;
+    $$('#modal [data-f]').forEach(function (el) {
+      el.oninput = el.onchange = function () { EDIT.row[el.dataset.f] = el.value; };
+    });
+  }
+
+  function drawChain() {
+    var m = EDIT.module, ck = chainKey(m);
+    if (!ck) return;
+    var chain = normChain(EDIT.row[ck], m.chain.length);
+    EDIT.row[ck] = chain;
+    var box = document.getElementById('kmChain');
+    if (!box) return;
+    box.innerHTML = m.chain.map(function (t, i) {
+      var day = chain[i];
+      return '<div class="kmstp' + (day ? ' done' : '') + (i === m.chainGate ? ' gate' : '') + '">' +
+        '<b><span class="mk">' + (day ? '✓' : '') + '</span>' + ('0' + (i + 1)).slice(-2) + '</b>' +
+        '<span>' + esc(t) + '</span>' +
+        '<input class="kmdate" data-s="' + i + '" value="' + esc(day) +
+          '" placeholder="YYYY-MM-DD"' + (FLAGS.edit ? '' : ' readonly') + '>' +
+        (FLAGS.edit
+          ? '<button type="button" class="kmnow" data-s="' + i + '">' +
+            (day ? '清除' : '今天') + '</button>'
+          : '') +
+      '</div>';
+    }).join('');
+
+    Array.prototype.forEach.call(box.querySelectorAll('.kmdate'), function (input) {
+      input.oninput = function () {
+        EDIT.row[ck][Number(input.dataset.s)] = input.value.trim();
+        syncDerived();
+      };
+      input.onchange = function () { drawChain(); };   // 重画只为刷新对勾与按钮文案
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('.kmnow'), function (btn) {
+      btn.onclick = function () {
+        var i = Number(btn.dataset.s);
+        EDIT.row[ck][i] = EDIT.row[ck][i] ? '' : today();
+        drawChain();
+      };
+    });
+    syncDerived();
+  }
+
+  function syncDerived() {
+    /* 卡点那一步的完成日期就是「进口批件下发时间」，实时回显，和服务端同一口径。 */
+    var m = EDIT.module, ck = chainKey(m);
+    if (!m.chainGateField || m.chainGate < 0 || !ck) return;
+    var day = (EDIT.row[ck] || [])[m.chainGate] || '';
+    EDIT.row[m.chainGateField] = day;
+    var input = document.querySelector('#modal [data-derived]');
+    if (input) input.value = day;
+  }
+
+  function submitRow() {
+    var m = EDIT.module, isNew = EDIT.index < 0;
+    var values = {};
+    m.fields.forEach(function (f) {
+      if (f.kind === 'attach') return;                 // P2 之前不提交附件
+      if (f.key === m.chainGateField) return;          // 服务端从进度链算，不接受前端另填
+      values[f.key] = f.kind === 'chain'
+        ? normChain(EDIT.row[f.key], m.chain.length)
+        : (EDIT.row[f.key] || '');
+    });
+    var url = '/api/km/' + encodeURIComponent(m.key) + (isNew ? '' : '/' + encodeURIComponent(EDIT.row.rowKey));
+    api(url, { method: isNew ? 'POST' : 'PATCH', body: JSON.stringify({ code: ST.proj, values: values }) })
+      .then(function () {
+        if (window.closeModal) window.closeModal(); else $('#mask').classList.remove('on');
+        toast(isNew ? '已新增' : '已保存');
+        return refreshAfterWrite(m);
+      })
+      .catch(function (e) { toast(e.message); });
+  }
+
+  function deleteRow() {
+    if (!window.confirm('删除这一行？删除会留痕，但页面上不再显示。')) return;
+    var m = EDIT.module;
+    api('/api/km/' + encodeURIComponent(m.key) + '/' + encodeURIComponent(EDIT.row.rowKey),
+        { method: 'DELETE' })
+      .then(function () {
+        if (window.closeModal) window.closeModal(); else $('#mask').classList.remove('on');
+        toast('已删除');
+        return refreshAfterWrite(m);
+      })
+      .catch(function (e) { toast(e.message); });
+  }
+
+  function refreshAfterWrite(m) {
+    /* 写完必须重取：服务端会清洗字段、补默认值，本地那份不一定和库里一致。 */
+    return loadRows(m.key, ST.proj, true).then(function () {
+      return loadAlerts();
+    }).then(paint);
+  }
+
+  /* ---------- 预警铃铛（需求 3：主页面右上角） ---------- */
+
+  function installBell() {
+    var top = $('#top');
+    if (!top || document.getElementById('kmBellWrap')) return;
+    var span = document.createElement('span');
+    span.id = 'kmBellWrap';
+    span.innerHTML =
+      '<button id="kmBell" type="button" aria-expanded="false">🔔 到期预警 <span class="cnt" id="kmBellCnt">·</span></button>' +
+      '<div id="kmPanel" hidden><div class="ph">到期与超期事项<span style="flex:1"></span>' +
+      '<button class="x" type="button" id="kmPanelX" aria-label="关闭">×</button></div>' +
+      '<div class="pb" id="kmPanelBody"></div>' +
+      '<div class="pf">规则由服务端按各台账的日期锚点计算，只列当前可见范围内的事项。</div></div>';
+    /* 插在「批示意见」之前，和原有三个按钮排在一起。 */
+    var anchor = document.getElementById('btnDv');
+    if (anchor) top.insertBefore(span, anchor); else top.appendChild(span);
+
+    document.getElementById('kmBell').onclick = function (e) { e.stopPropagation(); togglePanel(); };
+    document.getElementById('kmPanelX').onclick = function () { togglePanel(false); };
+    document.getElementById('kmPanel').addEventListener('click', function (e) { e.stopPropagation(); });
+    document.addEventListener('click', function () { togglePanel(false); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') togglePanel(false); });
+  }
+
+  function togglePanel(force) {
+    var p = document.getElementById('kmPanel');
+    if (!p) return;
+    var open = (force === undefined) ? p.hidden : force;
+    p.hidden = !open;
+    document.getElementById('kmBell').setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  function drawBell() {
+    var cnt = document.getElementById('kmBellCnt');
+    if (!cnt) return;
+    var badge = (ALERTS.counts && ALERTS.counts.badge) || 0;
+    cnt.textContent = badge;
+    document.getElementById('kmBell').classList.toggle('quiet', badge === 0);
+
+    var body = document.getElementById('kmPanelBody');
+    if (!ALERTS.alerts.length) {
+      body.innerHTML = '<div class="empty" style="padding:18px">当前可见范围内没有到期事项 🎉</div>';
+      return;
+    }
+    /* 真实数据里「缺日期锚点」的行很多（迁移后一度 54 条），全铺出来会把
+     * 真正要处置的红黄条淹掉。默认收起，点一下再展开。 */
+    var live = ALERTS.alerts.filter(function (a) { return a.level !== 'gray'; });
+    var gray = ALERTS.alerts.filter(function (a) { return a.level === 'gray'; });
+    var shown = ST.showGray ? live.concat(gray) : live;
+    function card(a) {
+      var i = ALERTS.alerts.indexOf(a);
+      var col = a.level === 'bad' ? 'var(--bad)' : (a.level === 'warn' ? 'var(--warn)' : 'var(--gray)');
+      return '<button type="button" class="kmal" data-a="' + i + '">' +
+        '<span class="dot" style="background:' + col + '"></span>' +
+        '<span class="tx"><span class="t1">' + esc(a.title) + '</span>' +
+        '<span class="t2">' + esc(a.detail) + '</span>' +
+        '<span class="t3">' + a.icon + ' ' + esc(a.moduleTitle) + ' · ' + esc(a.code) + '</span></span></button>';
+    }
+    body.innerHTML = (shown.length ? shown.map(card).join('')
+                      : '<div class="empty" style="padding:18px">没有要处置的到期事项 🎉</div>') +
+      (gray.length
+        ? '<button type="button" class="kmal kmgray" id="kmGrayToggle">' +
+          '<span class="dot" style="background:var(--gray)"></span>' +
+          '<span class="tx"><span class="t1">另有 ' + gray.length + ' 行缺日期锚点</span>' +
+          '<span class="t2">这些行不会自动提醒，补上日期后才会纳入预警' +
+          (ST.showGray ? '（点此收起）' : '（点此展开）') + '</span></span></button>'
+        : '');
+
+    /* 汇总行也带 .kmal 类，但它不是一条预警——这里要排掉，
+     * 否则下面这轮绑定会把展开/收起的处理器覆盖掉。 */
+    body.querySelectorAll('.kmal:not(.kmgray)').forEach(function (b) {
+      b.onclick = function () {
+        var a = ALERTS.alerts[Number(b.dataset.a)];
+        if (!a) return;
+        ST.proj = a.code; ST.mod = a.module;
+        togglePanel(false);
+        window.S.page = PAGE;
+        loadRows(a.module, a.code).then(paint);
+        window.render();
+        window.scrollTo(0, 0);
+        toast('已跳到 ' + a.code + ' 的「' + a.moduleTitle + '」台账');
+      };
+    });
+    var toggle = document.getElementById('kmGrayToggle');
+    if (toggle) toggle.onclick = function (e) {
+      e.stopPropagation(); ST.showGray = !ST.showGray; drawBell();
+    };
+  }
+
+  /* ---------- 事件绑定 ---------- */
+
+  function bindPage() {
+    var sel = document.getElementById('kmProjSel');
+    if (sel) sel.onchange = function () {
+      ST.proj = sel.value;
+      paint();
+      ensureRows();
+    };
+    var mx = document.getElementById('kmMatrix');
+    if (mx) mx.onclick = function (e) {
+      var b = e.target.closest('.kmc'); if (!b) return;
+      ST.mod = b.dataset.k;
+      var m = mod(ST.mod);
+      if (m && m.enabled) loadRows(ST.mod, ST.proj).then(paint); else paint();
+    };
+    var led = document.getElementById('kmLedger');
+    if (led) led.onclick = function (e) {
+      var tr = e.target.closest('tr.kmrow');
+      if (tr) { openRow(Number(tr.dataset.i)); return; }
+    };
+    var add = document.getElementById('kmAdd');
+    if (add) add.onclick = function () { openRow(-1); };
+  }
+
+  /* ---------- 安装 ---------- */
+
+  function installNav() {
+    if (!window.NAV || !window.S) return;
+    for (var i = 0; i < window.NAV.length; i++) if (window.NAV[i].k === PAGE) return;
+    /* 放在「风险预警」之后、「数据中心」之前——关键指标是业务页，数据中心是工具页。 */
+    var at = window.NAV.length;
+    for (var j = 0; j < window.NAV.length; j++) if (window.NAV[j].k === 'data') { at = j; break; }
+    window.NAV.splice(at, 0, { k: PAGE, t: '关键指标', i: '◈' });
+
+    var nav = $('#nav');
+    nav.innerHTML = window.NAV.map(function (n) {
+      return '<div class="nv" data-k="' + n.k + '"><i>' + n.i + '</i>' + n.t + '</div>';
+    }).join('');
+    $$('#nav .nv').forEach(function (el) {
+      el.onclick = function () {
+        window.S.page = el.dataset.k;
+        window.render();
+        window.scrollTo(0, 0);
+      };
+    });
+  }
+
+  function installRender() {
+    var native = window.render;
+    if (!native || native.__km) return;
+    function patched() {
+      if (!window.S || window.S.page !== PAGE) return native.apply(this, arguments);
+      /* 接管本页：看板 render() 里的页面映射是硬编码的，走它必抛 TypeError。 */
+      $('#pgTitle').textContent = '关键指标';
+      $$('#nav .nv').forEach(function (e) { e.classList.toggle('on', e.dataset.k === PAGE); });
+      $('#wrap').innerHTML = pageHtml();
+      bindPage();
+      ensureRows();
+      if (window.save) window.save();       // 记住页签，下次进来还在关键指标
+    }
+    patched.__km = true;
+    window.render = patched;
+  }
+
+  function installStyles() {
+    if (document.getElementById('kmCss')) return;
+    var css = document.createElement('style');
+    css.id = 'kmCss';
+    css.textContent = [
+      '.kmpick{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}',
+      '.kmpick select{max-width:min(420px,60vw)}',
+      /* 专项矩阵 */
+      '.kmmx{display:grid;grid-template-columns:repeat(auto-fill,minmax(212px,1fr));gap:10px}',
+      '.kmc{background:#fff;border:1px solid var(--line);border-radius:8px;padding:11px 12px 12px;',
+      'cursor:pointer;display:flex;flex-direction:column;gap:6px;text-align:left;font:inherit;',
+      'color:inherit;transition:.12s;border-top:3px solid var(--gray)}',
+      '.kmc:hover{border-color:var(--blue3);box-shadow:var(--sh)}',
+      '.kmc.on{border-color:var(--blue2);background:var(--xlblue);box-shadow:0 0 0 1px var(--blue2) inset}',
+      '.kmc.ready{border-top-color:var(--blue2)}.kmc.alert{border-top-color:var(--bad)}',
+      '.kmc.draft{border-top-color:var(--warn)}',
+      '.kmc .nm{font-size:12.5px;font-weight:700;display:flex;align-items:center;gap:6px;line-height:1.45;flex-wrap:wrap}',
+      '.kmc .nm i{font-style:normal;font-size:14px}',
+      '.kmc .an{font-size:10.5px;color:var(--mut);margin-top:auto;padding-top:6px;',
+      'border-top:1px dashed var(--line);line-height:1.55}',
+      '.kmc .an b{color:var(--txt);font-weight:600}',
+      /* 进度链 */
+      '.kmchain{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:6px}',
+      '.kmstp{border:1px solid var(--line);border-radius:6px;padding:7px 8px 8px;background:#fff;',
+      'cursor:pointer;display:flex;flex-direction:column;gap:2px;text-align:left;font:inherit;color:inherit}',
+      '.kmstp:hover{border-color:var(--blue3)}.kmstp[disabled]{cursor:default;opacity:.7}',
+      '.kmstp b{font-size:10px;color:var(--mut);font-weight:700;display:flex;align-items:center;gap:4px}',
+      '.kmstp span{font-size:11.5px;line-height:1.4}',
+      '.kmstp.done{background:#e8f6ef;border-color:#a9dcc4}.kmstp.done b{color:var(--ok)}',
+      '.kmstp.gate{border-color:#e8c99a;background:#fffaf0}',
+      '.kmstp.gate.done{background:#e8f6ef;border-color:#a9dcc4}',
+      '.kmstp .mk{width:13px;height:13px;border-radius:3px;border:1px solid var(--gray);',
+      'display:inline-block;font-size:10px;line-height:11px;text-align:center;color:#fff;background:#fff}',
+      '.kmstp.done .mk{background:var(--ok);border-color:var(--ok)}',
+      '.kmstp{cursor:default}',
+      '.kmdate{font:11px inherit;padding:3px 5px;margin-top:4px;border:1px solid var(--line);',
+      'border-radius:4px;width:100%;outline:none;color:var(--txt);background:#fff}',
+      '.kmdate:focus{border-color:var(--blue3)}',
+      '.kmnow{margin-top:3px;font:10.5px inherit;padding:2px 6px;border:1px solid var(--line);',
+      'border-radius:4px;background:#fff;color:var(--blue2);cursor:pointer}',
+      '.kmnow:hover{background:var(--xlblue)}',
+      '.kmf input[readonly]{background:#f4f8fc;color:var(--mut)}',
+      /* 详情表单 */
+      '.kmform{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:11px}',
+      '.kmf{display:flex;flex-direction:column;gap:3px}',
+      '.kmf>span{font-size:11px;color:var(--mut)}.kmf .req{color:var(--bad)}',
+      '.kmf input,.kmf select,.kmf textarea{font:12px inherit;padding:5px 8px;border:1px solid var(--line);',
+      'border-radius:5px;background:#fff;color:var(--txt);outline:none;width:100%}',
+      '.kmf input:focus,.kmf select:focus,.kmf textarea:focus{border-color:var(--blue3)}',
+      '.kmsh{font-size:12px;font-weight:700;color:var(--blue);margin:16px 0 7px;',
+      'padding-bottom:5px;border-bottom:1px solid var(--line)}',
+      '.kmbar{display:flex;align-items:center;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}',
+      /* 铃铛 */
+      '#kmBellWrap{position:relative}',
+      '#kmBell{padding:5px 10px;border:1px solid var(--bad);background:#fff;color:var(--bad);',
+      'border-radius:5px;cursor:pointer;font:12px inherit;font-weight:700;display:flex;align-items:center;gap:5px}',
+      '#kmBell:hover{background:#fbe6e5}',
+      '#kmBell.quiet{border-color:var(--line);color:var(--mut)}',
+      '#kmBell.quiet:hover{background:var(--xlblue)}',
+      '#kmBell .cnt{background:var(--bad);color:#fff;border-radius:9px;padding:0 6px;',
+      'font-size:10.5px;line-height:16px;min-width:17px;text-align:center}',
+      '#kmBell.quiet .cnt{background:var(--gray)}',
+      '#kmPanel{position:absolute;right:0;top:calc(100% + 8px);width:min(430px,86vw);background:#fff;',
+      'border:1px solid var(--line);border-radius:8px;box-shadow:0 10px 32px rgba(20,50,80,.2);',
+      'z-index:40;overflow:hidden}',
+      '#kmPanel[hidden]{display:none}',
+      '#kmPanel .ph{padding:9px 13px;border-bottom:1px solid var(--line);font-size:12.5px;',
+      'font-weight:700;color:var(--blue);display:flex;align-items:center;gap:8px}',
+      '#kmPanel .ph .x{cursor:pointer;color:var(--mut);font-size:17px;line-height:1;background:none;border:0}',
+      '#kmPanel .pb{max-height:min(420px,60vh);overflow:auto}',
+      '#kmPanel .pf{padding:8px 13px;background:#fafcfe;border-top:1px solid var(--line);',
+      'font-size:11px;color:var(--mut)}',
+      '.kmal{display:flex;gap:9px;padding:9px 13px;border:0;border-bottom:1px solid #eef4fa;',
+      'cursor:pointer;text-align:left;width:100%;background:none;font:inherit;color:inherit}',
+      '.kmal:hover{background:var(--xlblue)}.kmal:last-child{border-bottom:0}',
+      '.kmgray{background:#fafcfe}.kmgray .t1{color:var(--mut);font-weight:600}',
+      '.kmal .dot{width:8px;height:8px;border-radius:50%;margin-top:6px;flex:0 0 auto}',
+      '.kmal .tx{flex:1;min-width:0}',
+      '.kmal .t1{font-size:12.5px;font-weight:700;line-height:1.5;display:block}',
+      '.kmal .t2{font-size:11.5px;color:var(--mut);line-height:1.6;display:block}',
+      '.kmal .t3{font-size:10.5px;color:var(--gray);margin-top:2px;display:block}'
+    ].join('');
+    document.head.appendChild(css);
+  }
+
+  function install() {
+    if (!window.NAV || !window.render) return;   // 看板没起来就什么都不做
+    /* 整段包起来：关键指标是加在看板上的模块，它自己出任何问题都不该
+     * 波及项目总览/进度/成本那几页。宁可这个页签不可用，也不能白屏。 */
+    try {
+      installStyles();
+      installNav();
+      installRender();
+      installBell();
+    } catch (e) {
+      if (window.console) console.error('[km] 安装失败，关键指标页签不可用：', e);
+      return;
+    }
+    loadMeta().then(function () {
+      if (window.S && window.S.page === PAGE) { paint(); ensureRows(); }
+    }).catch(function (e) {
+      ST.err = e.message;
+      if (window.S && window.S.page === PAGE) paint();
+    });
+    loadAlerts();
+  }
+
+  /* bridge.js 的 DOMContentLoaded 先注册先执行，所以这里跑在权限覆盖之后。 */
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', install);
+  } else {
+    install();
+  }
+})();

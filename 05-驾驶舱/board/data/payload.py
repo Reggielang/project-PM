@@ -19,7 +19,9 @@ def build_board_payload(scope: str, department: str | None, person: str | None) 
     ``data`` 里已经是**当前值**——一条记录一个值，不再由前端合并。
     ``edits`` 恒为空，保留这个字段只是为了不改动 bridge.js 预载的形状。
     """
-    versioned = engine.fetch_dataset_rows_with_versions()
+    # 只读 V6 的 12 张底单 + meta。V8 的关键指标台账同在 board_dataset_rows 里，
+    # 不限范围的话它们会跟着被读出来再丢掉，首屏白读一遍全库。
+    versioned = engine.fetch_dataset_rows_with_versions(DATASET_NAMES + (META_DATASET,))
     grouped = {name: [(key, row) for key, row, _v in rows] for name, rows in versioned.items()}
     versions = {name: {key: v for key, _row, v in rows} for name, rows in versioned.items()}
     pairs = {name: grouped.get(name, []) for name in DATASET_NAMES}

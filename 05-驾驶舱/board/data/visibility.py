@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from auth.permissions import SCOPE_ALL, SCOPE_DEPT, SCOPE_OWN
 from data.datasets import SCOPED_DATASETS
+from data.km import expand_codes
 
 
 Row = dict[str, Any]
@@ -199,3 +200,50 @@ def restrict_org_wide(data: dict[str, Any], scope: str, department: str | None) 
     if isinstance(directors, dict):
         scoped["directors"] = {k: v for k, v in directors.items() if in_scope(k)}
     data["meta"] = scoped
+
+
+# ---------------------------------------------------------------------------
+# 关键指标台账（V8）的可见范围
+# ---------------------------------------------------------------------------
+def visible_km_codes(
+    projects: list[Row],
+    scope: str,
+    department: str | None,
+    person: str | None,
+) -> set[str] | None:
+    """关键指标台账里允许读写的项目代码；``None`` 表示不限（可见全部项目）。
+
+    返回集合同时含主数据代码与拆分后的子代码：项目主数据里 ``CR287/CA288``
+    是合并的一行，而关键指标按 ``CR287`` / ``CA288`` 两个项目分别记账，
+    只放行主数据代码的话这两个项目的台账会被整批判为不可见。
+    """
+    if scope == SCOPE_ALL:
+        return None
+    codes = {
+        str(row.get("code"))
+        for row in visible_projects(projects, scope, department, person)
+        if row.get("code")
+    }
+    allowed = set(codes)
+    allowed.update(expand_codes(codes))
+    return allowed
+
+
+def km_code_allowed(code: str | None, allowed: set[str] | None) -> bool:
+    """单个代码是否在可见范围内。``allowed`` 为 None 时一律放行。"""
+    if allowed is None:
+        return True
+    return str(code or "").strip() in allowed
+
+
+def filter_km_pairs(
+    pairs_by_dataset: dict[str, list[Pair]],
+    allowed: set[str] | None,
+) -> dict[str, list[Pair]]:
+    """按可见代码裁剪台账行。行上没有 code 的一律丢弃——台账必须挂在项目上。"""
+    if allowed is None:
+        return {name: list(pairs) for name, pairs in pairs_by_dataset.items()}
+    return {
+        name: [pair for pair in pairs if km_code_allowed(pair[1].get("code"), allowed)]
+        for name, pairs in pairs_by_dataset.items()
+    }

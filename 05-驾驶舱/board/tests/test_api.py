@@ -308,7 +308,7 @@ def test_residual_overlay_is_still_merged_so_nothing_is_lost(monkeypatch):
     }
     overlay = {"goals": {"CA026|获批": {"fin": "2026-07-07", "status": "已完成"}}}
     monkeypatch.setattr(payload_module.engine, "fetch_dataset_rows_with_versions",
-                        lambda: {n: [(k, r, 1) for k, r in v] for n, v in rows.items()})
+                        lambda datasets=None: {n: [(k, r, 1) for k, r in v] for n, v in rows.items()})
     monkeypatch.setattr(payload_module.engine, "fetch_row_edits", lambda: overlay)
 
     result = payload_module.build_board_payload("all", None, None)
@@ -324,7 +324,7 @@ def test_payload_no_longer_ships_an_edit_layer_to_the_browser(monkeypatch):
 
     rows = {"projects": [("CA026", {"code": "CA026", "name": "原名"})], "meta": [("meta", {})]}
     monkeypatch.setattr(payload_module.engine, "fetch_dataset_rows_with_versions",
-                        lambda: {n: [(k, r, 1) for k, r in v] for n, v in rows.items()})
+                        lambda datasets=None: {n: [(k, r, 1) for k, r in v] for n, v in rows.items()})
     monkeypatch.setattr(payload_module.engine, "fetch_row_edits",
                         lambda: {"projects": {"CA026": {"name": "改过的名字"}}})
 
@@ -338,7 +338,7 @@ def test_datasets_endpoint_returns_current_values(client, monkeypatch):
     from data import payload as payload_module
 
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
-    monkeypatch.setattr(payload_module.engine, "fetch_dataset_rows_with_versions", lambda: {
+    monkeypatch.setattr(payload_module.engine, "fetch_dataset_rows_with_versions", lambda datasets=None: {
         "issues": [("#0", {"code": "FC181", "prog": 0, "status": "进行中"}, 1)],
         "meta": [("meta", {}, 1)],
     })
