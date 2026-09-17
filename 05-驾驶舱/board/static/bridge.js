@@ -1489,6 +1489,191 @@
     document.head.appendChild(style);
   }
 
+
+  /* ---------- 9. 导入前校验：底单类型选错就挡下来 ---------- */
+
+  /* 2026-09-17 出过一次事故：把「月度累计支出底单」导进了「项目主数据底单」，
+     projects 的 75 行被 217 行月度数据整表覆盖。看板原本只在「一列都对不上」时才拦，
+     部分匹配就照导——那次 4 列里对上了 2 列（项目代码、项目累计支出），于是放行了。
+     这里按「这份 CSV 最像哪张底单」判定：别的底单明显更像，就不让导。 */
+
+  function csvHeader(text) {
+    var first = String(text || '').split(/\r?\n/)[0] || '';
+    if (!window.parseCSV) return [];
+    var rows = window.parseCSV(first);
+    return (rows && rows[0]) ? rows[0].map(window.normHdr) : [];
+  }
+
+  function matchCounts(header) {
+    /* 每张底单有多少列在这份 CSV 里出现了。列名用看板自己的 normHdr 归一。 */
+    var seen = {};
+    header.forEach(function (h) { seen[h] = 1; });
+    var out = [];
+    Object.keys(window.IMPMAP || {}).forEach(function (type) {
+      var cols = Object.keys(window.IMPMAP[type].m);
+      var hit = cols.filter(function (c) { return seen[window.normHdr(c)]; });
+      out.push({ type: type, hit: hit.length, total: cols.length, missing: cols.filter(function (c) {
+        return !seen[window.normHdr(c)];
+      }) });
+    });
+    return out;
+  }
+
+  function importBlocker(type, text) {
+    /* 返回一段说明表示「挡下」，返回空串表示放行。 */
+    var header = csvHeader(text);
+    if (!header.length) return '';
+    var counts = matchCounts(header);
+    var mine = counts.filter(function (c) { return c.type === type; })[0];
+    if (!mine) return '';
+    var better = counts.filter(function (c) { return c.hit > mine.hit; })
+      .sort(function (a, b) { return b.hit - a.hit; });
+    if (!better.length) return '';
+    /* 只在「别的底单严格更像」时才拦。打平不拦——只改几列的部分导入很常见，
+       那种 CSV 同时像好几张表，该由人来定。 */
+    var best = better[0];
+    return '你选的是「' + type + '」，但这份 CSV 的表头更像「' + best.type + '」。' +
+      '<div class="ph2">列名匹配情况</div><div class="plist">' +
+      '「' + esc(type) + '」对上 ' + mine.hit + ' / ' + mine.total + ' 列<br>' +
+      '「' + esc(best.type) + '」对上 ' + best.hit + ' / ' + best.total + ' 列</div>' +
+      '<div class="ph2">这份 CSV 的表头</div><div class="plist">' + esc(header.join(' ｜ ')) + '</div>';
+  }
+
+  function missingWarning(type, text) {
+    /* 类型没选错，但缺列。缺的那列不会报错，只是静默不生效——
+       事故那次的 月份(YYYY-MM) 被改成了 月份(2026-08)，导入「成功」却一行都没应用。 */
+    var header = csvHeader(text);
+    if (!header.length) return null;
+    var mine = matchCounts(header).filter(function (c) { return c.type === type; })[0];
+    return (mine && mine.missing.length && mine.hit) ? mine : null;
+  }
+
+  /* 导入一律「按主键增改」，绝不整表替换。
+
+     看板原来的规则是 `if (cfg.id && missing.length) 合并 else 整表替换`——
+     两个条件都满足才合并，而 9 张底单里只有项目主数据有主键，所以其余 8 张
+     **永远整表替换**：下次只导 3 行，剩下 211 行就没了。而且触发合并的是
+     「列不全」不是「行少」，项目主数据导 3 行 21 列照样清空另外 72 个项目。
+
+     主键取自实测的唯一性（括号里是 唯一值/总行数）：
+       projects code(75/75)       cost    code(201/201)      depts   dept(6/6)
+       goals    code+srcGoal(96)  tasks   code+ms+work(134)  people  工号(148)
+       issues   code+cat+desc(66) risks   code+type+desc(31) monthly code+ym(214)
+     nodes 没有唯一键，但它本来就不在 IMPMAP 里，不可导入。 */
+  var MERGE_KEYS = {
+    projects: ['code'],
+    goals: ['code', 'srcGoal'],
+    tasks: ['code', 'ms', 'work'],
+    cost: ['code'],
+    depts: ['dept'],
+    people: ['no'],
+    issues: ['code', 'cat', 'desc'],
+    risks: ['code', 'type', 'desc'],
+    monthly: ['code', 'ym']
+  };
+
+  function rowKeyOfImport(dataset, row) {
+    var fields = MERGE_KEYS[dataset];
+    if (!fields) return null;
+    return fields.map(function (f) {
+      return String(row[f] == null ? '' : row[f]).trim();
+    }).join('|');
+  }
+
+  function mergeImported(dataset, before, incoming) {
+    /* 文件里有的行按主键覆盖，文件里没有的行原样留着。
+       空值不覆盖已有值——跟看板项目主数据那条合并路径同一口径，
+       代价是没法用导入把某一格清空（要清空请在页面上改）。 */
+    var out = before.slice();
+    var at = {};
+    out.forEach(function (row, i) {
+      var k = rowKeyOfImport(dataset, row);
+      if (k !== null && at[k] === undefined) at[k] = i;
+    });
+    var updated = 0, added = 0;
+    incoming.forEach(function (row) {
+      var k = rowKeyOfImport(dataset, row);
+      var i = k === null ? undefined : at[k];
+      if (i === undefined) {
+        if (k !== null) at[k] = out.length;
+        out.push(row);
+        added += 1;
+      } else {
+        var merged = Object.assign({}, out[i]);
+        Object.keys(row).forEach(function (f) {
+          var v = row[f];
+          if (v !== '' && v !== null && !(Array.isArray(v) && !v.length)) merged[f] = v;
+        });
+        out[i] = merged;
+        updated += 1;
+      }
+    });
+    return { rows: out, updated: updated, added: added };
+  }
+
+  function willBoardMerge(type, text) {
+    /* 看板自己会合并的那条路径（只有项目主数据 + 缺列时成立），交给它，别插手。 */
+    var cfg = (window.IMPMAP || {})[type];
+    if (!cfg || !cfg.id) return false;
+    var header = csvHeader(text);
+    if (!header.length) return false;
+    var seen = {};
+    header.forEach(function (h) { seen[h] = 1; });
+    return Object.keys(cfg.m).some(function (col) { return !seen[window.normHdr(col)]; });
+  }
+
+  function guardImport() {
+    var nativeImport = window.doImport;
+    if (!nativeImport) return;
+    window.doImport = function () {
+      var type = (document.getElementById('impType') || {}).value;
+      var box = document.getElementById('impText');
+      var text = box ? (box.value || '').trim() : '';
+      /* 还没读到内容（选了文件但没读完）就先放行：看板读完文件会再调一次 doImport，
+         那一次这里就能拿到正文了。 */
+      if (!text || !type || !window.IMPMAP) return nativeImport.apply(this, arguments);
+
+      var blocked = importBlocker(type, text);
+      if (blocked) {
+        window.modal('底单类型不对，已阻止导入', '<div class="hint">' + blocked + '</div>' +
+          '<div class="hint" style="margin-top:12px">整表导入会覆盖整张底单。' +
+          '请在上方「底单类型」里改选正确的那一张，再点导入。</div>');
+        return;
+      }
+
+      var miss = missingWarning(type, text);
+      if (miss) {
+        /* 缺列不拦死，但必须让人看见：缺的列导进去是空的，对应功能会静默失效。 */
+        var ok = window.confirm('这份 CSV 缺少「' + type + '」的 ' + miss.missing.length + ' 列：\n' +
+          miss.missing.join('、') + '\n\n缺的列导入后是空值，不会报错但相关功能不生效。\n确定继续导入吗？');
+        if (!ok) return;
+      }
+
+      var cfg = window.IMPMAP[type];
+      var dataset = cfg && cfg.key;
+      if (!dataset || !MERGE_KEYS[dataset] || willBoardMerge(type, text)) {
+        /* 没登记主键、或看板自己就会合并的，走原路。 */
+        return nativeImport.apply(this, arguments);
+      }
+
+      /* 接管整表替换那条路：先把现有行留一份，让看板照常解析，
+         再按主键把解析结果并回去，最后重新落盘一次。 */
+      var before = JSON.parse(JSON.stringify((window.D || {})[dataset] || []));
+      var result = nativeImport.apply(this, arguments);
+      var incoming = (window.D || {})[dataset] || [];
+      if (!before.length) return result;
+
+      var merged = mergeImported(dataset, before, incoming);
+      window.D[dataset] = merged.rows;
+      if (window.persist) window.persist(dataset);
+      if (dataset === 'monthly' && window.applyMonthly) window.applyMonthly();
+      if (window.render) window.render();
+      notify('已按主键合并：更新 ' + merged.updated + ' 行，新增 ' + merged.added +
+        ' 行，文件里没有的 ' + (merged.rows.length - merged.updated - merged.added) + ' 行保持不变');
+      return result;
+    };
+  }
+
   function lockRoleSelector() {
     var select = document.getElementById('selRole');
     if (select) {
@@ -1537,6 +1722,7 @@
     fixScopeDeadEnd();
     lockMonthlyFields();
     addDeleteButton();
+    guardImport();
     widenIssueDesc();
     lockRoleSelector();
     if (window.render) window.render();

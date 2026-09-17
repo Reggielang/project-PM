@@ -1495,3 +1495,91 @@ test('置灰用 readOnly 而不是 disabled——saveProject 还要读这一格�
   assert.strictEqual(yrS.disabled, undefined, 'disabled 会让提交上去的那份表单缺这一列');
   assert.strictEqual(yrS.value, '147.72');
 });
+
+
+/* ---- 导入前校验：底单类型选错就挡下来 ---- */
+
+/* 看板真实的 IMPMAP 片段（列名一字未改），校验完全依赖它。 */
+const IMPMAP_REAL = {
+  '项目主数据底单': { key: 'projects', m: {
+    '项目代码': 'code', '项目名称': 'name', '项目大类': 'big', '项目子类': 'sub',
+    '牵头科室': 'dept', '负责人': 'owner', '绩效满分(年度目标分)': 'pw',
+    '立项总预算(万元)': 'totB', '项目累计支出(万元)': 'totS', '年度预算(万元)': 'yrB',
+    '年度支出(万元)': 'yrS', '工艺人员': 'tech', '质量人员': 'qa', '药理人员': 'pharm',
+    '项目阶段': 'stage', '申报市场(推断)': 'mkt', '规格(推断)': 'spec',
+    '项目启动时间': 'start', '立项总工期(月)': 'dur', '批量': 'batch', '生产车间': 'shop' } },
+  '成本底单': { key: 'cost', m: {
+    '项目代码': 'code', '立项总预算(万元)': 'totB', '项目累计支出至6月(万元)': 'totS',
+    '年度预算(万元)': 'yrB', '年度累计支出至6月(万元)': 'yrS' } },
+  '月度累计支出底单': { key: 'monthly', m: {
+    '项目代码': 'code', '月份(YYYY-MM)': 'ym',
+    '年度累计支出(万元)': 'cum', '项目累计支出(万元)': 'tcum' } },
+};
+
+function withImport(env, type, csv) {
+  /* 没有这个权限位的话，桥接层的权限包装会先把导入挡掉，测不到类型校验。 */
+  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = true;
+  const shown = [];
+  const asked = [];
+  const state = { native: 0 };
+  env.sandbox.IMPMAP = IMPMAP_REAL;
+  env.sandbox.normHdr = (x) => String(x == null ? '' : x).replace(/\s+/g, '').trim();
+  env.sandbox.parseCSV = (text) => text.split(/\r?\n/).map((l) => l.split(','));
+  env.sandbox.doImport = () => { state.native += 1; };
+  env.sandbox.modal = (title, html) => shown.push(title + ' :: ' + html);
+  env.sandbox.confirm = (msg) => { asked.push(msg); return false; };
+  env.sandbox.esc = (x) => String(x);
+  env.sandbox.__elements.impType = { value: type };
+  env.sandbox.__elements.impText = { value: csv };
+  withBoard(env);
+  env.sandbox.doImport();
+  return { shown: shown, asked: asked, native: state.native };
+}
+
+test('把月度累计支出底单导进项目主数据底单——就是 2026-09-17 那次事故', () => {
+  /* 事故当天的真实表头：月份那列被人改成了 月份(2026-08)。
+     看板原本只在「一列都对不上」时才拦，这份对上了 项目代码、项目累计支出 两列，于是放行，
+     75 行项目主数据被 217 行月度数据整表覆盖。 */
+  const env = makeEnv(clone(BASE));
+  const csv = '项目代码,月份(2026-08),年度累计支出(万元),项目累计支出(万元)\nLU172,2026-08,817.78,1058.06';
+  const r = withImport(env, '项目主数据底单', csv);
+  assert.strictEqual(r.native, 0, '必须拦下，一行都不能写');
+  assert.ok(r.shown[0].indexOf('底单类型不对') >= 0, r.shown[0]);
+  assert.ok(r.shown[0].indexOf('更像「月度累计支出底单」') >= 0, '要指出它更像哪一张');
+  assert.ok(r.shown[0].indexOf('对上 2 / 21 列') >= 0, '要把匹配情况摆出来');
+});
+
+test('选对了类型就放行', () => {
+  const env = makeEnv(clone(BASE));
+  const csv = '项目代码,月份(YYYY-MM),年度累计支出(万元),项目累计支出(万元)\nLU172,2026-08,817.78,1058.06';
+  const r = withImport(env, '月度累计支出底单', csv);
+  assert.strictEqual(r.native, 1);
+  assert.deepStrictEqual(r.shown, []);
+  assert.deepStrictEqual(r.asked, []);
+});
+
+test('只改几列的部分导入不能被误拦', () => {
+  /* 「项目代码 + 年度预算」同时像项目主数据和成本底单，打平——打平不拦，由人来定。 */
+  const env = makeEnv(clone(BASE));
+  const csv = '项目代码,年度预算(万元)\nLU172,100';
+  const r = withImport(env, '成本底单', csv);
+  assert.strictEqual(r.shown.length, 0, '没有哪张底单严格更像，不该拦');
+});
+
+test('类型对但缺列时要问一句——这正是「导入成功却不生效」的原因', () => {
+  /* 事故 CSV 的 月份(YYYY-MM) 被改成了 月份(2026-08)：4 列里只对上 3 列，
+     ym 拿不到值，applyMonthly() 按月份筛时一行都对不上，导入「成功」却完全没生效。 */
+  const env = makeEnv(clone(BASE));
+  const csv = '项目代码,月份(2026-08),年度累计支出(万元),项目累计支出(万元)\nLU172,2026-08,817.78,1058.06';
+  const r = withImport(env, '月度累计支出底单', csv);
+  assert.strictEqual(r.asked.length, 1, '要弹确认');
+  assert.ok(r.asked[0].indexOf('月份(YYYY-MM)') >= 0, '要点名缺的是哪一列');
+  assert.ok(r.asked[0].indexOf('不会报错但相关功能不生效') >= 0);
+  assert.strictEqual(r.native, 0, '用例里选了取消，就不该往下走');
+});
+
+test('还没读到文件内容时不拦，交给看板自己去读', () => {
+  const env = makeEnv(clone(BASE));
+  const r = withImport(env, '项目主数据底单', '');
+  assert.strictEqual(r.native, 1, '看板读完文件会再调一次，那次才校验');
+});

@@ -17,7 +17,7 @@ from api.deps import (
     require_grant,
 )
 from api.pages import render_auth_page, render_denied_page, render_whoami_page
-from auth.permissions import ALL_PERMISSIONS, SCOPE_NONE, BoardGrant
+from auth.permissions import ALL_PERMISSIONS, SCOPE_ALL, SCOPE_DEPT, SCOPE_NONE, BoardGrant
 from auth.session import Principal, auth_enabled
 from api.routes_state import SHARED_DIRECTIVES
 from data.board_html import read_static, render_board
@@ -113,13 +113,33 @@ def _visible_directives(stored, projects: list[dict]) -> list[dict]:
     ]
 
 
+def _log_scope(identity, payload: dict) -> dict:
+    """操作日志看谁的：口径与项目可见范围一致。
+
+    - 查看全部项目 → 全所；
+    - 科室主任     → 本科室的人（从人员名册取姓名，日志里存的就是姓名）；
+    - 项目负责人   → 只有自己。
+    """
+    if identity.scope == SCOPE_ALL:
+        return {"everyone": True}
+    if identity.scope == SCOPE_DEPT and identity.department:
+        people = payload["data"].get("people") or []
+        names = [
+            str(row.get("name"))
+            for row in people
+            if row.get("name") and identity.department in str(row.get("dept") or "")
+        ]
+        return {"actor_names": names}
+    return {}
+
+
 def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict]:
     """组装看板数据与桥接层启动数据。"""
     identity = board_identity(principal, grant)
     try:
         payload = build_board_payload(identity.scope, identity.department, identity.person)
         user_state = engine.fetch_user_state(principal.user_id) or {}
-        action_log = engine.fetch_action_log(principal.user_id)
+        action_log = engine.fetch_action_log(principal.user_id, **_log_scope(identity, payload))
         directives = engine.fetch_shared_state(SHARED_DIRECTIVES)
     except DatabaseNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
