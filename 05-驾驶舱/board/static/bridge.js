@@ -314,20 +314,23 @@
     window.canDirect = function () { return !!FLAGS.direct; };
 
     window.resetImport = function () {
-      notify('数据已存放在服务器，无法一键恢复内置数据；如需回退请重新导入底单。');
+      /* 看板原版会清掉全部导入覆盖层和编辑然后整页重载。在服务端版里这个动作本来就
+         做不到（数据在库里，不在浏览器），所以这里是空操作——但必须让人明确看到
+         「什么都没发生」。原先只弹一个 2.8 秒就消失的 toast，太容易错过：
+         按钮名字写着「恢复内置数据」，用户点完没看见提示会以为已经恢复了。 */
+      window.modal('没有执行任何操作', '<div class="hint">' +
+        '这个按钮来自单机版看板：当时数据存在你自己的浏览器里，点一下就能清空重来。' +
+        '<br><br><b>现在数据在服务器上，所有人共用，一个人点按钮不可能、也不应该清掉大家的数据。' +
+        '刚才什么都没有发生。</b></div>' +
+        '<div class="ph2">真要回退，用这两条路</div>' +
+        '<div class="plist">' +
+        '<b>误导入整张底单</b>：服务端在每次整表导入前都自动存了覆盖前快照，' +
+        '让管理员跑 <code>scripts/restore_snapshot.py</code> 按快照回退。<br>' +
+        '<b>改错了某几行</b>：直接在页面上改回来。每次改动都记在操作日志里，' +
+        '谁在什么时候改了什么都查得到。</div>' +
+        '<div class="hint" style="margin-top:12px">注意：导入已经是「按主键增改」，' +
+        '重新导一份底单不会把之前误删的行找回来——那种情况只能走快照。</div>');
     };
-
-    /* 「恢复内置数据」只给管理员看。底单已经在服务器上，这个按钮对别人只剩下误导，
-       留着像个人人都能按的清库开关。按钮是拼在 HTML 串里的（看板没给它 id），
-       在页函数出口摘掉这一颗，比渲染完再扫 DOM 稳。 */
-    var nativePgData = window.pgData;
-    if (nativePgData) {
-      window.pgData = function () {
-        var html = nativePgData.apply(this, arguments);
-        if (BOOT.role === 'Admin') return html;
-        return html.replace(/<button[^>]*resetImport\(\)[^>]*>[\s\S]*?<\/button>/, '');
-      };
-    }
 
     var nativeDoImport = window.doImport;
     window.doImport = function () {
@@ -1285,7 +1288,12 @@
     '撤销本项目修改',
     /* 「撤销本条修改」：同上，作用域是一条年度目标。在表单系统里「把我对这条记录的
        修改全部退回去」本来就不是一个动作——记录只有当前值，要改回去就再填一次。 */
-    '撤销本条修改'
+    '撤销本条修改',
+    /* 「恢复内置数据」：单机版用来清空浏览器里的数据重来。服务端版数据在库里、所有人共用，
+       这个动作做不到也不该做，按钮早就是空操作了——留着只是个看着吓人的清库开关。
+       整颗摘掉。window.resetImport 仍替换成说明框，防止别的入口（控制台、以后新版看板）
+       调到看板原版那个真会清数据的实现。 */
+    '恢复内置数据'
   ];
 
   /* 按角色名写死的提示。看板是单机版时 canEdit() 就是「PMO 或项目负责人」的同义词，
