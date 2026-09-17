@@ -638,7 +638,7 @@
       if (key) AI_STATE[key] = 'failed';
       /* 看板的 runAI 只在成功时 render，失败不刷，面板会一直停在「分析中…」；
          这里补一次，失败提示（或规则引擎兜底）才会露出来。 */
-      if (window.render) window.render();
+      repaint();
       throw error;
     });
   }
@@ -648,6 +648,29 @@
        得按同一口径格式化，否则换行会塌成一段、模型输出里的尖括号还会当标签渲染。 */
     var safe = window.esc ? window.esc(text) : String(text);
     return String(safe).replace(/\n/g, '<br>');
+  }
+
+  var repaintPending = false;
+
+  function repaint() {
+    /* 看板 render() 的第一行是 `REG = {}`，而弹窗里每颗按钮的 onclick 都是 `fire('rNNN')`
+       ——从 REG 取回调。所以弹窗开着的时候 render 一次，弹窗上的「保存」「撤销本条修改」
+       就全成了哑巴：fire 取不到回调，静默什么都不做，连 toast 都没有。
+       读缓存是后台动作，不该把用户正在填的表单打废：先记账，等弹窗关了再画。 */
+    var mask = document.getElementById('mask');
+    if (mask && mask.classList.contains('on')) { repaintPending = true; return; }
+    repaintPending = false;
+    if (window.render) window.render();
+  }
+
+  function guardModalRepaint() {
+    var nativeClose = window.closeModal;
+    if (!nativeClose) return;
+    window.closeModal = function () {
+      var result = nativeClose.apply(this, arguments);
+      if (repaintPending) repaint();
+      return result;
+    };
   }
 
   function loadCached(key) {
@@ -672,9 +695,7 @@
       .catch(function () {
         AI_STATE[key] = 'none';        // 读缓存失败按「还没有结论」处理，面板照样给规则引擎兜底
       })
-      .then(function () {
-        if (window.render) window.render();
-      });
+      .then(repaint);
   }
 
   function aiBox(key, gen) {
@@ -1208,6 +1229,40 @@
 
   /* ---------- 6. 问题台账：描述列换行展示 ---------- */
 
+  var STALE_HINTS = [
+    {
+      /* V6 是单机版，编辑只落 localStorage，所以原文写「只保存在本机浏览器」。
+         现在编辑经桥接层落 board_row_edits，这句话会让人以为白改了——用户就是这么问的。 */
+      from: '修改只保存在本机浏览器（覆盖层），不改动底单原文件；导出与日志会体现。',
+      to: '修改即时保存到服务器，所有人可见（保留原始底单，可随时「撤销本条修改」还原）。'
+    },
+    {
+      from: '导入只影响本机浏览器，不改动原始底单文件。',
+      to: '导入会整表覆盖服务器上的底单，所有人可见；覆盖前系统自动留一份快照可回退。'
+    }
+  ];
+
+  function fixStaleHints() {
+    /* 这两句在看板里是拼死的字符串，没有 id 也没有类名可以单独抓，
+       所以在两个出口做文本替换：导入面板走 pgData()，编辑弹窗走 modal()。 */
+    var nativePgData = window.pgData;
+    if (nativePgData) {
+      window.pgData = function () { return swapHints(nativePgData.apply(this, arguments)); };
+    }
+    var nativeModal = window.modal;
+    if (nativeModal) {
+      window.modal = function (title, html, wide) {
+        return nativeModal.call(this, title, swapHints(html), wide);
+      };
+    }
+  }
+
+  function swapHints(html) {
+    if (typeof html !== 'string') return html;
+    STALE_HINTS.forEach(function (hint) { html = html.split(hint.from).join(hint.to); });
+    return html;
+  }
+
   function widenIssueDesc() {
     /* 看板给问题描述套了 .el2（定宽 + 省略号），60 多条问题里大半看不全，
        列一多还挤出横向滚动条。改成定宽表格 + 描述列换行：
@@ -1290,6 +1345,8 @@
     applyPermissions();
     applyAI();
     buildChat();
+    guardModalRepaint();
+    fixStaleHints();
     widenIssueDesc();
     lockRoleSelector();
     if (window.render) window.render();

@@ -41,5 +41,29 @@ def build_board_payload(scope: str, department: str | None, person: str | None) 
 
 
 def build_board_data(scope: str, department: str | None, person: str | None) -> dict[str, Any]:
-    """只要数据部分，与 V6 内置结构完全一致。"""
+    """只要数据部分，与 V6 内置结构完全一致。
+
+    这是**基线**，不含编辑覆盖层——看板页面要的就是它，因为覆盖层由 bridge 预载进
+    localStorage，再由看板自己的 applyEdits() 合并（「撤销本条修改」靠的就是两者分开）。
+    """
     return build_board_payload(scope, department, person)["data"]
+
+
+def build_merged_board_data(scope: str, department: str | None, person: str | None) -> dict[str, Any]:
+    """基线 + 编辑覆盖层合并后的数据，和看板屏幕上、导出 CSV 里看到的是同一份。
+
+    给 ``GET /api/datasets`` 这类「我要一份当前数据」的调用方用。它们不会执行看板的
+    applyEdits()，只给基线等于把人家的编辑全丢了——页面上改完的值在接口里查不到。
+    """
+    payload = build_board_payload(scope, department, person)
+    data = payload["data"]
+    for name in EDITABLE_DATASETS:
+        patches = payload["edits"].get(name) or {}
+        if not patches:
+            continue
+        keys = payload["rowKeys"].get(name) or []
+        for index, row in enumerate(data.get(name) or []):
+            patch = patches.get(keys[index]) if index < len(keys) else None
+            if patch:
+                row.update(patch)
+    return data
