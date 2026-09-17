@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""把智能项目管理系统（8765）的专项台账迁进驾驶舱的 ``board_dataset_rows``。
+"""把智能项目管理系统（8765）的专项台账迁进驾驶舱的 14 张 ``board_km_*`` 表。
 
 用法（默认预检不写库）：
 
@@ -38,8 +38,10 @@ PREFIX_TO_MODULE = {
     "formu": "frm", "pilot": "pv", "nonclin": "nc", "bneck": "bn",
 }
 
-# 台账行藏在这些键里（不同专项用词不一样）
-LIST_KEYS = ("batches", "items", "rows", "list", "records")
+# 台账行藏在这些键里（不同专项用词不一样）。
+# study_items / studies 是实测补上的：处方工艺、非临床研究这两张表不用通用键名，
+# 少了它们这两个专项一行都迁不出来（预检显示 0 行，但源文件里分别有 67 行和 1 行）。
+LIST_KEYS = ("batches", "items", "rows", "list", "records", "study_items", "studies")
 
 # 8765 项目代码 → 驾驶舱项目主数据代码。
 # 依据是 2026-09-16 的对照结果：10 个直接命中，3 个要处理。
@@ -155,6 +157,55 @@ def main():
         for index, row in enumerate(rows):
             key = "mig-%s-%s-%d" % (module.key, code_part.replace("/", "-"), index)
             planned.setdefault(module.dataset, []).append((key, convert(module, row, code)))
+
+    # 项目代码对不上主数据的话，行照样写得进去，但关键指标页是「先选项目再看台账」，
+    # 主数据里没有的代码根本选不出来——迁进去等于石沉大海。预检阶段必须先报出来。
+    try:
+        known = {
+            str(row.get("code"))
+            for _key, row in engine.fetch_dataset_rows_with_keys(("projects",)).get("projects", [])
+            if row.get("code")
+        }
+        known |= set(km.expand_codes(known))   # expand_codes 返回 list
+    except Exception as exc:
+        known = set()
+        print("!! 读不到项目主数据，无法校验项目代码：%s" % exc)
+    if known:
+        orphan = sorted({
+            str(row.get("code"))
+            for pairs in planned.values() for _key, row in pairs
+            if str(row.get("code") or "") not in known
+        })
+        if orphan:
+            print("!! 这些项目代码在项目主数据里不存在，迁进去页面上选不到、看不见：")
+            print("   " + "、".join(orphan))
+            print("   先在 CODE_MAP 里补上映射，或确认这些项目确实已经不在册。")
+            print()
+
+    # 日期列是真的 DATE 了，旧系统用 JSON 存什么都塞得进去。被归一或被丢掉的值
+    # 必须逐条报出来——静默改写日期是最难查的那种错。
+    from db import km_schema
+    notes: list[str] = []
+    for dataset, pairs in planned.items():
+        module = km.MODULES_BY_DATASET[dataset]
+        chain_key = km.chain_field(module)
+        for row_key, row in pairs:
+            for field in module.fields:
+                if field.kind == "date":
+                    _iso, why = km_schema.parse_date(row.get(field.key))
+                    if why:
+                        notes.append("%s / %s / %s：%s" % (module.title, row.get("code"), field.label, why))
+                elif field.kind == "chain" and chain_key:
+                    for i, step in enumerate(row.get(chain_key) or []):
+                        _iso, why = km_schema.parse_date(step)
+                        if why:
+                            notes.append("%s / %s / %s 第%d步：%s"
+                                         % (module.title, row.get("code"), field.label, i + 1, why))
+    if notes:
+        print("!! 以下日期不是标准写法，迁移时会按右边的方式处理：")
+        for line in notes:
+            print("   " + line)
+        print()
 
     total = sum(len(v) for v in planned.values())
     print("%-18s %-16s %s" % ("专项", "dataset", "行数"))
