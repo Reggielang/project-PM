@@ -97,3 +97,105 @@ def filter_dataset_pairs(
         else:
             output[name] = list(pairs)
     return output
+
+
+# 下面这几张表上没有项目号，filter_datasets 的「按可见项目裁剪」够不着它们，
+# 于是原样下发——等于把全所名册、各科室编制、全所预算盘子交给只该看本科室的人。
+# 看板前端对其中一部分做了二次过滤（pgStaff 会按 S.dept 裁 depts），但那只是 UI，
+# F12 打开 window.__DATA__ 仍是全量。所以收口必须在这里做。
+_MONEY_FROM_PROJECTS = {
+    # meta 字段 → 从可见项目的哪一列求和
+    "namedBudget": "yrB",
+    "spendProj": "yrS",
+}
+
+
+def _dept_names(projects: list[Row]) -> set[str]:
+    """可见项目涉及的科室名。dept 可能是「化学研究一室、二室」这种并列写法。"""
+    names: set[str] = set()
+    for row in projects:
+        text = str(row.get("dept") or "")
+        for part in text.replace("，", "、").split("、"):
+            part = part.strip()
+            if part:
+                names.add(part)
+    return names
+
+
+def _people_on(projects: list[Row]) -> set[str]:
+    """可见项目的负责人与团队成员。这些名字本来就在 projects[].team 里，
+    带上他们的名册行不算多给信息，但能让人员效率页的科室/岗位列不至于空着。"""
+    names: set[str] = set()
+    for row in projects:
+        if row.get("owner"):
+            names.add(str(row["owner"]))
+        for member in row.get("team") or []:
+            if member:
+                names.add(str(member))
+    return names
+
+
+def _sum(rows: list[Row], field: str) -> float:
+    total = 0.0
+    for row in rows:
+        value = row.get(field)
+        if isinstance(value, (int, float)):
+            total += float(value)
+    return round(total, 2)
+
+
+def restrict_org_wide(data: dict[str, Any], scope: str, department: str | None) -> None:
+    """把 depts / people / achieve / meta 收口到可见范围，**原地改**。
+
+    scope 为「查看全部」时什么都不做。
+    """
+    if scope == SCOPE_ALL:
+        return
+
+    projects = data.get("projects") or []
+    if scope == SCOPE_DEPT and department:
+        visible_depts = {department}
+    else:
+        # 项目负责人：以他可见项目所属的科室为准。
+        visible_depts = _dept_names(projects)
+
+    def in_scope(name: Any) -> bool:
+        text = str(name or "")
+        return any(dept and dept in text for dept in visible_depts)
+
+    data["depts"] = [row for row in (data.get("depts") or []) if in_scope(row.get("dept"))]
+
+    teammates = _people_on(projects)
+    data["people"] = [
+        row for row in (data.get("people") or [])
+        if in_scope(row.get("dept")) or str(row.get("name") or "") in teammates
+    ]
+
+    # achieve 只有 planN 会被看板取用（achieveNow 的其余列都按可见目标现算）。
+    # 全所计划数配上本科室完成数，算出来的达成率是混口径的，必须一起收口。
+    kpi_goals = [g for g in (data.get("goals") or []) if g.get("inKpi") == "是"]
+    planned: dict[tuple, int] = {}
+    for goal in kpi_goals:
+        key = (goal.get("srcGoal"), goal.get("big"))
+        planned[key] = planned.get(key, 0) + 1
+    data["achieve"] = [
+        dict(row, planN=planned.get((row.get("srcGoal"), row.get("big")), 0))
+        for row in (data.get("achieve") or [])
+    ]
+
+    meta = data.get("meta")
+    if not isinstance(meta, dict):
+        return
+    scoped = dict(meta)
+    for field, column in _MONEY_FROM_PROJECTS.items():
+        scoped[field] = _sum(projects, column)
+    # 机动预算与非项目归集科目都是所级的池子，落不到科室头上，按 0 记。
+    scoped["otherBudget"] = 0.0
+    scoped["nonProj"] = 0.0
+    scoped["yearBudget"] = scoped["namedBudget"]
+    scoped["spendAll"] = scoped["spendProj"]
+    scoped["budgetScope"] = "本可见范围"
+    directors = meta.get("directors")
+    if isinstance(directors, dict):
+        scoped["directors"] = {k: v for k, v in directors.items() if in_scope(k)}
+    data["meta"] = scoped

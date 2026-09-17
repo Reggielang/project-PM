@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from data.datasets import DATASET_NAMES, META_DATASET
-from data.visibility import filter_dataset_pairs
+from data.visibility import filter_dataset_pairs, restrict_org_wide
 from db import engine
 
 
@@ -21,9 +21,11 @@ def build_board_payload(scope: str, department: str | None, person: str | None) 
 
     data: dict[str, Any] = {name: [row for _key, row in visible.get(name, [])] for name in DATASET_NAMES}
     meta_pairs = grouped.get(META_DATASET) or []
-    # meta 是全所汇总（年度预算、人效等），V6 不对它做可见范围过滤，页面 KPI
-    # 直接依赖这些数字；此处保持同样语义，裁剪会让概览页出现空值。
     data["meta"] = meta_pairs[0][1] if meta_pairs else {}
+
+    # depts / people / achieve / meta 上没有项目号，按可见项目裁剪够不着它们。
+    # 不收口就等于把全所名册、各科室编制、全所预算盘子发给只该看本科室的人。
+    restrict_org_wide(data, scope, department)
 
     row_keys = {name: [key for key, _row in visible.get(name, [])] for name in EDITABLE_DATASETS}
 
