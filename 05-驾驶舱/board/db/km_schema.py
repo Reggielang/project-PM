@@ -18,6 +18,7 @@ V8 交付时这 14 个台账挤在 ``board_dataset_rows`` 的 ``payload`` JSON �
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from data import km
@@ -130,9 +131,35 @@ def columns_to_row(module, record: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-def _date_or_none(value):
+# 日期列是真的 DATE 了，喂给它的必须是 MySQL 认的格式。旧系统用 JSON 存，
+# 什么都塞得进去：实测有 4 个「2026.12.31」和 1 个「2026.11」。
+_DATE_FULL = re.compile(r"^(\d{4})[-./](\d{1,2})[-./](\d{1,2})")
+_DATE_MONTH = re.compile(r"^(\d{4})[-./](\d{1,2})$")
+
+
+def parse_date(value) -> tuple[str | None, str]:
+    """把松散日期归一成 ISO。返回 (ISO 或 None, 说明)。
+
+    说明非空时表示这个值不是标准写法，调用方（迁移脚本）应当报出来——
+    静默改写日期是最难查的那种错。
+    """
     text = str(value or "").strip()
-    return text[:10] if text else None
+    if not text:
+        return None, ""
+    full = _DATE_FULL.match(text)
+    if full:
+        iso = "%04d-%02d-%02d" % tuple(int(g) for g in full.groups())
+        return iso, "" if text[:10] == iso else "%s → %s" % (text, iso)
+    month = _DATE_MONTH.match(text)
+    if month:
+        # 只有年月，日不详。取当月 1 日：锚点会早一点报警，不会漏报。
+        iso = "%04d-%02d-01" % tuple(int(g) for g in month.groups())
+        return iso, "%s 只精确到月，按 %s 处理" % (text, iso)
+    return None, "%s 不是日期，已置空" % text
+
+
+def _date_or_none(value):
+    return parse_date(value)[0]
 
 
 def _date_text(value) -> str:
