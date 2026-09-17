@@ -133,18 +133,63 @@
     return projPicker() + kpiRow() + matrixSec() + ledgerSec();
   }
 
+  function projLabel(p) {
+    var label = p.code + (p.name ? ' · ' + p.name : '');
+    /* 拆分项目（CR287 / CA288）标出它在项目主数据里的归属，免得以为是新项目。 */
+    if (p.parent) label += '（主数据 ' + p.parent + '）';
+    return label;
+  }
+
   function projPicker() {
-    /* 用下拉而不是一排 chip：全所 75 个项目铺成 chip 会占掉六行、把矩阵挤到屏外。 */
-    var opts = META.projects.map(function (p) {
-      var label = p.code + (p.name ? ' · ' + p.name : '');
-      /* 拆分项目（CR287 / CA288）标出它在项目主数据里的归属，免得以为是新项目。 */
-      if (p.parent) label += '（主数据 ' + p.parent + '）';
-      return '<option value="' + esc(p.code) + '"' +
-             (ST.proj === p.code ? ' selected' : '') + '>' + esc(label) + '</option>';
-    }).join('');
-    return '<div class="kmpick"><span class="ctl">项目 <select id="kmProjSel">' + opts +
-      '</select></span><span class="sm muted">共 ' + META.projects.length + ' 个可见项目' +
+    /* 不用 <select>：76 个项目只能滚动找，记不住代码就得一行行看。
+       换成输入框 + 过滤列表，代码和名称都能搜。 */
+    var cur = META.projects.filter(function (p) { return p.code === ST.proj; })[0];
+    return '<div class="kmpick"><span class="ctl">项目 ' +
+      '<span class="kmsearch"><input id="kmProjInput" autocomplete="off" spellcheck="false"' +
+      ' placeholder="输入项目代码或名称搜索" value="' + esc(cur ? projLabel(cur) : '') + '">' +
+      '<div id="kmProjList" class="kmopts" hidden></div></span></span>' +
+      '<span class="sm muted">共 ' + META.projects.length + ' 个可见项目' +
       (META.scope === 'all' ? '' : '（已按可见范围过滤）') + '</span></div>';
+  }
+
+  function projMatches(keyword) {
+    var q = String(keyword || '').trim().toLowerCase();
+    if (!q) return META.projects.slice();
+    /* 代码和名称都参与匹配：既认得「SU083」，也认得「蔗糖铁」。 */
+    return META.projects.filter(function (p) {
+      return projLabel(p).toLowerCase().indexOf(q) >= 0;
+    });
+  }
+
+  function paintProjList(keyword) {
+    var box = document.getElementById('kmProjList');
+    if (!box) return;
+    var hits = projMatches(keyword);
+    if (!hits.length) {
+      box.innerHTML = '<div class="kmopt none">没有匹配的项目</div>';
+    } else {
+      box.innerHTML = hits.slice(0, 200).map(function (p, i) {
+        return '<div class="kmopt' + (p.code === ST.proj ? ' cur' : '') + (i === 0 ? ' on' : '') +
+          '" data-code="' + esc(p.code) + '"><b>' + esc(p.code) + '</b>' +
+          (p.name ? ' <span class="sm muted">' + esc(p.name) + '</span>' : '') + '</div>';
+      }).join('') +
+      (hits.length > 200 ? '<div class="kmopt none">还有 ' + (hits.length - 200) +
+        ' 个，继续输入缩小范围</div>' : '');
+    }
+    box.hidden = false;
+  }
+
+  function closeProjList() {
+    var box = document.getElementById('kmProjList');
+    if (box) box.hidden = true;
+  }
+
+  function pickProj(code) {
+    if (!code || code === ST.proj) { closeProjList(); return; }
+    ST.proj = code;
+    closeProjList();
+    paint();
+    ensureRows();
   }
 
   function kpiRow() {
@@ -521,12 +566,52 @@
   /* ---------- 事件绑定 ---------- */
 
   function bindPage() {
-    var sel = document.getElementById('kmProjSel');
-    if (sel) sel.onchange = function () {
-      ST.proj = sel.value;
-      paint();
-      ensureRows();
-    };
+    var input = document.getElementById('kmProjInput');
+    var list = document.getElementById('kmProjList');
+    if (input && list) {
+      var typed = false;
+      input.onfocus = function () {
+        /* 聚焦先全选，直接打字就是重新搜索，不用先手动清空。 */
+        input.select();
+        typed = false;
+        paintProjList('');
+      };
+      input.oninput = function () { typed = true; paintProjList(input.value); };
+      input.onkeydown = function (e) {
+        if (e.key === 'Escape') { closeProjList(); input.blur(); return; }
+        var opts = [].slice.call(list.querySelectorAll('.kmopt[data-code]'));
+        if (!opts.length) return;
+        var at = opts.findIndex(function (o) { return o.classList.contains('on'); });
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (list.hidden) { paintProjList(typed ? input.value : ''); return; }
+          var next = (at + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
+          if (at >= 0) opts[at].classList.remove('on');
+          opts[next].classList.add('on');
+          opts[next].scrollIntoView({ block: 'nearest' });
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          if (at >= 0) pickProj(opts[at].dataset.code);
+        }
+      };
+      /* 用 mousedown 不用 click：click 会晚于 blur，那时列表已经关了。 */
+      list.onmousedown = function (e) {
+        var opt = e.target.closest ? e.target.closest('.kmopt[data-code]') : null;
+        if (!opt) return;
+        e.preventDefault();
+        pickProj(opt.dataset.code);
+      };
+      input.onblur = function () {
+        /* 没选中就走开：把输入框恢复成当前项目，不留半截搜索词。 */
+        setTimeout(function () {
+          closeProjList();
+          var cur = META.projects.filter(function (p) { return p.code === ST.proj; })[0];
+          if (cur && document.getElementById('kmProjInput') === input) {
+            input.value = projLabel(cur);
+          }
+        }, 120);
+      };
+    }
     var mx = document.getElementById('kmMatrix');
     if (mx) mx.onclick = function (e) {
       var b = e.target.closest('.kmc'); if (!b) return;
@@ -589,7 +674,18 @@
     css.id = 'kmCss';
     css.textContent = [
       '.kmpick{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}',
-      '.kmpick select{max-width:min(420px,60vw)}',
+      '.kmsearch{position:relative;display:inline-block}',
+      '.kmsearch input{width:min(420px,60vw);font:12.5px inherit;padding:5px 9px;',
+      '  border:1px solid var(--line);border-radius:5px;background:#fff}',
+      '.kmsearch input:focus{border-color:var(--blue3);outline:none}',
+      '.kmopts{position:absolute;left:0;top:calc(100% + 3px);z-index:40;background:#fff;',
+      '  border:1px solid var(--line);border-radius:6px;min-width:100%;max-height:320px;',
+      '  overflow:auto;box-shadow:0 6px 20px rgba(31,92,153,.16)}',
+      '.kmopt{padding:6px 10px;cursor:pointer;font-size:12.5px;white-space:nowrap}',
+      '.kmopt b{color:var(--blue);font-weight:700}',
+      '.kmopt.on,.kmopt:hover{background:var(--xlblue)}',
+      '.kmopt.cur{font-weight:700}',
+      '.kmopt.none{color:var(--mut);cursor:default;background:none}',
       /* 专项矩阵 */
       '.kmmx{display:grid;grid-template-columns:repeat(auto-fill,minmax(212px,1fr));gap:10px}',
       '.kmc{background:#fff;border:1px solid var(--line);border-radius:8px;padding:11px 12px 12px;',
@@ -681,6 +777,14 @@
       if (window.console) console.error('[km] 安装失败，关键指标页签不可用：', e);
       return;
     }
+    /* board.html 的 boot() 是同步执行的，跑在所有 DOMContentLoaded 监听器之前，
+       而它的页面映射硬编码了六页 + data。上次停在本页的人，刷新时那次 render()
+       会抛 TypeError：页头标题停在「项目总览」，#wrap 一直空着等 loadMeta 回来。
+       这里立刻补画一次——走的是上面刚装好的补丁，标题、导航高亮、占位文案一起到位。 */
+    if (window.S && window.S.page === PAGE) {
+      try { window.render(); } catch (e) { /* 补画失败就等 loadMeta 那次 */ }
+    }
+
     loadMeta().then(function () {
       if (window.S && window.S.page === PAGE) { paint(); ensureRows(); }
     }).catch(function (e) {
