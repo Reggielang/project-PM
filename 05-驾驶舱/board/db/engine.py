@@ -23,6 +23,8 @@ SCHEMA_STATEMENTS = (
       `row_key` VARCHAR(191) NOT NULL,
       `row_index` INT NOT NULL DEFAULT 0,
       `payload` JSON NOT NULL,
+      `version` INT NOT NULL DEFAULT 1,
+      `deleted_at` DATETIME NULL,
       `updated_by` VARCHAR(64) NULL,
       `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       PRIMARY KEY (`id`),
@@ -108,6 +110,15 @@ SCHEMA_STATEMENTS = (
 )
 
 
+class RowVersionConflict(RuntimeError):
+    """别人先一步改了同一行。调用方必须让用户刷新后重来，不能静默覆盖。"""
+
+    def __init__(self, dataset: str, row_key: str):
+        super().__init__(f"{dataset}/{row_key} 已被其他人修改")
+        self.dataset = dataset
+        self.row_key = row_key
+
+
 class DatabaseNotConfigured(RuntimeError):
     """MySQL 未配置；调用方应给出明确提示而不是静默返回空数据。"""
 
@@ -141,13 +152,74 @@ def ensure_schema() -> None:
                     "ALTER TABLE `board_files` ADD COLUMN `content_hash` CHAR(64) NULL, "
                     "ADD KEY `idx_board_files_hash` (`dataset`, `kind`, `content_hash`)"
                 )
+            # 行版本号：两个人同时编辑同一行时，后保存的人要被拦下而不是静默覆盖。
+            cur.execute("SHOW COLUMNS FROM `board_dataset_rows`")
+            columns = {row["Field"] for row in cur.fetchall()}
+            if "version" not in columns:
+                cur.execute(
+                    "ALTER TABLE `board_dataset_rows` "
+                    "ADD COLUMN `version` INT NOT NULL DEFAULT 1"
+                )
+            # 软删除：误增的一行要能撤掉，但不真删——留痕和历史导出都还要用得上它。
+            if "deleted_at" not in columns:
+                cur.execute(
+                    "ALTER TABLE `board_dataset_rows` ADD COLUMN `deleted_at` DATETIME NULL"
+                )
         conn.commit()
     finally:
         conn.close()
 
 
+def soft_delete_row(dataset: str, row_key: str, actor: str, actor_name: str = "",
+                    version: int | None = None) -> None:
+    """标记删除一行，不真删。
+
+    留着行本身，是因为 ``board_row_history`` 的留痕、导出的历史文件都还指向它；
+    真删之后这些引用就成了断线。读取一律带 ``deleted_at IS NULL``，页面上看不见。
+    """
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT `payload`, `version` FROM `board_dataset_rows` "
+                "WHERE `dataset` = %s AND `row_key` = %s AND `deleted_at` IS NULL FOR UPDATE",
+                (dataset, row_key),
+            )
+            found = cur.fetchone()
+            if not found:
+                raise ValueError(f"底单 {dataset} 里没有 {row_key} 这一行")
+            if version is not None and int(version) != int(found["version"]):
+                raise RowVersionConflict(dataset, row_key)
+            before = found["payload"]
+            if isinstance(before, (str, bytes, bytearray)):
+                before = json.loads(before)
+            cur.execute(
+                "UPDATE `board_dataset_rows` SET `deleted_at` = NOW(), `updated_by` = %s, "
+                "`version` = `version` + 1 WHERE `dataset` = %s AND `row_key` = %s",
+                (actor, dataset, row_key),
+            )
+            cur.execute(
+                "INSERT INTO `board_row_history` "
+                "(`dataset`, `row_key`, `patch_before`, `patch_after`, `actor`, `actor_name`) "
+                "VALUES (%s, %s, %s, NULL, %s, %s)",
+                (dataset, row_key, json.dumps(before, ensure_ascii=False), actor, actor_name),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def replace_dataset(dataset: str, rows: Iterable[tuple[str, dict]], updated_by: str | None = None) -> int:
-    """整表替换一个底单：先清空该 dataset 再按序写入，单事务提交。"""
+    """整表替换一个底单：先清空该 dataset 再按序写入，单事务提交。
+
+    **连同该底单的编辑覆盖层一起清掉。** 整表导入是「这张表从现在起以这份为准」的声明，
+    留着旧覆盖层的话，之前被编辑过的行会在合并时把导入的新值盖回去——
+    页面上看起来就是「导入没生效」，而且只对改过的那几行不生效，最难查。
+    覆盖前快照已经在路由层存好，需要回退走 restore_snapshot.py。
+    """
     payload_rows = [
         (dataset, row_key, index, json.dumps(row, ensure_ascii=False), updated_by)
         for index, (row_key, row) in enumerate(rows)
@@ -156,6 +228,7 @@ def replace_dataset(dataset: str, rows: Iterable[tuple[str, dict]], updated_by: 
     try:
         with conn.cursor() as cur:
             cur.execute("DELETE FROM `board_dataset_rows` WHERE `dataset` = %s", (dataset,))
+            cur.execute("DELETE FROM `board_row_edits` WHERE `dataset` = %s", (dataset,))
             if payload_rows:
                 cur.executemany(
                     "INSERT INTO `board_dataset_rows` "
@@ -179,7 +252,7 @@ def fetch_all_datasets() -> dict[str, list[dict[str, Any]]]:
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT `dataset`, `row_key`, `payload` FROM `board_dataset_rows` "
-                "ORDER BY `dataset`, `row_index`, `id`"
+                "WHERE `deleted_at` IS NULL ORDER BY `dataset`, `row_index`, `id`"
             )
             records = cur.fetchall()
     finally:
@@ -208,22 +281,30 @@ def dataset_counts() -> dict[str, int]:
 
 def fetch_dataset_rows_with_keys() -> dict[str, list[tuple[str, dict[str, Any]]]]:
     """读回底单并保留 row_key，供服务端下发下标↔主键映射表。"""
+    return {name: [(key, row) for key, row, _v in rows]
+            for name, rows in fetch_dataset_rows_with_versions().items()}
+
+
+def fetch_dataset_rows_with_versions() -> dict[str, list[tuple[str, dict[str, Any], int]]]:
+    """同上，但把行版本号一起带出来——提交编辑时要拿它和库里的比。"""
     conn = get_conn()
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT `dataset`, `row_key`, `payload` FROM `board_dataset_rows` "
-                "ORDER BY `dataset`, `row_index`, `id`"
+                "SELECT `dataset`, `row_key`, `payload`, `version` FROM `board_dataset_rows` "
+                "WHERE `deleted_at` IS NULL ORDER BY `dataset`, `row_index`, `id`"
             )
             records = cur.fetchall()
     finally:
         conn.close()
-    grouped: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    grouped: dict[str, list[tuple[str, dict[str, Any], int]]] = {}
     for record in records:
         payload = record["payload"]
         if isinstance(payload, (str, bytes, bytearray)):
             payload = json.loads(payload)
-        grouped.setdefault(record["dataset"], []).append((record["row_key"], payload))
+        grouped.setdefault(record["dataset"], []).append(
+            (record["row_key"], payload, int(record["version"]))
+        )
     return grouped
 
 
@@ -248,10 +329,17 @@ def fetch_row_edits() -> dict[str, dict[str, dict[str, Any]]]:
 
 
 def apply_row_edits(changes: list[dict[str, Any]], actor: str, actor_name: str = "") -> None:
-    """按行写入/删除编辑覆盖层，并记录变更前后。
+    """把改动直接合并进底单行的 payload —— 一条记录只有一个当前值。
 
     只处理调用方明确提交的行，绝不整表覆盖——否则并发编辑时，后提交的人会
     用自己的快照抹掉别人刚写入的其它行。
+
+    原来这里写的是 ``board_row_edits`` 覆盖层，合并交给浏览器里的 applyEdits()。
+    两层模型不符合表单系统的常识：同一条记录两个值来源，直接查底单表看到的是旧值，
+    整表导入还会被旧覆盖层盖回去。现在合并在写入时完成，覆盖层只剩历史遗留。
+
+    顺带把这一行的历史覆盖层删掉，让老数据随着编辑自然排空——不删的话读取时
+    它会盖在刚写入的新值上面，这次编辑就白做了。
     """
     if not changes:
         return
@@ -262,28 +350,48 @@ def apply_row_edits(changes: list[dict[str, Any]], actor: str, actor_name: str =
                 dataset = change["dataset"]
                 row_key = change["rowKey"]
                 patch = change.get("patch")
+                if not patch:
+                    # 一层模型里没有「撤销」这个动作：记录只有当前值，要改回去就再填一次。
+                    continue
+                cur.execute(
+                    "SELECT `payload`, `version` FROM `board_dataset_rows` "
+                    "WHERE `dataset` = %s AND `row_key` = %s AND `deleted_at` IS NULL FOR UPDATE",
+                    (dataset, row_key),
+                )
+                found = cur.fetchone()
+                if not found:
+                    raise ValueError(f"底单 {dataset} 里没有 {row_key} 这一行")
+                expected = change.get("version")
+                if expected is not None and int(expected) != int(found["version"]):
+                    # 两个人同时开着同一行的编辑弹窗，各自提交的是整张表单。
+                    # 不比版本号的话，后保存的人会用自己那份过期快照抹掉前一个人的全部改动。
+                    raise RowVersionConflict(dataset, row_key)
+                before = found["payload"]
+                if isinstance(before, (str, bytes, bytearray)):
+                    before = json.loads(before)
+                # 这一行如果还有历史覆盖层，用户看到的是叠加后的值，留痕要以它为准。
                 cur.execute(
                     "SELECT `patch` FROM `board_row_edits` WHERE `dataset` = %s AND `row_key` = %s",
                     (dataset, row_key),
                 )
-                current = cur.fetchone()
-                before = current["patch"] if current else None
-                if isinstance(before, (str, bytes, bytearray)):
-                    before = json.loads(before)
-                if patch is None:
-                    cur.execute(
-                        "DELETE FROM `board_row_edits` WHERE `dataset` = %s AND `row_key` = %s",
-                        (dataset, row_key),
-                    )
-                else:
-                    cur.execute(
-                        "INSERT INTO `board_row_edits` "
-                        "(`dataset`, `row_key`, `patch`, `edited_by`, `edited_by_name`) "
-                        "VALUES (%s, %s, %s, %s, %s) "
-                        "ON DUPLICATE KEY UPDATE `patch` = VALUES(`patch`), "
-                        "`edited_by` = VALUES(`edited_by`), `edited_by_name` = VALUES(`edited_by_name`)",
-                        (dataset, row_key, json.dumps(patch, ensure_ascii=False), actor, actor_name),
-                    )
+                residual = cur.fetchone()
+                if residual:
+                    stale = residual["patch"]
+                    if isinstance(stale, (str, bytes, bytearray)):
+                        stale = json.loads(stale)
+                    if isinstance(stale, dict):
+                        before = {**before, **stale}
+                after = {**before, **patch}
+                cur.execute(
+                    "UPDATE `board_dataset_rows` SET `payload` = %s, `updated_by` = %s, "
+                    "`version` = `version` + 1 WHERE `dataset` = %s AND `row_key` = %s",
+                    (json.dumps(after, ensure_ascii=False), actor, dataset, row_key),
+                )
+                cur.execute(
+                    "DELETE FROM `board_row_edits` WHERE `dataset` = %s AND `row_key` = %s",
+                    (dataset, row_key),
+                )
+                # 列名沿用 patch_before / patch_after，存的已经是整行的前后值。
                 cur.execute(
                     "INSERT INTO `board_row_history` "
                     "(`dataset`, `row_key`, `patch_before`, `patch_after`, `actor`, `actor_name`) "
@@ -291,8 +399,8 @@ def apply_row_edits(changes: list[dict[str, Any]], actor: str, actor_name: str =
                     (
                         dataset,
                         row_key,
-                        json.dumps(before, ensure_ascii=False) if before is not None else None,
-                        json.dumps(patch, ensure_ascii=False) if patch is not None else None,
+                        json.dumps(before, ensure_ascii=False),
+                        json.dumps(after, ensure_ascii=False),
                         actor,
                         actor_name,
                     ),
@@ -303,7 +411,6 @@ def apply_row_edits(changes: list[dict[str, Any]], actor: str, actor_name: str =
         raise
     finally:
         conn.close()
-
 
 def append_dataset_row(dataset: str, row_key: str, payload: dict[str, Any], actor: str) -> None:
     """在底单末尾追加一行（V6 的新增问题、批示转问题会走这里）。"""

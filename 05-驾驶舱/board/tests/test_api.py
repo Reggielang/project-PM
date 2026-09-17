@@ -292,58 +292,58 @@ def test_permission_summary_groups_by_role(client, monkeypatch):
     assert {row["role"] for row in payload["roles"]} == {"PMO", "项目负责人"}
 
 
-def test_merged_board_data_applies_the_edit_overlay():
-    """页面上改完的值，接口里必须查得到。
+def test_residual_overlay_is_still_merged_so_nothing_is_lost(monkeypatch):
+    """一层模型的兜底：历史覆盖层还没排空时，读取仍要把它合并进来。
 
-    编辑落在 board_row_edits（覆盖层），基线 board_dataset_rows 不动——这是为了让
-    「撤销本条修改」能还原。但调用方不会执行看板的 applyEdits()，只给基线等于把所有人
-    的编辑都丢了：同一条数据在看板上是新值、在 /api/datasets 里是旧值。
+    写入现在直接改 board_dataset_rows 的 payload，并顺手删掉这一行的覆盖层，
+    所以老数据会随着编辑自然排空。但 merge_edits_into_rows.py 还没跑、或者存在
+    对不上底单行的孤儿时，读取这一层必须兜住——宁可多合并一次，也不能让谁的编辑消失。
     """
     from data import payload as payload_module
 
-    raw = {
-        "data": {
-            "goals": [
-                {"code": "CA026", "srcGoal": "获批", "fin": "2026-03-10", "status": "进行中"},
-                {"code": "FC181", "srcGoal": "发补", "fin": None, "status": "进行中"},
-            ],
-            "projects": [{"code": "CA026", "name": "注射用卡非佐米"}],
-            "people": [{"name": "杨琳"}],
-        },
-        "rowKeys": {"goals": ["CA026|获批", "FC181|发补"], "projects": ["CA026"], "issues": [], "risks": []},
-        "edits": {
-            "goals": {"CA026|获批": {"fin": "2026-07-07", "status": "已完成"}},
-            "projects": {}, "issues": {}, "risks": {},
-        },
+    rows = {
+        "projects": [("CA026", {"code": "CA026", "name": "注射用卡非佐米", "dept": "化学研究一室"})],
+        "goals": [("CA026|获批", {"code": "CA026", "srcGoal": "获批", "fin": "2026-03-10"})],
+        "meta": [("meta", {"asOf": "2026-06"})],
     }
-    original = payload_module.build_board_payload
-    payload_module.build_board_payload = lambda scope, dept, person: raw
-    try:
-        merged = payload_module.build_merged_board_data("all", None, None)
-    finally:
-        payload_module.build_board_payload = original
+    overlay = {"goals": {"CA026|获批": {"fin": "2026-07-07", "status": "已完成"}}}
+    monkeypatch.setattr(payload_module.engine, "fetch_dataset_rows_with_versions",
+                        lambda: {n: [(k, r, 1) for k, r in v] for n, v in rows.items()})
+    monkeypatch.setattr(payload_module.engine, "fetch_row_edits", lambda: overlay)
 
-    assert merged["goals"][0]["fin"] == "2026-07-07", "改过的行要用覆盖层的值"
-    assert merged["goals"][0]["status"] == "已完成"
-    assert merged["goals"][0]["code"] == "CA026", "覆盖层只盖它带的字段，其余保留基线"
-    assert merged["goals"][1]["fin"] is None, "没改过的行不受影响"
-    assert merged["people"] == [{"name": "杨琳"}], "不可编辑的底单原样返回"
+    result = payload_module.build_board_payload("all", None, None)
+    assert result["data"]["goals"][0]["fin"] == "2026-07-07"
+    assert result["data"]["goals"][0]["status"] == "已完成"
+    assert result["data"]["goals"][0]["code"] == "CA026", "覆盖层只盖它带的字段"
+    assert result["data"]["projects"][0]["name"] == "注射用卡非佐米", "没有覆盖层的行原样返回"
 
 
-def test_datasets_endpoint_returns_edited_values(client, monkeypatch):
-    """走完整路由再验一次：接口下发的是合并后的值。
+def test_payload_no_longer_ships_an_edit_layer_to_the_browser(monkeypatch):
+    """edits 恒为空：合并已经在服务端做完，再下发一份就会被前端叠第二次。"""
+    from data import payload as payload_module
 
-    注意要打桩 data.payload 那一份 build_board_payload——合并发生在那个模块内部，
-    打桩 routes_board 上的同名引用改不到它，用例会悄悄连上真库。
-    """
+    rows = {"projects": [("CA026", {"code": "CA026", "name": "原名"})], "meta": [("meta", {})]}
+    monkeypatch.setattr(payload_module.engine, "fetch_dataset_rows_with_versions",
+                        lambda: {n: [(k, r, 1) for k, r in v] for n, v in rows.items()})
+    monkeypatch.setattr(payload_module.engine, "fetch_row_edits",
+                        lambda: {"projects": {"CA026": {"name": "改过的名字"}}})
+
+    result = payload_module.build_board_payload("all", None, None)
+    assert result["data"]["projects"][0]["name"] == "改过的名字"
+    assert result["edits"] == {"projects": {}, "goals": {}, "issues": {}, "risks": {}}
+
+
+def test_datasets_endpoint_returns_current_values(client, monkeypatch):
+    """走完整路由再验一次：接口下发的就是当前值。"""
     from data import payload as payload_module
 
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
-    monkeypatch.setattr(payload_module, "build_board_payload", lambda scope, dept, person: {
-        "data": {"issues": [{"code": "FC181", "prog": 0, "status": "进行中"}], "meta": {}},
-        "rowKeys": {"projects": [], "goals": [], "issues": ["#0"], "risks": []},
-        "edits": {"projects": {}, "goals": {}, "issues": {"#0": {"prog": 60, "status": "已闭环"}}, "risks": {}},
+    monkeypatch.setattr(payload_module.engine, "fetch_dataset_rows_with_versions", lambda: {
+        "issues": [("#0", {"code": "FC181", "prog": 0, "status": "进行中"}, 1)],
+        "meta": [("meta", {}, 1)],
     })
+    monkeypatch.setattr(payload_module.engine, "fetch_row_edits",
+                        lambda: {"issues": {"#0": {"prog": 60, "status": "已闭环"}}})
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
     body = client.get("/api/datasets").json()
     assert body["issues"][0]["prog"] == 60

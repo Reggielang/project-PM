@@ -67,6 +67,10 @@ class RecordingEngine:
         self.log = (user_id, entries)
         return len(entries)
 
+    def fetch_shared_state(self, key):
+        stored = self.shared.get(key)      # save 存的是 (payload, updated_by)
+        return stored[0] if stored else None
+
     def save_shared_state(self, key, payload, updated_by):
         self.shared[key] = (payload, updated_by)
 
@@ -111,6 +115,27 @@ def fake_engine(monkeypatch):
     return recorder
 
 
+@pytest.fixture(autouse=True)
+def visible_rows(monkeypatch):
+    """写接口现在要先算「这一行我改不改得了」，会去读可见集合。
+
+    用例不连库，所以在这里打桩。默认放行 P1/P2 两个项目、goals 与 issues 各两行；
+    要测越权就在用例里把这个 fixture 的返回改掉。
+    """
+    payload = {
+        "data": {"projects": [{"code": "P1"}, {"code": "P2"}]},
+        "rowKeys": {
+            "projects": ["P1", "P2"],
+            "goals": ["P1|获批"],
+            "issues": ["#3", "#7"],
+            "risks": ["#0"],
+        },
+        "edits": {},
+    }
+    monkeypatch.setattr(routes_state, "build_board_payload", lambda scope, dept, person: payload)
+    return payload
+
+
 def test_edits_need_the_report_permission(client, monkeypatch, fake_engine):
     _login(client, monkeypatch, [PERM_VIEW_ALL])
     response = client.post("/api/edits", json={"changes": [{"dataset": "projects", "rowKey": "P1", "patch": {"name": "x"}}]})
@@ -128,8 +153,8 @@ def test_edits_are_written_per_row_with_the_session_actor(client, monkeypatch, f
     changes, actor, actor_name = fake_engine.edits
     assert actor == "uid-1" and actor_name == "管静"
     assert changes == [
-        {"dataset": "projects", "rowKey": "P1", "patch": {"name": "新名"}},
-        {"dataset": "issues", "rowKey": "#3", "patch": None},
+        {"dataset": "projects", "rowKey": "P1", "patch": {"name": "新名"}, "version": None},
+        {"dataset": "issues", "rowKey": "#3", "patch": None, "version": None},
     ]
 
 
@@ -353,3 +378,229 @@ def test_snapshot_is_stored_again_once_the_data_changes(client, monkeypatch, fak
     snapshots = [f for f in fake_engine.files if f["kind"] == "snapshot"]
     assert len(snapshots) == 2
     assert snapshots[0]["content_hash"] != snapshots[1]["content_hash"]
+
+
+# ---- 写入的可见范围与字段白名单 ----
+
+def test_cannot_edit_a_row_outside_your_scope(client, monkeypatch, fake_engine, visible_rows):
+    """读有隔离、写没有，等于隔离没做。
+
+    实测过：以「科室主任·化学研究一室」身份 POST 改写化学研究二室的项目，
+    服务端回 200 {"saved":1} 并真的落库。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "projects", "rowKey": "别人科室的项目", "patch": {"name": "被越权改写"}},
+    ]})
+    assert response.status_code == 403
+    assert "可见范围" in response.json()["detail"]
+    assert fake_engine.edits is None, "一条都不该落库"
+
+
+def test_a_batch_is_rejected_as_a_whole_if_any_row_is_out_of_scope(client, monkeypatch, fake_engine):
+    """校验要在写之前全部做完，不能改了一半才发现越权。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "projects", "rowKey": "P1", "patch": {"name": "合法的"}},
+        {"dataset": "projects", "rowKey": "越权的", "patch": {"name": "非法的"}},
+    ]})
+    assert response.status_code == 403
+    assert fake_engine.edits is None, "合法那条也不能先写进去"
+
+
+def test_unknown_fields_are_rejected(client, monkeypatch, fake_engine):
+    """没有白名单就是开放任意写：实测能塞进不存在的字段名、把 totB 写成字符串。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "projects", "rowKey": "P1", "patch": {"完全不存在的字段": "任意值"}},
+    ]})
+    assert response.status_code == 422
+    assert "不接受这些字段" in response.json()["detail"]
+    assert fake_engine.edits is None
+
+
+def test_the_natural_key_cannot_be_edited(client, monkeypatch, fake_engine):
+    """code 是 row_key 的来源。改了它，覆盖层就和底单行对不上，
+    这条编辑下次加载凭空消失——比报错更难查。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    for dataset, row_key, patch in (
+        ("projects", "P1", {"code": "改成别的"}),
+        ("goals", "P1|获批", {"code": "改成别的"}),
+    ):
+        response = client.post("/api/edits", json={
+            "changes": [{"dataset": dataset, "rowKey": row_key, "patch": patch}]})
+        assert response.status_code == 422, dataset
+    assert fake_engine.edits is None
+
+
+def test_the_forms_own_fields_still_go_through(client, monkeypatch, fake_engine):
+    """白名单收窄了就会把正常保存打挂，所以按各个表单真的会写的字段过一遍。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    response = client.post("/api/edits", json={"changes": [
+        # saveProject()：PROJ_FIELDS 加上它自己重算的 team / teamN / totR / yrBelong
+        {"dataset": "projects", "rowKey": "P1", "patch": {
+            "name": "蔗糖铁注射液", "big": "制剂", "sub": "复杂制剂", "dept": "化学研究一室",
+            "owner": "张瑜1", "stage": "发补阶段", "mkt": "中国", "spec": "", "batch": "",
+            "shop": "", "start": "", "dur": None, "totB": 1832.96, "totS": 2389.78,
+            "yrB": 77.5, "yrS": 147.72, "pw": 3, "cat": "血液", "src": "欧洲客户",
+            "tech": ["刘云龙"], "qa": ["刘丹"], "pharm": [],
+            "team": ["张瑜1", "刘云龙", "刘丹"], "teamN": 3, "totR": 130.4,
+            "yrBelong": "项目年度预算"}},
+        # saveGoal()
+        {"dataset": "goals", "rowKey": "P1|获批", "patch": {
+            "planLast": "2026-03-31", "fin": "2026-03-15", "status": "已完成", "ontime": "按期"}},
+        # saveIssue() / saveFb()
+        {"dataset": "issues", "rowKey": "#3", "patch": {
+            "prog": 60, "status": "已闭环", "targetYm": "2026-09", "prio": "高", "detail": "已处理"}},
+        # saveRisk()：RISK_FIELDS 八项
+        {"dataset": "risks", "rowKey": "#0", "patch": {
+            "type": "进度滞后", "code": "P1", "owner": "张瑜1", "level": "高",
+            "prob": 77, "impact": 60, "status": "处置中", "desc": "说明"}},
+    ]})
+    assert response.status_code == 200, response.json()
+    assert response.json()["saved"] == 4
+
+
+def test_an_issue_cannot_be_pinned_to_an_invisible_project(client, monkeypatch, fake_engine):
+    """issues / risks 的 code 是引用字段，表单里能改——但不能指向看不见的项目。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    assert client.post("/api/edits", json={"changes": [
+        {"dataset": "issues", "rowKey": "#3", "patch": {"code": "别人科室的项目"}}]}).status_code == 403
+    # 留空是全所级事项，与 V6 的 fCode() 语义一致，要放行
+    assert client.post("/api/edits", json={"changes": [
+        {"dataset": "issues", "rowKey": "#3", "patch": {"code": ""}}]}).status_code == 200
+
+
+def test_new_rows_are_checked_too(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    assert client.post("/api/rows", json={"dataset": "issues", "payload": {
+        "code": "别人科室的项目", "desc": "越权新增"}}).status_code == 403
+    assert client.post("/api/rows", json={"dataset": "issues", "payload": {
+        "code": "P1", "cat": "项目相关", "prio": "高", "desc": "正常新增",
+        "respDept": "化学研究一室", "resp": "张瑜1", "raiseYm": "2026-06",
+        "targetYm": "2026-09", "prog": 0, "status": "进行中", "detail": ""}}).status_code == 200
+
+
+def test_scope_failure_blocks_the_write_instead_of_letting_it_through(client, monkeypatch, fake_engine):
+    """算不出可见范围时必须拒绝。放行等于「数据库抖一下，隔离就没了」。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+
+    def explode(scope, dept, person):
+        raise RuntimeError("mysql down")
+
+    monkeypatch.setattr(routes_state, "build_board_payload", explode)
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "projects", "rowKey": "P1", "patch": {"name": "x"}}]})
+    assert response.status_code == 503
+    assert fake_engine.edits is None
+
+
+def test_directives_cannot_be_wiped_by_one_put(client, monkeypatch, fake_engine):
+    """批示存的是整个数组，一次 PUT 覆盖全部——发个空数组就能清空全所的批示历史。
+
+    看板里批示只有「下达」和「回填反馈」两个动作，没有删除入口，
+    所以这条业务规则钉在服务端：只许变长，已有条目不许动。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_DIRECT])
+    first = {"txt": "四季度冲刺获批", "date": "2026-09-01", "fb": "", "st": "待落实"}
+    assert client.put("/api/shared/directives", json={"payload": [first]}).status_code == 200
+
+    assert client.put("/api/shared/directives", json={"payload": []}).status_code == 409
+    assert client.put("/api/shared/directives", json={
+        "payload": [{"txt": "换成别的内容", "date": "2026-09-01"}]}).status_code == 409
+    assert fake_engine.shared[routes_state.SHARED_DIRECTIVES][0] == [first], "库里那条不能被动"
+
+
+def test_directives_can_still_be_added_and_answered(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_DIRECT])
+    first = {"txt": "四季度冲刺获批", "date": "2026-09-01", "fb": "", "st": "待落实"}
+    client.put("/api/shared/directives", json={"payload": [first]})
+
+    # 回填反馈：改的是 fb / st，txt 与 date 不动
+    answered = dict(first, fb="已排计划", st="已落实")
+    assert client.put("/api/shared/directives", json={"payload": [answered]}).status_code == 200
+    # 追加一条新批示
+    second = {"txt": "复杂制剂招聘", "date": "2026-09-17", "fb": "", "st": "待落实"}
+    assert client.put("/api/shared/directives", json={
+        "payload": [answered, second]}).status_code == 200
+    assert fake_engine.shared[routes_state.SHARED_DIRECTIVES][0] == [answered, second]
+
+
+def test_full_import_clears_the_edit_overlay_for_that_dataset(client, monkeypatch, fake_engine):
+    """整表导入是「这张表从现在起以这份为准」的声明。
+
+    留着旧覆盖层，被编辑过的行会在合并时把导入的新值盖回去——页面上看是「导入没生效」，
+    而且只对改过的那几行不生效，最难查。
+    """
+    calls = []
+
+    def replace_dataset(name, rows, updated_by=None):
+        calls.append(name)
+        return len(list(rows))
+
+    monkeypatch.setattr(fake_engine, "replace_dataset", replace_dataset, raising=False)
+    monkeypatch.setattr(fake_engine, "fetch_dataset_rows_with_keys", lambda: {}, raising=False)
+    monkeypatch.setattr(fake_engine, "latest_snapshot_hash", lambda name: None, raising=False)
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+
+    response = client.put("/api/datasets/projects", json={"rows": [{"code": "P1", "name": "新名"}]})
+    assert response.status_code == 200
+    assert calls == ["projects"]
+
+    # 覆盖层的清理发生在 engine.replace_dataset 的同一个事务里，这里核实那条 SQL 还在。
+    import inspect
+
+    from db import engine as real_engine
+
+    source = inspect.getsource(real_engine.replace_dataset)
+    assert "DELETE FROM `board_row_edits` WHERE `dataset` = %s" in source, \
+        "整表导入必须连覆盖层一起清，否则旧编辑会盖回导入的新值"
+    assert source.index("DELETE FROM `board_row_edits`") < source.index("INSERT INTO `board_dataset_rows`"), \
+        "清理要和写入在同一个事务里，且发生在写入之前"
+
+
+# ---- 删除一行 ----
+
+def test_delete_needs_the_report_permission(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL])
+    assert client.delete("/api/rows/issues/%233").status_code == 403
+
+
+def test_only_hand_created_datasets_can_be_deleted(client, monkeypatch, fake_engine):
+    """项目与年度目标来自整表导入，要去掉就重导底单，不该开一个删行入口。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    response = client.delete("/api/rows/projects/P1")
+    assert response.status_code == 422
+    assert "重新导入底单" in response.json()["detail"]
+
+
+def test_delete_is_scope_checked(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    assert client.delete("/api/rows/issues/别人科室的问题").status_code == 403
+
+
+def test_delete_marks_the_row_and_keeps_it(client, monkeypatch, fake_engine):
+    """软删除：行留着，留痕和历史导出还指向它，真删了那些引用就断了。"""
+    called = {}
+
+    def soft_delete_row(dataset, row_key, actor, actor_name="", version=None):
+        called.update(dataset=dataset, row_key=row_key, actor=actor, version=version)
+
+    monkeypatch.setattr(fake_engine, "soft_delete_row", soft_delete_row, raising=False)
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    response = client.delete("/api/rows/issues/%233?version=5")
+    assert response.status_code == 200
+    assert response.json() == {"deleted": "#3"}
+    assert called == {"dataset": "issues", "row_key": "#3", "actor": "uid-1", "version": 5}
+
+
+def test_delete_reports_a_version_conflict(client, monkeypatch, fake_engine):
+    from db.engine import RowVersionConflict
+
+    def soft_delete_row(dataset, row_key, actor, actor_name="", version=None):
+        raise RowVersionConflict(dataset, row_key)
+
+    monkeypatch.setattr(fake_engine, "soft_delete_row", soft_delete_row, raising=False)
+    monkeypatch.setattr(fake_engine, "RowVersionConflict", RowVersionConflict, raising=False)
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    assert client.delete("/api/rows/issues/%233").status_code == 409
