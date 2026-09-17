@@ -69,6 +69,9 @@ def render_board(data: dict[str, Any], bridge: dict[str, Any]) -> str:
         f"{head}"
         f"<script>window.__BRIDGE__={_dumps(bridge)};</script>\n"
         f'<script src="/static/bridge.js"></script>\n'
+        # 关键指标模块排在桥接层之后：它要用桥接层覆盖过的权限位，而
+        # DOMContentLoaded 监听器按注册顺序执行，必须晚于 applyPermissions。
+        f'<script src="/static/km.js"></script>\n'
         f"{SCRIPT_OPEN}\n{DATA_MARKER}{_dumps(data)};"
         f"{tail}"
     )
@@ -76,7 +79,7 @@ def render_board(data: dict[str, Any], bridge: dict[str, Any]) -> str:
 
 def read_static(name: str) -> tuple[str, str] | None:
     """返回白名单内的静态资源内容与媒体类型。"""
-    allowed = {"bridge.js": "text/javascript"}
+    allowed = {"bridge.js": "text/javascript", "km.js": "text/javascript"}
     media_type = allowed.get(name)
     if media_type is None:
         return None

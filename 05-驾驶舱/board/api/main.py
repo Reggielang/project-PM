@@ -9,7 +9,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Request, Response
 
 import config
-from api import routes_ai, routes_auth, routes_board, routes_state
+from api import routes_ai, routes_auth, routes_board, routes_km, routes_state
 
 app = FastAPI(title="PM Board", version="0.1.0", docs_url=None, redoc_url=None)
 LOGGER = logging.getLogger(__name__)
@@ -57,3 +57,5 @@ app.include_router(routes_auth.router)
 app.include_router(routes_board.router)
 app.include_router(routes_state.router)
 app.include_router(routes_ai.router)
+# V8：关键指标模块（按需拉取 + 到期预警）
+app.include_router(routes_km.router)

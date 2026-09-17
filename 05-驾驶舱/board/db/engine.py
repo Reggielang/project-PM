@@ -13,6 +13,8 @@ import pymysql
 from pymysql.cursors import DictCursor
 
 from config import MYSQL, mysql_configured
+from data import km
+from db import km_schema
 
 
 SCHEMA_STATEMENTS = (
@@ -168,6 +170,8 @@ def ensure_schema() -> None:
         conn.commit()
     finally:
         conn.close()
+    # 关键指标的 14 张台账表，同样幂等。
+    ensure_km_schema()
 
 
 def soft_delete_row(dataset: str, row_key: str, actor: str, actor_name: str = "",
@@ -279,21 +283,36 @@ def dataset_counts() -> dict[str, int]:
         conn.close()
 
 
-def fetch_dataset_rows_with_keys() -> dict[str, list[tuple[str, dict[str, Any]]]]:
+def fetch_dataset_rows_with_keys(
+    datasets: Iterable[str] | None = None,
+) -> dict[str, list[tuple[str, dict[str, Any]]]]:
     """读回底单并保留 row_key，供服务端下发下标↔主键映射表。"""
     return {name: [(key, row) for key, row, _v in rows]
-            for name, rows in fetch_dataset_rows_with_versions().items()}
+            for name, rows in fetch_dataset_rows_with_versions(datasets).items()}
 
 
-def fetch_dataset_rows_with_versions() -> dict[str, list[tuple[str, dict[str, Any], int]]]:
-    """同上，但把行版本号一起带出来——提交编辑时要拿它和库里的比。"""
+def fetch_dataset_rows_with_versions(
+    datasets: Iterable[str] | None = None,
+) -> dict[str, list[tuple[str, dict[str, Any], int]]]:
+    """同上，但把行版本号一起带出来——提交编辑时要拿它和库里的比。
+
+    ``datasets`` 非空时只读这几张表。V8 起关键指标台账也存在同一张
+    ``board_dataset_rows`` 里，首屏组装 payload 时必须把范围限死在 V6 的
+    12 张底单上——否则台账会跟着被全量读出来，按需拉取就白做了。
+    """
+    names = [str(name) for name in datasets] if datasets is not None else None
+    if names is not None and not names:
+        return {}
+    sql = "SELECT `dataset`, `row_key`, `payload`, `version` FROM `board_dataset_rows` WHERE `deleted_at` IS NULL"
+    params: tuple = ()
+    if names is not None:
+        sql += " AND `dataset` IN (%s)" % ",".join(["%s"] * len(names))
+        params = tuple(names)
+    sql += " ORDER BY `dataset`, `row_index`, `id`"
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                "SELECT `dataset`, `row_key`, `payload`, `version` FROM `board_dataset_rows` "
-                "WHERE `deleted_at` IS NULL ORDER BY `dataset`, `row_index`, `id`"
-            )
+            cur.execute(sql, params)
             records = cur.fetchall()
     finally:
         conn.close()
@@ -306,6 +325,206 @@ def fetch_dataset_rows_with_versions() -> dict[str, list[tuple[str, dict[str, An
             (record["row_key"], payload, int(record["version"]))
         )
     return grouped
+
+
+# ---------- 关键指标台账：每个专项一张真表 ----------
+#
+# V8 交付时这些台账挤在 board_dataset_rows 的 payload JSON 里，靠 dataset='km_*'
+# 区分，按项目代码取数要 JSON_EXTRACT 全表扫。现在每个专项一张表，列有类型、
+# project_code 上有索引。表结构由 db/km_schema.py 从 data/km.py 的字段定义生成。
+
+def ensure_km_schema() -> None:
+    """可重复执行地建 14 张台账表，并给已存在的表补上后加的列。"""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            for module in km.MODULES:
+                cur.execute(km_schema.create_statement(module))
+                table = km_schema.table_name(module)
+                cur.execute("SHOW COLUMNS FROM `%s`" % table)
+                present = {row["Field"] for row in cur.fetchall()}
+                for name, kind in km_schema.expected_columns(module).items():
+                    if name not in present:
+                        # 字段定义里加了一列、或进度链加了一步，这里自动补齐。
+                        cur.execute(
+                            "ALTER TABLE `%s` ADD COLUMN `%s` %s NULL" % (table, name, kind)
+                        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _km_select(module) -> str:
+    names = ["row_key", "project_code"] + [n for n, _k, _f in km_schema.field_columns(module)]
+    return "SELECT %s FROM `%s`" % (
+        ", ".join("`%s`" % n for n in names), km_schema.table_name(module)
+    )
+
+
+def fetch_km_rows(
+    datasets: Iterable[str],
+    codes: Iterable[str] | None = None,
+) -> dict[str, list[tuple[str, dict[str, Any]]]]:
+    """按需读取关键指标台账。
+
+    ``codes`` 非空时只读这些项目代码的行——关键指标页一次只看一个项目，
+    整表读回来再在 Python 里筛等于白读。
+    """
+    modules = [km.MODULES_BY_DATASET[name] for name in datasets if name in km.MODULES_BY_DATASET]
+    if not modules:
+        return {}
+    code_list = [str(code) for code in codes] if codes is not None else None
+    if code_list is not None and not code_list:
+        return {}
+    grouped: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            for module in modules:
+                sql = _km_select(module)
+                params: tuple = ()
+                if code_list is not None:
+                    sql += " WHERE `project_code` IN (%s)" % ",".join(["%s"] * len(code_list))
+                    params = tuple(code_list)
+                sql += " ORDER BY `id`"
+                cur.execute(sql, params)
+                rows = [
+                    (r["row_key"], km_schema.columns_to_row(module, r)) for r in cur.fetchall()
+                ]
+                if rows:
+                    grouped[module.dataset] = rows
+    finally:
+        conn.close()
+    return grouped
+
+
+def fetch_km_row(dataset: str, row_key: str) -> dict[str, Any] | None:
+    module = km.MODULES_BY_DATASET.get(dataset)
+    if module is None:
+        return None
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(_km_select(module) + " WHERE `row_key` = %s", (row_key,))
+            record = cur.fetchone()
+    finally:
+        conn.close()
+    return km_schema.columns_to_row(module, record) if record else None
+
+
+def save_km_row(
+    dataset: str,
+    row_key: str,
+    payload: dict[str, Any],
+    actor: str,
+    actor_name: str = "",
+) -> dict[str, Any] | None:
+    """写入或覆盖一行台账，并在同一事务里留痕。返回改动前的整行。"""
+    module = km.MODULES_BY_DATASET.get(dataset)
+    if module is None:
+        raise ValueError("未知专项台账：" + str(dataset))
+    values = km_schema.row_to_columns(module, payload)
+    table = km_schema.table_name(module)
+    names = list(values)
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(_km_select(module) + " WHERE `row_key` = %s FOR UPDATE", (row_key,))
+            current = cur.fetchone()
+            before = km_schema.columns_to_row(module, current) if current else None
+            if current is None:
+                cur.execute(
+                    "INSERT INTO `%s` (`row_key`, %s, `updated_by`) VALUES (%s)"
+                    % (
+                        table,
+                        ", ".join("`%s`" % n for n in names),
+                        ", ".join(["%s"] * (len(names) + 2)),
+                    ),
+                    tuple([row_key] + [values[n] for n in names] + [actor]),
+                )
+            else:
+                cur.execute(
+                    "UPDATE `%s` SET %s, `updated_by` = %%s WHERE `row_key` = %%s"
+                    % (table, ", ".join("`%s` = %%s" % n for n in names)),
+                    tuple([values[n] for n in names] + [actor, row_key]),
+                )
+            # 留痕仍然共用 board_row_history，dataset 记台账名，改动前后可追溯。
+            cur.execute(
+                "INSERT INTO `board_row_history` "
+                "(`dataset`, `row_key`, `patch_before`, `patch_after`, `actor`, `actor_name`) "
+                "VALUES (%s, %s, %s, %s, %s, %s)",
+                (
+                    dataset,
+                    row_key,
+                    json.dumps(before, ensure_ascii=False) if before is not None else None,
+                    json.dumps(payload, ensure_ascii=False),
+                    actor,
+                    actor_name,
+                ),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return before
+
+
+def delete_km_row(dataset: str, row_key: str, actor: str, actor_name: str = "") -> bool:
+    """删除一行台账并留痕。返回是否真的删掉了一行。"""
+    module = km.MODULES_BY_DATASET.get(dataset)
+    if module is None:
+        return False
+    table = km_schema.table_name(module)
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(_km_select(module) + " WHERE `row_key` = %s FOR UPDATE", (row_key,))
+            current = cur.fetchone()
+            if current is None:
+                conn.rollback()
+                return False
+            before = km_schema.columns_to_row(module, current)
+            cur.execute("DELETE FROM `%s` WHERE `row_key` = %%s" % table, (row_key,))
+            cur.execute(
+                "INSERT INTO `board_row_history` "
+                "(`dataset`, `row_key`, `patch_before`, `patch_after`, `actor`, `actor_name`) "
+                "VALUES (%s, %s, %s, NULL, %s, %s)",
+                (dataset, row_key, json.dumps(before, ensure_ascii=False), actor, actor_name),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return True
+
+
+def km_row_counts(datasets: Iterable[str], codes: Iterable[str] | None = None) -> dict[str, int]:
+    """各台账的行数，供关键指标矩阵显示角标而不必把明细全读回来。"""
+    modules = [km.MODULES_BY_DATASET[name] for name in datasets if name in km.MODULES_BY_DATASET]
+    if not modules:
+        return {}
+    code_list = [str(code) for code in codes] if codes is not None else None
+    if code_list is not None and not code_list:
+        return {}
+    counts: dict[str, int] = {}
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            for module in modules:
+                sql = "SELECT COUNT(*) AS `n` FROM `%s`" % km_schema.table_name(module)
+                params: tuple = ()
+                if code_list is not None:
+                    sql += " WHERE `project_code` IN (%s)" % ",".join(["%s"] * len(code_list))
+                    params = tuple(code_list)
+                cur.execute(sql, params)
+                counts[module.dataset] = int(cur.fetchone()["n"])
+    finally:
+        conn.close()
+    return counts
 
 
 # ---------- 编辑覆盖层 ----------
