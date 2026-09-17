@@ -258,7 +258,7 @@ def test_datasets_endpoint_applies_the_visible_scope(client, monkeypatch):
         monkeypatch,
         FakeDirectory({"uid-1": _grant("项目负责人", "项目负责人", (PERM_VIEW_OWN,))}),
     )
-    monkeypatch.setattr(routes_board, "build_board_data", fake_build)
+    monkeypatch.setattr(routes_board, "build_merged_board_data", fake_build)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
     assert client.get("/api/datasets").status_code == 200
     assert captured == {"scope": "own", "dept": None, "person": "管静"}
@@ -290,3 +290,62 @@ def test_permission_summary_groups_by_role(client, monkeypatch):
     payload = client.get("/api/permissions/summary").json()
     assert payload["totalUsers"] == 2
     assert {row["role"] for row in payload["roles"]} == {"PMO", "项目负责人"}
+
+
+def test_merged_board_data_applies_the_edit_overlay():
+    """页面上改完的值，接口里必须查得到。
+
+    编辑落在 board_row_edits（覆盖层），基线 board_dataset_rows 不动——这是为了让
+    「撤销本条修改」能还原。但调用方不会执行看板的 applyEdits()，只给基线等于把所有人
+    的编辑都丢了：同一条数据在看板上是新值、在 /api/datasets 里是旧值。
+    """
+    from data import payload as payload_module
+
+    raw = {
+        "data": {
+            "goals": [
+                {"code": "CA026", "srcGoal": "获批", "fin": "2026-03-10", "status": "进行中"},
+                {"code": "FC181", "srcGoal": "发补", "fin": None, "status": "进行中"},
+            ],
+            "projects": [{"code": "CA026", "name": "注射用卡非佐米"}],
+            "people": [{"name": "杨琳"}],
+        },
+        "rowKeys": {"goals": ["CA026|获批", "FC181|发补"], "projects": ["CA026"], "issues": [], "risks": []},
+        "edits": {
+            "goals": {"CA026|获批": {"fin": "2026-07-07", "status": "已完成"}},
+            "projects": {}, "issues": {}, "risks": {},
+        },
+    }
+    original = payload_module.build_board_payload
+    payload_module.build_board_payload = lambda scope, dept, person: raw
+    try:
+        merged = payload_module.build_merged_board_data("all", None, None)
+    finally:
+        payload_module.build_board_payload = original
+
+    assert merged["goals"][0]["fin"] == "2026-07-07", "改过的行要用覆盖层的值"
+    assert merged["goals"][0]["status"] == "已完成"
+    assert merged["goals"][0]["code"] == "CA026", "覆盖层只盖它带的字段，其余保留基线"
+    assert merged["goals"][1]["fin"] is None, "没改过的行不受影响"
+    assert merged["people"] == [{"name": "杨琳"}], "不可编辑的底单原样返回"
+
+
+def test_datasets_endpoint_returns_edited_values(client, monkeypatch):
+    """走完整路由再验一次：接口下发的是合并后的值。
+
+    注意要打桩 data.payload 那一份 build_board_payload——合并发生在那个模块内部，
+    打桩 routes_board 上的同名引用改不到它，用例会悄悄连上真库。
+    """
+    from data import payload as payload_module
+
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
+    monkeypatch.setattr(payload_module, "build_board_payload", lambda scope, dept, person: {
+        "data": {"issues": [{"code": "FC181", "prog": 0, "status": "进行中"}], "meta": {}},
+        "rowKeys": {"projects": [], "goals": [], "issues": ["#0"], "risks": []},
+        "edits": {"projects": {}, "goals": {}, "issues": {"#0": {"prog": 60, "status": "已闭环"}}, "risks": {}},
+    })
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    body = client.get("/api/datasets").json()
+    assert body["issues"][0]["prog"] == 60
+    assert body["issues"][0]["status"] == "已闭环"
+    assert body["issues"][0]["code"] == "FC181"

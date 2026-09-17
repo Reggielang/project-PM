@@ -550,6 +550,7 @@ function withBoard(env) {
   env.sandbox.toast = () => {};
   env.sandbox.log = () => {};
   env.sandbox.render = () => { state.renders += 1; };
+  env.sandbox.closeModal = () => {};      // 桥接层要包它，用来补上弹窗期间欠下的重绘
   env.sandbox.runAI = function (key) {
     /* 与看板 runAI 同形：拼 prompt → callLocalAI → 写 AICACHE → render。 */
     return env.sandbox.callLocalAI('prompt-of-' + key).then((text) => {
@@ -1066,6 +1067,77 @@ test('上一条还在生成时不并发打模型', async () => {
   type(env, '第二个问题');
   for (let i = 0; i < 12; i += 1) await tick();
   assert.strictEqual(chatCalls(env).length, 1);
+});
+
+/* ---- 弹窗开着时不许后台重绘 ---- */
+
+/* 看板 render() 的第一行是 REG = {}，弹窗里每颗按钮的 onclick 都是 fire('rNNN')。
+   读缓存返回后无条件 render 一次，就会把用户正开着的编辑弹窗打成哑巴。 */
+function withModal(env, open) {
+  const mask = { className: open ? 'on' : '' };
+  mask.classList = {
+    contains: (n) => mask.className.split(' ').includes(n),
+    add(n) { mask.className = (mask.className + ' ' + n).trim(); },
+    remove(n) { mask.className = mask.className.split(' ').filter((c) => c && c !== n).join(' '); },
+    toggle(n, on) { if (on) this.add(n); else this.remove(n); },
+  };
+  env.sandbox.__elements.mask = mask;
+  return mask;
+}
+
+test('弹窗开着的时候，读缓存回来不重绘——否则弹窗上的保存按钮会静默失效', async () => {
+  const env = makeEnv(clone(BASE), null, { stored: '上次的结论' });
+  withModal(env, true);
+  const state = withBoard(env);
+  const before = state.renders;
+  env.sandbox.aiBox('cost', () => RULE_HTML);
+  await tick();
+  assert.strictEqual(state.renders, before, 'render() 会清空 REG，弹窗里的 fire(rNNN) 就找不到回调了');
+});
+
+test('弹窗一关就把欠的那次重绘补上', async () => {
+  const env = makeEnv(clone(BASE), null, { stored: '上次的结论' });
+  const mask = withModal(env, true);
+  const state = withBoard(env);
+  env.sandbox.aiBox('cost', () => RULE_HTML);
+  await tick();
+  const before = state.renders;
+  mask.classList.remove('on');
+  env.sandbox.closeModal();
+  assert.strictEqual(state.renders, before + 1, '不然面板会一直停在「读取中…」');
+});
+
+test('没有弹窗时照常重绘', async () => {
+  const env = makeEnv(clone(BASE), null, { stored: '上次的结论' });
+  withModal(env, false);
+  const state = withBoard(env);
+  const before = state.renders;
+  env.sandbox.aiBox('cost', () => RULE_HTML);
+  await tick();
+  assert.strictEqual(state.renders, before + 1);
+});
+
+/* ---- 过期文案 ---- */
+
+test('编辑弹窗不再说「只保存在本机浏览器」——编辑早就落服务器了', () => {
+  const env = makeEnv(clone(BASE));
+  const shown = [];
+  env.sandbox.modal = (title, html) => shown.push(html);
+  withBoard(env);
+  env.sandbox.modal('编辑年度目标进度',
+    '<div class="hint">修改只保存在本机浏览器（覆盖层），不改动底单原文件；导出与日志会体现。清空实际完成日即视为未完成。</div>');
+  assert.strictEqual(shown[0].indexOf('本机浏览器'), -1, '这句话会让人以为白改了');
+  assert.ok(shown[0].indexOf('即时保存到服务器') >= 0);
+  assert.ok(shown[0].indexOf('清空实际完成日即视为未完成') >= 0, '同一句里其余部分不能被吃掉');
+});
+
+test('导入面板的「只影响本机浏览器」同样改掉', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.pgData = () => '<p>导入只影响本机浏览器，不改动原始底单文件。</p>';
+  withBoard(env);
+  const html = env.sandbox.pgData();
+  assert.strictEqual(html.indexOf('本机浏览器'), -1);
+  assert.ok(html.indexOf('整表覆盖服务器上的底单') >= 0);
 });
 
 /* ---- 问题台账：描述列换行 ---- */

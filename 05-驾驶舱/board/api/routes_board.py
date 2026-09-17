@@ -21,7 +21,7 @@ from auth.permissions import ALL_PERMISSIONS, SCOPE_NONE, BoardGrant
 from auth.session import Principal, auth_enabled
 from api.routes_state import SHARED_DIRECTIVES
 from data.board_html import read_static, render_board
-from data.payload import build_board_data, build_board_payload
+from data.payload import build_board_payload, build_merged_board_data
 from db import engine
 from db.engine import DatabaseNotConfigured
 from errors import AuthError
@@ -88,10 +88,14 @@ def _require_page_grant(request: Request) -> tuple[Principal, BoardGrant] | HTML
 
 
 def _board_data(grant: BoardGrant, principal: Principal) -> dict:
-    """读底单并按可见范围过滤；数据库不可用时明确报错，不显示空看板。"""
+    """读底单、按可见范围过滤、**合并编辑覆盖层**；数据库不可用时明确报错，不显示空看板。
+
+    必须合并：调用方不会执行看板的 applyEdits()，只给基线等于把所有人的编辑都丢了——
+    页面上改完的值在 /api/datasets 里查不到，和看板、导出的 CSV 三处对不上。
+    """
     identity = board_identity(principal, grant)
     try:
-        return build_board_data(identity.scope, identity.department, identity.person)
+        return build_merged_board_data(identity.scope, identity.department, identity.person)
     except DatabaseNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:

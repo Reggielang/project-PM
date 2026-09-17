@@ -96,6 +96,31 @@ localStorage 键与接口的对应：
 看板对 issues/risks 用数组下标做编辑键，而每个人看到的数组是裁剪过的，所以服务端会一并下发
 `rowKeys` 映射表，由桥接层在下标与 row_key 之间换算。
 
+### 编辑之后，四个地方必须是同一个值
+
+| 位置 | 怎么拿到编辑后的值 |
+|---|---|
+| 看板页面 | 桥接层把覆盖层预载进 `pmc_edits_v4`，看板自己的 `applyEdits()` 合并 |
+| 导出的 CSV / 底单 | `csvForType()`、`expCsv()` 读的都是 `D[...]`，已经合并过 |
+| `GET /api/datasets` | 服务端用 `build_merged_board_data()` 合并后再下发 |
+| MySQL | 基线在 `board_dataset_rows`，**编辑在 `board_row_edits`**，两张表分开 |
+
+最后一行是有意的：基线不动，「撤销本条修改」才能还原，整表导入也才有东西可回退。
+代价是**直接查 `board_dataset_rows` 看不到编辑**——要一份「当前值」请走 `/api/datasets`
+或用 `build_merged_board_data()`，别直接读基线表。
+
+> 曾经的 bug：`/api/datasets` 只下发基线。页面上改完的值在接口里查不到，
+> 同一条数据在看板上是新值、在接口里是旧值。现在合并后再下发，有用例盯着。
+
+### 后台重绘不能踩正开着的弹窗
+
+看板 `render()` 的第一行是 `REG = {}`，而弹窗里每颗按钮的 `onclick` 都是 `fire('rNNN')`
+——从 `REG` 取回调。所以**弹窗开着的时候 render 一次，弹窗上的「保存」「撤销本条修改」
+就全成了哑巴**：`fire()` 取不到回调，静默什么都不做，连 toast 都不弹，用户以为存上了其实没有。
+
+桥接层引入的 AI 读缓存是异步的，返回后要重绘面板，正好会撞上这个。所以重绘统一走 `repaint()`：
+弹窗开着就先记账，等 `closeModal()` 时再补画。
+
 **「恢复内置数据」按钮只对管理员展示**（`BOOT.role === 'Admin'`）。底单已经在服务器上，
 这个按钮对别人只剩下误导——点下去只会提示「数据已存放在服务器」，留着像个人人都能按的清库开关。
 看板没给这颗按钮 id，所以桥接层在页函数 `pgData()` 的出口把这一段摘掉，而不是渲染完再扫 DOM；
@@ -462,8 +487,8 @@ BOARD_AUTH_ENABLED=false BOARD_SESSION_SECRET=dev \
 ## 测试
 
 ```bash
-cd board && python -m pytest tests/ -q      # 服务端 117 个用例
-cd board && node tests/bridge.test.js       # 桥接层 77 个用例（需要 node）
+cd board && python -m pytest tests/ -q      # 服务端 119 个用例
+cd board && node tests/bridge.test.js       # 桥接层 83 个用例（需要 node）
 ```
 
 测试不触达钉钉、宜搭或 MySQL；若某个用例耗时明显变长或返回真实人数，说明打桩失效了。
