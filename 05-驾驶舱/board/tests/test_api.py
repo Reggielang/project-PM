@@ -200,7 +200,8 @@ def _use_board_payload(monkeypatch, payload=None, explode=False):
 
     monkeypatch.setattr(routes_board, "build_board_payload", build)
     monkeypatch.setattr(routes_board.engine, "fetch_user_state", lambda uid: {"page": "cost"})
-    monkeypatch.setattr(routes_board.engine, "fetch_action_log", lambda uid: [{"act": "登录"}])
+    monkeypatch.setattr(routes_board.engine, "fetch_action_log",
+                        lambda uid, **kw: [{"act": "登录"}])
     monkeypatch.setattr(routes_board.engine, "fetch_shared_state", lambda k: [] if k == "directives" else {})
 
 
@@ -349,3 +350,88 @@ def test_datasets_endpoint_returns_current_values(client, monkeypatch):
     assert body["issues"][0]["prog"] == 60
     assert body["issues"][0]["status"] == "已闭环"
     assert body["issues"][0]["code"] == "FC181"
+
+
+# ---- 操作日志的可见范围 ----
+
+def _log_payload():
+    return {
+        "data": {
+            "projects": [],
+            "people": [
+                {"name": "杨琳", "dept": "化学研究一室"},
+                {"name": "李彬", "dept": "化学研究一室"},
+                {"name": "张锋", "dept": "化学研究二室"},
+            ],
+            "meta": {},
+        },
+        "rowKeys": {"projects": [], "goals": [], "issues": [], "risks": []},
+        "edits": {"projects": {}, "goals": {}, "issues": {}, "risks": {}},
+    }
+
+
+def test_log_scope_all_sees_everyone(monkeypatch):
+    """误导入这类事故要靠日志倒查是谁动了哪张底单，只看自己等于查不了。"""
+    from auth.identity import BoardIdentity
+
+    identity = BoardIdentity("uid-1", "管静", "项目管理员(PMO)", "all", None, None, "ok")
+    assert routes_board._log_scope(identity, _log_payload()) == {"everyone": True}
+
+
+def test_log_scope_dept_head_sees_their_department():
+    from auth.identity import BoardIdentity
+
+    identity = BoardIdentity("uid-2", "李彬", "科室主任", "dept", "化学研究一室", None, "ok")
+    scope = routes_board._log_scope(identity, _log_payload())
+    assert scope == {"actor_names": ["杨琳", "李彬"]}, scope
+    assert "张锋" not in scope["actor_names"], "别的科室的人不该出现"
+
+
+def test_log_scope_owner_sees_only_themselves():
+    from auth.identity import BoardIdentity
+
+    identity = BoardIdentity("uid-3", "杨琳", "项目负责人", "own", None, "杨琳", "ok")
+    assert routes_board._log_scope(identity, _log_payload()) == {}
+
+
+def test_log_query_filters_by_actor_name(monkeypatch):
+    """科室主任那一档按 actor_name 匹配——日志里存的就是姓名，不是 userId。
+    再并上自己的 user_id：名册里查不到自己时，不至于连自己的记录都看不见。"""
+    from db import engine as real_engine
+
+    seen = {}
+
+    class Cur:
+        def execute(self, sql, params=None):
+            seen["sql"] = sql
+            seen["params"] = params
+
+        def fetchall(self):
+            return []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class Conn:
+        def cursor(self):
+            return Cur()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(real_engine, "get_conn", lambda: Conn())
+    real_engine.fetch_action_log("uid-2", actor_names=["杨琳", "李彬"])
+    assert "`actor_name` IN (%s,%s)" in seen["sql"]
+    assert "`user_id` = %s" in seen["sql"]
+    assert seen["params"][:3] == ("杨琳", "李彬", "uid-2")
+
+    real_engine.fetch_action_log("uid-1", everyone=True)
+    assert "1 = 1" in seen["sql"], "全所那一档不该带 user_id 过滤"
+    assert seen["params"] == (800,)
+
+    real_engine.fetch_action_log("uid-3")
+    assert "`user_id` = %s" in seen["sql"]
+    assert seen["params"] == ("uid-3", 800)

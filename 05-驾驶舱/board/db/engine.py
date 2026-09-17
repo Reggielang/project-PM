@@ -686,15 +686,38 @@ def save_user_state(user_id: str, state: dict[str, Any]) -> None:
         conn.close()
 
 
-def fetch_action_log(user_id: str, limit: int = 800) -> list[dict[str, Any]]:
-    """只读自己的操作日志，顺序与 V6 一致（旧在前）。"""
+def fetch_action_log(
+    user_id: str,
+    limit: int = 800,
+    actor_names: list[str] | None = None,
+    everyone: bool = False,
+) -> list[dict[str, Any]]:
+    """按可见范围读操作日志，顺序与 V6 一致（旧在前）。
+
+    - ``everyone``：有「查看全部项目」的人看全所；
+    - ``actor_names``：科室主任看本科室的人（按 actor_name 匹配，日志里存的就是姓名），
+      再并上自己——名册里查不到自己时不至于连自己的记录都看不见；
+    - 两者都不给：只看自己，也就是原来的行为。
+
+    误导入这类事故要靠日志倒查是谁在什么时候动了哪张底单，只能看自己等于查不了。
+    """
+    where = "`user_id` = %s"
+    params: list[Any] = [user_id]
+    if everyone:
+        where = "1 = 1"
+        params = []
+    elif actor_names:
+        names = [str(n) for n in actor_names if n]
+        if names:
+            where = "(`actor_name` IN (%s) OR `user_id` = %%s)" % ",".join(["%s"] * len(names))
+            params = names + [user_id]
     conn = get_conn()
     try:
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT `acted_at`, `actor_name`, `action`, `detail` FROM `board_action_log` "
-                "WHERE `user_id` = %s ORDER BY `id` DESC LIMIT %s",
-                (user_id, int(limit)),
+                "WHERE " + where + " ORDER BY `id` DESC LIMIT %s",
+                tuple(params + [int(limit)]),
             )
             records = cur.fetchall()
     finally:
