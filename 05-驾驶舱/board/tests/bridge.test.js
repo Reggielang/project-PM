@@ -357,24 +357,21 @@ test('科室未解析时明确提示，而不是显示为可见全部', () => {
 /* ---- 身份展示 ---- */
 
 /* 模拟页头那段 DOM：<span class="ctl">角色 <select id="selRole"></select></span> */
-test('「恢复内置数据」只给管理员看', () => {
+test('「恢复内置数据」按钮对所有人都摘掉，管理员也不例外', () => {
+  /* 服务端版数据在库里、所有人共用，这个动作做不到也不该做，按钮早就是空操作了。
+     留着只是个看着吓人的清库开关。 */
   const page = '<div><button class="btn" onclick="doImport()">导入</button> ' +
     '<button class="btn gh" onclick="resetImport()">恢复内置数据</button></div>';
-  const env = makeEnv(clone(BASE));          // 角色是科室主任，不是管理员
-  env.sandbox.pgData = () => page;
-  withBoard(env);
-  const html = env.sandbox.pgData();
-  assert.strictEqual(html.indexOf('恢复内置数据'), -1, '底单在服务器上，这按钮对别人只是误导');
-  assert.ok(html.indexOf('doImport()') >= 0, '同一行别的按钮不受影响');
-});
-
-test('管理员仍然看得到「恢复内置数据」', () => {
-  const data = clone(BASE);
-  data.bootstrap.role = 'Admin';
-  const env = makeEnv(data);
-  env.sandbox.pgData = () => '<div><button class="btn gh" onclick="resetImport()">恢复内置数据</button></div>';
-  withBoard(env);
-  assert.ok(env.sandbox.pgData().indexOf('恢复内置数据') >= 0);
+  for (const role of ['科室主任', 'Admin']) {
+    const data = clone(BASE);
+    data.bootstrap.role = role;
+    const env = makeEnv(data);
+    env.sandbox.pgData = () => page;
+    withBoard(env);
+    const html = env.sandbox.pgData();
+    assert.strictEqual(html.indexOf('恢复内置数据'), -1, role + ' 也不该看到');
+    assert.ok(html.indexOf('doImport()') >= 0, '同一行别的按钮不受影响：' + role);
+  }
 });
 
 function headerWithRoleSelector() {
@@ -1582,4 +1579,37 @@ test('还没读到文件内容时不拦，交给看板自己去读', () => {
   const env = makeEnv(clone(BASE));
   const r = withImport(env, '项目主数据底单', '');
   assert.strictEqual(r.native, 1, '看板读完文件会再调一次，那次才校验');
+});
+
+
+/* ---- 「恢复内置数据」必须有弹窗 ---- */
+
+test('resetImport 仍替换成说明框——按钮摘了，但别的入口不能调到看板原版', () => {
+  /* 看板原版的 resetImport 会清掉全部导入覆盖层和编辑再整页重载。按钮虽然摘了，
+     控制台、或者以后换一版看板副本都可能调到它，所以这层替换必须留着。 */
+  const env = makeEnv(clone(BASE));
+  const shown = [];
+  const toasted = [];
+  env.sandbox.modal = (title, html) => shown.push({ title, html });
+  env.sandbox.toast = (m) => toasted.push(m);
+  withBoard(env);
+
+  env.sandbox.resetImport();
+  assert.strictEqual(shown.length, 1, '要弹窗，不能只 toast');
+  assert.ok(shown[0].title.indexOf('没有执行任何操作') >= 0, shown[0].title);
+  assert.ok(shown[0].html.indexOf('刚才什么都没有发生') >= 0, '得把「没发生」讲明白');
+  assert.ok(shown[0].html.indexOf('restore_snapshot.py') >= 0, '要指出真正的回退路径');
+  assert.strictEqual(toasted.length, 0, '别再用会消失的 toast 传达这件事');
+});
+
+test('它仍然是空操作，不碰任何数据', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.modal = () => {};
+  env.sandbox.D = { projects: [{ code: 'P1' }], issues: [] };
+  env.sandbox.EDITS = { projects: { P1: { name: '改过' } }, goals: {}, issues: {}, risks: {} };
+  withBoard(env);
+  const before = JSON.stringify([env.sandbox.D, env.sandbox.EDITS]);
+  env.sandbox.resetImport();
+  assert.strictEqual(JSON.stringify([env.sandbox.D, env.sandbox.EDITS]), before, '一个字节都不该动');
+  assert.strictEqual(env.calls.filter((c) => c.method !== 'GET').length, 0, '也不该发任何写请求');
 });

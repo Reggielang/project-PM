@@ -206,10 +206,15 @@ localStorage 键与接口的对应：
 看板这些按钮既没 id 也没类名，`onclick` 又是每次都变的 `fire('rNNN')`。
 有用例盯着这些文字在 `board.html` 里还存不存在，换新版副本时会先红。
 
-**「恢复内置数据」按钮只对管理员展示**（`BOOT.role === 'Admin'`）。底单已经在服务器上，
-这个按钮对别人只剩下误导——点下去只会提示「数据已存放在服务器」，留着像个人人都能按的清库开关。
+**「恢复内置数据」按钮只对管理员展示**（`BOOT.role === 'Admin'`），点下去是**空操作**。
 看板没给这颗按钮 id，所以桥接层在页函数 `pgData()` 的出口把这一段摘掉，而不是渲染完再扫 DOM；
 同一行「导入」等按钮不受影响。
+
+它原本会清掉全部导入覆盖层和编辑再整页重载——那是单机版的语义，数据在浏览器里。
+服务端版做不到也不该做，所以 `window.resetImport` 被换成只弹一个说明框。
+**必须是弹窗，不能是 toast**：按钮名字写着「恢复内置数据」，点完只闪一个 2.8 秒就消失的提示，
+没看见的人会以为真的恢复了。弹窗里讲清三件事——刚才什么都没发生、误导入走
+`restore_snapshot.py` 的快照、改错几行直接在页面上改回来。
 
 > `board/static/board.html` 是 `assets/项目管理驾驶舱_V6.html` 的副本。换新版看板时重新复制一份即可，
 > 服务端只认 `window.__DATA__=` 这一个注入点，不依赖其它结构。
@@ -592,7 +597,7 @@ BOARD_AUTH_ENABLED=false BOARD_SESSION_SECRET=dev \
 
 ```bash
 cd board && python -m pytest tests/ -q      # 服务端 142 个用例
-cd board && node tests/bridge.test.js       # 桥接层 101 个用例（需要 node）
+cd board && node tests/bridge.test.js       # 桥接层 103 个用例（需要 node）
 ```
 
 测试不触达钉钉、宜搭或 MySQL；若某个用例耗时明显变长或返回真实人数，说明打桩失效了。
