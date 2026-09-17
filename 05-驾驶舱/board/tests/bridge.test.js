@@ -1131,6 +1131,23 @@ test('编辑弹窗不再说「只保存在本机浏览器」——编辑早就�
   assert.ok(shown[0].indexOf('清空实际完成日即视为未完成') >= 0, '同一句里其余部分不能被吃掉');
 });
 
+test('要替换的原文必须在 board.html 里真实存在——换一版看板副本就会静默失效', () => {
+  /* 这是文本替换，匹配不上就悄悄不生效、旧文案原地复活，页面上看不出任何异常。
+     所以把「原文还在不在」钉成用例：换新版 V6 副本时这里先红，而不是等用户来问。 */
+  const board = fs.readFileSync(path.join(__dirname, '..', 'static', 'board.html'), 'utf8');
+  const froms = [...BRIDGE.matchAll(/from: '([^']+)'/g)].map((m) => m[1]);
+  assert.ok(froms.length >= 2, '至少登记了编辑弹窗与导入面板两句');
+  froms.forEach((text) => {
+    assert.ok(board.includes(text), 'board.html 里找不到这句原文，替换会静默失效：' + text.slice(0, 30));
+  });
+  /* 反过来也查一遍：看板里凡是提「本机浏览器」的地方都得被登记，别漏第三处。 */
+  const mentions = board.match(/[^'"<>]{0,10}本机浏览器[^'"<>]{0,60}/g) || [];
+  mentions.forEach((seg) => {
+    assert.ok(froms.some((f) => seg.includes(f) || f.includes(seg.trim())),
+      '这句还在说数据只存在本机，但没登记替换：' + seg.trim().slice(0, 40));
+  });
+});
+
 test('导入面板的「只影响本机浏览器」同样改掉', () => {
   const env = makeEnv(clone(BASE));
   env.sandbox.pgData = () => '<p>导入只影响本机浏览器，不改动原始底单文件。</p>';

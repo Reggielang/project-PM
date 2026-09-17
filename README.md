@@ -18,7 +18,7 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | `board/ai/client.py` | 私有化大模型调用（**仅服务端**，前端拿不到模型地址）：`chat()` 一问一答、`stream_chat()` 流式 |
 | `board/dingtalk/directory.py` | 钉钉部门路径 → 「化学研究X室」 |
 | `board/data/datasets.py` | 12 张底单的定义与 row_key 规则 |
-| `board/data/visibility.py` | **服务端可见范围过滤**（数据隔离的唯一防线） |
+| `board/data/visibility.py` | **服务端可见范围过滤**（数据隔离的唯一防线）：按项目裁剪 + `restrict_org_wide()` 收口无项目号的表 |
 | `board/data/board_html.py` | 把底单注入看板的 `window.__DATA__` |
 | `board/db/engine.py` | MySQL 连接、建表与行读写 |
 | `board/data/spreadsheet.py` | 留档的 CSV → xlsx 转换 |
@@ -128,6 +128,25 @@ localStorage 键与接口的对应：
 
 > `board/static/board.html` 是 `assets/项目管理驾驶舱_V6.html` 的副本。换新版看板时重新复制一份即可，
 > 服务端只认 `window.__DATA__=` 这一个注入点，不依赖其它结构。
+
+### 不挂项目号的那几张表也要收口
+
+`filter_datasets()` 按可见项目裁剪，靠的是行上的 `code`。`depts` / `people` / `achieve` / `meta`
+上没有 `code`，裁不到，原样下发就等于把全所名册、各科室编制、全所预算盘子发给只该看本科室的人。
+`restrict_org_wide()` 补这一刀（`scope == all` 时什么都不做）：
+
+| 表 | 科室主任拿到什么 |
+|---|---|
+| `depts` | 只有本科室那一行。`deptList()` 靠它渲染筛选下拉，所以三个页面的「科室」下拉也跟着只剩本科室 |
+| `people` | 本科室的人 ∪ **可见项目团队里的外室成员**。后者的名字本来就在 `projects[].team` 里，不给他们的名册行只会让人员页的科室/岗位列空着 |
+| `achieve` | `planN` 按可见目标重算。看板的 `achieveNow()` 只从这张表取 `planN`，其余现算 |
+| `meta` | 金额按可见项目重算：`yearBudget`/`namedBudget` = Σ`yrB`，`spendAll`/`spendProj` = Σ`yrS`；`otherBudget`（机动）与 `nonProj`（非项目归集）是所级池子，落不到科室头上，记 0；`directors` 只留本科室 |
+
+> **踩到的实际后果**：`achieve.planN` 是全所计划数，配上本科室完成数算出来的达成率是混口径的。
+> 化学研究一室的「完成发补(制剂)」原本显示 4/7 = 57.1%，实际应是 4/5 = **80.0%**——把科室业绩报低了。
+
+前端的 `visProjects()` 之类只是二次过滤，**真正的隔离必须在服务端做完**；
+`window.__DATA__` 是注入到页面里的，F12 一开就是全部。
 
 ## AI：两条互不干扰的路
 
@@ -487,8 +506,8 @@ BOARD_AUTH_ENABLED=false BOARD_SESSION_SECRET=dev \
 ## 测试
 
 ```bash
-cd board && python -m pytest tests/ -q      # 服务端 119 个用例
-cd board && node tests/bridge.test.js       # 桥接层 83 个用例（需要 node）
+cd board && python -m pytest tests/ -q      # 服务端 125 个用例
+cd board && node tests/bridge.test.js       # 桥接层 84 个用例（需要 node）
 ```
 
 测试不触达钉钉、宜搭或 MySQL；若某个用例耗时明显变长或返回真实人数，说明打桩失效了。
