@@ -488,3 +488,61 @@ def test_log_query_filters_by_actor_name(monkeypatch):
     real_engine.fetch_action_log("uid-3")
     assert "`user_id` = %s" in seen["sql"]
     assert seen["params"] == ("uid-3", 800)
+
+
+def test_action_log_round_trips_the_page_it_happened_on(monkeypatch):
+    """日志要能回答「这条改动是在哪一页做的」——出事故倒查时看的就是这个。
+    老记录没有这一列，读出来给空串，前端显示「—」，不硬猜。"""
+    from db import engine as real_engine
+
+    seen = {"sql": [], "params": []}
+    logged = []
+
+    class Cur:
+        def execute(self, sql, params=None):
+            seen["sql"].append(sql)
+            seen["params"].append(params)
+            logged.append(params)
+
+        def executemany(self, sql, rows):
+            seen["sql"].append(sql)
+            logged.extend(rows)
+
+        def fetchall(self):
+            return [
+                {"acted_at": "2026/9/18 15:50:30", "actor_name": "罗洪浪", "action": "导入底单",
+                 "detail": "问题闭环底单（50 行）", "page": "数据中心"},
+                {"acted_at": "2026/9/18 09:00:00", "actor_name": "罗洪浪", "action": "编辑",
+                 "detail": "老记录", "page": None},
+            ]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class Conn:
+        def cursor(self):
+            return Cur()
+
+        def close(self):
+            pass
+
+        def commit(self):
+            pass
+
+    monkeypatch.setattr(real_engine, "get_conn", lambda: Conn())
+
+    real_engine.append_action_log("uid-1", [
+        {"t": "2026/9/18 15:50:30", "who": "罗洪浪", "pg": "数据中心", "act": "导入底单", "det": "问题闭环底单（50 行）"},
+        {"t": "2026/9/18 15:51:00", "who": "罗洪浪", "act": "查看", "det": "没记页面"},
+    ])
+    assert "`page`" in seen["sql"][0], "INSERT 要带上 page 列"
+    assert logged[0] == ("uid-1", "罗洪浪", "2026/9/18 15:50:30", "导入底单", "问题闭环底单（50 行）", "数据中心")
+    assert logged[1][-1] is None, "没记页面的写 NULL，不写空串"
+
+    rows = real_engine.fetch_action_log("uid-1")
+    assert "`page`" in seen["sql"][-1], "SELECT 要带上 page 列"
+    # 假游标按 `ORDER BY id DESC` 给（新在前），函数再翻回旧在前。
+    assert [r["pg"] for r in rows] == ["", "数据中心"], "顺序仍是旧在前，老记录给空串"

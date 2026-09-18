@@ -1356,6 +1356,7 @@ function withPages(env, extra) {
   env.sandbox.pgProgress = () => 'NATIVE_PROGRESS';
   env.sandbox.pgCost = () => 'NATIVE_COST';
   env.sandbox.pgStaff = () => 'NATIVE_STAFF';
+  env.sandbox.pgIssues = () => 'NATIVE_ISSUES';
   env.sandbox.viewRows = () => [];
   Object.assign(env.sandbox, {
     esc: (s) => String(s == null ? '' : s),
@@ -1385,6 +1386,13 @@ function withPages(env, extra) {
     asOfEnd: () => new Date('2026-08-31T00:00:00'),
     achieveNow: () => [],
     aiProgress: () => '', aiCost: () => '', aiStaff: () => '',
+    aiIssues: () => '',
+    /* 问题闭环那一页要的：ym 判逾期、issCols 给表头，其余是同页的弹窗入口。 */
+    ym: (v) => String(v || '').slice(0, 7),
+    issCols: () => [],
+    issDrill: () => {}, issDetail: () => {}, editIssue: () => {}, newIssue: () => {},
+    lvTag: (v) => v,
+    canEdit: () => false,
     projScore: () => 0,
     stageList: () => ['已获批', '发补阶段、已获批'],
     deptList: () => (env.sandbox.D.depts || []).filter((d) => d.inEff).map((d) => d.dept),
@@ -1535,19 +1543,64 @@ test('勾选项写进 S.f 并重画；面板在重画后还开着，点外面收
   assert.strictEqual(env.sandbox.S.f.cdept, '', '「全部」= 清空筛选');
 });
 
-test('问题闭环的筛选还是单选，viewRows 那条路没被改坏', () => {
+const MS_ISSUES = [
+  { cat: '注册', status: '进行中', respDept: '化学研究一室', prio: '高', raiseYm: '2026-08', targetYm: '2026-09' },
+  { cat: '注册', status: '已闭环', respDept: '化学研究一室', prio: '中', prog: 100 },
+  { cat: '质量管理', status: '进行中', respDept: '化学研究二室', prio: '低' },
+  { cat: '质量管理', status: '持续跟进', respDept: '化学研究二室', prio: '中' },
+];
+
+test('问题闭环的类别 / 状态 / 责任部门都是多选，三个条件同时生效', () => {
   const env = makeEnv(clone(BASE));
   withPages(env, {
     D: {
-      issues: [
-        { cat: '注册', status: '进行中', respDept: '化学研究一室' },
-        { cat: '质量', status: '进行中', respDept: '化学研究一室' },
-      ],
+      issues: JSON.parse(JSON.stringify(MS_ISSUES)),
+      meta: { issueCats: ['注册', '质量管理', '设备管理'] },
+      depts: [],
+    },
+    S: { f: { cat: ['注册', '质量管理'], ist: ['进行中'], idept: ['化学研究二室'] },
+         page: 'issues', asOf: '2026-08', role: '所领导' },
+  });
+  const html = env.sandbox.pgIssues();
+  assert.ok(html.indexOf('筛选出 <b>1</b> 条') >= 0, '三个条件一起过，只剩「质量管理 / 进行中 / 二室」那一条');
+  assert.ok(html.indexOf('class="msel') >= 0, '下拉应换成多选控件');
+  ['cat', 'ist', 'idept'].forEach((k) => {
+    assert.strictEqual(html.indexOf("setF('" + k + "'"), -1, '旧的单选 select 不该再出现：' + k);
+  });
+  assert.ok(html.indexOf("mselClear('cat','ist','idept')") >= 0, '清除筛选要一次清三个键');
+  /* 「导出当前视图」走同一条多选过滤 */
+  assert.strictEqual(env.sandbox.viewRows('问题闭环底单').length, 1);
+});
+
+test('问题状态的下拉选项照底单实际取值给，写死的两个值筛不出「持续跟进」', () => {
+  const env = makeEnv(clone(BASE));
+  withPages(env, {
+    D: {
+      issues: JSON.parse(JSON.stringify(MS_ISSUES)),
+      meta: { issueCats: ['注册', '质量管理'] },
+      depts: [],
+    },
+    S: { f: {}, page: 'issues', asOf: '2026-08', role: '所领导' },
+  });
+  const html = env.sandbox.pgIssues();
+  assert.ok(html.indexOf('value="持续跟进"') >= 0, '底单里自造的状态也得能筛');
+  assert.ok(html.indexOf('筛选出 <b>4</b> 条') >= 0, '不勾任何一项 = 不过滤');
+});
+
+test('老状态里存的问题筛选单值照样生效（字符串当一项）', () => {
+  const env = makeEnv(clone(BASE));
+  withPages(env, {
+    D: {
+      issues: JSON.parse(JSON.stringify(MS_ISSUES)),
+      meta: { issueCats: ['注册', '质量管理'] },
       depts: [],
     },
     S: { f: { cat: '注册', ist: '', idept: '' }, page: 'issues', asOf: '2026-08', role: '所领导' },
   });
-  assert.strictEqual(env.sandbox.viewRows('问题闭环底单').length, 1);
+  const html = env.sandbox.pgIssues();
+  assert.ok(html.indexOf('筛选出 <b>2</b> 条') >= 0);
+  assert.ok(html.indexOf('注册<i class="msar"') >= 0, '按钮上直接显示那一个类别');
+  assert.strictEqual(env.sandbox.viewRows('问题闭环底单').length, 2);
 });
 
 async function main() {
@@ -1817,6 +1870,241 @@ test('还没读到文件内容时不拦，交给看板自己去读', () => {
   const env = makeEnv(clone(BASE));
   const r = withImport(env, '项目主数据底单', '');
   assert.strictEqual(r.native, 1, '看板读完文件会再调一次，那次才校验');
+});
+
+/* ---- 读不出表头时要说清原因，不能一律推给「选错底单类型」---- */
+
+/* 2026-09-18 那次导入的密文（board_files id=57 留档原文的头几个字节）。
+   本机 DLP 透明加密：Excel 保存 .csv / .xlsx 会自动加密，浏览器读到的是密文。 */
+function cipherUpload() {
+  const bytes = [0x88, 0x7d, 0x1c, 0x7b, 0xb9, 0x03, 0xb0, 0x00,
+                 0x8c, 0xc3, 0xc5, 0x7a, 0x0e, 0x76, 0x06, 0x54, 0x56, 0x50];
+  let out = '';
+  for (let i = 0; i < 200; i++) out += String.fromCharCode(bytes[i % bytes.length]);
+  return out;
+}
+
+test('加密的文件说清是加密，不要推给「选错底单类型」', () => {
+  const env = makeEnv(clone(BASE));
+  const r = withImport(env, '项目主数据底单', cipherUpload());
+  assert.strictEqual(r.native, 0, '一行都不能写');
+  assert.ok(r.shown[0].indexOf('加密') >= 0, '要点名加密：' + r.shown[0]);
+  assert.ok(r.shown[0].indexOf('Excel 保存') >= 0, '要告诉他是 Excel 保存时加上的密');
+  assert.ok(r.shown[0].indexOf('不要点「选择文件」') >= 0, '要给一条能马上走通的路');
+  assert.strictEqual(r.shown[0].indexOf('选错了底单类型'), -1, '别再把人往类型上引');
+});
+
+test('GBK 另存的文件说清是编码，不能报成加密', () => {
+  /* Excel「另存为 CSV」默认 ANSI/GBK。中文列名按 utf-8 读整片变成替换符，但一个控制字符
+     都没有。下面是真实样本（月度底单的表头按 GBK 存、再按 utf-8 读）的前两行——
+     注意整份文件里替换符只占 1.8%，判据必须落在首行上，所以这个样本不能被漏掉。
+     两种原因的解决办法不一样，混在一起报等于没报。 */
+  const env = makeEnv(clone(BASE));
+  const gbk = '��Ŀ����,�·��(2026-08)\nLU172,2026-08,10';
+  const r = withImport(env, '月度累计支出底单', gbk);
+  assert.strictEqual(r.native, 0, '一行都不能写');
+  assert.ok(r.shown[0].indexOf('UTF-8') >= 0, '要点名编码：' + r.shown[0]);
+  assert.strictEqual(r.shown[0].indexOf('被加密'), -1, '这不是加密，别报成加密');
+});
+
+test('正常 CSV 不被这道新闸误伤', () => {
+  /* 中文标点、引号、千分位逗号、字段内换行——判据只看裸控制字符和替换符，这些都不算。 */
+  const env = makeEnv(clone(BASE));
+  const csv = '项目代码,月份(YYYY-MM),本月投入(万元)\n' +
+    'LU172,2026-08,10.39\n' +
+    '"FD242","2026-08","1,234.56"\n' +
+    'AB003,2026-08,"跨行\n备注"';
+  const r = withImport(env, '月度累计支出底单', csv);
+  assert.strictEqual(r.native, 1);
+  assert.deepStrictEqual(r.shown, [], '正常中文 CSV 不该被当成密文');
+});
+
+test('表头一列都对不上时跟着停，不进合并', () => {
+  /* 看板自己会弹「表头不匹配，未导入」并中止。桥接层要是接着往下走，就会把没变的行
+     原样重写一遍、还往留档表塞一条认不出来的原文；界面上先弹「未导入」再弹
+     「已合并 N 行」，自相矛盾。 */
+  const env = makeEnv(clone(BASE));
+  env.sandbox.D = { monthly: [{ code: 'LU172', ym: '2026-08', amt: 10.39 }] };
+  const saved = [];
+  env.sandbox.persist = (key) => saved.push(key);
+  const r = withImport(env, '月度累计支出底单', '序号,姓名,部门\n1,张三,化学室');
+  assert.strictEqual(r.native, 1, '放给看板，由它弹「表头不匹配」');
+  assert.deepStrictEqual(saved, [], '一行都没导进去，不该走到合并 + persist');
+});
+
+
+/* ---- 一次导入只能推一次：两发 PUT 抢落库，后提交的那发会把要保留的行删光 ---- */
+
+/* 问题闭环底单在 IMPMAP 里没有 cfg.id，看板走的一直是「整表替换」：D.issues 直接换成
+   文件里的行，紧接着 persist 一发。桥接层再把库里原有的行并回去、补发第二发。
+   服务端 replace_dataset 是「先删光再插」的单事务，两发并发时谁后提交谁说话。
+   实测 2026-09-18 15:50：快照 68 行、合并也算出 68 行，但文件那发（50 行）后提交，
+   18 行业务数据被删，库里只剩 50。 */
+const IMPMAP_ISSUES = {
+  '问题闭环底单': { key: 'issues', m: {
+    '问题类别': 'cat', '问题处理优先级': 'prio', '项目代码': 'code', '问题描述': 'desc',
+    '责任部门': 'respDept', '责任人': 'resp', '提出月(YYYY-MM)': 'raiseYm',
+    '目标闭环月(YYYY-MM)': 'targetYm', '完成进度%': 'prog', '状态': 'status',
+    '进度详情': 'detail' } },
+};
+
+/* 把看板那条路整个搭出来：doImport 赋 D[key] 再 persist，persist 走 localStorage，
+   桥接层从 localStorage 上拦下来推服务端。 */
+function withIssueImport(env, csv, existing, mutate) {
+  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = true;
+  const notes = [];
+  env.sandbox.IMPMAP = JSON.parse(JSON.stringify(IMPMAP_ISSUES));
+  env.sandbox.normHdr = (x) => String(x == null ? '' : x).replace(/\s+/g, '').trim();
+  env.sandbox.num = boardNum;
+  env.sandbox.parseCSV = (text) => String(text).split(/\r?\n/).map((l) => l.split(','));
+  env.sandbox.esc = (x) => String(x);
+  env.sandbox.toast = (m) => notes.push(m);
+  env.sandbox.modal = (t) => notes.push('modal:' + t);
+  env.sandbox.confirm = () => true;
+  env.sandbox.render = () => {};
+  env.sandbox.D = { issues: JSON.parse(JSON.stringify(existing)) };
+  env.sandbox.persist = (key) => {
+    env.sandbox.localStorage.setItem('pmc_ov_' + key, JSON.stringify(env.sandbox.D[key]));
+  };
+  env.sandbox.doImport = () => {
+    if (mutate) return mutate(env.sandbox);
+    const lines = env.sandbox.parseCSV(csv);
+    const head = lines[0].map(env.sandbox.normHdr);
+    const rows = lines.slice(1).map((cells) => {
+      const row = {};
+      head.forEach((h, i) => { row[env.sandbox.IMPMAP['问题闭环底单'].m[h] || h] = (cells[i] || '').trim(); });
+      return row;
+    }).filter((row) => row.code || row.desc);
+    env.sandbox.D.issues = rows;
+    env.sandbox.persist('issues');
+  };
+  env.sandbox.__elements.impType = { value: '问题闭环底单' };
+  env.sandbox.__elements.impText = { value: csv };
+  withBoard(env);
+  env.sandbox.doImport();
+  const puts = env.calls.filter((c) => c.url === '/api/datasets/issues');
+  return { notes, puts };
+}
+
+/* 看板 board.html:227 的 num，桥接层归一进度时借它判「这一格有没有值」。 */
+const boardNum = (v) => ((v === null || v === undefined || v === '') ? null : (isNaN(+v) ? null : +v));
+
+const ISSUE_HEAD = '问题类别,项目代码,问题描述\n';
+/* 合并主键是 项目代码+问题类别+问题描述，所以「改一行」= 三列都不变、改别的列。
+   下面这份清单：文件里 2 行都能对上（算更新），SU083 那行文件里没有（要保住）。 */
+const OLD_ISSUES = [
+  { cat: '项目相关', code: 'LU172', desc: '老行一' },
+  { cat: '项目相关', code: 'SU083', desc: '老行二' },
+  { cat: 'AI相关', code: '', desc: '老行三' },
+];
+const IMPORT_ISSUES = ISSUE_HEAD + '项目相关,LU172,老行一\nAI相关,,老行三';
+
+test('合并那条路只推一次，推的是合并后的行数', () => {
+  /* 推两次就是两个并发 PUT。文件那发只有 2 行，合并后是 3 行；
+     要是两发都发出去，谁后提交谁说了算，3 行随时可能被 2 行删掉。 */
+  const env = makeEnv(clone(BASE));
+  const r = withIssueImport(env, IMPORT_ISSUES, OLD_ISSUES);
+  assert.strictEqual(r.puts.length, 1, '一次导入只该推一次，实际推了 ' + r.puts.length + ' 次');
+  assert.strictEqual(r.puts[0].body.rows.length, 3, '推的必须是合并后的全量');
+});
+
+test('库里原本一行都没有时，这次导入照样要推上去', () => {
+  /* 扣住看板那发之后，这一发就是唯一的一发。漏掉它，导入就是白导——
+     界面上提示成功，库里一行没有。 */
+  const env = makeEnv(clone(BASE));
+  const r = withIssueImport(env, IMPORT_ISSUES, []);
+  assert.strictEqual(r.puts.length, 1, '必须推一次');
+  assert.strictEqual(r.puts[0].body.rows.length, 2, '推的就是文件里那 2 行');
+});
+
+test('界面上不能同时出现「已导入 N 行」和另一个对不上的行数', () => {
+  const env = makeEnv(clone(BASE));
+  const r = withIssueImport(env, IMPORT_ISSUES, OLD_ISSUES);
+  assert.strictEqual(r.notes.filter((m) => m.indexOf('已导入 ') === 0).length, 0,
+    '看板那句说的是文件里几行，不是最终结果，不该出现在屏幕上：' + JSON.stringify(r.notes));
+  const merged = r.notes.filter((m) => m.indexOf('合并后共') >= 0)[0];
+  assert.ok(merged, '要有条消息说清最后几行：' + JSON.stringify(r.notes));
+  assert.ok(merged.indexOf('合并后共 3 行') >= 0, merged);
+  assert.ok(merged.indexOf('库里原有 1 行不在这份文件里') >= 0, merged);
+});
+
+test('服务端那一行写中文底单名，不写 issues', () => {
+  const env = makeEnv(clone(BASE));
+  const r = withIssueImport(env, IMPORT_ISSUES, OLD_ISSUES);
+  assert.strictEqual(r.puts.length, 1);
+  return tick().then(() => {
+    const saved = r.notes.filter((m) => m.indexOf('已保存到服务器') === 0)[0];
+    assert.ok(saved, '要有保存回执：' + JSON.stringify(r.notes));
+    assert.ok(saved.indexOf('问题闭环底单') >= 0, saved);
+    assert.strictEqual(saved.indexOf('issues'), -1, saved);
+  });
+});
+
+test('看板自己没导入成功时，不补推也不报合并', () => {
+  /* 没权限那层包装在里圈，会原样返回。桥接层要是照样补推，就把没变的行重写一遍，
+     还弹一句「已合并 N 行」——用户根本没导成。 */
+  const env = makeEnv(clone(BASE));
+  const r = withIssueImport(env, ISSUE_HEAD + '项目相关,LU172,老行一改', OLD_ISSUES,
+    (s) => { s.toast('没有「导入 / 导出底单」权限，无法导入。'); });
+  assert.deepStrictEqual(r.puts, [], '一行都没导进去，不该推');
+  assert.strictEqual(r.notes.filter((m) => m.indexOf('合并后共') >= 0).length, 0, '不该报合并');
+  assert.ok(r.notes.some((m) => m.indexOf('没有「导入 / 导出底单」权限') >= 0), '权限提示要留着');
+});
+
+
+/* ---- 月份归一 + 进度与状态对齐（bridge 第 13 节） ---- */
+
+/* 底单里的月份是 Excel 另存 CSV 出来的：Excel 把「2026-08」当日期解析，导出时按自己的
+   区域格式写回文本，同一列里就混进了 26-Aug / 26-9月 / 25-Oct。看板判逾期是
+   `targetYm < cur` 的字符串比较，'26-9月' < '2026-08' 为假 —— 那一行的逾期判定直接失效。
+   实测库里 50 行的提出月全是这种写法。 */
+test('载入时把月份统一成 YYYY-MM，认不出的原样留着', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.num = boardNum;
+  env.sandbox.D = { issues: [
+    { raiseYm: '26-Aug', targetYm: '26-9月' },
+    { raiseYm: '25-Oct', targetYm: '26-8' },
+    { raiseYm: 'Aug-26', targetYm: '2026-8' },
+    { raiseYm: '2026年8月', targetYm: '2026-08-15' },
+    { raiseYm: '', targetYm: '待定' },
+    { raiseYm: '2026-13', targetYm: '不认识的写法' },
+  ] };
+  withBoard(env);
+  assert.deepStrictEqual(Array.from(env.sandbox.D.issues, (r) => r.raiseYm),
+    ['2026-08', '2025-10', '2026-08', '2026-08', '', '2026-13'],
+    '13 月不是月份，宁可原样留着也不猜');
+  assert.deepStrictEqual(Array.from(env.sandbox.D.issues, (r) => r.targetYm),
+    ['2026-09', '2026-08', '2026-08', '2026-08', '待定', '不认识的写法']);
+});
+
+test('进度 100% 和「已完成」都归到「已闭环」，进行中 / 持续跟进 不动', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.num = boardNum;
+  env.sandbox.D = { issues: [
+    { status: '进行中', prog: 100 },
+    { status: '进行中', prog: '100' },
+    { status: '进行中', prog: 90 },
+    { status: '已完成', prog: null },
+    { status: '持续跟进', prog: 30 },
+    { status: '已闭环', prog: null },
+    { status: '进行中', prog: null },
+  ] };
+  withBoard(env);
+  assert.deepStrictEqual(Array.from(env.sandbox.D.issues, (r) => r.status),
+    ['已闭环', '已闭环', '进行中', '已闭环', '持续跟进', '已闭环', '进行中'],
+    '只往「已闭环」改，不反向填进度');
+});
+
+test('导入落库前也归一一次，不然库里又写回 26-Aug', () => {
+  const env = makeEnv(clone(BASE));
+  const csv = '问题类别,项目代码,问题描述,提出月(YYYY-MM),目标闭环月(YYYY-MM),完成进度%,状态\n' +
+    '项目相关,LU172,老行一,26-Aug,26-9月,100,进行中';
+  const r = withIssueImport(env, csv, []);
+  assert.strictEqual(r.puts.length, 1);
+  const row = r.puts[0].body.rows[0];
+  assert.strictEqual(row.raiseYm, '2026-08');
+  assert.strictEqual(row.targetYm, '2026-09');
+  assert.strictEqual(row.status, '已闭环', '进度 100 的行落库时状态就该是「已闭环」');
 });
 
 

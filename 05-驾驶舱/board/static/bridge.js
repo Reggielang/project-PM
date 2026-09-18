@@ -44,6 +44,7 @@
   var lastEdits = {};      // 上次同步后的 EDITS 快照，用于算增量
   var lastLogCount = 0;
   var lastImport = null;   // 最近一次导入的原始 CSV，供留档
+  var holdOverride = false; // 接管合并期间为 true：看板自己那次 persist 只是中间态，先扣住
   var pending = 0;
 
   /* 导出文件名 → 该走哪个权限位。名字前缀由看板的各个导出函数固定生成。 */
@@ -245,6 +246,16 @@
     if (added.length) post('/api/log', { entries: added });
   }
 
+  function datasetLabel(name) {
+    /* 屏幕上要出现的是用户自己选的那个「底单类型」，不是 issues 这种内部键名。
+       底单名 → 数据集的对照就在看板的 IMPMAP 里，反向查一次；查不到就照原样显示。 */
+    var map = window.IMPMAP || {};
+    for (var type in map) {
+      if (Object.prototype.hasOwnProperty.call(map, type) && map[type].key === name) return type;
+    }
+    return name;
+  }
+
   function syncOverride(key, raw) {
     var name = key.slice(OVERRIDE_PREFIX.length);
     var rows = parse(raw, null);
@@ -257,7 +268,7 @@
       lastImport = null;
     }
     put('/api/datasets/' + encodeURIComponent(name), body).then(function (result) {
-      var done = '已保存到服务器：' + name + ' ' + result.rows + ' 行';
+      var done = '已保存到服务器：' + datasetLabel(name) + ' ' + result.rows + ' 行';
       if (result.spend) {
         /* 服务端按月度投入重算了项目支出并落库，浏览器里这份 D.projects 已经是旧的。
            不刷新的话页面显示的还是导入前的金额，看着就像「导入没生效」。 */
@@ -273,6 +284,7 @@
     store.setItem = function (key, value) {
       if (key && key.indexOf(OVERRIDE_PREFIX) === 0) {
         /* 导入的整表不落本地：本地副本会在下次加载时盖住服务端数据。 */
+        if (holdOverride) return;   // 中间态，见 holdOverride 的说明
         syncOverride(key, value);
         return;
       }
@@ -1674,6 +1686,59 @@
     return out;
   }
 
+  /* 导入前的第一道闸：这份内容是不是「文本」。
+
+     2026-09-18 出过一次：用户把 Excel 填好的 CSV 导进来，界面弹「表头不匹配，未导入」，
+     列名看着又都对。真实原因是本机装了加密软件（深信服 DLP），Excel 保存 .csv / .xlsx
+     时会自动加密，浏览器读到的是密文——按 utf-8 解码后满地是替换符和控制字符，表头当然
+     认不出来。原来的提示把原因指向「选错底单类型」，把人往错的方向引。
+
+     实测样本（board_files 的留档原文）：
+       正常 CSV         控制字符 0%、首行替换符 0%
+       DLP 密文 .csv    控制字符 99%                   ← 二进制，不是文本
+       DLP 密文 .xlsx   控制字符 14%
+       GBK 按 utf-8 读  控制字符 0%、首行替换符 50%    ← 编码不对，是另一种原因
+     两种都读不出表头，但原因和解决办法完全不同，所以分开报。 */
+  var REPLACEMENT_RATIO = 0.05;   // 首行里 U+FFFD 占比超过它 = 根本不是 utf-8
+  var CONTROL_RATIO = 0.05;       // 裸控制字符占比超过它 = 根本不是文本
+
+  function unreadableFile(text) {
+    var head = String(text || '').slice(0, 2000);
+    if (!head) return '';
+    var control = 0, i;
+    for (i = 0; i < head.length; i++) {
+      var c = head.charCodeAt(i);
+      if (c === 0 || c < 9 || (c > 13 && c < 32)) control += 1;
+    }
+    if (control / head.length > CONTROL_RATIO) {
+      return '<div class="hint">这份内容读出来不是文本，是一堆二进制，认不出表头。</div>' +
+        '<div class="ph2">最常见的原因：文件被加密了</div><div class="plist">' +
+        '本机装了加密软件，<b>Excel 保存 .csv / .xlsx 时会自动加密</b>。' +
+        '文件在 Excel 里看着正常，浏览器打开它读到的却是密文。<br>' +
+        '（浏览器自己下载的文件不会被加密，所以「下载模板 → 直接导入」通常没事。）</div>' +
+        '<div class="ph2">怎么办</div><div class="plist">' +
+        '① 在 Excel 里全选 → 复制，粘到导入框的文本框里，<b>不要点「选择文件」</b>。<br>' +
+        '② 或者找 IT 把 .csv 从这条加密策略里去掉。</div>';
+    }
+    /* 编码只看首行：中文列名都在首行，GBK 存的中文按 utf-8 读整片变成替换符。
+       整份文件一起算会漏——底单里大部分是项目代码和数字（纯 ASCII），
+       实测 2000 字符里只占 1.8%，而首行是 50%。要认得出表头，看的就是首行。 */
+    var line = head.split(/\r?\n/)[0];
+    var replacement = 0;
+    for (i = 0; i < line.length; i++) {
+      if (line.charCodeAt(i) === 0xfffd) replacement += 1;
+    }
+    if (line.length && replacement / line.length > REPLACEMENT_RATIO) {
+      return '<div class="hint">这份内容不是 UTF-8 编码，读出来全是乱码，认不出表头。</div>' +
+        '<div class="ph2">最常见的原因</div><div class="plist">' +
+        'Excel「另存为 CSV」默认存成 ANSI / GBK，而导入只认 UTF-8。</div>' +
+        '<div class="ph2">怎么办</div><div class="plist">' +
+        '① 另存时选「CSV UTF-8(逗号分隔)」。<br>' +
+        '② 或者直接在 Excel 里全选 → 复制，粘到导入框的文本框里。</div>';
+    }
+    return '';
+  }
+
   function importBlocker(type, text) {
     /* 返回一段说明表示「挡下」，返回空串表示放行。 */
     var header = csvHeader(text);
@@ -1787,6 +1852,14 @@
          那一次这里就能拿到正文了。 */
       if (!text || !type || !window.IMPMAP) return nativeImport.apply(this, arguments);
 
+      /* 放在所有校验之前。加密或编码不对的内容，表头必然一列都对不上，后面那些检查
+         只会报「表头不匹配」，把人往「选错底单类型」上引——真正的原因一个字都不提。 */
+      var unreadable = unreadableFile(text);
+      if (unreadable) {
+        window.modal('这个文件读不出表头，未导入', unreadable);
+        return;
+      }
+
       var stale = legacyMonthlyFile(csvHeader(text));
       if (stale) {
         window.modal('底单格式已经变了，未导入', stale);
@@ -1813,6 +1886,18 @@
         if (!ok) return;
       }
 
+      /* 表头一列都对不上时，看板自己会弹「表头不匹配，未导入」并中止。这里必须跟着停：
+         否则下面照样合并 + persist —— 把没变的行原样重写一遍、还往留档表塞一条认不出来
+         的原文，界面上先弹「未导入」再弹「已合并 N 行」，自相矛盾。 */
+      var mine = matchCounts(csvHeader(text)).filter(function (c) { return c.type === type; })[0];
+      if (!mine || !mine.hit) {
+        var skipped = nativeImport.apply(this, arguments);
+        /* 看板刚把这份原文记进了 lastImport，但它一行都没导入。留着它，
+           下一次成功导入的留档里会附上这一次的乱码。 */
+        lastImport = null;
+        return skipped;
+      }
+
       var cfg = window.IMPMAP[type];
       var dataset = cfg && cfg.key;
       if (!dataset || !MERGE_KEYS[dataset] || willBoardMerge(type, text)) {
@@ -1821,18 +1906,48 @@
       }
 
       /* 接管整表替换那条路：先把现有行留一份，让看板照常解析，
-         再按主键把解析结果并回去，最后重新落盘一次。 */
-      var before = JSON.parse(JSON.stringify((window.D || {})[dataset] || []));
-      var result = nativeImport.apply(this, arguments);
-      var incoming = (window.D || {})[dataset] || [];
-      if (!before.length) return result;
+         再按主键把解析结果并回去，最后重新落盘一次。
 
+         **看板自己那一次 persist 必须扣住。** 它推的是「文件里那几行」，不是合并后的结果；
+         两次都发出去就是两个并发 PUT 抢着落库——服务端 replace_dataset 是「先删光再插」的
+         单事务，谁后提交谁说话，另一发的结果连痕迹都不留。实测 2026-09-18 15:50 那次：
+         快照 68 行、合并也算出 68 行、屏幕上先弹「已保存 68 行」，但先发的那一发（50 行）
+         后提交，18 行业务数据被删掉，库里只剩 50，界面上紧接着又弹一条「已保存 50 行」。 */
+      var beforeRef = (window.D || {})[dataset];
+      var before = JSON.parse(JSON.stringify(beforeRef || []));
+      var result;
+      /* 看板那句「已导入 X：N 行」说的是文件里读到几行，这条路里它不是最终结果，
+         真实行数由下面那条合并消息给。两句一起弹，屏幕上就是两个对不上的数。 */
+      var nativeToast = window.toast;
+      if (nativeToast) {
+        window.toast = function (message) {
+          if (String(message).indexOf('已导入 ') !== 0) return nativeToast.apply(this, arguments);
+        };
+      }
+      holdOverride = true;
+      try {
+        result = nativeImport.apply(this, arguments);
+      } finally {
+        holdOverride = false;
+        if (nativeToast) window.toast = nativeToast;
+      }
+      /* 看板在前面拦下并原样返回了（没权限、表头不匹配……），一行都没动：
+         既不用补推，也不能报「已合并」。 */
+      if ((window.D || {})[dataset] === beforeRef) return result;
+
+      var incoming = (window.D || {})[dataset] || [];
       var merged = mergeImported(dataset, before, incoming);
+      /* 源文件是 Excel 另存出来的，月份还带着 26-Aug 这种写法。落库前统一一次，
+         否则下次打开又得靠载入时那次归一兜着，库里始终是脏的。 */
+      if (dataset === 'issues') merged.rows.forEach(normIssue);
+      var kept = merged.rows.length - merged.updated - merged.added;
       window.D[dataset] = merged.rows;
       if (window.persist) window.persist(dataset);
       if (window.render) window.render();
-      notify('已按主键合并：更新 ' + merged.updated + ' 行，新增 ' + merged.added +
-        ' 行，文件里没有的 ' + (merged.rows.length - merged.updated - merged.added) + ' 行保持不变');
+      /* before 是空的（库里原本就没数据）时 kept 必然是 0，消息照样成立，不用分支。 */
+      notify('「' + type + '」：文件里 ' + incoming.length + ' 行，更新 ' + merged.updated +
+        ' 行、新增 ' + merged.added + ' 行；库里原有 ' + kept + ' 行不在这份文件里，原样保留。' +
+        '合并后共 ' + merged.rows.length + ' 行，正在保存到服务器…');
       return result;
     };
   }
@@ -2222,6 +2337,60 @@
     return h;
   }
 
+  /* ---- 问题闭环（V6 pgIssues，类别 / 状态 / 责任部门改多选） ---- */
+  function multiIssues() {
+    var I = visIssues();
+    var fcat = msVal(S.f.cat), fst = msVal(S.f.ist), fdept = msVal(S.f.idept);
+    var rows = I.filter(function (r) {
+      return msEq(fcat, r.cat || '') && msEq(fst, r.status || '') && msSub(fdept, r.respDept || '');
+    });
+    var closed = I.filter(function (r) { return r.status === '已闭环'; });
+    var cur = ym(S.asOf);
+    var overdue = I.filter(function (r) { return r.status !== '已闭环' && r.targetYm && r.targetYm < cur; });
+    var hi = I.filter(function (r) { return r.prio === '高' && r.status !== '已闭环'; });
+    var cats = {}; I.forEach(function (r) { (cats[r.cat] = cats[r.cat] || []).push(r); });
+
+    var h = '<div class="kpis">' +
+      kpi('问题总数', fmt(I.length, 0), '截止 ' + S.asOf, '', '条', function () { issDrill('全部问题', I); }) +
+      kpi('已闭环', fmt(closed.length, 0), '闭环率 ' + pc(I.length ? closed.length / I.length * 100 : 0),
+          closed.length / (I.length || 1) >= .5 ? 'ok' : 'warn', '条', function () { issDrill('已闭环问题', closed); }) +
+      kpi('高优先未闭环', fmt(hi.length, 0), '需重点督办', hi.length > 10 ? 'bad' : hi.length ? 'warn' : 'ok', '条',
+          function () { issDrill('高优先级未闭环问题', hi); }) +
+      kpi('已逾期', fmt(overdue.length, 0), '目标闭环月已过', overdue.length ? 'bad' : 'ok', '条',
+          function () { issDrill('已逾期问题', overdue); }) +
+      '</div>';
+
+    var respDepts = uniq(I.map(function (r) { return (r.respDept || '').split('、')[0]; }).filter(Boolean)).sort();
+    /* 状态取值照底单里实际写着的取。看板原来写死 ['进行中','已闭环']，底单里还有
+       「持续跟进」这种自造的值，写死的话它们在这一页筛都筛不出来。 */
+    var statuses = uniq(I.map(function (r) { return r.status; }).filter(Boolean));
+    h += '<div class="flt">' +
+      '<label>类别 ' + msel('cat', '全部类别', D.meta.issueCats) + '</label>' +
+      '<label>状态 ' + msel('ist', '全部状态', statuses) + '</label>' +
+      '<label>责任部门 ' + msel('idept', '全部部门', respDepts) + '</label>' +
+      (canEdit() ? '<button class="btn" onclick="newIssue()">+ 新增问题</button>' : '') +
+      '<span class="rs muted">筛选出 <b>' + rows.length + '</b> 条' +
+      ((fcat.length || fst.length || fdept.length) ? ' <a href="javascript:;" onclick="mselClear(\'cat\',\'ist\',\'idept\')">清除筛选</a>' : '') +
+      '</span></div>';
+
+    h += '<div class="grid2">' +
+      sec('问题类别分布', chHBar(Object.keys(cats).map(function (c) {
+        return { label: c, value: cats[c].length, onClick: function () { issDrill('类别：' + c, cats[c]); } };
+      }).sort(by('value', true)), { dec: 0, lw: 120, rowh: 22 }), '点条看清单') +
+      sec('闭环进度分布', chBar([
+        { label: '已闭环', value: closed.length, color: '#2e9e6b', onClick: function () { issDrill('已闭环问题', closed); } },
+        { label: '进行中', value: I.length - closed.length - overdue.length, color: '#4f91c9', onClick: function () { issDrill('进行中问题', I.filter(function (r) { return r.status !== '已闭环' && !(r.targetYm && r.targetYm < cur); })); } },
+        { label: '已逾期', value: overdue.length, color: '#d9534f', onClick: function () { issDrill('已逾期问题', overdue); } }
+      ], { h: 200, dec: 0 })) + '</div>';
+
+    h += sec('问题台账（' + rows.length + ' 条）', tbl('iss', issCols(cur), rows,
+      { sort: 'prio', onRow: function (r) { issDetail(r); }, onEdit: function (r) { editIssue(r); } }),
+      '默认按优先级 高→低 ｜ 单击看详情，双击可编辑反馈进度');
+
+    h += aiBox('issues', function () { return aiIssues(I, hi, overdue, closed, cats); });
+    return h;
+  }
+
   /* ---- 当前视图导出也要按多选过滤（V6 viewRows） ---- */
   function multiViewRows(type) {
     if (type === '项目主数据底单') {
@@ -2237,10 +2406,9 @@
         return msSub(fd, g.dept) && msEq(fg, g.goal); });
     }
     if (type === '问题闭环底单') {
-      var cat = S.f.cat || '', st = S.f.ist || '', idept = S.f.idept || '';
+      var cat = msVal(S.f.cat), st = msVal(S.f.ist), idept = msVal(S.f.idept);
       return visIssues().filter(function (r) {
-        return (!cat || r.cat === cat) && (!st || r.status === st) &&
-               (!idept || (r.respDept || '').indexOf(idept) >= 0); });
+        return msEq(cat, r.cat || '') && msEq(st, r.status || '') && msSub(idept, r.respDept || ''); });
     }
     if (type === '风险预警底单') return visRisks();
     if (type === '人员名册底单') {
@@ -2253,7 +2421,7 @@
   function multiSelectFilters() {
     /* 面板里勾一项就存一项、重画一次；MS_OPEN 让重画后面板还开着。
        点到面板外面直接收起，不走 render()，免得踩到正开着的弹窗。 */
-    if (!window.pgProgress || !window.pgCost || !window.pgStaff || !window.viewRows) return;
+    if (!window.pgProgress || !window.pgCost || !window.pgStaff || !window.pgIssues || !window.viewRows) return;
     injectMselCss();
     window.mselToggle = function (ev, k) {
       if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -2291,7 +2459,60 @@
     window.pgProgress = function () { return cleanHTML(multiProgress()); };
     window.pgCost = function () { return cleanHTML(multiCost()); };
     window.pgStaff = function () { return cleanHTML(multiStaff()); };
+    window.pgIssues = function () { return cleanHTML(multiIssues()); };
     window.viewRows = multiViewRows;
+  }
+
+  /* ---------- 13. 问题闭环：月份归一 + 进度与状态对齐 ---------- */
+
+  /* 底单里的月份是从 Excel 另存 CSV 出来的：Excel 把「2026-08」当日期解析，导出时按自己
+     的区域格式写回文本，同一列里就混进了 26-Aug / 26-9月 / 25-Oct 好几种写法。看板判逾期
+     是 `targetYm < cur` 的字符串比较，'26-9月' < '2026-08' 为假 —— 那一行的逾期判定直接
+     失效，界面上看不出任何异常。实测库里 50 行的提出月全是这种写法。
+
+     归一：认得出的写法写成 YYYY-MM，认不出的原样留着 —— 宁可显示得怪，也不猜一个月份
+     写进底单。载入时归一一次（显示用），导入落库前再归一一次：源文件就是这么写的，
+     不在入口拦下来，下次导入又把它写回库。 */
+  var MONTH_EN = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+  function ymText(year, month) {
+    return (year >= 1900 && year <= 2999 && month >= 1 && month <= 12)
+      ? year + '-' + (month < 10 ? '0' : '') + month : '';
+  }
+
+  function normYm(text) {
+    var s = String(text == null ? '' : text).trim();
+    if (!s) return '';
+    var m = /^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*月?/.exec(s);      // 2026-08 / 2026年8月 / 2026-08-15
+    if (m) return ymText(+m[1], +m[2]) || s;
+    m = /^(\d{2})\s*[-/.]\s*(\d{1,2})\s*月?$/.exec(s);           // 26-8 / 26-9月
+    if (m) return ymText(2000 + +m[1], +m[2]) || s;
+    m = /^(\d{2})\s*[-/.]?\s*([A-Za-z]{3})/.exec(s);             // 26-Aug / 26Aug
+    if (m) return ymText(2000 + +m[1], MONTH_EN[m[2].toLowerCase()]) || s;
+    m = /^([A-Za-z]{3})[a-z]*\s*[-/.]?\s*(\d{2,4})$/.exec(s);    // Aug-26 / Aug 2026
+    if (m) return ymText(+m[2] < 100 ? 2000 + +m[2] : +m[2], MONTH_EN[m[1].toLowerCase()]) || s;
+    return s;
+  }
+
+  /* 进度 100% 就是干完了（2026-09-18 定）。只往「已闭环」一个方向改：拿「已闭环」反推
+     100% 不成立 —— 带百分号的进度在导入时会被 num() 判成 null，那不是「没进度」。
+     「已完成」和「已闭环」是同一件事的两种写法，底单里两种都有，一并归到「已闭环」：
+     看板的闭环率只认后者，留着「已完成」它就是永远漏网的那一条。 */
+  function normIssue(row) {
+    if (!row) return row;
+    var raise = normYm(row.raiseYm), target = normYm(row.targetYm);
+    if (raise) row.raiseYm = raise;
+    if (target) row.targetYm = target;
+    var prog = window.num ? window.num(row.prog) : null;
+    if (row.status !== '已闭环' && ((prog != null && prog >= 100) || row.status === '已完成')) {
+      row.status = '已闭环';
+    }
+    return row;
+  }
+
+  function normalizeIssueData() {
+    var rows = (window.D || {}).issues;
+    if (Array.isArray(rows)) rows.forEach(normIssue);
   }
 
   preload();
@@ -2303,6 +2524,7 @@
     buildChat();
     guardModalRepaint();
     fixGoalCompletion();
+    normalizeIssueData();
     fixStaleHints();
     fixScopeDeadEnd();
     lockMonthlyFields();

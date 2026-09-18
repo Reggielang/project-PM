@@ -77,6 +77,7 @@ SCHEMA_STATEMENTS = (
       `acted_at` VARCHAR(32) NULL,
       `action` VARCHAR(64) NOT NULL,
       `detail` TEXT NULL,
+      `page` VARCHAR(32) NULL,
       `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (`id`),
       KEY `idx_board_log_user` (`user_id`, `id`)
@@ -198,6 +199,13 @@ def ensure_schema() -> None:
             if "finished" not in {row["Field"] for row in cur.fetchall()}:
                 cur.execute(
                     "ALTER TABLE `board_ai_call_log` ADD COLUMN `finished` TINYINT(1) NOT NULL DEFAULT 0"
+                )
+            # 操作日志记下改动发生在哪个页面：底单名只在导入/导出时出现在详情里，
+            # 编辑类操作光看详情看不出是在哪一页动的。老记录留 NULL，前端显示「—」。
+            cur.execute("SHOW COLUMNS FROM `board_action_log`")
+            if "page" not in {row["Field"] for row in cur.fetchall()}:
+                cur.execute(
+                    "ALTER TABLE `board_action_log` ADD COLUMN `page` VARCHAR(32) NULL"
                 )
         conn.commit()
     finally:
@@ -797,7 +805,7 @@ def fetch_action_log(
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT `acted_at`, `actor_name`, `action`, `detail` FROM `board_action_log` "
+                "SELECT `acted_at`, `actor_name`, `action`, `detail`, `page` FROM `board_action_log` "
                 "WHERE " + where + " ORDER BY `id` DESC LIMIT %s",
                 tuple(params + [int(limit)]),
             )
@@ -805,7 +813,8 @@ def fetch_action_log(
     finally:
         conn.close()
     return [
-        {"t": row["acted_at"] or "", "who": row["actor_name"] or "", "act": row["action"], "det": row["detail"] or ""}
+        {"t": row["acted_at"] or "", "who": row["actor_name"] or "", "act": row["action"],
+         "det": row["detail"] or "", "pg": row["page"] or ""}
         for row in reversed(records)
     ]
 
@@ -820,6 +829,7 @@ def append_action_log(user_id: str, entries: list[dict[str, Any]]) -> int:
             str(entry.get("t") or "")[:32],
             str(entry.get("act") or "")[:64],
             str(entry.get("det") or ""),
+            str(entry.get("pg") or "")[:32] or None,
         )
         for entry in entries
     ]
@@ -828,7 +838,8 @@ def append_action_log(user_id: str, entries: list[dict[str, Any]]) -> int:
         with conn.cursor() as cur:
             cur.executemany(
                 "INSERT INTO `board_action_log` "
-                "(`user_id`, `actor_name`, `acted_at`, `action`, `detail`) VALUES (%s, %s, %s, %s, %s)",
+                "(`user_id`, `actor_name`, `acted_at`, `action`, `detail`, `page`) "
+                "VALUES (%s, %s, %s, %s, %s, %s)",
                 rows,
             )
         conn.commit()
