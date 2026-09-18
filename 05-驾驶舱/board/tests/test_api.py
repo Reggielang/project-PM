@@ -232,6 +232,42 @@ def test_board_page_injects_the_bridge_before_the_board_script(client, monkeypat
     assert '"rowKeys"' in html and '"edits"' in html
 
 
+def test_default_month_takes_the_latest_month_in_the_monthly_ledger():
+    """页头的月份下拉撤掉了，截止月由这里定——取错就是全站看错口径。"""
+    data = {
+        "meta": {"asOf": "2026-06"},
+        "monthly": [
+            {"code": "A", "ym": "2026-07"},
+            {"code": "B", "ym": "2026-08"},
+            {"code": "C", "ym": "2026-07"},
+        ],
+    }
+    assert routes_board._latest_month(data) == "2026-08"
+
+
+def test_default_month_ignores_rows_without_a_month():
+    """19:06 那次导入就是 ym 全空——不能让空值把截止月顶成空字符串。"""
+    data = {
+        "meta": {"asOf": "2026-06"},
+        "monthly": [{"code": "A", "ym": ""}, {"code": "B", "ym": None}, {"code": "C", "ym": "2026-08"}],
+    }
+    assert routes_board._latest_month(data) == "2026-08"
+
+
+def test_default_month_falls_back_to_meta_when_no_monthly_rows():
+    """还没导过月度支出时退回内置数据的成本截止月，不能是空的。"""
+    assert routes_board._latest_month({"meta": {"asOf": "2026-06"}, "monthly": []}) == "2026-06"
+    assert routes_board._latest_month({}) == ""
+
+
+def test_board_page_ships_the_default_month(client, monkeypatch):
+    """桥接层跑在 window.__DATA__ 之前，读不到 D.monthly，只能靠服务端下发这个值。"""
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
+    _use_board_payload(monkeypatch)
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    assert '"defaultMonth"' in client.get("/").text
+
+
 def test_bridge_script_is_served(client, monkeypatch):
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
     response = client.get("/static/bridge.js")
