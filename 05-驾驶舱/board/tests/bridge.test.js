@@ -269,21 +269,41 @@ test('日志只补发新增条目', () => {
   assert.strictEqual(body.entries[0].act, '编辑项目');
 });
 
-test('日志的操作人改写成登录人姓名，本地那份一起改', () => {
-  const { storage, calls } = makeEnv(clone(BASE));
-  storage.setItem('pmc_log', JSON.stringify([
-    { act: '登录', who: '科室主任/化学研究一室' },
-    { act: '编辑项目', who: '科室主任/化学研究一室' },
-  ]));
+test('本次会话新写的日志，操作人改成登录人姓名', () => {
+  /* 看板的 log() 填的是「科室主任/化学研究一室」这种角色串，服务端不校验这一列。 */
+  const { storage, calls } = makeEnv(clone(BASE));   // 预载的 log 是 1 条
+  const log = JSON.parse(storage.getItem('pmc_log'));
+  log.push({ act: '编辑项目', who: '科室主任/化学研究一室' });
+  storage.setItem('pmc_log', JSON.stringify(log));
   const body = calls.filter((c) => c.url === '/api/log')[0].body;
+  assert.strictEqual(body.entries.length, 1, '只补发新增的那条');
   assert.strictEqual(body.entries[0].who, '管静', '发给服务端的要是人名');
-  const local = JSON.parse(storage.getItem('pmc_log'));
-  assert.deepStrictEqual(local.map((x) => x.who), ['管静', '管静'], '日志页读的是本地这份');
+  assert.strictEqual(JSON.parse(storage.getItem('pmc_log'))[1].who, '管静', '日志页读的是本地这份');
 });
 
-test('装载时就把库里已有的日志条目改写掉，不用等下一次写日志', () => {
-  const env = makeEnv(clone(BASE));
-  assert.strictEqual(JSON.parse(env.storage.getItem('pmc_log'))[0].who, '管静');
+test('服务端下发的日志原样保留——别人的操作不能记到我头上', () => {
+  /* 日志按可见范围下发之后，里面本来就有别人的记录。一律改写成登录人姓名，
+     就成了「谁看都是谁干的」——实测吴明蓉改的两行在罗洪浪的日志页上显示成罗洪浪。 */
+  const data = clone(BASE);
+  data.log = [
+    { act: '编辑项目信息', who: '吴明蓉', det: 'GO086-1：修改 1 个字段' },
+    { act: '导入底单', who: '胡和平', det: '成本底单' },
+  ];
+  const env = makeEnv(data);
+  const local = JSON.parse(env.storage.getItem('pmc_log'));
+  assert.deepStrictEqual(local.map((x) => x.who), ['吴明蓉', '胡和平'], '服务端给谁就是谁');
+});
+
+test('接着写新日志时，前面别人的记录仍然不动', () => {
+  const data = clone(BASE);
+  data.log = [{ act: '编辑项目信息', who: '吴明蓉' }];
+  const env = makeEnv(data);
+  const log = JSON.parse(env.storage.getItem('pmc_log'));
+  log.push({ act: '新增问题', who: '科室主任/化学研究一室' });
+  env.storage.setItem('pmc_log', JSON.stringify(log));
+  assert.deepStrictEqual(
+    JSON.parse(env.storage.getItem('pmc_log')).map((x) => x.who),
+    ['吴明蓉', '管静'], '只有新写的那条改成登录人');
 });
 
 test('拿不到姓名时不改日志原值，不写空', () => {

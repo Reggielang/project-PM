@@ -215,12 +215,17 @@
   function relabelLog(raw) {
     /* 看板的 log() 填的是 `S.role + '/' + (person 或 dept)`，操作人一列存下来是
        「科室主任/化学研究一室」这种角色串。服务端不校验这一列，改写只能在这儿做。
-       日志页和导出的填报日志都读本地这份，所以要连着本地一起改。 */
+       日志页和导出的填报日志都读本地这份，所以要连着本地一起改。
+
+       **只改本次会话新写的那几条**（下标 >= lastLogCount）。服务端下发的那些已经带着
+       正确的操作人姓名了，从「日志按可见范围下发」之后它们还包含别人的记录——
+       一律改写就会把所有人的操作都记到当前登录人头上（实测：吴明蓉改的两行
+       在罗洪浪的日志页上显示成罗洪浪）。 */
     if (!BOOT.displayName) return raw;      // 拿不到姓名就保持原样，别写空
     var entries = parse(raw, null);
     if (!entries || !entries.length) return raw;
-    return JSON.stringify(entries.map(function (entry) {
-      return Object.assign({}, entry, { who: BOOT.displayName });
+    return JSON.stringify(entries.map(function (entry, index) {
+      return index < lastLogCount ? entry : Object.assign({}, entry, { who: BOOT.displayName });
     }));
   }
 
