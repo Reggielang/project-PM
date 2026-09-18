@@ -1341,8 +1341,10 @@ function issCols(cur) {
     { k: 'prog', t: '进度', cls: 'num', r: function (r) { return r.prog == null ? '<span class="muted">—</span>' : bar(r.prog) + ' ' + pc(r.prog, 0); } },
     { k: 'status', t: '状态', cls: 'ctr', r: function (r) { return stTag(r.status); } },
     /* 放在最后：这一列是整段文字，摆在中间会把前面几列挤窄。空值给「暂无反馈」，
-       跟详情弹窗里的说法一致，免得让人以为是加载失败。 */
-    { k: 'detail', t: '进度详情', r: function (r) { return r.detail ? '<span class="el2" title="' + esc(r.detail) + '">' + esc(r.detail) + '</span>' : '<span class="muted">暂无反馈</span>'; } }
+       跟详情弹窗里的说法一致，免得让人以为是加载失败。
+       别套 .el2：那是 nowrap + max-width:560px，在自动布局的表里这一格的 min-content
+       就是那 560px，浏览器只能从没有定宽的「问题描述」身上抠，把整列压成一个字宽。 */
+    { k: 'detail', t: '进度详情', r: function (r) { return r.detail ? esc(r.detail) : '<span class="muted">暂无反馈</span>'; } }
   ];
 }
 function issDrill(title, list) {

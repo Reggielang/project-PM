@@ -1582,8 +1582,13 @@
 
   function widenIssueDesc() {
     /* 看板给问题描述套了 .el2（定宽 + 省略号），60 多条问题里大半看不全，
-       列一多还挤出横向滚动条。改成定宽表格 + 描述列换行：
-       表格宽度由 table-layout:fixed 锁死，横向就不会再溢出。 */
+       列一多还挤出横向滚动条。改成定宽表格 + 描述列换行。
+
+       注意 'th{width}' 在这里只是首选宽度，锁不死：上面那条 table-layout:fixed 匹配
+       '<div class="tw">'，而 tbl() 输出的是 '<div class="tw" data-tbl="iss">'，
+       一直没挂上，表走的是自动布局。所以哪一列的内容不能断行，它就能反过来把别的列
+       挤没——进度详情列套过一次 .el2（nowrap + max-width:560px），问题描述当场被压成
+       一个字宽。凡是整段文字的列，都必须给换行规则。 */
     var nativeCols = window.issCols;
     if (!nativeCols) return;
     window.issCols = function (cur) {
@@ -1607,14 +1612,17 @@
 
     var style = document.createElement('style');
     style.textContent = [
-      /* .tw-iss 由桥接层包装 tbl() 时打上，只有问题台账那张表有。 */
+      /* 下面这条目前打不上（见上面的说明），留着是为了哪天把 tbl() 的标记修对时，
+         问题台账能直接吃上。 */
       '.tw-iss table{table-layout:fixed}',
-      'th.iw-desc,td.iw-desc{white-space:normal;word-break:break-word;line-height:1.55}',
+      'th.iw-desc,td.iw-desc,th.iw-detail,td.iw-detail{white-space:normal;word-break:break-word;line-height:1.55}',
       'th.iw-respDept,td.iw-respDept,th.iw-resp,td.iw-resp{white-space:normal;word-break:break-word}',
       'th.iw-prio{width:62px} th.iw-cat{width:74px} th.iw-code{width:76px}',
       'th.iw-respDept{width:132px} th.iw-resp{width:104px}',
       'th.iw-raiseYm{width:78px} th.iw-targetYm{width:84px}',
-      'th.iw-prog{width:96px} th.iw-status{width:74px}'
+      'th.iw-prog{width:96px} th.iw-status{width:74px}',
+      /* 详情列给个首选宽度，剩下的才留给问题描述那一列。 */
+      'th.iw-detail{width:240px}'
     ].join('\n');
     document.head.appendChild(style);
   }
