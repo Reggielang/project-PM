@@ -346,15 +346,15 @@ function chDonut(data, o) {
   return sv(sz, sz, g, 'style="margin:0 auto"') + lg;
 }
 function chGauge(v, o) {
-  o = o || {}; var w = o.w || 200, h = 116, cx = w / 2, cy = 96, r = 74;
+  o = o || {}; var w = o.w || 200, h = 124, cx = w / 2, cy = 96, r = 74;
   v = clamp(num(v) || 0, 0, o.max || 100); var mx = o.max || 100;
   function pt(f) { var a = Math.PI * (1 - f); return [cx + r * Math.cos(a), cy - r * Math.sin(a)]; }
   var a0 = pt(0), a1 = pt(1), av = pt(v / mx);
   var g = '<path d="M' + a0[0] + ' ' + a0[1] + ' A' + r + ' ' + r + ' 0 0 1 ' + a1[0] + ' ' + a1[1] + '" fill="none" stroke="#e8eff7" stroke-width="13" stroke-linecap="round"/>';
   var col = o.color || (v / mx >= .9 ? '#d9534f' : v / mx >= .7 ? '#e8a33d' : '#2e9e6b');
-  g += '<path d="M' + a0[0] + ' ' + a0[1] + ' A' + r + ' ' + r + ' 0 ' + (v / mx > .5 ? 1 : 0) + ' 1 ' + av[0] + ' ' + av[1] + '" fill="none" stroke="' + col + '" stroke-width="13" stroke-linecap="round"/>';
+  g += '<path d="M' + a0[0] + ' ' + a0[1] + ' A' + r + ' ' + r + ' 0 0 1 ' + av[0] + ' ' + av[1] + '" fill="none" stroke="' + col + '" stroke-width="13" stroke-linecap="round"/>';
   g += txt(cx, cy - 12, (o.fmt ? o.fmt(v) : v.toFixed(1) + '%'), { fs: 22, fill: col, fw: 700 });
-  g += txt(cx, cy + 6, o.label || '', { fs: 11 });
+  g += txt(cx, cy + 20, o.label || '', { fs: 11 });
   return sv(w, h, g, 'style="margin:0 auto"');
 }
 function chBubble(pts, o) {

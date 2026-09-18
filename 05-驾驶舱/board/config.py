@@ -72,6 +72,11 @@ BOARD_PERMISSION_CACHE_SECONDS = max(
     0, int(os.environ.get("BOARD_PERMISSION_CACHE_SECONDS", "60"))
 )
 
+# ---- 日志 ----
+# root logger 默认没有 handler、阈值是 WARNING，全项目的 LOGGER.info 一条都出不来；
+# uvicorn 只配置自己那几个 logger，不管 root。入口 api/main.py 按这个级别配一次。
+BOARD_LOG_LEVEL = os.environ.get("BOARD_LOG_LEVEL", "INFO").strip().upper()
+
 # ---- 私有化大模型（AI 分析）----
 # 只在内网调用，配置留在服务端：模型服务不返回 CORS 头，浏览器直连发不出去；
 # 而且地址与 key 不该交给每个访问者。前端只调 /api/ai/analyze。
