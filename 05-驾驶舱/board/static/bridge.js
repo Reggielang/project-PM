@@ -1,12 +1,17 @@
 /* 驾驶舱服务端桥接层。
  *
- * 看板 HTML 一个字未改；这里做六件事：
+ * 看板 HTML 一个字未改；这里做十一件事：
  *   1. 预载：把服务端的状态写进 localStorage，让看板顶层初始化直接读到正确数据；
  *   2. 拦截：包装 localStorage.setItem，把写入同步到后端；
  *   3. 后置：按宜搭权限位覆盖 isAll/canEdit/canDirect，身份类展示（页头、批示人 / 反馈人、日志操作人）统一成登录人；
  *   4. AI 分析面板：改走服务端代理；渲染只读缓存，只有「重新分析」才调模型；
  *   5. AI 对话抽屉：页头右上角那颗按钮 + SSE 流式问答；
- *   6. 问题台账：描述列换行展示，去掉横向滚动条。
+ *   6. 问题台账：描述列换行展示，去掉横向滚动条；
+ *   7. 支出列取自月度累计支出底单时置灰，避免手填被静默顶掉；
+ *   8. 问题 / 风险可以删除一行（软删除）；
+ *   9. 导入前校验：底单类型选错、或缺列，先拦下来；
+ *  10. 月度支出改成「每月导当月投入、服务端加和落库」，成本底单下架；
+ *  11. 年度目标的「完成」判定不再受财务截止月约束。
  *
  * 顺序很关键：看板顶层有 `JSON.parse(localStorage.getItem(LSK))` 这类同步初始化，
  * 所以预载必须发生在看板脚本之前；而函数覆盖要发生在它之后（函数声明会提升）。
@@ -252,7 +257,15 @@
       lastImport = null;
     }
     put('/api/datasets/' + encodeURIComponent(name), body).then(function (result) {
-      notify('已保存到服务器：' + name + ' ' + result.rows + ' 行');
+      var done = '已保存到服务器：' + name + ' ' + result.rows + ' 行';
+      if (result.spend) {
+        /* 服务端按月度投入重算了项目支出并落库，浏览器里这份 D.projects 已经是旧的。
+           不刷新的话页面显示的还是导入前的金额，看着就像「导入没生效」。 */
+        notify(done + '；已重算 ' + result.spend.projects + ' 个项目的支出，正在刷新页面…');
+        setTimeout(function () { location.reload(); }, 2500);
+        return;
+      }
+      notify(done);
     });
   }
 
@@ -298,22 +311,6 @@
     input.readOnly = true;
     input.title = '取自钉钉登录身份，不可修改';
     return input;
-  }
-
-  var COST_DATASET = '成本底单';
-  /* 成本底单除项目代码外就这四列，见看板的 IMPMAP['成本底单']。 */
-  var COST_FIELDS = ['totB', 'totS', 'yrB', 'yrS'];
-
-  function alignCost(rows) {
-    var projects = {};
-    ((window.D || {}).projects || []).forEach(function (item) { projects[item.code] = item; });
-    return rows.map(function (row) {
-      var source = projects[row.code];
-      if (!source) return row;      // 成本底单里更细的成本代码（CR287、MT002-1 这类）原样保留
-      var merged = Object.assign({}, row);
-      COST_FIELDS.forEach(function (field) { merged[field] = source[field]; });
-      return merged;
-    });
   }
 
   function applyPermissions() {
@@ -405,18 +402,6 @@
           html = html.replace('<div class="tw">', '<div class="tw tw-iss">');
         }
         return html;
-      };
-    }
-
-    var nativeCsvForType = window.csvForType;
-    if (nativeCsvForType) {
-      window.csvForType = function (type, rows) {
-        /* 成本底单和项目主数据底单各存了一份金额，口径定为项目主数据为准。
-           库里的历史缺口已由 scripts/sync_cost_from_projects.py 补齐，但双击编辑
-           改的是编辑覆盖层（只落 D.projects）、导入项目主数据换的也只有 D.projects，
-           成本底单那份不会跟着动——所以导出时按项目代码再对齐一次，两张表才不会又岔开。 */
-        if (type === COST_DATASET) rows = alignCost(rows || (window.D || {}).cost || []);
-        return nativeCsvForType.call(this, type, rows);
       };
     }
 
@@ -1272,6 +1257,93 @@
     });
   }
 
+  /* ---------- 10. 月度支出：每月导当月投入，服务端加和 ---------- */
+
+  /* 口径 2026-09-18 改定。原来是这样的：月度底单存累计数（年度累计 / 项目累计），
+     页面每次加载跑 applyMonthly() 取当月那一行盖到项目上——**只改内存不落库**。
+     直接查底单表、走接口、AI 读到的都还是上一轮的数，和页面对不上。
+
+     现在：底单每行 = 某项目某月的**当月投入**；年度支出、项目累计支出由服务端加和
+     （data/spend.py），导入时就写回 projects。前端不再算，只负责别把旧口径的文件导进来。 */
+
+  var MONTHLY_TYPE = '月度累计支出底单';
+  var LEGACY_MONTHLY_COLS = ['年度累计支出(万元)', '项目累计支出(万元)'];
+  var COST_TYPE = '成本底单';
+
+  function monthsInCsv(text) {
+    /* 只看月份那一列，够判断这次导入会盖掉哪几个月。 */
+    if (!window.parseCSV) return [];
+    var rows = window.parseCSV(String(text || ''));
+    if (rows.length < 2) return [];
+    var at = rows[0].map(window.normHdr).indexOf(window.normHdr('月份(YYYY-MM)'));
+    if (at < 0) return [];
+    var seen = {};
+    rows.slice(1).forEach(function (row) {
+      var ym = String(row[at] == null ? '' : row[at]).trim();
+      if (ym) seen[ym] = (seen[ym] || 0) + 1;
+    });
+    return Object.keys(seen).sort().map(function (ym) { return { ym: ym, rows: seen[ym] }; });
+  }
+
+  function overwriteWarning(type, text) {
+    /* 月度底单按 项目代码 + 月份 覆盖。导 9 月不会碰 8 月，但把月份填错、
+       或者拿旧模板重导，就会静默盖掉那个月已有的数——年度支出是各月加起来的，
+       盖错一个月，总数就少一截，页面上看不出来。 */
+    if (type !== MONTHLY_TYPE) return null;
+    var coming = monthsInCsv(text);
+    if (!coming.length) return null;
+    var have = {};
+    ((window.D || {}).monthly || []).forEach(function (row) {
+      if (row.ym) have[row.ym] = (have[row.ym] || 0) + 1;
+    });
+    var hit = coming.filter(function (item) { return have[item.ym]; });
+    if (!hit.length) return null;
+    return hit.map(function (item) {
+      return item.ym + '（库里 ' + have[item.ym] + ' 行，文件里 ' + item.rows + ' 行）';
+    });
+  }
+
+  function retypeMonthlyColumns() {
+    var cfg = (window.IMPMAP || {})[MONTHLY_TYPE];
+    if (!cfg) return;
+    /* 重建而不是改键：这个对象的键序就是导出的列序。 */
+    cfg.m = { '项目代码': 'code', '月份(YYYY-MM)': 'ym', '本月投入(万元)': 'amt' };
+    if (window.NUMF) window.NUMF.amt = 1;      // 不登记就会当字符串存进去
+  }
+
+  function retireCostLedger() {
+    /* 成本底单页面上没有任何地方读它（只有数据中心统计行数），值全是从项目主数据
+       现算的。下架入口，库里 201 行保留不动——里面的期初已经搬进项目主数据了。 */
+    if (window.IMPMAP) delete window.IMPMAP[COST_TYPE];
+  }
+
+  function stopClientSideMonthly() {
+    /* 加和搬到服务端之后，这个函数再跑就是拿旧口径的字段去盖服务端算好的值。
+       月度行现在没有 cum/tcum，它其实什么也盖不动，但留着会让人以为前端还在算。 */
+    window.applyMonthly = function () {};
+  }
+
+  function legacyMonthlyFile(header) {
+    /* 老文件给的是累计数。按当月投入加和的话，一份 1-8 月累计会被当成「8 月一个月花的」，
+       年度支出直接翻好几倍——静默、且差一个量级，必须挡死。
+
+       不看用户选了哪张底单：2026-09-17 那次事故就是把月度文件导进了项目主数据，
+       所以按文件自身的特征判。项目主数据也有「项目累计支出(万元)」这一列，因此要两列
+       都在、而且总列数很少才算命中——21 列的项目主数据文件不会被误伤。 */
+    if (header.length > 6) return '';
+    var seen = {};
+    header.forEach(function (col) { seen[col] = 1; });
+    var hit = LEGACY_MONTHLY_COLS.filter(function (col) { return seen[window.normHdr(col)]; });
+    if (hit.length < LEGACY_MONTHLY_COLS.length) return '';
+    return '这份文件是<b>累计口径</b>的老格式月度支出（有「' + esc(hit.join('」「')) + '」列）。' +
+      '<div class="ph2">现在要的是什么</div><div class="plist">' +
+      '每月导一次<b>当月投入</b>：项目代码 ｜ 月份(YYYY-MM) ｜ 本月投入(万元)<br>' +
+      '年度支出和项目累计支出由服务端把各月加起来，不用再给累计数。</div>' +
+      '<div class="hint" style="margin-top:12px">直接导进去的话，一份「1-8月累计」会被当成' +
+      '「8月一个月花的」，年度支出会翻好几倍，而且不会报错。' +
+      '在「' + esc(MONTHLY_TYPE) + '」上点「下载全量数据」就能看到新格式。</div>';
+  }
+
   /* ---------- 6. 问题台账：描述列换行展示 ---------- */
 
   var STALE_HINTS = [
@@ -1282,8 +1354,23 @@
       to: '修改即时保存到服务器，所有人可见；原始底单保留，误改可再填一次改回来。'
     },
     {
+      /* 口径改了：底单存当月投入，年度/累计由服务端加和。 */
+      from: '<b>月度累计支出</b>用「月度累计支出底单」，按 项目代码 + 月份 导入，切到对应月份即生效。',
+      to: '<b>月度支出</b>每月导一次「本月投入」（项目代码 ｜ 月份 ｜ 本月投入），' +
+        '年度支出与项目累计支出由服务端把各月加起来算，导完即生效。'
+    },
+    {
       from: '导入只影响本机浏览器，不改动原始底单文件。',
       to: '导入会整表覆盖服务器上的底单，所有人可见；覆盖前系统自动留一份快照可回退。'
+    },
+    {
+      /* 编辑年度目标那个「状态」下拉是只写不读的：全站的表格与统计都用
+         `实际完成日 + 计划完成日` 推「达成情况」，g.status 在看板脚本里只被这个下拉
+         自己读一次（回显选中项），此外只进底单导出。不写明白的话，选了「滞后完成」
+         保存、表格里却显示「逾期」，看上去就像没存上——用户就是这么问的。 */
+      from: '清空实际完成日即视为未完成。',
+      to: '清空实际完成日即视为未完成。表格里的「达成情况」由 计划完成日 + 实际完成日 推出；'
+        + '这里的「状态」只写进底单导出，不影响表格与统计。'
     }
   ];
 
@@ -1366,9 +1453,14 @@
      甘特图上那句「截止 X」不动：那是红虚线的标注，属于图上的标尺，不是重复报日期。 */
   var ASOF_SUB = /<div class="sub">截止 [0-9]{4}-[0-9]{2}(（成本）[/] ?[0-9]{4}-[0-9]{2}（进度）)?<[/]div>/g;
 
+  /* 成本底单下架：导入下拉是 Object.keys(IMPMAP) 生成的，删掉键就没了；
+     但数据中心的底单清单和导出按钮是写死的字符串，只能在出口摘。 */
+  var COST_ROW = /<tr[^>]*>(?:(?!<[/]tr>)[\s\S])*?成本底单(?:(?!<[/]tr>)[\s\S])*?<[/]tr>/g;
+  var COST_EXPORT = /<button[^>]*expCsv\('cost'\)[^>]*>[^<]*<[/]button>\s*/g;
+
   function cleanHTML(html) {
     if (typeof html !== 'string') return html;
-    html = html.replace(ASOF_SUB, '');
+    html = html.replace(ASOF_SUB, '').replace(COST_ROW, '').replace(COST_EXPORT, '');
     html = fixWording(html);
     STALE_HINTS.forEach(function (hint) { html = html.split(hint.from).join(hint.to); });
     DROP_BUTTONS.forEach(function (label) {
@@ -1377,27 +1469,30 @@
     return html;
   }
 
-  /* ---------- 7. 支出列取自月度累计支出底单时置灰 ---------- */
+  /* ---------- 7. 支出两列置灰：值由服务端加和得出 ---------- */
 
-  /* 看板 boot() 的顺序是 applyEdits() 之后紧跟 applyMonthly()，后者会用
-     月度累计支出底单覆盖项目的支出：
-         ym 等于当前截止月 且 项目代码对得上 且 cum 非空  -> 覆盖「年度支出」
-         同上但 tcum 非空                                -> 覆盖「项目累计支出」
-     也就是说这两格手填进去，只要该项目当月在月度底单里有数，下次加载就被顶掉，
-     而且不报错、不提示。两列各自独立判定，所以置灰也按格来，不一刀切：
-     月度底单里没这个项目（或该列为空）的，照旧可以手填。 */
-  var MONTHLY_FIELDS = [
-    { id: 'ep_yrS', column: 'cum', label: '年度支出' },
-    { id: 'ep_totS', column: 'tcum', label: '项目累计支出' }
+  /* 「年度支出」「项目累计支出」现在是服务端按月度投入算出来写进底单的（data/spend.py），
+     手填进去，下次导月度支出就被重算顶掉，而且不报错、不提示。所以只要这个项目在月度
+     底单里有行，这两格一律置灰；一行都没有的项目（AM059-A 这种）照旧能手填。 */
+  var SPEND_FIELDS = [
+    { id: 'ep_yrS', label: '年度支出' },
+    { id: 'ep_totS', label: '项目累计支出' }
   ];
 
-  function monthlyRowOf(code) {
-    var asOf = (window.S || {}).asOf;
+  /* 项目主数据把两个立项合成一个代码，月度底单按财务的成本代码分开记。
+     和服务端 data/spend.py 的 MERGED_CODES 是同一张表，改一处要改两处。 */
+  var MERGED_CODES = {
+    'CR287/CA288': ['CR287', 'CA288'],
+    'MT002-2/3': ['MT002-2', 'MT002-3']
+  };
+
+  function hasMonthlyRow(code) {
+    var codes = MERGED_CODES[code] || [code];
     var rows = (window.D || {}).monthly || [];
     for (var i = 0; i < rows.length; i++) {
-      if (rows[i].ym === asOf && rows[i].code === code) return rows[i];
+      if (codes.indexOf(rows[i].code) >= 0) return true;
     }
-    return null;
+    return false;
   }
 
   function lockMonthlyFields() {
@@ -1405,21 +1500,19 @@
     if (!native) return;
     window.editProject = function (code) {
       var result = native.apply(this, arguments);
-      var row = monthlyRowOf(code);
-      if (!row) return result;
-      MONTHLY_FIELDS.forEach(function (field) {
-        if (row[field.column] == null) return;      // 这一列没数，这一格照旧能填
+      if (!hasMonthlyRow(code)) return result;
+      SPEND_FIELDS.forEach(function (field) {
         var input = document.getElementById(field.id);
         if (!input) return;
         input.readOnly = true;
         input.style.cssText += ';background:#eef2f6;color:#6b7c8f;cursor:not-allowed';
-        input.title = '取自「月度累计支出底单」' + (window.S || {}).asOf + '，在这里改了下次加载会被顶掉';
+        input.title = '由服务端按月度支出底单的各月投入加和得出，在这里改了下次导入会被重算顶掉';
         var label = input.parentNode;
         if (label && label.insertBefore) {
           var note = document.createElement('span');
           note.className = 'sm muted';
           note.style.marginLeft = '6px';
-          note.textContent = '取自月度累计支出底单';
+          note.textContent = '按月度投入加和';
           label.insertBefore(note, input);
         }
       });
@@ -1514,6 +1607,42 @@
     document.head.appendChild(style);
   }
 
+  /* ---------- 11. 年度目标的「完成」判定 ---------- */
+
+  /* 看板原来判「完成」要求 实际完成日 ≤ 截止月最后一天：
+
+         done(g) = g.fin && new Date(g.fin) <= asOfEnd()
+
+     截止月自第 10 节起钉死在月度累计支出底单的最新月份，而投入底单永远比进度晚报一个月。
+     于是本月填的完成日，在上个月的截止口径下一律判成「未完成」——页面上的症状就是
+     「保存时提示已保存，再进来还是未完成、日期也不显示」。2026-09-18 实测：HY-2003-A
+     （实际完成 09-13）、MI283（09-30）、FD242-A（09-10）三条都这样，且这三条的完成
+     不计入 KPI 卡的「已完成 / 按期完成」与年度目标达成明细。
+
+     实际完成日是既成事实，不该被财务截止月遮住：填了就算完成（2026-09-18 定）。
+     成本数字与月报的上月/本月/下月窗口仍按截止月走，不动。 */
+
+  /* dueBy() 继续按截止月判，但要修掉它的时区错位：`new Date('2026-08-31')` 按 ISO
+     date-only 规则解析成 UTC 零点（+08:00 下是当天 08:00），而 asOfEnd() 走的是
+     `new Date(y, m, 0)`，本地零点。两者一比，「计划完成日正好是截止月最后一天」就成了
+     「还没到期」，未完成也只显示「进行中」而不是「滞后」（实测 AB300、OZ278）。
+     96 条年度目标里 85 条的计划完成日落在月末，每个月都会踩到几条。 */
+  function localDate(text) {
+    var parts = String(text == null ? '' : text).slice(0, 10).split('-');
+    if (parts.length !== 3) return null;
+    var date = new Date(+parts[0], +parts[1] - 1, +parts[2]);
+    return isNaN(date.getTime()) ? null : date;
+  }
+
+  function fixGoalCompletion() {
+    if (!window.done || !window.asOfEnd) return;
+    window.done = function (g) { return !!(g && g.fin); };
+    window.dueBy = function (g) {
+      var plan = localDate(g && (g.planLast || g.planFirst));
+      return plan ? plan <= window.asOfEnd() : false;
+    };
+  }
+
 
   /* ---------- 9. 导入前校验：底单类型选错就挡下来 ---------- */
 
@@ -1531,14 +1660,15 @@
 
   function matchCounts(header) {
     /* 每张底单有多少列在这份 CSV 里出现了。列名用看板自己的 normHdr 归一。 */
+    var norm = window.normHdr;
     var seen = {};
     header.forEach(function (h) { seen[h] = 1; });
     var out = [];
     Object.keys(window.IMPMAP || {}).forEach(function (type) {
       var cols = Object.keys(window.IMPMAP[type].m);
-      var hit = cols.filter(function (c) { return seen[window.normHdr(c)]; });
+      var hit = cols.filter(function (c) { return seen[norm(c)]; });
       out.push({ type: type, hit: hit.length, total: cols.length, missing: cols.filter(function (c) {
-        return !seen[window.normHdr(c)];
+        return !seen[norm(c)];
       }) });
     });
     return out;
@@ -1552,7 +1682,7 @@
     var mine = counts.filter(function (c) { return c.type === type; })[0];
     if (!mine) return '';
     var better = counts.filter(function (c) { return c.hit > mine.hit; })
-      .sort(function (a, b) { return b.hit - a.hit; });
+      .sort(function (a, b) { return (b.hit - a.hit) || (b.hit / b.total - a.hit / a.total); });
     if (!better.length) return '';
     /* 只在「别的底单严格更像」时才拦。打平不拦——只改几列的部分导入很常见，
        那种 CSV 同时像好几张表，该由人来定。 */
@@ -1581,15 +1711,14 @@
      「列不全」不是「行少」，项目主数据导 3 行 21 列照样清空另外 72 个项目。
 
      主键取自实测的唯一性（括号里是 唯一值/总行数）：
-       projects code(75/75)       cost    code(201/201)      depts   dept(6/6)
+       projects code(75/75)       depts   dept(6/6)          monthly code+ym(214)
        goals    code+srcGoal(96)  tasks   code+ms+work(134)  people  工号(148)
-       issues   code+cat+desc(66) risks   code+type+desc(31) monthly code+ym(214)
+       issues   code+cat+desc(66) risks   code+type+desc(31)
      nodes 没有唯一键，但它本来就不在 IMPMAP 里，不可导入。 */
   var MERGE_KEYS = {
     projects: ['code'],
     goals: ['code', 'srcGoal'],
     tasks: ['code', 'ms', 'work'],
-    cost: ['code'],
     depts: ['dept'],
     people: ['no'],
     issues: ['code', 'cat', 'desc'],
@@ -1658,6 +1787,16 @@
          那一次这里就能拿到正文了。 */
       if (!text || !type || !window.IMPMAP) return nativeImport.apply(this, arguments);
 
+      var stale = legacyMonthlyFile(csvHeader(text));
+      if (stale) {
+        window.modal('底单格式已经变了，未导入', stale);
+        return;
+      }
+
+      var overwrite = overwriteWarning(type, text);
+      if (overwrite && !window.confirm('这份文件会覆盖已有月份的数据：\n' + overwrite.join('\n') +
+        '\n\n年度支出是各月加起来的，盖掉一个月，总数就少一截。\n确定继续吗？')) return;
+
       var blocked = importBlocker(type, text);
       if (blocked) {
         window.modal('底单类型不对，已阻止导入', '<div class="hint">' + blocked + '</div>' +
@@ -1691,7 +1830,6 @@
       var merged = mergeImported(dataset, before, incoming);
       window.D[dataset] = merged.rows;
       if (window.persist) window.persist(dataset);
-      if (dataset === 'monthly' && window.applyMonthly) window.applyMonthly();
       if (window.render) window.render();
       notify('已按主键合并：更新 ' + merged.updated + ' 行，新增 ' + merged.added +
         ' 行，文件里没有的 ' + (merged.rows.length - merged.updated - merged.added) + ' 行保持不变');
@@ -1715,6 +1853,12 @@
     var month = B.defaultMonth || '';
     var foot = document.getElementById('sfAsOf');
     if (foot && month) foot.textContent = month;
+
+    /* 这个月份来自月度累计支出底单，是财务口径；进度类的数据并不按它截止。
+       写「数据截止」会被读成「整个看板的数据只到这个月」。 */
+    var box = document.getElementById('sidefoot');
+    var label = box && box.firstChild;
+    if (label && label.nodeType === 3) label.nodeValue = '财务数据截止 ';
   }
 
   function lockRoleSelector() {
@@ -1761,11 +1905,15 @@
     applyAI();
     buildChat();
     guardModalRepaint();
+    fixGoalCompletion();
     fixStaleHints();
     fixScopeDeadEnd();
     lockMonthlyFields();
     addDeleteButton();
     guardImport();
+    retypeMonthlyColumns();
+    retireCostLedger();
+    stopClientSideMonthly();
     pinLatestMonth();
     widenIssueDesc();
     lockRoleSelector();

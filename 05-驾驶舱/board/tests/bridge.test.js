@@ -1323,57 +1323,29 @@ test('描述里的尖括号照旧转义，换行改造不能顺手开个注入�
   assert.strictEqual(html, '&lt;img src=x&gt;');
 });
 
-/* ---- 成本底单金额对齐项目主数据 ---- */
+/* ---- 成本底单下架 ---- */
 
-function withExport(env, projects, cost) {
-  env.sandbox.D = { projects: projects, cost: cost };
-  env.sandbox.csvForType = (type, rows) => JSON.stringify({ type: type, rows: rows });
-  env.sandbox.__fire('DOMContentLoaded');
-  return () => JSON.parse(env.sandbox.csvForType('成本底单', env.sandbox.D.cost)).rows;
-}
-
-test('导出成本底单时金额列取自项目主数据，两张底单对得上', () => {
+test('成本底单从导入下拉里摘掉', () => {
+  /* 下拉是 Object.keys(IMPMAP) 生成的，删掉键就没了。 */
   const env = makeEnv(clone(BASE));
-  const rows = withExport(env,
-    [{ code: 'HY-2003-A', totB: 1944, totS: 1798.22, yrB: null, yrS: 397.54 }],
-    [{ code: 'HY-2003-A', totB: null, totS: 1798.22, yrB: null, yrS: 397.54 }])();
-  assert.strictEqual(rows[0].totB, 1944, '成本底单缺的立项总预算要从项目主数据补上');
+  env.sandbox.IMPMAP = JSON.parse(JSON.stringify(IMPMAP_REAL));
+  withBoard(env);
+  assert.ok(!('成本底单' in env.sandbox.IMPMAP), Object.keys(env.sandbox.IMPMAP).join(' | '));
+  assert.ok('项目主数据底单' in env.sandbox.IMPMAP, '别的底单不能跟着没了');
 });
 
-test('页面双击改过预算后，导出的成本底单跟着变', () => {
+test('数据中心那张清单和导出按钮里的成本底单也摘掉', () => {
+  /* 这两处是写死的字符串，不在 IMPMAP 里。 */
   const env = makeEnv(clone(BASE));
-  const projects = [{ code: 'FC181', totB: 2801, totS: 4161.92, yrB: 128.38, yrS: 280.02 }];
-  const exported = withExport(env, projects,
-    [{ code: 'FC181', totB: 2801, totS: 4161.92, yrB: 128.38, yrS: 280.02 }]);
-  projects[0].totB = 3200;    /* 编辑覆盖层只落在 D.projects 上 */
-  assert.strictEqual(exported()[0].totB, 3200);
-});
-
-test('成本底单里项目主数据没有的成本代码原样保留', () => {
-  const env = makeEnv(clone(BASE));
-  const rows = withExport(env,
-    [{ code: 'CR287/CA288', totB: 23764.23 }],
-    [{ code: 'CR287', totB: 13976.17, totS: 45.68 }])();
-  assert.strictEqual(rows[0].code, 'CR287');
-  assert.strictEqual(rows[0].totB, 13976.17, '拆分记的成本行不能被合并项目的预算盖掉');
-});
-
-test('其它底单的导出不受影响', () => {
-  const env = makeEnv(clone(BASE));
-  env.sandbox.D = { projects: [{ code: 'A', totB: 1 }], cost: [] };
-  let seen = null;
-  env.sandbox.csvForType = (type, rows) => { seen = rows; return ''; };
-  env.sandbox.__fire('DOMContentLoaded');
-  const original = [{ code: 'A', totB: 999 }];
-  env.sandbox.csvForType('项目主数据底单', original);
-  assert.strictEqual(seen, original, '非成本底单应原样透传');
-});
-
-test('看板数据还没注入时导出不报错', () => {
-  const env = makeEnv(clone(BASE));
-  env.sandbox.csvForType = (type, rows) => JSON.stringify(rows);
-  env.sandbox.__fire('DOMContentLoaded');
-  assert.strictEqual(env.sandbox.csvForType('成本底单'), '[]');
+  env.sandbox.pgData = () => '<table><tr><td>项目主数据底单</td><td>75</td></tr>' +
+    '<tr><td>成本底单</td><td>201</td><td><button>下载模板</button></td></tr></table>' +
+    '<button class="btn gh" onclick="expCsv(\'cost\')">成本底单</button>' +
+    '<button class="btn gh" onclick="expCsv(\'monthly\')">月度累计支出</button>';
+  withBoard(env);
+  const html = env.sandbox.pgData();
+  assert.strictEqual(html.indexOf('成本底单'), -1, html);
+  assert.ok(html.indexOf('项目主数据底单') >= 0, '只摘成本底单那一行');
+  assert.ok(html.indexOf("expCsv('monthly')") >= 0, '别的导出按钮要留着');
 });
 
 async function main() {
@@ -1466,46 +1438,54 @@ function withMonthly(env, monthly, asOf) {
   withBoard(env);
 }
 
-test('当月月度底单里有这个项目时，对应的支出格置灰', () => {
+test('月度底单里有这个项目，两格一起置灰', () => {
+  /* 值是服务端按各月投入加和出来的，手填进去下次导入就被重算顶掉。 */
   const env = makeEnv(clone(BASE));
-  withMonthly(env, [{ ym: '2026-06', code: 'SU083', cum: 147.72, tcum: 2389.78 }]);
+  withMonthly(env, [{ ym: '2026-08', code: 'SU083', amt: 147.72 }]);
   const yrS = fakeInput(env, 'ep_yrS');
   const totS = fakeInput(env, 'ep_totS');
   env.sandbox.editProject('SU083');
   assert.strictEqual(yrS.readOnly, true);
   assert.strictEqual(totS.readOnly, true);
-  assert.ok(yrS.title.indexOf('月度累计支出底单') >= 0, yrS.title);
-  assert.ok(yrS.title.indexOf('下次加载会被顶掉') >= 0, '得说清为什么不让填');
-  assert.strictEqual(yrS.noteText, '取自月度累计支出底单');
+  assert.ok(yrS.title.indexOf('加和') >= 0, yrS.title);
+  assert.ok(yrS.title.indexOf('被重算顶掉') >= 0, '得说清为什么不让填');
+  assert.strictEqual(yrS.noteText, '按月度投入加和');
 });
 
-test('两列各自判定：只有 cum 有数时，只锁年度支出', () => {
+test('哪个月的行都算数——不再只看当前截止月', () => {
+  /* 年度支出是各月加起来的，7 月有数、8 月没数，这一格照样由服务端说了算。 */
   const env = makeEnv(clone(BASE));
-  withMonthly(env, [{ ym: '2026-06', code: 'SU083', cum: 147.72, tcum: null }]);
+  withMonthly(env, [{ ym: '2026-07', code: 'SU083', amt: 147.72 }], '2026-08');
   const yrS = fakeInput(env, 'ep_yrS');
-  const totS = fakeInput(env, 'ep_totS');
   env.sandbox.editProject('SU083');
-  assert.strictEqual(yrS.readOnly, true, 'cum 有数 → 年度支出会被覆盖');
-  assert.strictEqual(totS.readOnly, false, 'tcum 是空的 → 项目累计支出照旧能填');
+  assert.strictEqual(yrS.readOnly, true);
 });
 
-test('月度底单里没有这个项目，或不是当月，就不锁', () => {
+test('合并代码的项目按子代码判定', () => {
+  /* 项目主数据记 CR287/CA288，月度底单按财务的代码分开记。 */
+  const env = makeEnv(clone(BASE));
+  withMonthly(env, [{ ym: '2026-08', code: 'CA288', amt: 70.47 }]);
+  const yrS = fakeInput(env, 'ep_yrS');
+  env.sandbox.editProject('CR287/CA288');
+  assert.strictEqual(yrS.readOnly, true);
+});
+
+test('月度底单里一行都没有的项目照旧能手填', () => {
   for (const monthly of [
-    [{ ym: '2026-06', code: '别的项目', cum: 1, tcum: 2 }],   // 项目对不上
-    [{ ym: '2026-05', code: 'SU083', cum: 1, tcum: 2 }],      // 不是当前截止月
-    [],                                                       // 底单是空的
+    [{ ym: '2026-08', code: '别的项目', amt: 1 }],
+    [],
   ]) {
     const env = makeEnv(clone(BASE));
     withMonthly(env, monthly);
     const yrS = fakeInput(env, 'ep_yrS');
-    env.sandbox.editProject('SU083');
+    env.sandbox.editProject('AM059-A');
     assert.strictEqual(yrS.readOnly, false, JSON.stringify(monthly));
   }
 });
 
 test('置灰用 readOnly 而不是 disabled——saveProject 还要读这一格的值', () => {
   const env = makeEnv(clone(BASE));
-  withMonthly(env, [{ ym: '2026-06', code: 'SU083', cum: 147.72, tcum: 2389.78 }]);
+  withMonthly(env, [{ ym: '2026-08', code: 'SU083', amt: 147.72 }]);
   const yrS = fakeInput(env, 'ep_yrS');
   yrS.value = '147.72';
   env.sandbox.editProject('SU083');
@@ -1539,7 +1519,7 @@ function withImport(env, type, csv) {
   const shown = [];
   const asked = [];
   const state = { native: 0 };
-  env.sandbox.IMPMAP = IMPMAP_REAL;
+  env.sandbox.IMPMAP = JSON.parse(JSON.stringify(IMPMAP_REAL));
   env.sandbox.normHdr = (x) => String(x == null ? '' : x).replace(/\s+/g, '').trim();
   env.sandbox.parseCSV = (text) => text.split(/\r?\n/).map((l) => l.split(','));
   env.sandbox.doImport = () => { state.native += 1; };
@@ -1553,22 +1533,32 @@ function withImport(env, type, csv) {
   return { shown: shown, asked: asked, native: state.native };
 }
 
-test('把月度累计支出底单导进项目主数据底单——就是 2026-09-17 那次事故', () => {
-  /* 事故当天的真实表头：月份那列被人改成了 月份(2026-08)。
-     看板原本只在「一列都对不上」时才拦，这份对上了 项目代码、项目累计支出 两列，于是放行，
-     75 行项目主数据被 217 行月度数据整表覆盖。 */
-  const env = makeEnv(clone(BASE));
+test('累计口径的老月度文件一律挡下，不管选的是哪张底单', () => {
+  /* 两个坑叠在一起：① 2026-09-17 那次是把月度文件导进了项目主数据；
+     ② 口径改成当月投入之后，一份「1-8月累计」会被当成「8月一个月花的」，
+     年度支出翻好几倍还不报错。所以按文件自身的特征判，不看用户选了什么。 */
   const csv = '项目代码,月份(2026-08),年度累计支出(万元),项目累计支出(万元)\nLU172,2026-08,817.78,1058.06';
+  for (const type of ['项目主数据底单', '月度累计支出底单']) {
+    const env = makeEnv(clone(BASE));
+    const r = withImport(env, type, csv);
+    assert.strictEqual(r.native, 0, type + '：必须拦下，一行都不能写');
+    assert.ok(r.shown[0].indexOf('累计口径') >= 0, r.shown[0]);
+    assert.ok(r.shown[0].indexOf('本月投入(万元)') >= 0, '要告诉他现在的格式是什么');
+  }
+});
+
+test('项目主数据自己那列「项目累计支出」不会被误判成老月度文件', () => {
+  /* 项目主数据也有这一列，判据是两列都在 + 列数很少。 */
+  const env = makeEnv(clone(BASE));
+  const csv = '项目代码,项目名称,牵头科室,负责人,立项总预算(万元),项目累计支出(万元),年度预算(万元)\nLU172,注射用芦比替定,化学研究二室,李瑞如,1867.58,1052.39,949.93';
   const r = withImport(env, '项目主数据底单', csv);
-  assert.strictEqual(r.native, 0, '必须拦下，一行都不能写');
-  assert.ok(r.shown[0].indexOf('底单类型不对') >= 0, r.shown[0]);
-  assert.ok(r.shown[0].indexOf('更像「月度累计支出底单」') >= 0, '要指出它更像哪一张');
-  assert.ok(r.shown[0].indexOf('对上 2 / 21 列') >= 0, '要把匹配情况摆出来');
+  assert.deepStrictEqual(r.shown, [], '不能被当成老月度文件挡下');
+  assert.strictEqual(r.asked.length, 1, '21 列只给了 7 列，缺列确认照弹');
 });
 
 test('选对了类型就放行', () => {
   const env = makeEnv(clone(BASE));
-  const csv = '项目代码,月份(YYYY-MM),年度累计支出(万元),项目累计支出(万元)\nLU172,2026-08,817.78,1058.06';
+  const csv = '项目代码,月份(YYYY-MM),本月投入(万元)\nLU172,2026-08,10.39';
   const r = withImport(env, '月度累计支出底单', csv);
   assert.strictEqual(r.native, 1);
   assert.deepStrictEqual(r.shown, []);
@@ -1584,15 +1574,41 @@ test('只改几列的部分导入不能被误拦', () => {
 });
 
 test('类型对但缺列时要问一句——这正是「导入成功却不生效」的原因', () => {
-  /* 事故 CSV 的 月份(YYYY-MM) 被改成了 月份(2026-08)：4 列里只对上 3 列，
-     ym 拿不到值，applyMonthly() 按月份筛时一行都对不上，导入「成功」却完全没生效。 */
+  /* 事故 CSV 的 月份(YYYY-MM) 被人改成了 月份(2026-08)——那是字面量列名，不是占位符。
+     3 列里只对上 2 列，ym 拿不到值，导入「成功」但这些钱不属于任何一个月。 */
   const env = makeEnv(clone(BASE));
-  const csv = '项目代码,月份(2026-08),年度累计支出(万元),项目累计支出(万元)\nLU172,2026-08,817.78,1058.06';
+  const csv = '项目代码,月份(2026-08),本月投入(万元)\nLU172,2026-08,10.39';
   const r = withImport(env, '月度累计支出底单', csv);
   assert.strictEqual(r.asked.length, 1, '要弹确认');
   assert.ok(r.asked[0].indexOf('月份(YYYY-MM)') >= 0, '要点名缺的是哪一列');
   assert.ok(r.asked[0].indexOf('不会报错但相关功能不生效') >= 0);
   assert.strictEqual(r.native, 0, '用例里选了取消，就不该往下走');
+});
+
+test('导月度支出会盖掉哪几个月，先说清楚再导', () => {
+  /* 按 项目代码 + 月份 覆盖。月份填错、或拿旧模板重导，就会静默盖掉那个月已有的数，
+     而年度支出是各月加起来的——盖掉一个月，总数少一截，页面上看不出来。 */
+  const env = makeEnv(clone(BASE));
+  env.sandbox.D = { monthly: [
+    { code: 'LU172', ym: '2026-08', amt: 10.39 },
+    { code: 'FD242', ym: '2026-08', amt: 5 },
+    { code: 'LU172', ym: '2026-07', amt: 801.72 },
+  ] };
+  const csv = '项目代码,月份(YYYY-MM),本月投入(万元)\nLU172,2026-08,99';
+  const r = withImport(env, '月度累计支出底单', csv);
+  assert.strictEqual(r.asked.length, 1, '要先问一句');
+  assert.ok(r.asked[0].indexOf('2026-08（库里 2 行，文件里 1 行）') >= 0, r.asked[0]);
+  assert.strictEqual(r.asked[0].indexOf('2026-07'), -1, '这次没导 7 月，别把它也列出来');
+  assert.strictEqual(r.native, 0, '用例里选了取消，就不该往下走');
+});
+
+test('导一个新月份不用问', () => {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.D = { monthly: [{ code: 'LU172', ym: '2026-08', amt: 10.39 }] };
+  const csv = '项目代码,月份(YYYY-MM),本月投入(万元)\nLU172,2026-09,7.2';
+  const r = withImport(env, '月度累计支出底单', csv);
+  assert.deepStrictEqual(r.asked, []);
+  assert.strictEqual(r.native, 1);
 });
 
 test('还没读到文件内容时不拦，交给看板自己去读', () => {
@@ -1668,6 +1684,17 @@ test('页头的「截止」整块摘掉', () => {
   assert.strictEqual(removed, wrap, '「截止」两个字跟 select 是一块的，要一起摘掉');
 });
 
+test('左下角写「财务数据截止」——月份取自月度累计支出底单，是财务口径', () => {
+  const data = clone(BASE);
+  data.defaultMonth = '2026-08';
+  const env = makeEnv(data);
+  const label = { nodeType: 3, nodeValue: '数据截止 ' };
+  env.sandbox.__elements.sidefoot = { firstChild: label };
+  env.sandbox.__elements.sfAsOf = { textContent: '' };
+  withBoard(env);
+  assert.strictEqual(label.nodeValue, '财务数据截止 ');
+});
+
 test('左下角不再写两个日期', () => {
   /* 原本是 `meta.asOf + " / 2026-08"`：前者成本截止、后者写死的进度截止。 */
   const data = clone(BASE);
@@ -1705,4 +1732,76 @@ test('甘特图上那句「截止」不动', () => {
   env.sandbox.pgIssues = () => '<text fill="#d9534f">截止 2026-08</text>';
   withBoard(env);
   assert.ok(env.sandbox.pgIssues().indexOf('截止 2026-08') >= 0);
+});
+
+
+/* ---- 年度目标的「完成」判定 ---- */
+
+/* 装上看板 board.html 里那三个原版函数，桥接层要覆盖的就是它们。 */
+function withGoalJudgement(env, asOf) {
+  env.sandbox.S = { asOf: asOf || '2026-08' };
+  env.sandbox.asOfEnd = function () {
+    const p = env.sandbox.S.asOf.split('-');
+    return new Date(+p[0], +p[1], 0);
+  };
+  env.sandbox.done = function (g) {
+    if (!g.fin) return false;
+    return new Date(g.fin) <= env.sandbox.asOfEnd();
+  };
+  env.sandbox.dueBy = function (g) {
+    const d = g.planLast || g.planFirst;
+    return d ? new Date(d) <= env.sandbox.asOfEnd() : false;
+  };
+  withBoard(env);
+  return env.sandbox;
+}
+
+test('完成日晚于财务截止月，仍然算完成', () => {
+  /* 截止月跟着月度累计支出底单走，投入底单永远比进度晚一个月。原来的
+     `fin <= asOfEnd()` 会把本月填的完成日判成未完成——保存成功却看不见。
+     实测 2026-09-18：HY-2003-A(09-13)、MI283(09-30)、FD242-A(09-10) 三条。 */
+  const data = clone(BASE);
+  data.defaultMonth = '2026-08';
+  const box = withGoalJudgement(makeEnv(data), '2026-08');
+  assert.strictEqual(box.done({ fin: '2026-09-13' }), true, '9 月完成也要算完成');
+  assert.strictEqual(box.done({ fin: '2026-08-20' }), true);
+  assert.strictEqual(box.done({ fin: '' }), false, '没填完成日就是未完成');
+  assert.strictEqual(box.done({}), false);
+  assert.strictEqual(box.done({ fin: null }), false);
+});
+
+test('完成日正好是截止月最后一天，不能判成未完成', () => {
+  /* `new Date('2026-08-31')` 按 ISO date-only 解析成 UTC 零点（+08:00 是当天 08:00），
+     asOfEnd() 是本地零点，一比就成了「晚于截止」。 */
+  const data = clone(BASE);
+  data.defaultMonth = '2026-08';
+  const box = withGoalJudgement(makeEnv(data), '2026-08');
+  assert.strictEqual(box.done({ fin: '2026-08-31' }), true);
+});
+
+test('计划完成日正好是截止月最后一天，未完成就算滞后', () => {
+  /* 同一个时区错位打在 dueBy 上：AB300、OZ278 计划完成 2026-08-31，未完成，
+     却显示「进行中」。96 条年度目标里 85 条的计划日落在月末。 */
+  const data = clone(BASE);
+  data.defaultMonth = '2026-08';
+  const box = withGoalJudgement(makeEnv(data), '2026-08');
+  assert.strictEqual(box.dueBy({ planLast: '2026-08-31' }), true, '月末当天应判为已到期');
+  assert.strictEqual(box.dueBy({ planLast: '2026-08-30' }), true);
+  assert.strictEqual(box.dueBy({ planLast: '2026-09-01' }), false, '下个月的计划还没到期');
+  assert.strictEqual(box.dueBy({ planFirst: '2026-08-31' }), true, 'planLast 为空时退回 planFirst');
+  assert.strictEqual(box.dueBy({}), false, '两个计划日都没有就谈不上到期');
+  assert.strictEqual(box.dueBy({ planLast: '' }), false);
+});
+
+test('编辑年度目标的提示写明「状态」不进表格', () => {
+  /* g.status 全站只有编辑弹窗自己读一次（回显选中项），达成情况是算出来的。
+     不写明白，选了「滞后完成」保存、表格显示「逾期」，看上去就像没存上。 */
+  const env = makeEnv(clone(BASE));
+  env.sandbox.modal = (title, html) => html;      // 桥接层会包住它，改写里面的文案
+  withBoard(env);
+  const html = env.sandbox.modal('编辑年度目标进度',
+    '<div class="hint">修改只保存在本机浏览器（覆盖层），不改动底单原文件；' +
+    '导出与日志会体现。清空实际完成日即视为未完成。</div>');
+  assert.ok(String(html).indexOf('「状态」只写进底单导出') >= 0, '提示里要说清楚：' + html);
+  assert.ok(String(html).indexOf('由 计划完成日 + 实际完成日 推出') >= 0);
 });

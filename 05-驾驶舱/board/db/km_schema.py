@@ -19,6 +19,7 @@ V8 交付时这 14 个台账挤在 ``board_dataset_rows`` 的 ``payload`` JSON �
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from typing import Any
 
 from data import km
@@ -124,8 +125,7 @@ def columns_to_row(module, record: dict[str, Any]) -> dict[str, Any]:
         elif field.kind == "date":
             row[field.key] = _date_text(record.get(field.key))
         elif field.kind == "num":
-            value = record.get(field.key)
-            row[field.key] = None if value is None else float(value)
+            row[field.key] = _num_text(record.get(field.key))
         else:
             row[field.key] = record.get(field.key) or ""
     return row
@@ -175,3 +175,20 @@ def _num_or_none(value):
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _num_text(value) -> str:
+    """DECIMAL 列 → 人当初填进去的那个写法。
+
+    列类型是 DECIMAL(18,4)，直接 ``float()`` 回去，页面上「85」会变成「85.0」，
+    而「0」变成假值 0.0。km.js 是照着 V8 把台账存成 JSON 时的**字符串**形状写的：
+    表格 ``if (!v) return '—'``、表单 ``esc(row[k] || '')``——于是填 0 的那一格
+    在表格里显示成「—」，重开编辑框是空的，再点一次保存就被空串顶掉（实测
+    dos.pct 填 0 → 回读 0.0 → 重存变 NULL）。还原成字符串，两处都对。
+    """
+    if value is None:
+        return ""
+    try:
+        return format(Decimal(str(value)).normalize(), "f")
+    except (ArithmeticError, TypeError, ValueError):
+        return str(value)

@@ -53,6 +53,7 @@ class RecordingEngine:
         self.datasets = {}
         self.files = []
         self.existing = {}
+        self.merged = []
 
     def apply_row_edits(self, changes, actor, actor_name=""):
         self.edits = (changes, actor, actor_name)
@@ -82,8 +83,14 @@ class RecordingEngine:
         self.files.append(dict(kind=kind, filename=filename, **kwargs))
         return len(self.files)
 
-    def fetch_dataset_rows_with_keys(self):
-        return self.existing
+    def fetch_dataset_rows_with_keys(self, datasets=None):
+        if datasets is None:
+            return self.existing
+        return {name: self.existing.get(name, []) for name in datasets}
+
+    def merge_payload_fields(self, dataset, updates, actor):
+        self.merged.append((dataset, updates, actor))
+        return len(updates)
 
     def latest_snapshot_hash(self, dataset):
         for row in reversed(self.files):
@@ -526,6 +533,35 @@ def test_directives_can_still_be_added_and_answered(client, monkeypatch, fake_en
     assert fake_engine.shared[routes_state.SHARED_DIRECTIVES][0] == [answered, second]
 
 
+def test_monthly_import_writes_the_recomputed_spend_into_projects(client, monkeypatch, fake_engine):
+    """导入完就把加和结果落库。
+
+    以前这一步在浏览器里（applyMonthly），只改内存不落库：直接查底单表、走接口、
+    AI 看到的都还是上一轮的数，和页面对不上。
+    """
+    fake_engine.existing = {
+        "projects": [("LU172", {"code": "LU172", "pre": 240.28, "yrS": 783.14, "totS": 1023.41})],
+        "monthly": [("LU172|2026-08", {"code": "LU172", "ym": "2026-08", "amt": 812.11})],
+    }
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    response = client.put("/api/datasets/monthly", json={
+        "rows": [{"code": "LU172", "ym": "2026-08", "amt": 812.11}],
+    })
+    assert response.status_code == 200
+    assert response.json()["spend"]["projects"] == 1
+    dataset, updates, _actor = fake_engine.merged[0]
+    assert dataset == "projects"
+    assert updates["LU172"] == {"yrS": 812.11, "totS": 1052.39, "totR": None}
+
+
+def test_importing_another_ledger_does_not_touch_project_spend(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    response = client.put("/api/datasets/goals", json={"rows": [{"code": "P1", "srcGoal": "甲"}]})
+    assert response.status_code == 200
+    assert response.json()["spend"] is None
+    assert fake_engine.merged == []
+
+
 def test_full_import_clears_the_edit_overlay_for_that_dataset(client, monkeypatch, fake_engine):
     """整表导入是「这张表从现在起以这份为准」的声明。
 
@@ -539,7 +575,7 @@ def test_full_import_clears_the_edit_overlay_for_that_dataset(client, monkeypatc
         return len(list(rows))
 
     monkeypatch.setattr(fake_engine, "replace_dataset", replace_dataset, raising=False)
-    monkeypatch.setattr(fake_engine, "fetch_dataset_rows_with_keys", lambda: {}, raising=False)
+    monkeypatch.setattr(fake_engine, "fetch_dataset_rows_with_keys", lambda datasets=None: {}, raising=False)
     monkeypatch.setattr(fake_engine, "latest_snapshot_hash", lambda name: None, raising=False)
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
 
