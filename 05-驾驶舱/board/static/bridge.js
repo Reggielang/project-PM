@@ -50,7 +50,7 @@
   /* 导出文件名 → 该走哪个权限位。名字前缀由看板的各个导出函数固定生成。 */
   var EXPORT_RULES = [
     { prefix: '月度', category: 'report', flag: 'exportMonthly' },
-    { prefix: '填报日志', category: 'log', flag: null }
+    { prefix: '系统操作日志', category: 'log', flag: null }
   ];
 
   function parse(text, fallback) {
@@ -224,7 +224,7 @@
   function relabelLog(raw) {
     /* 看板的 log() 填的是 `S.role + '/' + (person 或 dept)`，操作人一列存下来是
        「科室主任/化学研究一室」这种角色串。服务端不校验这一列，改写只能在这儿做。
-       日志页和导出的填报日志都读本地这份，所以要连着本地一起改。
+       日志页和导出的系统操作日志都读本地这份，所以要连着本地一起改。
 
        **只改本次会话新写的那几条**（下标 >= lastLogCount）。服务端下发的那些已经带着
        正确的操作人姓名了，从「日志按可见范围下发」之后它们还包含别人的记录——
@@ -406,14 +406,7 @@
             return col.k === 'who' ? Object.assign({}, col, { t: '操作人' }) : col;
           });
         }
-        var html = fixWording(nativeTbl.call(this, id, cols, rows, options));
-        /* 问题台账要定宽表格（见 widenIssueDesc），但 tbl 不给 table 挂 id，
-           只能在这儿打个标记。用 :has() 选也行，但那是 Edge 105+ 才有的，
-           钉钉容器里的内核版本不可控，宁可自己加个类。 */
-        if (cols.some(function (col) { return col.cls === 'iw-desc'; })) {
-          html = html.replace('<div class="tw">', '<div class="tw tw-iss">');
-        }
-        return html;
+        return fixWording(nativeTbl.call(this, id, cols, rows, options));
       };
     }
 
@@ -1580,15 +1573,200 @@
     box.appendChild(button);
   }
 
+  /* ---------- 8b. 项目主数据：新增与删除 ---------- */
+
+  /* 建项目原本只有一条路：下载模板 → 填一行 → 整表导入。导入走的是「按主键增改」，
+     文件里出现的新代码会直接 push 成新行——这个能力一直都在，只是没有入口。所以
+     新增按同一个权限位（导入 / 导出底单）开一个入口，不放大任何人的能力；服务端
+     另外要求新项目必须落在自己的可见范围内，科室主任只能建本科室的。
+
+     删除是新能力：projects 原本不在 DELETABLE_DATASETS 里，误建的项目去不掉。
+     服务端做级联软删，前端负责在按下去之前把影响面摊开——没有具体数字的确认框
+     等于没有确认框。 */
+
+  var PM_LABELS = {
+    tasks: '进度计划', goals: '年度目标', nodes: '关键节点',
+    issues: '问题', risks: '风险', monthly: '月度累计支出', cost: '成本底单'
+  };
+
+  function pmPhrases(map) {
+    return Object.keys(map || {}).filter(function (k) { return map[k]; })
+      .map(function (k) { return (PM_LABELS[k] || k) + ' ' + map[k] + ' 条'; });
+  }
+
+  function pmSum(map) {
+    return Object.keys(map || {}).reduce(function (n, k) { return n + map[k]; }, 0);
+  }
+
+  function pmValue(id) {
+    var el = document.getElementById(id);
+    return el ? String(el.value || '').trim() : '';
+  }
+
+  function pmDatalist(id, values) {
+    return '<datalist id="' + id + '">' + values.filter(Boolean).map(function (v) {
+      return '<option value="' + window.esc(v) + '"></option>';
+    }).join('') + '</datalist>';
+  }
+
+  function projectAdminSection() {
+    var rows = ((window.D || {}).projects || []).slice().sort(function (a, b) {
+      return String(a.code || '') < String(b.code || '') ? -1 : 1;
+    });
+    var head = '<div style="margin-bottom:10px">' +
+      '<button class="btn" onclick="fire(\'' + window.reg(function () { newProjectModal(); }) +
+      '\')">+ 新增项目</button>' +
+      '<span class="sm muted" style="margin-left:8px">' +
+      '只填代码、名称、科室、负责人等 6 项；预算、人员、规格在「项目总览」里双击补。' +
+      '</span></div>';
+    var table = window.tbl('pmadmin', [
+      { k: 'code', t: '项目代码' },
+      { k: 'name', t: '项目名称', r: function (r) { return '<span class="el">' + window.esc(r.name) + '</span>'; } },
+      { k: 'dept', t: '牵头科室' },
+      { k: 'owner', t: '负责人', cls: 'ctr' },
+      { k: 'stage', t: '项目阶段', cls: 'ctr' },
+      { k: 'act', t: '操作', cls: 'ctr', r: function (r) {
+        return '<button class="btn gh" style="padding:2px 8px;font-size:11px;' +
+          'border-color:#d9534f;color:#d9534f" onclick="fire(\'' +
+          window.reg(function () { deleteProjectFlow(r.code, r.name); }) + '\')">删除</button>';
+      } }
+    ], rows, { sort: 'code', desc: false });
+    return window.sec('项目主数据管理（' + rows.length + '）', head + table,
+      '删除会连同该项目的进度计划、年度目标、关键节点、问题、风险与关键指标台账一并移除；' +
+      '月度累计支出等财务底单保留不动。');
+  }
+
+  function newProjectModal() {
+    if (!FLAGS.importExport) { notify('没有「导入 / 导出底单」权限，不能新增项目。'); return; }
+    var depts = ((window.D || {}).depts || []).map(function (d) { return d.dept; });
+    var owners = window.uniq(((window.D || {}).people || [])
+      .map(function (p) { return p.name; }).filter(Boolean)).sort();
+    var stages = window.uniq(((window.D || {}).projects || [])
+      .map(function (p) { return p.stage; }).filter(Boolean)).sort();
+    /* 科室主任只能建本科室的项目（服务端也这么判），把科室锁死比让他填错再被拒要好。 */
+    var locked = BOOT.scope === 'dept' ? (BOOT.dept || '') : '';
+
+    var h = '<div class="sumbar">新建的项目会立刻出现在所有人的看板上。' +
+      '<br><span class="sm">代码一旦建好就不能改——它是这个项目在所有底单里的主键。</span></div>';
+    h += '<div class="efm">' +
+      '<label class="f">项目代码 <span class="todo">必填</span>' +
+      '<input id="pm_code" placeholder="如 LU172、CR287/CA288"></label>' +
+      '<label class="f w2">项目名称 <span class="todo">必填</span>' +
+      '<input id="pm_name" placeholder="如 碘克沙醇注射液"></label>' +
+      '<label class="f">项目大类<select id="pm_big">' +
+      ['', '制剂', '原料药'].map(function (o) {
+        return '<option>' + window.esc(o) + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="f">牵头科室 <span class="todo">必填</span>' +
+      (locked
+        ? '<input id="pm_dept" value="' + window.esc(locked) + '" readonly ' +
+          'style="background:#eef2f6;color:#6b7c8f" title="你的权限只能建本科室的项目">'
+        : '<select id="pm_dept">' + [''].concat(depts).map(function (o) {
+            return '<option>' + window.esc(o) + '</option>';
+          }).join('') + '</select>') +
+      '</label>' +
+      '<label class="f">负责人 <span class="todo">必填</span>' +
+      '<input id="pm_owner" list="pm_owners" placeholder="名册里没有的人可直接填">' +
+      pmDatalist('pm_owners', owners) + '</label>' +
+      '<label class="f">项目阶段<input id="pm_stage" list="pm_stages" placeholder="可留空，之后再填">' +
+      pmDatalist('pm_stages', stages) + '</label>' +
+      '</div>';
+    h += '<div class="hint">保存后这个项目的预算为空、团队只有负责人一人，' +
+      '成本与人员效率页会按「机动预算、1 人」计入。到「项目总览」双击这一行补齐即可。</div>' +
+      '<button class="btn" onclick="fire(\'' +
+      window.reg(function () { saveNewProject(); }) + '\')">保存</button>';
+    window.modal('新增项目', h, true);
+  }
+
+  function saveNewProject() {
+    var payload = {
+      code: pmValue('pm_code'), name: pmValue('pm_name'), big: pmValue('pm_big'),
+      dept: pmValue('pm_dept'), owner: pmValue('pm_owner'), stage: pmValue('pm_stage')
+    };
+    var missing = [['code', '项目代码'], ['name', '项目名称'], ['dept', '牵头科室'],
+                   ['owner', '负责人']].filter(function (f) { return !payload[f[0]]; });
+    if (missing.length) {
+      notify('还差：' + missing.map(function (f) { return f[1]; }).join('、'));
+      return;
+    }
+    post('/api/projects', { payload: payload }).then(function (result) {
+      if (window.closeModal) window.closeModal();
+      notify('已新增项目 ' + result.code + '，正在刷新…');
+      setTimeout(function () { location.reload(); }, 700);
+    });
+  }
+
+  function deleteProjectFlow(code, name) {
+    if (!FLAGS.importExport) { notify('没有「导入 / 导出底单」权限，不能删除项目。'); return; }
+    fetch('/api/projects/impact?code=' + encodeURIComponent(code), { credentials: 'same-origin' })
+      .then(function (response) {
+        if (!response.ok) {
+          return response.json().catch(function () { return {}; }).then(function (body) {
+            throw new Error(body.detail || ('HTTP ' + response.status));
+          });
+        }
+        return response.json();
+      })
+      .then(function (impact) { confirmDeleteProject(code, name, impact); })
+      .catch(function (error) { notify('算不出这个项目的影响范围：' + error.message, true); });
+  }
+
+  function confirmDeleteProject(code, name, impact) {
+    var goes = pmPhrases(impact.delete);
+    var kmN = pmSum(impact.km);
+    if (kmN) goes.push('关键指标台账 ' + kmN + ' 条');
+    var stays = pmPhrases(impact.keep);
+
+    var h = '<div class="sumbar">将删除项目 <b>' + window.esc(code) + '</b>　' +
+      window.esc(name || impact.name || '') + '</div>';
+    h += '<div class="hint" style="border-left:3px solid #d9534f">' +
+      '<b>一并移除</b>：' + (goes.length ? goes.join('、') : '这个项目名下没有关联数据') +
+      '</div>';
+    if (stays.length) {
+      h += '<div class="hint" style="margin-top:8px"><b>保留不动</b>：' + stays.join('、') +
+        '。<br>财务底单是财务的账，看板不替财务销账——这些行会变成挂不到项目上的孤儿，' +
+        '全所「年度已使用」的总数不变。</div>';
+    }
+    h += '<div class="hint" style="margin-top:8px">' +
+      '删除后页面上不再显示。系统为每一行留了改动前快照，但<b>页面上没有恢复入口</b>，' +
+      '要找回只能从数据库捞。确认代码没点错。</div>';
+    h += '<div style="margin-top:12px">' +
+      '<button class="btn" style="background:#d9534f;border-color:#d9534f" onclick="fire(\'' +
+      window.reg(function () { doDeleteProject(code); }) + '\')">确认删除 ' + window.esc(code) +
+      '</button> ' +
+      '<button class="btn gh" onclick="fire(\'' +
+      window.reg(function () { if (window.closeModal) window.closeModal(); }) + '\')">取消</button>' +
+      '</div>';
+    window.modal('删除项目 · ' + code, h, true);
+  }
+
+  function doDeleteProject(code) {
+    post('/api/projects?code=' + encodeURIComponent(code), { __method: 'DELETE', data: null })
+      .then(function () {
+        if (window.closeModal) window.closeModal();
+        notify('已删除项目 ' + code + '，正在刷新…');
+        setTimeout(function () { location.reload(); }, 700);
+      });
+  }
+
+  function addProjectAdmin() {
+    /* 必须排在 fixStaleHints 之后：那个包装会把页面输出过一遍文案清洗，
+       本节的文案是新写的，不需要也不应该被那些替换规则改动。 */
+    if (!FLAGS.importExport) return;
+    var native = window.pgData;
+    if (!native) return;
+    window.pgData = function () {
+      return native.apply(this, arguments) + projectAdminSection();
+    };
+  }
+
   function widenIssueDesc() {
     /* 看板给问题描述套了 .el2（定宽 + 省略号），60 多条问题里大半看不全，
        列一多还挤出横向滚动条。改成定宽表格 + 描述列换行。
 
-       注意 'th{width}' 在这里只是首选宽度，锁不死：上面那条 table-layout:fixed 匹配
-       '<div class="tw">'，而 tbl() 输出的是 '<div class="tw" data-tbl="iss">'，
-       一直没挂上，表走的是自动布局。所以哪一列的内容不能断行，它就能反过来把别的列
-       挤没——进度详情列套过一次 .el2（nowrap + max-width:560px），问题描述当场被压成
-       一个字宽。凡是整段文字的列，都必须给换行规则。 */
+       整段文字的列（desc / detail）必须给换行规则：漏一个，那一列的 min-content
+       就能顶到它的 max-width，把别的列挤没。进度详情列套过一次 .el2（nowrap +
+       max-width:560px），问题描述当场被压成一个字宽。 */
     var nativeCols = window.issCols;
     if (!nativeCols) return;
     window.issCols = function (cur) {
@@ -1612,9 +1790,10 @@
 
     var style = document.createElement('style');
     style.textContent = [
-      /* 下面这条目前打不上（见上面的说明），留着是为了哪天把 tbl() 的标记修对时，
-         问题台账能直接吃上。 */
-      '.tw-iss table{table-layout:fixed}',
+      /* 选 tbl() 自己吐的 data-tbl，不另外打标记：这条以前是在包装 tbl() 时用
+         html.replace('<div class="tw">', …) 挂类名，后来 tbl() 给 div 加了 data-tbl
+         属性，替换就再也匹配不上——不报错、测试也绿，定宽静默失效了两天。 */
+      '.tw[data-tbl="iss"] table{table-layout:fixed}',
       'th.iw-desc,td.iw-desc,th.iw-detail,td.iw-detail{white-space:normal;word-break:break-word;line-height:1.55}',
       'th.iw-respDept,td.iw-respDept,th.iw-resp,td.iw-resp{white-space:normal;word-break:break-word}',
       'th.iw-prio{width:62px} th.iw-cat{width:74px} th.iw-code{width:76px}',
@@ -2534,6 +2713,7 @@
     fixGoalCompletion();
     normalizeIssueData();
     fixStaleHints();
+    addProjectAdmin();
     fixScopeDeadEnd();
     lockMonthlyFields();
     addDeleteButton();

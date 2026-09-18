@@ -9,6 +9,51 @@ const vm = require('vm');
 const assert = require('assert');
 
 const BRIDGE = fs.readFileSync(path.join(__dirname, '..', 'static', 'bridge.js'), 'utf8');
+const BOARD_HTML = fs.readFileSync(path.join(__dirname, '..', 'static', 'board.html'), 'utf8');
+
+/* 从 board.html 里原样抠出一个顶层函数的源码，好让测试跑真货而不是手写桩。
+   桥接层是拿包装 window.* 的方式改看板行为的，两边对不上不会报错——只会静默失效。
+
+   什么时候用它：桩是在**冒充看板的实现**（手抄一份 parseCSV / esc / num）。这种桩会
+   跟着看板改动腐烂，而测试永远绿。2026-09-18 踩过两次：tbl() 加了 data-tbl 属性，桥接层
+   的字符串替换失效两天没人知道；手抄的 parseCSV 不认引号，带逗号的问题描述在测试里
+   一直是「拆得好好的」。
+   什么时候不用：桩是**夹具或间谍**（visProjects 返回指定可见集、toast 收集消息、
+   render 什么都不做）。那是测试替身，本来就不该等于真货，换了只会把用例写死。 */
+function boardFn(name) {
+  const at = BOARD_HTML.indexOf('\nfunction ' + name + '(');
+  if (at < 0) throw new Error('board.html 里没有顶层函数 ' + name + '()，接口已经变了');
+  const open = BOARD_HTML.indexOf('{', at);
+  let depth = 0;
+  let end = -1;
+  for (let i = open; i < BOARD_HTML.length; i++) {
+    if (BOARD_HTML[i] === '{') depth += 1;
+    else if (BOARD_HTML[i] === '}' && (depth -= 1) === 0) { end = i + 1; break; }
+  }
+  if (end < 0) throw new Error('找不到 ' + name + '() 的结尾');
+  const src = BOARD_HTML.slice(at + 1, end);
+  /* 数花括号不认字符串和正则里的括号，抠多抠少都可能。所以抠完先自检：
+     编译一次，且里面不能混进第二个顶层函数。宁可在这儿炸，也别把截了一半的
+     源码塞进沙箱——那会变成又一个「测试绿着、真货早就不是这样」的洞。 */
+  new vm.Script(src, { filename: 'board.html:' + name });
+  if (src.indexOf('\nfunction ') >= 0) throw new Error(name + '() 抠过头了，带出了后面的函数');
+  return src;
+}
+
+/* 把 board.html 的某个纯函数取成可直接调用的值，给不需要整个沙箱的地方用。 */
+function evalBoardFn(name) {
+  const box = vm.createContext({});
+  vm.runInContext(boardFn(name) + '\n' + name + ';', box);
+  return vm.runInContext(name, box);
+}
+
+/* 桥接层用 createElement('style') + head.appendChild 注入样式，取回它注入了什么。 */
+function issueStyle(env) {
+  return env.sandbox.document.head.children
+    .filter((n) => n.tagName === 'STYLE')
+    .map((n) => String(n.textContent || ''))
+    .join('\n');
+}
 
 let passed = 0;
 let failed = 0;
@@ -539,9 +584,90 @@ test('导出自己的操作日志不需要额外权限，也不重复留档', ()
   const env = makeEnv(clone(BASE));
   env.sandbox.__BRIDGE__.bootstrap.flags.importExport = false;
   const downloaded = withBoardFunctions(env);
-  env.sandbox.dl('填报日志_2026-08.csv', 't,who');
+  env.sandbox.dl('系统操作日志_2026-08.csv', 't,who');
   assert.strictEqual(downloaded.length, 1);
   assert.strictEqual(env.calls.filter((c) => c.url === '/api/files').length, 0);
+});
+
+/* ---------- 系统操作日志：字段级详情 ---------- */
+/* 把 board.html 里的几个顶层函数放进同一个上下文，跑真货。 */
+function boardBox(names, prelude) {
+  const box = vm.createContext({ Math });
+  if (prelude) vm.runInContext(prelude, box);
+  names.forEach((n) => vm.runInContext(boardFn(n), box));
+  return box;
+}
+const DIFF_FNS = ['logRaw', 'logVal', 'logField', 'diffLog'];
+function getDiffLog() { return vm.runInContext('diffLog', boardBox(DIFF_FNS)); }
+
+test('日志详情记到字段级：哪个字段从什么改成了什么', () => {
+  const diffLog = getDiffLog();
+  const F = [{ k: 'owner', t: '负责人' }, { k: 'yrB', t: '年度预算(万元)' }, { k: 'stage', t: '项目阶段' }];
+  assert.strictEqual(
+    diffLog(F, { owner: '张三', yrB: 120, stage: '小试' }, { owner: '李四', yrB: 120, stage: '中试' }),
+    '负责人 张三 → 李四；项目阶段 小试 → 中试',
+    '只列真改了的字段，没动的不出现');
+  assert.strictEqual(diffLog(F, { owner: '张三' }, { owner: '张三' }), '',
+    '没改就返回空串，调用方据此写「无字段变更」');
+});
+
+test('空值在日志里写「空」，不是 null/undefined', () => {
+  const diffLog = getDiffLog();
+  assert.strictEqual(diffLog([{ k: 'mkt', t: '申报市场' }], { mkt: null }, { mkt: '国内' }), '申报市场 空 → 国内');
+  assert.strictEqual(diffLog([{ k: 'yrB', t: '年度预算(万元)' }], { yrB: 150 }, { yrB: null }), '年度预算(万元) 150 → 空');
+});
+
+test('长文本只截显示，比对走原值', () => {
+  const diffLog = getDiffLog();
+  const before = 'A'.repeat(59) + 'X';
+  const after = 'A'.repeat(59) + 'Y';
+  const out = diffLog([{ k: 'detail', t: '进度详情' }], { detail: before }, { detail: after });
+  assert.ok(out, '尾巴上改了一个字也得记下来，不能因为前 40 字一样就判成没改');
+  assert.ok(out.indexOf('…') >= 0, '展示仍要截断，否则一条日志能把表格撑爆');
+});
+
+test('顿号列表按整串比；字段名里的输入提示不进日志', () => {
+  const diffLog = getDiffLog();
+  const F = [{ k: 'tech', t: '工艺人员（顿号分隔）', li: 1 }];
+  assert.strictEqual(diffLog(F, { tech: ['甲', '乙'] }, { tech: ['甲', '丙'] }), '工艺人员 甲、乙 → 甲、丙');
+  assert.strictEqual(diffLog(F, { tech: [] }, { tech: ['甲'] }), '工艺人员 空 → 甲');
+});
+
+/* ---------- 系统操作日志：分页 ---------- */
+function tblBox() {
+  return boardBox(['esc', 'clamp', 'reg', 'tbl', 'pager'],
+    'var SORT = {}, PAGE = {}, TBLREG = {}, REG = {}, REGN = 0;' +
+    'function canEdit() { return false; } function render() {}');
+}
+function logRows(n) {
+  const rows = [];
+  for (let i = 1; i <= n; i++) rows.push({ t: String(i).padStart(2, '0'), det: 'd' + i });
+  return rows;
+}
+const LOG_COLS = [{ k: 't', t: '时间' }, { k: 'det', t: '详情' }];
+
+test('日志表分页：一页 20 条，页码越界钳回最后一页', () => {
+  const box = tblBox();
+  const tbl = vm.runInContext('tbl', box);
+  const first = tbl('log', LOG_COLS, logRows(45), { pageSize: 20 });
+  assert.ok(first.indexOf('>d20</td>') >= 0 && first.indexOf('>d21</td>') < 0, '第 1 页只到第 20 条');
+  assert.ok(first.indexOf('第 <b>1</b> / 3 页　共 45 条') >= 0, first.slice(-260));
+  vm.runInContext('PAGE.log = 2;', box);
+  const second = tbl('log', LOG_COLS, logRows(45), { pageSize: 20 });
+  assert.ok(second.indexOf('>d21</td>') >= 0 && second.indexOf('>d41</td>') < 0, '第 2 页是 21–40');
+  vm.runInContext('PAGE.log = 99;', box);
+  const last = tbl('log', LOG_COLS, logRows(45), { pageSize: 20 });
+  assert.ok(last.indexOf('>d45</td>') >= 0 && last.indexOf('>d40</td>') < 0, '越界钳到第 3 页');
+  assert.strictEqual(vm.runInContext('PAGE.log', box), 3, '钳完要写回去，否则下次翻页从 99 起算');
+});
+
+test('排序在全量上做，不是只排当前这一页', () => {
+  const box = tblBox();
+  const tbl = vm.runInContext('tbl', box);
+  vm.runInContext('SORT.log = { k: "t", d: true }; PAGE.log = 1;', box);
+  const html = tbl('log', LOG_COLS, logRows(45), { pageSize: 20 });
+  assert.ok(html.indexOf('>d45</td>') >= 0, '倒序第 1 页应该是最后一条');
+  assert.ok(html.indexOf('>d25</td>') < 0, '要是只排当前页，第 1 页还是 1–20，最新的一条永远翻不出来');
 });
 
 test('导入的原始 CSV 随整表一起送去留档', () => {
@@ -1297,18 +1423,27 @@ test('问题描述整段展示，不再截成省略号', () => {
   assert.strictEqual(cols.filter((c) => c.k === 'prio')[0].cls, 'ctr iw-prio', '原有的对齐类要保留');
 });
 
-test('问题台账的表格挂上定宽标记，横向才不会再溢出', () => {
+test('定宽规则选得中 board.html 里真 tbl() 吐出来的那个容器', () => {
+  /* 这条必须拿真 tbl() 跑。上一版用的是手写桩 '<div class="tw">'，而 board.html 的
+     tbl() 早就改成吐 '<div class="tw" data-tbl="iss">' 了——桩没跟着改，桥接层那句
+     html.replace 匹配不上、定宽静默失效，测试却一路绿着。现在规则直接选 data-tbl，
+     桩也换成真货：board.html 再动这个容器，这里就会红。 */
   const env = makeEnv(clone(BASE));
   env.sandbox.esc = (text) => String(text);
-  env.sandbox.issCols = () => [{ k: 'desc', t: '问题描述', r: (r) => r.desc }];
-  env.sandbox.tbl = () => '<div class="tw"><table></table></div>';
+  env.sandbox.canEdit = () => false;
+  env.sandbox.TBLREG = {};
+  env.sandbox.SORT = {};
+  env.sandbox.issCols = () => [];          // widenIssueDesc 拿不到它就整段跳过，样式也不会注入
+  vm.runInContext(boardFn('tbl'), env.context);
   withBoard(env);
 
-  const issues = env.sandbox.tbl('iss', env.sandbox.issCols(), []);
-  assert.ok(issues.indexOf('class="tw tw-iss"') >= 0,
-    'tbl 不给 table 挂 id，定宽只能靠这个标记；:has() 是 Edge 105+ 才有的，钉钉容器内核版本不可控');
-  assert.strictEqual(env.sandbox.tbl('log', [{ k: 'who', t: '角色' }], []).indexOf('tw-iss'), -1,
-    '别的表格不该被定宽');
+  const html = env.sandbox.tbl('iss', [{ k: 'desc', t: '问题描述' }], [{ desc: '有一行才画得出表' }]);
+  const container = /<div class="tw"[^>]*>/.exec(html);
+  assert.ok(container, 'tbl() 应该吐出 .tw 容器：' + html.slice(0, 120));
+  assert.ok(/\.tw\[data-tbl="iss"\] table\{table-layout:fixed\}/.test(issueStyle(env)),
+    '注入的定宽规则长这样');
+  assert.ok(/^<div class="tw"[^>]*\sdata-tbl="iss"/.test(container[0]),
+    '规则靠 data-tbl 命中，真 tbl() 必须带这个属性：' + container[0]);
 });
 
 test('描述里的尖括号照旧转义，换行改造不能顺手开个注入口', () => {
@@ -1317,10 +1452,13 @@ test('描述里的尖括号照旧转义，换行改造不能顺手开个注入�
     { k: 'desc', t: '问题描述', r: (r) => '<span class="el2">' + env.sandbox.esc(r.desc) + '</span>' },
   ];
   withBoard(env);
-  /* withBoard 把 esc 打成了恒等函数，转义用例得在它之后换成真的那版。 */
-  env.sandbox.esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const html = env.sandbox.issCols().filter((c) => c.k === 'desc')[0].r({ desc: '<img src=x>' });
-  assert.strictEqual(html, '&lt;img src=x&gt;');
+  /* withBoard 把 esc 打成了恒等函数，转义用例得在它之后换成真的那版。这里必须用
+     board.html 的真 esc：手抄一份的话，真 esc 哪天少转一个字符，这条注入防护照样绿。 */
+  vm.runInContext(boardFn('esc'), env.context);
+  const desc = env.sandbox.issCols().filter((c) => c.k === 'desc')[0];
+  assert.strictEqual(desc.r({ desc: '<img src=x>' }), '&lt;img src=x&gt;');
+  assert.strictEqual(desc.r({ desc: '" onerror="alert(1)' }), '&quot; onerror=&quot;alert(1)',
+    '双引号也得转：描述是直接往 title="…" 里塞的');
 });
 
 /* ---- 成本底单下架 ---- */
@@ -1775,8 +1913,10 @@ function withImport(env, type, csv) {
   const asked = [];
   const state = { native: 0 };
   env.sandbox.IMPMAP = JSON.parse(JSON.stringify(IMPMAP_REAL));
-  env.sandbox.normHdr = (x) => String(x == null ? '' : x).replace(/\s+/g, '').trim();
-  env.sandbox.parseCSV = (text) => text.split(/\r?\n/).map((l) => l.split(','));
+  /* 表头归一和 CSV 拆分都用看板的真货。手抄版漏了 BOM 剥离和引号内的逗号，
+     Excel 另存的底单恰好这两样都有——拿手抄版测等于没测到真实输入。 */
+  vm.runInContext(boardFn('normHdr'), env.context);
+  vm.runInContext(boardFn('parseCSV'), env.context);
   env.sandbox.doImport = () => { state.native += 1; };
   env.sandbox.modal = (title, html) => shown.push(title + ' :: ' + html);
   env.sandbox.confirm = (msg) => { asked.push(msg); return false; };
@@ -1954,9 +2094,9 @@ function withIssueImport(env, csv, existing, mutate) {
   env.sandbox.__BRIDGE__.bootstrap.flags.importExport = true;
   const notes = [];
   env.sandbox.IMPMAP = JSON.parse(JSON.stringify(IMPMAP_ISSUES));
-  env.sandbox.normHdr = (x) => String(x == null ? '' : x).replace(/\s+/g, '').trim();
+  vm.runInContext(boardFn('normHdr'), env.context);
+  vm.runInContext(boardFn('parseCSV'), env.context);
   env.sandbox.num = boardNum;
-  env.sandbox.parseCSV = (text) => String(text).split(/\r?\n/).map((l) => l.split(','));
   env.sandbox.esc = (x) => String(x);
   env.sandbox.toast = (m) => notes.push(m);
   env.sandbox.modal = (t) => notes.push('modal:' + t);
@@ -1986,8 +2126,9 @@ function withIssueImport(env, csv, existing, mutate) {
   return { notes, puts };
 }
 
-/* 看板 board.html:227 的 num，桥接层归一进度时借它判「这一格有没有值」。 */
-const boardNum = (v) => ((v === null || v === undefined || v === '') ? null : (isNaN(+v) ? null : +v));
+/* 桥接层归一进度时借看板的 num 判「这一格有没有值」。原来这里手抄了一份实现，
+   看板改了这边不会跟着改——直接把真货抠出来跑。 */
+const boardNum = evalBoardFn('num');
 
 const ISSUE_HEAD = '问题类别,项目代码,问题描述\n';
 /* 合并主键是 项目代码+问题类别+问题描述，所以「改一行」= 三列都不变、改别的列。
@@ -2105,6 +2246,23 @@ test('导入落库前也归一一次，不然库里又写回 26-Aug', () => {
   assert.strictEqual(row.raiseYm, '2026-08');
   assert.strictEqual(row.targetYm, '2026-09');
   assert.strictEqual(row.status, '已闭环', '进度 100 的行落库时状态就该是「已闭环」');
+});
+
+test('描述里带逗号的行，整格被引号裹着，拆出来仍是一行一列不错位', () => {
+  /* 底单是 Excel 另存的，问题描述里几乎条条有逗号，那一格就会被引号裹起来。
+     这条用例原来拿手抄的 text.split(',') 跑，会把一行劈成三列、后面每列全错位，
+     却照样绿着——现在 parseCSV 用的是 board.html 的真货，错位就露出来。 */
+  const env = makeEnv(clone(BASE));
+  const desc = '双腔袋项目，1）要求下周拿出两套工艺, 2）等车间运营成本估算';
+  const csv = '问题类别,项目代码,问题描述,责任人,完成进度%,状态\n' +
+    '项目相关,LU172,"' + desc + '",张文娟,60,进行中';
+  const r = withIssueImport(env, csv, []);
+  assert.strictEqual(r.puts.length, 1, '应该推一次：' + JSON.stringify(r.notes));
+  const rows = r.puts[0].body.rows;
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows[0].desc, desc, '引号里的逗号不该把描述切断');
+  assert.strictEqual(rows[0].resp, '张文娟', '错位的话这一格会变成描述的后半截');
+  assert.strictEqual(rows[0].status, '进行中', '最后一列还在原位，说明整行没有整体右移');
 });
 
 
@@ -2294,4 +2452,172 @@ test('编辑年度目标的提示写明「状态」不进表格', () => {
     '导出与日志会体现。清空实际完成日即视为未完成。</div>');
   assert.ok(String(html).indexOf('「状态」只写进底单导出') >= 0, '提示里要说清楚：' + html);
   assert.ok(String(html).indexOf('由 计划完成日 + 实际完成日 推出') >= 0);
+});
+
+
+/* ---- 项目主数据：新增与删除 ---- */
+
+/* 项目代码里有斜杠（CR287/CA288、MT002-2/3）。接口把代码放在查询参数上而不是
+   路径段，就是因为 %2F 会在路由之前被还原成分隔符，这两个项目永远命不中。
+   下面几条用例盯的就是这件事，以及「没有权限连入口都不该出现」。 */
+
+function projectAdminEnv(over) {
+  const data = clone(BASE);
+  data.bootstrap.flags.importExport = true;
+  Object.assign(data.bootstrap, (over && over.bootstrap) || {});
+  const env = makeEnv(data);
+  const regs = [];
+  const modals = [];
+  /* 成功之后桥接层要 location.reload()，沙箱里既没有 location 也没有 setTimeout。
+     只记下「安排了一次刷新」，不真跑那个回调。 */
+  const reloads = [];
+  env.sandbox.setTimeout = (fn, ms) => reloads.push({ fn, ms });
+  env.sandbox.D = {
+    projects: [{ code: 'CR287/CA288', name: '卡替拉韦/利匹韦林',
+                 dept: '化学研究一室', owner: '李二永', stage: '申报阶段' }],
+    depts: [{ dept: '化学研究一室' }, { dept: '化学研究二室' }],
+    people: [{ name: '杨琳' }, { name: '李二永' }],
+  };
+  env.sandbox.esc = (t) => String(t == null ? '' : t);
+  env.sandbox.uniq = (a) => Array.from(new Set(a));
+  env.sandbox.reg = (fn) => { regs.push(fn); return String(regs.length - 1); };
+  env.sandbox.fire = (id) => regs[Number(id)]();
+  env.sandbox.sec = (title, body, hint) => '<section>' + title + body + (hint || '') + '</section>';
+  env.sandbox.tbl = (id, cols, rows) => rows.map(
+    (r) => cols.map((c) => (c.r ? c.r(r) : String(r[c.k] == null ? '' : r[c.k]))).join('')).join('');
+  env.sandbox.modal = (title, html) => { modals.push({ title, html }); };
+  env.sandbox.pgData = () => '<p>原本的数据中心</p>';
+
+  const impact = (over && over.impact) || {
+    code: 'CR287/CA288', name: '卡替拉韦/利匹韦林', exists: true,
+    delete: { goals: 1, nodes: 10 }, km: { km_ref: 20, km_frm: 2 },
+    keep: { monthly: 4, cost: 2 },
+  };
+  const nativeFetch = env.sandbox.fetch;
+  env.sandbox.fetch = (url, options) => {
+    if (String(url).indexOf('/api/projects/impact') === 0) {
+      env.calls.push({ url, method: 'GET', body: null });
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(impact) });
+    }
+    return nativeFetch(url, options);
+  };
+  withBoard(env);
+  return { env, regs, modals, reloads };
+}
+
+function fireButton(ctx, html, label) {
+  const re = /fire\('(\d+)'\)[^>]*>([^<]*)<\/button>/g;
+  let m;
+  while ((m = re.exec(html))) {
+    if (m[2].indexOf(label) >= 0) return ctx.regs[Number(m[1])]();
+  }
+  throw new Error('没找到按钮「' + label + '」：' + html);
+}
+
+test('没有「导入 / 导出底单」权限，数据中心不出现项目管理入口', () => {
+  const data = clone(BASE);
+  data.bootstrap.flags.importExport = false;
+  const env = makeEnv(data);
+  env.sandbox.pgData = () => '<p>原本的数据中心</p>';
+  withBoard(env);
+  const html = env.sandbox.pgData();
+  assert.strictEqual(html.indexOf('新增项目'), -1, '看得见按钮就会有人点，而服务端一定会拒');
+  assert.strictEqual(html.indexOf('项目主数据管理'), -1);
+});
+
+test('有权限时，项目管理一节挂在数据中心页原有内容之后', () => {
+  const ctx = projectAdminEnv();
+  const html = ctx.env.sandbox.pgData();
+  assert.ok(html.indexOf('原本的数据中心') >= 0, '不能把原来的内容顶掉');
+  assert.ok(html.indexOf('项目主数据管理（1）') >= 0, html);
+  assert.ok(html.indexOf('+ 新增项目') >= 0);
+});
+
+test('新增项目：按服务端的 payload 形状提交，且值去掉首尾空格', async () => {
+  const ctx = projectAdminEnv();
+  fireButton(ctx, ctx.env.sandbox.pgData(), '+ 新增项目');
+  Object.assign(ctx.env.sandbox.__elements, {
+    pm_code: { value: ' NEW01 ' }, pm_name: { value: '新项目' }, pm_big: { value: '制剂' },
+    pm_dept: { value: '化学研究一室' }, pm_owner: { value: ' 杨琳 ' }, pm_stage: { value: '' },
+  });
+  fireButton(ctx, ctx.modals[0].html, '保存');
+  await tick();
+  const call = ctx.env.calls.filter((c) => c.url === '/api/projects')[0];
+  assert.ok(call, '没发出新增请求：' + JSON.stringify(ctx.env.calls.map((c) => c.url)));
+  assert.strictEqual(call.method, 'POST');
+  assert.deepStrictEqual(call.body, {
+    payload: { code: 'NEW01', name: '新项目', big: '制剂',
+               dept: '化学研究一室', owner: '杨琳', stage: '' },
+  });
+  assert.strictEqual(ctx.reloads.length, 1, '新项目要整页重载才进得了 window.__DATA__');
+});
+
+test('新增项目：必填项没填就不发请求', async () => {
+  const ctx = projectAdminEnv();
+  fireButton(ctx, ctx.env.sandbox.pgData(), '+ 新增项目');
+  Object.assign(ctx.env.sandbox.__elements, {
+    pm_code: { value: 'NEW01' }, pm_name: { value: '' }, pm_big: { value: '' },
+    pm_dept: { value: '化学研究一室' }, pm_owner: { value: '' }, pm_stage: { value: '' },
+  });
+  fireButton(ctx, ctx.modals[0].html, '保存');
+  await tick();
+  assert.strictEqual(ctx.env.calls.filter((c) => c.url === '/api/projects').length, 0);
+});
+
+test('科室主任新增时科室被锁死在本科室', () => {
+  const ctx = projectAdminEnv();      // BASE 就是 scope=dept / 化学研究一室
+  fireButton(ctx, ctx.env.sandbox.pgData(), '+ 新增项目');
+  const html = ctx.modals[0].html;
+  assert.ok(html.indexOf('id="pm_dept" value="化学研究一室" readonly') >= 0,
+    '科室应是只读的，让人填了再被服务端拒是最差的体验：' + html);
+});
+
+test('看得见全部项目的人可以自己选科室', () => {
+  const ctx = projectAdminEnv({ bootstrap: { scope: 'all', dept: null } });
+  fireButton(ctx, ctx.env.sandbox.pgData(), '+ 新增项目');
+  const html = ctx.modals[0].html;
+  assert.ok(html.indexOf('<select id="pm_dept">') >= 0, html);
+  assert.ok(html.indexOf('化学研究二室') >= 0);
+});
+
+test('删除项目：先取影响面，代码在查询参数里且做了 URL 编码', async () => {
+  const ctx = projectAdminEnv();
+  fireButton(ctx, ctx.env.sandbox.pgData(), '删除');
+  await tick();
+  const call = ctx.env.calls.filter((c) => String(c.url).indexOf('/api/projects/impact') === 0)[0];
+  assert.ok(call, '没有先预演就要删：' + JSON.stringify(ctx.env.calls.map((c) => c.url)));
+  assert.strictEqual(call.url, '/api/projects/impact?code=CR287%2FCA288',
+    '斜杠必须编码，否则这个项目永远命不中');
+});
+
+test('删除项目：确认框把影响面摊开，没有具体数字的确认框等于没有确认框', async () => {
+  const ctx = projectAdminEnv();
+  fireButton(ctx, ctx.env.sandbox.pgData(), '删除');
+  await tick();
+  const html = ctx.modals[0].html;
+  assert.ok(html.indexOf('年度目标 1 条') >= 0, html);
+  assert.ok(html.indexOf('关键节点 10 条') >= 0);
+  assert.ok(html.indexOf('关键指标台账 22 条') >= 0, '14 张台账合并成一个数报出来');
+  assert.ok(html.indexOf('月度累计支出 4 条') >= 0, '财务底单要说明是保留的');
+  assert.ok(html.indexOf('没有恢复入口') >= 0, '软删归软删，页面上捞不回来就得说清楚');
+});
+
+test('删除项目：确认之后才发 DELETE，代码同样编码', async () => {
+  const ctx = projectAdminEnv();
+  fireButton(ctx, ctx.env.sandbox.pgData(), '删除');
+  await tick();
+  assert.strictEqual(ctx.env.calls.filter((c) => c.method === 'DELETE').length, 0,
+    '弹出确认框的那一刻还不能删');
+  fireButton(ctx, ctx.modals[0].html, '确认删除');
+  await tick();
+  const call = ctx.env.calls.filter((c) => c.method === 'DELETE')[0];
+  assert.ok(call, '确认之后没发删除请求');
+  assert.strictEqual(call.url, '/api/projects?code=CR287%2FCA288');
+});
+
+test('删除项目：名下没有关联数据时也说得明白', async () => {
+  const ctx = projectAdminEnv({ impact: { code: 'CR287/CA288', delete: {}, km: {}, keep: {} } });
+  fireButton(ctx, ctx.env.sandbox.pgData(), '删除');
+  await tick();
+  assert.ok(ctx.modals[0].html.indexOf('这个项目名下没有关联数据') >= 0, ctx.modals[0].html);
 });
