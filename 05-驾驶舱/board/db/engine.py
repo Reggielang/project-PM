@@ -631,6 +631,56 @@ def apply_row_edits(changes: list[dict[str, Any]], actor: str, actor_name: str =
     finally:
         conn.close()
 
+def merge_payload_fields(dataset: str, updates: dict[str, dict[str, Any]], actor: str) -> int:
+    """把算出来的字段合并进指定行，不比版本号、不写行历史。
+
+    给服务端自己的重算用（月度投入 → 项目支出）。不比版本号是因为这不是"某个人
+    提交的一份表单"，没有"中途被别人改过"这回事：它每次都从当前底单重新算。
+    不写 board_row_history 是怕把人工改动的痕迹淹掉——一次导入会刷几十行。
+    """
+    if not updates:
+        return 0
+    conn = get_conn()
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            for row_key, patch in updates.items():
+                if not patch:
+                    continue
+                cur.execute(
+                    "SELECT `payload` FROM `board_dataset_rows` "
+                    "WHERE `dataset` = %s AND `row_key` = %s AND `deleted_at` IS NULL FOR UPDATE",
+                    (dataset, row_key),
+                )
+                found = cur.fetchone()
+                if not found:
+                    continue
+                before = found["payload"]
+                if isinstance(before, (str, bytes, bytearray)):
+                    before = json.loads(before)
+                after = {**before, **patch}
+                if after == before:
+                    continue
+                cur.execute(
+                    "UPDATE `board_dataset_rows` SET `payload` = %s, `updated_by` = %s, "
+                    "`version` = `version` + 1 WHERE `dataset` = %s AND `row_key` = %s",
+                    (json.dumps(after, ensure_ascii=False), actor, dataset, row_key),
+                )
+                # 这一行的历史覆盖层会盖在读取结果上面，重算完就得清掉，否则页面看到的还是旧值。
+                cur.execute(
+                    "DELETE FROM `board_row_edits` WHERE `dataset` = %s AND `row_key` = %s",
+                    (dataset, row_key),
+                )
+                written += 1
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return written
+
+
 def append_dataset_row(dataset: str, row_key: str, payload: dict[str, Any], actor: str) -> None:
     """在底单末尾追加一行（V6 的新增问题、批示转问题会走这里）。"""
     conn = get_conn()

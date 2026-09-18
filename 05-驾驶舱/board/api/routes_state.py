@@ -22,9 +22,10 @@ from auth.permissions import (
     PERM_IMPORT_EXPORT,
     PERM_REPORT,
 )
-from data.datasets import DATASET_NAMES, DATASETS_BY_NAME, EDITABLE_FIELDS, row_key_for
+from data.datasets import DATASET_NAMES, DATASETS_BY_NAME, EDITABLE_FIELDS, META_DATASET, row_key_for
 from data import spreadsheet
 from data.payload import EDITABLE_DATASETS, build_board_payload
+from data import spend
 from db import engine
 
 
@@ -286,6 +287,35 @@ def save_directives(request: Request, body: SharedPayload):
     return {"status": "saved"}
 
 
+# 月度投入变了、或项目主数据换了（期初/立项预算在里面），项目的支出就得重算。
+SPEND_SOURCES = ("monthly", "projects")
+
+
+def refresh_project_spend(actor: str) -> dict:
+    """按月度投入重算项目的年度支出 / 项目累计支出，写回底单。
+
+    读的是库里的原始行，不带任何可见范围过滤——加和必须看到全部月度行，
+    否则一个科室主任导一次月度底单，别的科室的钱就被算没了。
+    """
+    rows = engine.fetch_dataset_rows_with_keys(SPEND_SOURCES)
+    projects = [row for _key, row in rows.get("projects", [])]
+    monthly = [row for _key, row in rows.get("monthly", [])]
+    outcome = spend.recompute(projects, monthly)
+    written = engine.merge_payload_fields("projects", outcome["updates"], actor)
+    # 成本页顶上的「年度总预算 / 年度已使用」读的是 meta，不跟着项目行走，
+    # 不一起重算的话同一行 KPI 里会有两个月份的数。
+    engine.merge_payload_fields(META_DATASET, {META_DATASET: outcome["meta"]}, actor)
+    report = outcome["report"]
+    if report["orphans"]:
+        # 这些钱挂不到任何项目上，不会出现在任何一张页面上。宁可吵也不能静默。
+        LOGGER.warning(
+            "board_spend_orphan_codes year=%s count=%d amount=%s codes=%s",
+            outcome["year"], len(report["orphans"]), report["orphanAmount"],
+            ",".join(report["orphans"][:20]),
+        )
+    return {"year": outcome["year"], "projects": written, "meta": outcome["meta"], **report}
+
+
 @router.put("/api/datasets/{name}")
 def replace_dataset(request: Request, name: str, body: DatasetRows):
     """整表导入：调用方明确要求替换整张底单，覆盖是预期行为。"""
@@ -330,6 +360,14 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
     except Exception as exc:
         LOGGER.error("board_dataset_replace_failed dataset=%s error_type=%s", name, type(exc).__name__)
         raise HTTPException(status_code=503, detail="导入失败，请稍后重试。") from exc
+    spend_result = None
+    if name in SPEND_SOURCES:
+        # 加和失败不能让已经写进去的月度行没人算——报 503 让人重导一次，导入本身是幂等的。
+        try:
+            spend_result = refresh_project_spend(principal.user_id)
+        except Exception as exc:
+            LOGGER.error("board_spend_refresh_failed dataset=%s error_type=%s", name, type(exc).__name__)
+            raise HTTPException(status_code=503, detail="底单已写入，但项目支出重算失败，请重新导入一次。") from exc
     file_id = None
     if body.source_text:
         # 留档失败不应让已经成功的导入报错，但要留下日志。
@@ -346,7 +384,7 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
             )
         except Exception as exc:
             LOGGER.error("board_import_archive_failed dataset=%s error_type=%s", name, type(exc).__name__)
-    return {"dataset": name, "rows": written, "fileId": file_id}
+    return {"dataset": name, "rows": written, "fileId": file_id, "spend": spend_result}
 
 
 def _archive(*, kind, category, dataset, filename, content, row_count, principal, grant) -> int:

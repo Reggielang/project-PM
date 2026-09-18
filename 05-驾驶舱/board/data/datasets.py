@@ -57,7 +57,8 @@ DATASETS: tuple[Dataset, ...] = (
     Dataset("risks", (), True),
     Dataset("nodes", (), True),
     Dataset("directives", (), False),
-    Dataset("monthly", (), True),
+    # 一个项目一个月一行；按行序号生成主键的话，导入顺序一变，同一行就换了身份。
+    Dataset("monthly", ("code", "ym"), True),
 )
 
 DATASETS_BY_NAME = {item.name: item for item in DATASETS}

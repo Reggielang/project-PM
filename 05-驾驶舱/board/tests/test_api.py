@@ -195,6 +195,8 @@ def _use_board_payload(monkeypatch, payload=None, explode=False):
         return payload or {
             "data": {"projects": [{"code": "ONLY-ONE", "name": "注入测试项目"}], "meta": {}},
             "rowKeys": {"projects": ["ONLY-ONE"], "goals": [], "issues": ["#0"], "risks": []},
+            # 取非 1 的值：这样断言能证明版本号是原样透传的，而不是碰巧等于默认值。
+            "rowVersions": {"projects": [4], "goals": [], "issues": [7], "risks": []},
             "edits": {"projects": {}, "goals": {}, "issues": {"#0": {"prog": 50}}, "risks": {}},
         }
 
@@ -230,6 +232,21 @@ def test_board_page_injects_the_bridge_before_the_board_script(client, monkeypat
     assert -1 < bridge_at < script_at < data_at
     assert '"role":"项目管理员(PMO)"' in html
     assert '"rowKeys"' in html and '"edits"' in html
+
+
+def test_board_page_ships_row_versions_next_to_row_keys(client, monkeypatch):
+    """行版本号漏发 = 并发保护整段失效。
+
+    bridge.js 的 ROW_VERSIONS 取自 ``__BRIDGE__.rowVersions``；不下发就恒为空，
+    提交编辑时 version 一律 null，服务端那段 409 判断永远走不到——两个人同开一行，
+    后保存的人会用自己那份过期快照静默抹掉前一个人的改动。
+    """
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
+    _use_board_payload(monkeypatch)
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    html = client.get("/").text
+    assert '"rowVersions"' in html, "__BRIDGE__ 里必须带行版本号"
+    assert '"projects":[4]' in html, "版本号要与 rowKeys 同序原样下发"
 
 
 def test_default_month_takes_the_latest_month_in_the_monthly_ledger():
