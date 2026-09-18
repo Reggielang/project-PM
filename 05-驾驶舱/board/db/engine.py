@@ -109,6 +109,32 @@ SCHEMA_STATEMENTS = (
       PRIMARY KEY (`k`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='批示、AI 配置等共享小块状态'
     """,
+    """
+    CREATE TABLE IF NOT EXISTS `board_ai_call_log` (
+      `id` BIGINT NOT NULL AUTO_INCREMENT,
+      `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      `kind` VARCHAR(16) NOT NULL,
+      `user_id` VARCHAR(64) NOT NULL,
+      `actor_name` VARCHAR(64) NULL,
+      `page` VARCHAR(32) NULL,
+      `as_of` VARCHAR(16) NULL,
+      `model` VARCHAR(64) NULL,
+      `ok` TINYINT(1) NOT NULL DEFAULT 0,
+      `finished` TINYINT(1) NOT NULL DEFAULT 0,
+      `error_type` VARCHAR(32) NULL,
+      `duration_ms` INT NOT NULL DEFAULT 0,
+      `prompt_tokens` INT NULL,
+      `completion_tokens` INT NULL,
+      `question` MEDIUMTEXT NULL,
+      `answer` MEDIUMTEXT NULL,
+      `context_chars` INT NOT NULL DEFAULT 0,
+      `context_hash` CHAR(64) NULL,
+      PRIMARY KEY (`id`),
+      KEY `idx_board_ai_log_user` (`user_id`, `id`),
+      KEY `idx_board_ai_log_time` (`created_at`, `id`),
+      KEY `idx_board_ai_log_ok` (`ok`, `id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI 调用台账，每次调模型一行'
+    """,
 )
 
 
@@ -166,6 +192,12 @@ def ensure_schema() -> None:
             if "deleted_at" not in columns:
                 cur.execute(
                     "ALTER TABLE `board_dataset_rows` ADD COLUMN `deleted_at` DATETIME NULL"
+                )
+            # 台账的「答完没有」标记，见 append/finish_ai_call。
+            cur.execute("SHOW COLUMNS FROM `board_ai_call_log`")
+            if "finished" not in {row["Field"] for row in cur.fetchall()}:
+                cur.execute(
+                    "ALTER TABLE `board_ai_call_log` ADD COLUMN `finished` TINYINT(1) NOT NULL DEFAULT 0"
                 )
         conn.commit()
     finally:
@@ -803,6 +835,90 @@ def append_action_log(user_id: str, entries: list[dict[str, Any]]) -> int:
     finally:
         conn.close()
     return len(rows)
+
+
+def start_ai_call(
+    kind: str,
+    *,
+    user_id: str,
+    actor_name: str = "",
+    page: str | None = None,
+    as_of: str | None = None,
+    model: str = "",
+    question: str = "",
+    context_chars: int = 0,
+    context_hash: str | None = None,
+) -> int:
+    """模型调用开始前先落一行（``finished=0``），答完由 ``finish_ai_call`` 回填。
+
+    **为什么不等奖完再一次性写入**：对话是流式的，代码跑在 SSE 生成器里；客户端
+    半路关掉页面时 Starlette 把生成器直接丢掉、不会 ``close()``，生成器里的
+    ``finally`` 根本不执行（实测，长短回答都一样）。事后补记没有机会跑，那次调用
+    就彻底不留痕了。所以行先写下来，断线的停在 ``finished=0`` 上，至少看得出
+    「这次调用发生过、没答完」。
+
+    ``question`` 存全文；对话那条 60KB 看板上下文只留字符数与摘要——它是底单派生的，
+    台账不受可见范围约束，全文入库等于在一张谁都能查的表里复制一份底单。
+    """
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO `board_ai_call_log` "
+                "(`kind`, `user_id`, `actor_name`, `page`, `as_of`, `model`, `question`, "
+                "`context_chars`, `context_hash`) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    kind[:16],
+                    user_id[:64],
+                    (actor_name or "")[:64],
+                    (page or "")[:32] or None,
+                    (as_of or "")[:16] or None,
+                    (model or "")[:64] or None,
+                    question,
+                    max(0, int(context_chars)),
+                    (context_hash or "")[:64] or None,
+                ),
+            )
+            call_id = int(cur.lastrowid)
+        conn.commit()
+    finally:
+        conn.close()
+    return call_id
+
+
+def finish_ai_call(
+    call_id: int,
+    *,
+    ok: bool,
+    error_type: str = "",
+    duration_ms: int = 0,
+    prompt_tokens: int | None = None,
+    completion_tokens: int | None = None,
+    answer: str = "",
+) -> None:
+    """回填收尾字段并置 ``finished=1``。断线的调用永远走不到这里，停在 0 上。"""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE `board_ai_call_log` SET "
+                "`finished` = 1, `ok` = %s, `error_type` = %s, `duration_ms` = %s, "
+                "`prompt_tokens` = %s, `completion_tokens` = %s, `answer` = %s "
+                "WHERE `id` = %s",
+                (
+                    1 if ok else 0,
+                    (error_type or "")[:32] or None,
+                    max(0, int(duration_ms)),
+                    prompt_tokens,
+                    completion_tokens,
+                    answer,
+                    int(call_id),
+                ),
+            )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 # ---------- 导入导出留档 ----------

@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
@@ -38,6 +39,8 @@ class RecordingEngine:
     def __init__(self):
         self.saved = {}
         self.reads = 0
+        self.ai_calls = []
+        self._next_call_id = 0
 
     def fetch_shared_state(self, key):
         self.reads += 1
@@ -45,6 +48,18 @@ class RecordingEngine:
 
     def save_shared_state(self, key, payload, updated_by):
         self.saved[key] = payload
+
+    def start_ai_call(self, kind, **fields):
+        self._next_call_id += 1
+        self.ai_calls.append({"id": self._next_call_id, "kind": kind, "finished": False, **fields})
+        return self._next_call_id
+
+    def finish_ai_call(self, call_id, **fields):
+        for row in self.ai_calls:
+            if row["id"] == call_id:
+                row.update(fields)
+                row["finished"] = True
+                return
 
 
 @pytest.fixture
@@ -69,13 +84,15 @@ def _login(client, monkeypatch, permissions=(PERM_VIEW_ALL,)):
     )
 
 
-def _use_model(monkeypatch, reply="分析结论", calls=None):
+def _use_model(monkeypatch, reply="分析结论", calls=None, tokens=None):
     monkeypatch.setattr(config, "AI_URL", "http://ai.internal:8112")
     monkeypatch.setattr(config, "AI_MODEL", "deepseek-v4.1-flash")
 
-    def fake_chat(prompt):
+    def fake_chat(prompt, usage=None):
         if calls is not None:
             calls.append(prompt)
+        if tokens and usage is not None:
+            usage.update(tokens)
         if isinstance(reply, Exception):
             raise reply
         return reply
@@ -226,6 +243,74 @@ def test_empty_prompt_is_rejected(client, monkeypatch, fake_engine):
     assert client.post("/api/ai/analyze", json={"prompt": ""}).status_code == 422
 
 
+# ---- AI 调用台账 ----
+
+
+def test_analyze_records_the_call_in_the_ledger(client, monkeypatch, fake_engine):
+    """调过模型就要留下：谁、哪一页、什么时候、花了多少、问的答的分别是什么。"""
+    _login(client, monkeypatch)
+    _use_model(monkeypatch, "整体状况：进度落后。", tokens={"prompt_tokens": 812, "completion_tokens": 96})
+
+    client.post("/api/ai/analyze", json={"prompt": "分析项目总览", "page": "cost", "asOf": "2026-06"})
+
+    assert len(fake_engine.ai_calls) == 1
+    row = fake_engine.ai_calls[0]
+    assert row["kind"] == "analyze"
+    assert row["user_id"] == "uid-1"
+    assert row["actor_name"] == "管静"
+    assert row["page"] == "cost"
+    assert row["as_of"] == "2026-06"
+    assert row["model"] == "deepseek-v4.1-flash"
+    assert row["ok"] is True
+    assert row["finished"] is True
+    assert row["question"] == "分析项目总览"
+    assert row["answer"] == "整体状况：进度落后。"
+    assert row["prompt_tokens"] == 812
+    assert row["completion_tokens"] == 96
+    assert row["duration_ms"] >= 0
+
+
+def test_a_failed_analysis_is_recorded_with_its_error_code(client, monkeypatch, fake_engine):
+    """失败的调用照样花钱、照样要能倒查，所以失败也要落一行。"""
+    _login(client, monkeypatch)
+    _use_model(monkeypatch, ai_client.AIError("模型服务不可达或超时", "unreachable"))
+
+    assert client.post("/api/ai/analyze", json={"prompt": "x"}).status_code == 502
+
+    assert len(fake_engine.ai_calls) == 1
+    row = fake_engine.ai_calls[0]
+    assert row["ok"] is False
+    assert row["error_type"] == "unreachable", "记稳定错误码，不记中文提示"
+    assert row["answer"] == ""
+
+
+def test_cache_hits_are_not_recorded_in_the_ledger(client, monkeypatch, fake_engine):
+    """读缓存没打模型，记进去用量就虚高了。"""
+    _login(client, monkeypatch)
+    _use_model(monkeypatch, "结论")
+
+    client.post("/api/ai/analyze", json={"prompt": "同一份数据"})
+    client.post("/api/ai/analyze", json={"prompt": "同一份数据"})
+
+    assert len(fake_engine.ai_calls) == 1, "第二次是缓存命中，不该再记一行"
+
+
+def test_a_broken_ledger_does_not_break_the_answer(client, monkeypatch, fake_engine):
+    """台账是旁路：写不进去也只该留个 warning，用户照样拿到结论。"""
+    _login(client, monkeypatch)
+    _use_model(monkeypatch, "结论")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("mysql 连不上")
+
+    monkeypatch.setattr(fake_engine, "start_ai_call", boom)
+    monkeypatch.setattr(fake_engine, "finish_ai_call", boom)
+    response = client.post("/api/ai/analyze", json={"prompt": "x"})
+
+    assert response.status_code == 200
+    assert response.json()["content"] == "结论"
+
+
 class TestClientEnd:
     """ai/client.py 里与模型服务衔接的细节。"""
 
@@ -283,19 +368,118 @@ class TestClientEnd:
         assert body["model"] == "deepseek-v4.1-flash"
         assert sent["url"] == "http://ai.internal:8112/v1/chat/completions"
 
+    def test_usage_is_captured_from_a_non_stream_response(self, monkeypatch):
+        monkeypatch.setattr(config, "AI_URL", "http://ai.internal:8112")
+        monkeypatch.setattr(config, "AI_MODEL", "deepseek-v4.1-flash")
+        payload = ('{"choices":[{"message":{"content":"ok"}}],'
+                   '"usage":{"prompt_tokens":41,"completion_tokens":9}}')
+
+        class FakeResponse:
+            def read(self):
+                return payload.encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        monkeypatch.setattr(ai_client.urllib.request, "urlopen", lambda *a, **k: FakeResponse())
+        usage = {}
+        assert ai_client.chat("提示", usage) == "ok"
+        assert usage == {"prompt_tokens": 41, "completion_tokens": 9}
+
+    def test_usage_is_captured_from_the_last_stream_chunk(self, monkeypatch):
+        """流式的 token 数在末尾那个 choices 为空的块里：正文解析要跳过它，台账要收下它。"""
+        monkeypatch.setattr(config, "AI_URL", "http://ai.internal:8112")
+        monkeypatch.setattr(config, "AI_MODEL", "deepseek-v4.1-flash")
+        sent = {}
+        nl = chr(10)
+        chunks = [
+            ('data: {"choices":[{"delta":{"content":"好"}}]}' + nl).encode("utf-8"),
+            ('data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":7}}' + nl).encode("utf-8"),
+            ("data: [DONE]" + nl).encode("utf-8"),
+        ]
+
+        class FakeResponse:
+            def __iter__(self):
+                return iter(chunks)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def fake_urlopen(request, timeout=None):
+            sent["body"] = json.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+        monkeypatch.setattr(ai_client.urllib.request, "urlopen", fake_urlopen)
+        usage = {}
+        assert list(ai_client.stream_chat([{"role": "user", "content": "x"}], usage)) == ["好"]
+        assert sent["body"]["stream_options"] == {"include_usage": True}, "不问服务端要，就没有 usage 可记"
+        assert usage == {"prompt_tokens": 11, "completion_tokens": 7}
+
+    def test_a_stream_that_ends_without_done_is_a_failure(self, monkeypatch):
+        """连接被掐断时 for 循环也是正常走完。没等到 [DONE] 就是没答完，不能当成功。"""
+        monkeypatch.setattr(config, "AI_URL", "http://ai.internal:8112")
+        monkeypatch.setattr(config, "AI_MODEL", "deepseek-v4.1-flash")
+        nl = chr(10)
+        chunks = [('data: {"choices":[{"delta":{"content":"说到一半"}}]}' + nl).encode("utf-8")]
+
+        class FakeResponse:
+            def __iter__(self):
+                return iter(chunks)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        monkeypatch.setattr(ai_client.urllib.request, "urlopen", lambda *a, **k: FakeResponse())
+        with pytest.raises(ai_client.AIError) as caught:
+            list(ai_client.stream_chat([{"role": "user", "content": "x"}]))
+        assert str(caught.value) == "模型服务连接中断"
+        assert caught.value.code == "stream_broken", "调用方靠这个码记失败，不能记成成功"
+
+    def test_missing_usage_leaves_the_counters_empty(self, monkeypatch):
+        """模型没给 usage 就留空，不拿字符数估算冒充 token 数。"""
+        monkeypatch.setattr(config, "AI_URL", "http://ai.internal:8112")
+        monkeypatch.setattr(config, "AI_MODEL", "deepseek-v4.1-flash")
+        payload = '{"choices":[{"message":{"content":"ok"}}]}'
+
+        class FakeResponse:
+            def read(self):
+                return payload.encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        monkeypatch.setattr(ai_client.urllib.request, "urlopen", lambda *a, **k: FakeResponse())
+        usage = {}
+        assert ai_client.chat("提示", usage) == "ok"
+        assert usage == {}
+
 
 # ---- AI 对话（SSE） ----
 
 
-def _use_stream(monkeypatch, chunks=("好", "的"), calls=None, error=None):
+def _use_stream(monkeypatch, chunks=("好", "的"), calls=None, error=None, tokens=None):
     monkeypatch.setattr(config, "AI_URL", "http://ai.internal:8112")
     monkeypatch.setattr(config, "AI_MODEL", "deepseek-v4.1-flash")
 
-    def fake_stream(messages):
+    def fake_stream(messages, usage=None):
         if calls is not None:
             calls.append(messages)
         for piece in chunks:
             yield piece
+        if tokens and usage is not None:
+            usage.update(tokens)
         if error is not None:
             raise error
 
@@ -397,6 +581,70 @@ def test_chat_treats_an_empty_answer_as_a_failure(client, monkeypatch, fake_engi
 
     events = _events(client.post("/api/ai/chat", json={"question": "问点什么"}).text)
     assert [name for name, _ in events] == ["error"]
+
+
+def test_the_ledger_row_exists_before_the_first_token(client, monkeypatch, fake_engine):
+    """断线场景能留下痕迹的根本前提：行必须在开始吐字之前就写好。
+
+    客户端半路关页面时生成器不会被 close()，finally 不执行——写到最后的方案
+    在那条路径上等于什么都没记。"""
+    _login(client, monkeypatch)
+    monkeypatch.setattr(config, "AI_URL", "http://ai.internal:8112")
+    monkeypatch.setattr(config, "AI_MODEL", "deepseek-v4.1-flash")
+    seen = []
+
+    def fake_stream(messages, usage=None):
+        seen.append(len(fake_engine.ai_calls))
+        yield "答"
+
+    monkeypatch.setattr(ai_client, "stream_chat", fake_stream)
+    client.post("/api/ai/chat", json={"question": "问"})
+
+    assert seen == [1], "第一次被迭代时台账里就该已经有这一行"
+
+
+def test_chat_records_the_question_and_the_full_answer(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch)
+    _use_stream(monkeypatch, ["整体", "判断：", "进度落后。"], tokens={"prompt_tokens": 900, "completion_tokens": 12})
+
+    client.post("/api/ai/chat", json={"question": "现在什么情况", "page": "cost", "asOf": "2026-06"})
+
+    assert len(fake_engine.ai_calls) == 1
+    row = fake_engine.ai_calls[0]
+    assert row["kind"] == "chat"
+    assert row["question"] == "现在什么情况"
+    assert row["answer"] == "整体判断：进度落后。", "答案要拼接后整条存，不是只记字符数"
+    assert row["ok"] is True
+    assert row["finished"] is True
+    assert row["error_type"] == ""
+    assert row["prompt_tokens"] == 900
+
+
+def test_chat_keeps_what_was_already_said_when_the_stream_breaks(client, monkeypatch, fake_engine):
+    """断在中间时，已经吐给用户的那半截必须留下——不然只看到一行失败，查不出答到哪了。"""
+    _login(client, monkeypatch)
+    _use_stream(monkeypatch, ["说到一半"], error=ai_client.AIError("模型服务连接中断", "stream_broken"))
+
+    client.post("/api/ai/chat", json={"question": "问点什么"})
+
+    row = fake_engine.ai_calls[0]
+    assert row["ok"] is False
+    assert row["error_type"] == "stream_broken"
+    assert row["answer"] == "说到一半"
+
+
+def test_context_never_lands_in_the_ledger_only_its_hash(client, monkeypatch, fake_engine):
+    """60KB 看板上下文是底单派生的。台账不受可见范围约束，存全文等于复制一份底单。"""
+    _login(client, monkeypatch)
+    _use_stream(monkeypatch)
+    secret = "WT2206|硫代硫酸钠注射液|预算 1234.5 万元"
+
+    client.post("/api/ai/chat", json={"question": "本科室情况", "context": secret})
+
+    row = fake_engine.ai_calls[0]
+    assert not any(isinstance(v, str) and "硫代硫酸钠" in v for v in row.values()), "上下文正文不能进台账"
+    assert row["context_chars"] == len(secret)
+    assert row["context_hash"] == hashlib.sha256(secret.encode("utf-8")).hexdigest()
 
 
 def test_chat_rejects_oversized_input(client, monkeypatch, fake_engine):
