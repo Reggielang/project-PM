@@ -111,7 +111,10 @@
     /* 角色与可见范围一律以服务端为准，不接受本地残留值。 */
     nativeSet(KEY_STATE, JSON.stringify({
       page: state.page || 'overview',
-      asOf: state.asOf || (B.defaultMonth || '2026-08'),
+      /* 页头的「截止」下拉已经撤掉，看板永远停在最新一个月。
+         这里不能再沿用 state.asOf——那是上次会话存下来的旧月份，
+         新数据导进来之后还停在老月份上，页面就一直显示旧口径。 */
+      asOf: B.defaultMonth || state.asOf || '2026-08',
       f: state.f || {},
       role: BOOT.role || '',
       dept: BOOT.dept || '',
@@ -1342,11 +1345,13 @@
 
   function fixStaleHints() {
     /* 这些文案和按钮在看板里都是拼死的字符串，没有 id 也没有类名可以单独抓，
-       所以在两个出口做处理：导入面板走 pgData()，编辑弹窗走 modal()。 */
-    var nativePgData = window.pgData;
-    if (nativePgData) {
-      window.pgData = function () { return cleanHTML(nativePgData.apply(this, arguments)); };
-    }
+       所以在页面出口上统一处理：人员、问题、数据中心三页各带一行「截止」小字，
+       导入面板在数据中心页，编辑弹窗走 modal()。 */
+    ['pgStaff', 'pgIssues', 'pgData'].forEach(function (name) {
+      var native = window[name];
+      if (!native) return;
+      window[name] = function () { return cleanHTML(native.apply(this, arguments)); };
+    });
     var nativeModal = window.modal;
     if (nativeModal) {
       window.modal = function (title, html, wide) {
@@ -1355,8 +1360,15 @@
     }
   }
 
+  /* KPI 小卡底下那行小字「截止 2026-08」在人员、问题、数据中心三页各有一处，数据中心那处
+     还写成「截止 X（成本）/ 2026-08（进度）」——V6 交付时成本只到 6 月，所以两个口径分开报。
+     月份现在只有一个值，左下角已经写了，卡片上再报一遍是噪音，整块删掉。
+     甘特图上那句「截止 X」不动：那是红虚线的标注，属于图上的标尺，不是重复报日期。 */
+  var ASOF_SUB = /<div class="sub">截止 [0-9]{4}-[0-9]{2}(（成本）[/] ?[0-9]{4}-[0-9]{2}（进度）)?<[/]div>/g;
+
   function cleanHTML(html) {
     if (typeof html !== 'string') return html;
+    html = html.replace(ASOF_SUB, '');
     html = fixWording(html);
     STALE_HINTS.forEach(function (hint) { html = html.split(hint.from).join(hint.to); });
     DROP_BUTTONS.forEach(function (label) {
@@ -1687,6 +1699,24 @@
     };
   }
 
+  function pinLatestMonth() {
+    /* 页头那个「截止」下拉整块拿掉：月份跟着导入的数据走——B.defaultMonth 是月度累计支出
+       底单里最大的 ym，预载时已经写进 S.asOf，看板永远停在最新一个月。留着下拉只会有人
+       切到旧月份忘了切回来，对着过期数据下判断。 */
+    var select = document.getElementById('selMonth');
+    if (select && select.parentNode) {
+      var wrap = select.parentNode;
+      var host = wrap.className === 'ctl' ? wrap : select;   // 连「截止」两个字一起摘掉
+      if (host.parentNode) host.parentNode.removeChild(host);
+    }
+
+    /* 左下角原本写的是 `meta.asOf + ' / 2026-08'`——前者是成本截止、后者是写死的进度截止。
+       月度支出导进来之后是同一个月，全站只在这一处报截止月。 */
+    var month = B.defaultMonth || '';
+    var foot = document.getElementById('sfAsOf');
+    if (foot && month) foot.textContent = month;
+  }
+
   function lockRoleSelector() {
     var select = document.getElementById('selRole');
     if (select) {
@@ -1736,6 +1766,7 @@
     lockMonthlyFields();
     addDeleteButton();
     guardImport();
+    pinLatestMonth();
     widenIssueDesc();
     lockRoleSelector();
     if (window.render) window.render();

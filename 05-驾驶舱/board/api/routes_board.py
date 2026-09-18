@@ -113,6 +113,24 @@ def _visible_directives(stored, projects: list[dict]) -> list[dict]:
     ]
 
 
+def _latest_month(data: dict) -> str:
+    """数据里最新的那个月份。
+
+    页头的「截止」下拉已经撤掉，看板永远停在最新一个月——所以这个值必须在预载时
+    就定下来（桥接层跑在 window.__DATA__ 注入之前，读不到 D.monthly，只能服务端算）。
+
+    取月度累计支出里最大的 ym；这张表是空的就退回 meta.asOf（V6 内置数据的成本截止月）。
+    """
+    months = {
+        str(row.get("ym")).strip()
+        for row in (data.get("monthly") or [])
+        if str(row.get("ym") or "").strip()
+    }
+    if months:
+        return max(months)
+    return (data.get("meta") or {}).get("asOf") or ""
+
+
 def _log_scope(identity, payload: dict) -> dict:
     """操作日志看谁的：口径与项目可见范围一致。
 
@@ -154,7 +172,7 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         "state": user_state,
         "log": action_log,
         "directives": _visible_directives(directives, data.get("projects", [])),
-        "defaultMonth": (data.get("meta") or {}).get("asOf") or "",
+        "defaultMonth": _latest_month(data),
     }
     return data, bridge
 

@@ -1633,3 +1633,76 @@ test('它仍然是空操作，不碰任何数据', () => {
   assert.strictEqual(JSON.stringify([env.sandbox.D, env.sandbox.EDITS]), before, '一个字节都不该动');
   assert.strictEqual(env.calls.filter((c) => c.method !== 'GET').length, 0, '也不该发任何写请求');
 });
+
+
+/* ---- 截止月固定为最新，页头下拉撤掉 ---- */
+
+test('预载用服务端算出的最新月份，不沿用个人状态里存的旧月份', () => {
+  /* 下拉撤掉之后，state.asOf 就是上次会话的残留。新数据导进来还停在老月份上，
+     页面会一直显示过期口径。 */
+  const data = clone(BASE);
+  data.state.asOf = '2026-05';          // 上次会话停在 5 月
+  data.defaultMonth = '2026-08';        // 服务端算出来最新是 8 月
+  const { storage } = makeEnv(data);
+  assert.strictEqual(JSON.parse(storage.getItem('pmc_state_v4')).asOf, '2026-08');
+});
+
+test('服务端算不出月份时，退回个人状态里的值', () => {
+  const data = clone(BASE);
+  data.state.asOf = '2026-05';
+  data.defaultMonth = '';
+  const { storage } = makeEnv(data);
+  assert.strictEqual(JSON.parse(storage.getItem('pmc_state_v4')).asOf, '2026-05');
+});
+
+test('页头的「截止」整块摘掉', () => {
+  const data = clone(BASE);
+  data.defaultMonth = '2026-08';
+  const env = makeEnv(data);
+  let removed = null;
+  const bar = { removeChild: (node) => { removed = node; } };
+  const wrap = { className: 'ctl', parentNode: bar };
+  env.sandbox.__elements.selMonth = { parentNode: wrap };
+  env.sandbox.__elements.sfAsOf = { textContent: '' };
+  withBoard(env);
+  assert.strictEqual(removed, wrap, '「截止」两个字跟 select 是一块的，要一起摘掉');
+});
+
+test('左下角不再写两个日期', () => {
+  /* 原本是 `meta.asOf + " / 2026-08"`：前者成本截止、后者写死的进度截止。 */
+  const data = clone(BASE);
+  data.defaultMonth = '2026-08';
+  const env = makeEnv(data);
+  const foot = { textContent: '2026-06 / 2026-08' };
+  env.sandbox.__elements.sfAsOf = foot;
+  withBoard(env);
+  assert.strictEqual(foot.textContent, '2026-08');
+});
+
+test('KPI 卡底下那行「截止」小字删掉，三页都删', () => {
+  /* 左下角已经报过一次截止月，卡片上每张再报一遍就是噪音。 */
+  const data = clone(BASE);
+  data.defaultMonth = '2026-08';
+  const env = makeEnv(data);
+  const card = (sub) => '<div class="kpi"><div class="vl">7</div><div class="sub">' + sub + '</div></div>';
+  env.sandbox.pgStaff = () => card('截止 2026-08');
+  env.sandbox.pgIssues = () => card('截止 2026-08');
+  /* 数据中心那张写的是双口径：成本一个月、进度另一个月（V6 交付时成本只到 6 月）。 */
+  env.sandbox.pgData = () => card('截止 2026-06（成本）/ 2026-08（进度）');
+  withBoard(env);
+  ['pgStaff', 'pgIssues', 'pgData'].forEach((page) => {
+    const html = env.sandbox[page]();
+    assert.strictEqual(html.indexOf('截止'), -1, page + ' 还留着截止小字：' + html);
+    assert.ok(html.indexOf('<div class="vl">7</div>') >= 0, page + ' 把卡片本身删掉了');
+  });
+});
+
+test('甘特图上那句「截止」不动', () => {
+  /* 那是红虚线的标注，图上的标尺，删了就看不出线画在哪个月。 */
+  const data = clone(BASE);
+  data.defaultMonth = '2026-08';
+  const env = makeEnv(data);
+  env.sandbox.pgIssues = () => '<text fill="#d9534f">截止 2026-08</text>';
+  withBoard(env);
+  assert.ok(env.sandbox.pgIssues().indexOf('截止 2026-08') >= 0);
+});
