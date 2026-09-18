@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from data.datasets import DATASET_NAMES, META_DATASET
-from data.visibility import filter_dataset_pairs, restrict_org_wide
+from data.visibility import derive_totals, filter_dataset_pairs, restrict_org_wide
 from db import engine
 
 
@@ -37,6 +37,10 @@ def build_board_payload(scope: str, department: str | None, person: str | None) 
     # 覆盖层）。merge_edits_into_rows.py 没跑、或者存在对不上底单行的孤儿时，
     # 这里兜住——宁可多合并一次，也不能让谁的编辑凭空消失。
     _apply_residual_overlay(data, row_keys)
+
+    # 汇总类字段（已明确到项目的预算、年度目标计划数）一律按底单行现算，不读 meta
+    # 里存着的快照——那份是首次装载写死的，项目与目标天天在改，早就漂了。
+    derive_totals(data)
 
     # depts / people / achieve / meta 上没有项目号，按可见项目裁剪够不着它们。
     # 不收口就等于把全所名册、各科室编制、全所预算盘子发给只该看本科室的人。

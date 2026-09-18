@@ -8,7 +8,13 @@ from __future__ import annotations
 
 import pytest
 
-from data.projects import ProjectInputError, clean_new_project, related_codes
+from data.projects import (
+    ProjectInputError,
+    clean_new_project,
+    related_codes,
+    team_of,
+    with_team,
+)
 
 
 # ---- 关联代码的展开 ----
@@ -100,3 +106,37 @@ def test_bad_codes_are_rejected(code):
 def test_values_are_trimmed():
     row = clean_new_project(_payload(code="  NEW02 ", owner=" 杨琳 "))
     assert row["code"] == "NEW02" and row["owner"] == "杨琳"
+
+
+# ---- 团队与团队人数 ----
+
+def test_team_is_owner_then_tech_qa_pharm_deduped_in_order():
+    row = with_team({"owner": "杨琳", "tech": ["刘云龙", "杨琳"],
+                     "qa": ["刘丹"], "pharm": []})
+    assert row["team"] == ["杨琳", "刘云龙", "刘丹"], "负责人打头，去重保序"
+    assert row["teamN"] == 3
+
+
+def test_team_accepts_a_delimited_string_as_well_as_a_list():
+    """CSV 导入按看板的 LISTF 转成数组，但手工构造的行可能还是顿号串。"""
+    assert team_of({"owner": "杨琳", "tech": "刘云龙、刘丹"}) == ["杨琳", "刘云龙", "刘丹"]
+    assert team_of({"owner": "杨琳", "tech": "刘云龙,刘丹；张三"}) == [
+        "杨琳", "刘云龙", "刘丹", "张三"]
+
+
+def test_a_project_with_nobody_gets_an_empty_team_not_null():
+    """HY-1024-F 实测 teamN 是 null，页面上那一格显示空白而不是 0。"""
+    row = with_team({"owner": "", "tech": None, "qa": [], "pharm": ""})
+    assert row["team"] == [] and row["teamN"] == 0
+
+
+def test_with_team_does_not_mutate_the_row_it_was_given():
+    before = {"owner": "杨琳", "team": ["旧的"], "teamN": 9}
+    after = with_team(before)
+    assert before["team"] == ["旧的"], "整表导入会拿原始行留快照，不能就地改"
+    assert after["team"] == ["杨琳"] and after["teamN"] == 1
+
+
+def test_a_new_project_uses_the_same_team_algorithm():
+    row = clean_new_project(_payload(owner="杨琳"))
+    assert row["team"] == ["杨琳"] and row["teamN"] == 1

@@ -18,6 +18,7 @@ from auth.permissions import (
     PermissionSourceError,
 )
 from auth.session import SESSION_COOKIE_NAME, Principal, encode_session
+from data.board_html import BRIDGE_SCRIPTS
 from tests.conftest import TEST_SECRET
 
 
@@ -227,9 +228,13 @@ def test_board_page_injects_the_bridge_before_the_board_script(client, monkeypat
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
     html = client.get("/").text
     bridge_at = html.find("window.__BRIDGE__=")
-    script_at = html.find('<script src="/static/bridge.js">')
     data_at = html.find("window.__DATA__=")
-    assert -1 < bridge_at < script_at < data_at
+    at = [html.find('<script src="/static/%s">' % name) for name in BRIDGE_SCRIPTS]
+    assert all(pos > -1 for pos in at), "五个桥接文件都得注入：%s" % list(zip(BRIDGE_SCRIPTS, at))
+    assert bridge_at < min(at), "__BRIDGE__ 要先于脚本，脚本一加载就读它"
+    assert max(at) < data_at, "桥接必须排在看板脚本之前，否则顶层的同步初始化读不到服务端状态"
+    assert BRIDGE_SCRIPTS[0] == "bridge-core.js" and at == sorted(at), \
+        "core 必须第一个：它建 window.__PMB__，其余四个都从上面取"
     assert '"role":"项目管理员(PMO)"' in html
     assert '"rowKeys"' in html and '"edits"' in html
 
@@ -285,12 +290,28 @@ def test_board_page_ships_the_default_month(client, monkeypatch):
     assert '"defaultMonth"' in client.get("/").text
 
 
-def test_bridge_script_is_served(client, monkeypatch):
+def test_every_bridge_script_is_served(client, monkeypatch):
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
-    response = client.get("/static/bridge.js")
-    assert response.status_code == 200
-    assert "window.__BRIDGE__" in response.text
+    for name in BRIDGE_SCRIPTS:
+        response = client.get("/static/" + name)
+        assert response.status_code == 200, name
+    assert "window.__BRIDGE__" in client.get("/static/bridge-core.js").text
     assert client.get("/static/../config.py").status_code in (404, 400)
+    assert client.get("/static/bridge.js").status_code == 404, "拆分后这个文件已经不存在了"
+
+
+def test_the_test_harness_loads_exactly_what_the_page_loads():
+    """桥接层拆成了 5 个文件，页面注入一份清单、bridge.test.js 自己拼一份。
+
+    两份漂了不会有任何人报错——测试照样全绿，只是绿的那份代码不是线上跑的那份。
+    """
+    import re
+    from pathlib import Path
+
+    source = Path(__file__).with_name("bridge.test.js").read_text(encoding="utf-8")
+    listed = re.search(r"const BRIDGE_FILES = \[(.*?)\];", source, re.S)
+    assert listed, "bridge.test.js 里找不到 BRIDGE_FILES，装载方式变了"
+    assert re.findall(r"'([\w.-]+\.js)'", listed.group(1)) == list(BRIDGE_SCRIPTS)
 
 
 def test_board_page_reports_503_when_data_is_unavailable(client, monkeypatch):

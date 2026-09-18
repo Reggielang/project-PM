@@ -1,0 +1,854 @@
+/* 驾驶舱桥接层 · 看板的显示层修补。
+ *
+ * 过期文案、问题描述列换行、支出两列置灰、筛选多选、科室排序、截止月、
+ * 年度目标的完成判定、问题闭环的月份归一。
+ *
+ * 这些改动彼此独立，也几乎不碰桥接层的共享状态——真要再拆，从这里拆最省事。
+ *
+ * 共享状态与工具都在 bridge-core.js 的 window.__PMB__ 上；本文件只把自己的
+ * 启动函数挂回 PMB.init，由 core 按固定顺序调用——顺序是承重的。
+ */
+(function (PMB) {
+  'use strict';
+
+  var B = PMB.B;
+  var BOOT = PMB.BOOT;
+  var FLAGS = PMB.FLAGS;
+  var num = PMB.num;
+
+  /* ---------- 6. 问题台账：描述列换行展示 ---------- */
+
+  var STALE_HINTS = [
+    {
+      /* V6 是单机版，编辑只落 localStorage，所以原文写「只保存在本机浏览器」。
+         现在编辑经桥接层落 board_row_edits，这句话会让人以为白改了——用户就是这么问的。 */
+      from: '修改只保存在本机浏览器（覆盖层），不改动底单原文件；导出与日志会体现。',
+      to: '修改即时保存到服务器，所有人可见；原始底单保留，误改可再填一次改回来。'
+    },
+    {
+      /* 口径改了：底单存当月投入，年度/累计由服务端加和。 */
+      from: '<b>月度累计支出</b>用「月度累计支出底单」，按 项目代码 + 月份 导入，切到对应月份即生效。',
+      to: '<b>月度支出</b>每月导一次「本月投入」（项目代码 ｜ 月份 ｜ 本月投入），' +
+        '年度支出与项目累计支出由服务端把各月加起来算，导完即生效。'
+    },
+    {
+      from: '导入只影响本机浏览器，不改动原始底单文件。',
+      to: '导入会整表覆盖服务器上的底单，所有人可见；覆盖前系统自动留一份快照可回退。'
+    },
+    {
+      /* 编辑年度目标那个「状态」下拉是只写不读的：全站的表格与统计都用
+         `实际完成日 + 计划完成日` 推「达成情况」，g.status 在看板脚本里只被这个下拉
+         自己读一次（回显选中项），此外只进底单导出。不写明白的话，选了「滞后完成」
+         保存、表格里的「达成情况」却纹丝不动，看上去就像没存上——用户就是这么问的。 */
+      from: '清空实际完成日即视为未完成。',
+      to: '清空实际完成日即视为未完成。表格里的「达成情况」由 计划完成日 + 实际完成日 推出；'
+        + '这里的「状态」只写进底单导出，不影响表格与统计。'
+    }
+  ];
+
+  /* 按钮文字 → 从哪个出口的 html 里摘掉。看板这些按钮既没 id 也没类名，
+     onclick 又是 fire('rNNN') 这种每次都变的动态 id，只能按文字摘。 */
+  var DROP_BUTTONS = [
+    /* 「撤销本项目修改」：它紧挨着「保存」，字面像是撤销刚才那一次改动，实际是
+       `delete EDITS.projects[code]` —— 把这个项目**历史上所有**编辑一次清光再整页重载，
+       而且没有二次确认。用户认为没必要，摘掉。 */
+    '撤销本项目修改',
+    /* 「撤销本条修改」：同上，作用域是一条年度目标。在表单系统里「把我对这条记录的
+       修改全部退回去」本来就不是一个动作——记录只有当前值，要改回去就再填一次。 */
+    '撤销本条修改',
+    /* 「恢复内置数据」：单机版用来清空浏览器里的数据重来。服务端版数据在库里、所有人共用，
+       这个动作做不到也不该做，按钮早就是空操作了——留着只是个看着吓人的清库开关。
+       整颗摘掉。window.resetImport 仍替换成说明框，防止别的入口（控制台、以后新版看板）
+       调到看板原版那个真会清数据的实现。 */
+    '恢复内置数据'
+  ];
+
+  /* 按角色名写死的提示。看板是单机版时 canEdit() 就是「PMO 或项目负责人」的同义词，
+     现在判据换成了宜搭权限位——科室主任只要有「填报任务 / 问题」就能编辑，Admin 也能下达批示。
+     再按角色名说话就是在误导人去要一个他并不需要的角色。 */
+  var TEXT_FIXES = [
+    /* 这一条同时覆盖「需 PMO 或项目负责人角色才能编辑」与「双击编辑需 PMO 或项目负责人角色」。 */
+    { from: '需 PMO 或项目负责人角色', to: '需「填报任务 / 问题」权限' },
+    { from: '只有董事长 / 所长可下达批示。', to: '需「下达批示」权限才能下达批示。' },
+    /* 模型早就搬到服务端了，不是「本地 AI」。 */
+    { from: '正在调用本地 AI…', to: '正在调用 AI，稍候…' },
+    /* 编辑现在落服务器；localStorage 只是个镜像，跟用户说「本地存储已满」毫无意义。 */
+    { from: '保存失败：本地存储已满', to: '保存失败，请刷新页面确认这次修改是否已生效' }
+  ];
+
+  function fixWording(text) {
+    if (typeof text !== 'string') return text;
+    TEXT_FIXES.forEach(function (fix) { text = text.split(fix.from).join(fix.to); });
+    return text;
+  }
+
+  function fixScopeDeadEnd() {
+    /* 科室/负责人解析不出来时，看板会让人「在右上角选择科室」——可右上角那个下拉
+       已经被换成只读徽章了，照着做根本做不到。只有真的解析不出来时才装这个补丁。 */
+    var stuck = (BOOT.scope === 'dept' && !BOOT.dept) || (BOOT.scope === 'own' && !BOOT.person);
+    if (!stuck) return;
+    var nativeRender = window.render;
+    if (!nativeRender) return;
+    var need = BOOT.scope === 'dept' ? '所属科室' : '本人身份';
+    window.render = function () {
+      var result = nativeRender.apply(this, arguments);
+      var wrap = document.getElementById('wrap');
+      if (wrap && wrap.innerHTML.indexOf('请在右上角选择') >= 0) {
+        wrap.innerHTML = '<div class="hint">未能识别你的' + need +
+          '，因此没有可见的项目。请联系管理员在宜搭「FZ-权限配置表维护」中确认你的授权，' +
+          '科室则取自钉钉通讯录。</div>';
+      }
+      return result;
+    };
+  }
+
+  function fixStaleHints() {
+    /* 这些文案和按钮在看板里都是拼死的字符串，没有 id 也没有类名可以单独抓，
+       所以在页面出口上统一处理：人员、问题、数据中心三页各带一行「截止」小字，
+       导入面板在数据中心页，编辑弹窗走 modal()。 */
+    ['pgStaff', 'pgIssues', 'pgData'].forEach(function (name) {
+      var native = window[name];
+      if (!native) return;
+      window[name] = function () { return cleanHTML(native.apply(this, arguments)); };
+    });
+    var nativeModal = window.modal;
+    if (nativeModal) {
+      window.modal = function (title, html, wide) {
+        return nativeModal.call(this, title, cleanHTML(html), wide);
+      };
+    }
+  }
+
+  /* KPI 小卡底下那行小字「截止 2026-08」在人员、问题、数据中心三页各有一处，数据中心那处
+     还写成「截止 X（成本）/ 2026-08（进度）」——V6 交付时成本只到 6 月，所以两个口径分开报。
+     月份现在只有一个值，左下角已经写了，卡片上再报一遍是噪音，整块删掉。
+     甘特图上那句「截止 X」不动：那是红虚线的标注，属于图上的标尺，不是重复报日期。 */
+  var ASOF_SUB = /<div class="sub">截止 [0-9]{4}-[0-9]{2}(（成本）[/] ?[0-9]{4}-[0-9]{2}（进度）)?<[/]div>/g;
+
+  /* 成本底单下架：导入下拉是 Object.keys(IMPMAP) 生成的，删掉键就没了；
+     但数据中心的底单清单和导出按钮是写死的字符串，只能在出口摘。 */
+  var COST_ROW = /<tr[^>]*>(?:(?!<[/]tr>)[\s\S])*?成本底单(?:(?!<[/]tr>)[\s\S])*?<[/]tr>/g;
+  var COST_EXPORT = /<button[^>]*expCsv\('cost'\)[^>]*>[^<]*<[/]button>\s*/g;
+
+  function cleanHTML(html) {
+    if (typeof html !== 'string') return html;
+    html = html.replace(ASOF_SUB, '').replace(COST_ROW, '').replace(COST_EXPORT, '');
+    html = fixWording(html);
+    STALE_HINTS.forEach(function (hint) { html = html.split(hint.from).join(hint.to); });
+    DROP_BUTTONS.forEach(function (label) {
+      html = html.replace(new RegExp('<button[^>]*>' + label + '</button>\\s*', 'g'), '');
+    });
+    return html;
+  }
+
+  /* ---------- 7. 支出两列置灰：值由服务端加和得出 ---------- */
+
+  /* 「年度支出」「项目累计支出」现在是服务端按月度投入算出来写进底单的（data/spend.py），
+     手填进去，下次导月度支出就被重算顶掉，而且不报错、不提示。所以只要这个项目在月度
+     底单里有行，这两格一律置灰；一行都没有的项目（AM059-A 这种）照旧能手填。 */
+  var SPEND_FIELDS = [
+    { id: 'ep_yrS', label: '年度支出' },
+    { id: 'ep_totS', label: '项目累计支出' }
+  ];
+
+  /* 项目主数据把两个立项合成一个代码，月度底单按财务的成本代码分开记。
+     和服务端 data/spend.py 的 MERGED_CODES 是同一张表，改一处要改两处。 */
+  var MERGED_CODES = {
+    'CR287/CA288': ['CR287', 'CA288'],
+    'MT002-2/3': ['MT002-2', 'MT002-3']
+  };
+
+  function hasMonthlyRow(code) {
+    var codes = MERGED_CODES[code] || [code];
+    var rows = (window.D || {}).monthly || [];
+    for (var i = 0; i < rows.length; i++) {
+      if (codes.indexOf(rows[i].code) >= 0) return true;
+    }
+    return false;
+  }
+
+  function lockMonthlyFields() {
+    var native = window.editProject;
+    if (!native) return;
+    window.editProject = function (code) {
+      var result = native.apply(this, arguments);
+      if (!hasMonthlyRow(code)) return result;
+      SPEND_FIELDS.forEach(function (field) {
+        var input = document.getElementById(field.id);
+        if (!input) return;
+        input.readOnly = true;
+        input.style.cssText += ';background:#eef2f6;color:#6b7c8f;cursor:not-allowed';
+        input.title = '由服务端按月度支出底单的各月投入加和得出，在这里改了下次导入会被重算顶掉';
+        var label = input.parentNode;
+        if (label && label.insertBefore) {
+          var note = document.createElement('span');
+          note.className = 'sm muted';
+          note.style.marginLeft = '6px';
+          note.textContent = '按月度投入加和';
+          label.insertBefore(note, input);
+        }
+      });
+      return result;
+    };
+  }
+
+  function widenIssueDesc() {
+    /* 看板给问题描述套了 .el2（定宽 + 省略号），60 多条问题里大半看不全，
+       列一多还挤出横向滚动条。改成定宽表格 + 描述列换行。
+
+       整段文字的列（desc / detail）必须给换行规则：漏一个，那一列的 min-content
+       就能顶到它的 max-width，把别的列挤没。进度详情列套过一次 .el2（nowrap +
+       max-width:560px），问题描述当场被压成一个字宽。 */
+    var nativeCols = window.issCols;
+    if (!nativeCols) return;
+    window.issCols = function (cur) {
+      return nativeCols.call(this, cur).map(function (col) {
+        if (col.k === 'desc') {
+          return Object.assign({}, col, {
+            cls: 'iw-desc',
+            r: function (r) { return window.esc(r.desc == null ? '' : r.desc); }
+          });
+        }
+        if (col.k === 'respDept' || col.k === 'resp') {
+          /* 这两列原本也是 nowrap 省略号，责任人常常是「胡和平、吴明蓉、管静」这种多人串。 */
+          return Object.assign({}, col, {
+            cls: 'iw-' + col.k,
+            r: function (r) { return '<span class="sm">' + window.esc(r[col.k] == null ? '' : r[col.k]) + '</span>'; }
+          });
+        }
+        return Object.assign({}, col, { cls: (col.cls || '') + ' iw-' + col.k });
+      });
+    };
+
+    var style = document.createElement('style');
+    style.textContent = [
+      /* 选 tbl() 自己吐的 data-tbl，不另外打标记：这条以前是在包装 tbl() 时用
+         html.replace('<div class="tw">', …) 挂类名，后来 tbl() 给 div 加了 data-tbl
+         属性，替换就再也匹配不上——不报错、测试也绿，定宽静默失效了两天。 */
+      '.tw[data-tbl="iss"] table{table-layout:fixed}',
+      'th.iw-desc,td.iw-desc,th.iw-detail,td.iw-detail{white-space:normal;word-break:break-word;line-height:1.55}',
+      'th.iw-respDept,td.iw-respDept,th.iw-resp,td.iw-resp{white-space:normal;word-break:break-word}',
+      'th.iw-prio{width:62px} th.iw-cat{width:74px} th.iw-code{width:76px}',
+      'th.iw-respDept{width:132px} th.iw-resp{width:104px}',
+      'th.iw-raiseYm{width:78px} th.iw-targetYm{width:84px}',
+      'th.iw-prog{width:96px} th.iw-status{width:74px}',
+      /* 详情列给个首选宽度，剩下的才留给问题描述那一列。 */
+      'th.iw-detail{width:240px}'
+    ].join('\n');
+    document.head.appendChild(style);
+  }
+
+  /* ---------- 11. 年度目标的「完成」判定 ---------- */
+
+  /* 看板原来判「完成」要求 实际完成日 ≤ 截止月最后一天：
+
+         done(g) = g.fin && new Date(g.fin) <= asOfEnd()
+
+     截止月自第 10 节起钉死在月度累计支出底单的最新月份，而投入底单永远比进度晚报一个月。
+     于是本月填的完成日，在上个月的截止口径下一律判成「未完成」——页面上的症状就是
+     「保存时提示已保存，再进来还是未完成、日期也不显示」。2026-09-18 实测：HY-2003-A
+     （实际完成 09-13）、MI283（09-30）、FD242-A（09-10）三条都这样，且这三条的完成
+     不计入 KPI 卡的「已完成 / 按期完成」与年度目标达成明细。
+
+     实际完成日是既成事实，不该被财务截止月遮住：填了就算完成（2026-09-18 定）。
+     成本数字与月报的上月/本月/下月窗口仍按截止月走，不动。 */
+
+  /* dueBy() 继续按截止月判，但要修掉它的时区错位：`new Date('2026-08-31')` 按 ISO
+     date-only 规则解析成 UTC 零点（+08:00 下是当天 08:00），而 asOfEnd() 走的是
+     `new Date(y, m, 0)`，本地零点。两者一比，「计划完成日正好是截止月最后一天」就成了
+     「还没到期」，未完成也只显示「进行中」而不是「滞后」（实测 AB300、OZ278）。
+     96 条年度目标里 85 条的计划完成日落在月末，每个月都会踩到几条。 */
+  function localDate(text) {
+    var parts = String(text == null ? '' : text).slice(0, 10).split('-');
+    if (parts.length !== 3) return null;
+    var date = new Date(+parts[0], +parts[1] - 1, +parts[2]);
+    return isNaN(date.getTime()) ? null : date;
+  }
+
+  function fixGoalCompletion() {
+    if (!window.done || !window.asOfEnd) return;
+    window.done = function (g) { return !!(g && g.fin); };
+    window.dueBy = function (g) {
+      var plan = localDate(g && (g.planLast || g.planFirst));
+      return plan ? plan <= window.asOfEnd() : false;
+    };
+  }
+
+
+  function pinLatestMonth() {
+    /* 页头那个「截止」下拉整块拿掉：月份跟着导入的数据走——B.defaultMonth 是月度累计支出
+       底单里最大的 ym，预载时已经写进 S.asOf，看板永远停在最新一个月。留着下拉只会有人
+       切到旧月份忘了切回来，对着过期数据下判断。 */
+    var select = document.getElementById('selMonth');
+    if (select && select.parentNode) {
+      var wrap = select.parentNode;
+      var host = wrap.className === 'ctl' ? wrap : select;   // 连「截止」两个字一起摘掉
+      if (host.parentNode) host.parentNode.removeChild(host);
+    }
+
+    /* 左下角原本写的是 `meta.asOf + ' / 2026-08'`——前者是成本截止、后者是写死的进度截止。
+       月度支出导进来之后是同一个月，全站只在这一处报截止月。 */
+    var month = B.defaultMonth || '';
+    var foot = document.getElementById('sfAsOf');
+    if (foot && month) foot.textContent = month;
+
+    /* 这个月份来自月度累计支出底单，是财务口径；进度类的数据并不按它截止。
+       写「数据截止」会被读成「整个看板的数据只到这个月」。 */
+    var box = document.getElementById('sidefoot');
+    var label = box && box.firstChild;
+    if (label && label.nodeType === 3) label.nodeValue = '财务数据截止 ';
+  }
+
+  function lockRoleSelector() {
+    var select = document.getElementById('selRole');
+    if (select) {
+      var label = document.createElement('span');
+      label.id = 'selRole';
+      label.className = 'role-static';
+      label.textContent = BOOT.role || '未授权';
+      label.title = '角色由宜搭「FZ-权限配置表维护」决定';
+      label.style.cssText = 'display:inline-block;padding:3px 10px;border:1px solid #cddcec;' +
+        'border-radius:6px;background:#f2f7fd;color:#28476f;font-weight:600';
+      select.parentNode.replaceChild(label, select);
+
+      /* 紧跟其后的徽章已经写明角色了，标签再写「角色」是重复的，换成登录人姓名。 */
+      var ctl = label.parentNode;
+      for (var i = 0; i < ctl.childNodes.length; i++) {
+        var node = ctl.childNodes[i];
+        if (node.nodeType === 3 && node.nodeValue.indexOf('角色') >= 0) {
+          node.nodeValue = node.nodeValue.replace('角色', BOOT.displayName || '未授权');
+        }
+      }
+    }
+    window.buildScope = function () {
+      var wrap = document.getElementById('scopeWrap');
+      if (!wrap) return;
+      if (FLAGS.viewAll) wrap.innerHTML = '<span class="tag t-blue">可见全部项目</span>';
+      else if (BOOT.scope === 'dept') {
+        wrap.innerHTML = BOOT.dept
+          ? '<span class="tag t-blue">本科室：' + BOOT.dept + '</span>'
+          : '<span class="tag t-warn">未能识别所属科室，请联系管理员</span>';
+      } else if (BOOT.scope === 'own') {
+        wrap.innerHTML = '<span class="tag t-blue">本人项目：' + (BOOT.person || '—') + '</span>';
+      } else wrap.innerHTML = '<span class="tag t-gray">无可见范围</span>';
+    };
+    window.buildScope();
+  }
+
+  /* ---------- 12. 筛选下拉多选 + 科室排序 ---------- */
+
+  /* 项目进度 / 成本分析 / 人员效率三页的筛选下拉，V6 是单选 <select>：想看一室和二室
+     合起来的情况只能来回切。换成多选：按钮点开一列勾选项，勾几个按几个过滤；
+     年度目标 / 大类 / 子类 / 项目阶段同理。问题闭环那页没在要求里，保持单选。
+     S.f 里这几个键从字符串变成数组；'' 仍是「不过滤」，老状态里的单值按一项兼容。
+     页面函数是整函数替换——过滤条件、KPI 小字、清除筛选都写在函数体里，包一层改不动。 */
+  var MS_OPEN = null;   // 当前展开着哪个下拉；render() 重建页面后靠它把面板撑回去
+
+  function msVal(v) { return Array.isArray(v) ? v : (v ? [v] : []); }
+  /* 科室沿用 V6 的子串匹配语义，目标/大类/子类/阶段沿用精确匹配。 */
+  function msSub(sel, v) {
+    return !sel.length || sel.some(function (x) { return (v || '').indexOf(x) >= 0; });
+  }
+  function msEq(sel, v) { return !sel.length || sel.indexOf(v) >= 0; }
+  function msLabel(sel, unit) {
+    if (!sel.length) return '';
+    return sel.length === 1 ? sel[0] : sel[0] + ' 等' + sel.length + unit;
+  }
+
+  function msel(k, allText, opts) {
+    var sel = msVal(S.f[k]);
+    var label = msLabel(sel, '项') || allText;
+    var rows = opts.map(function (o) {
+      return '<label class="mrow"><input type="checkbox" class="mopt" value="' + esc(o) + '"' +
+        (sel.indexOf(o) >= 0 ? ' checked' : '') + ' onchange="mselPick(event,\'' + k + '\')"><span>' + esc(o) + '</span></label>';
+    }).join('');
+    return '<span class="msel' + (MS_OPEN === k ? ' open' : '') + '">' +
+      /* 箭头用 CSS 三角形而不是「▾」：雅黑没有这个字形，从回退字体取的话
+         大小和基线跟中文对不齐，看着就是飘在字旁边。 */
+      '<button type="button" class="msbtn" onclick="mselToggle(event,\'' + k + '\')">' + esc(label) + '<i class="msar"></i></button>' +
+      '<div class="mpop"><label class="mrow mclr-row"><input type="checkbox" class="mclr"' +
+      (!sel.length ? ' checked' : '') + ' onchange="mselAll(event,\'' + k + '\')"><span>' + allText + '</span></label>' +
+      rows + '</div></span>';
+  }
+
+  function injectMselCss() {
+    var css = '.msel{position:relative;display:inline-block}' +
+      '.msbtn{font:12px inherit;padding:4px 8px;border:1px solid var(--line);border-radius:5px;background:#fff;cursor:pointer;white-space:nowrap;color:inherit;' +
+        'display:inline-flex;align-items:center;gap:6px}' +
+      '.msbtn:hover{border-color:var(--blue3)}' +
+      '.msar{width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;' +
+        'border-top:5px solid var(--mut);flex:none;transition:transform .15s}' +
+      '.msel.open .msar{transform:rotate(180deg)}' +
+      '.msel .mpop{display:none;position:absolute;z-index:90;top:calc(100% + 4px);left:0;min-width:100%;max-height:300px;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:6px;box-shadow:0 8px 22px rgba(31,45,61,.16);padding:4px 0}' +
+      '.msel.open .mpop{display:block}' +
+      /* 写成 .msel .mrow 提高优先级：不然会被 .flt label（灰色、gap:5px）压回去。 */
+      '.msel .mrow{display:flex;align-items:center;gap:7px;padding:4px 14px;font-size:12px;color:#2c3e50;cursor:pointer;white-space:nowrap;margin:0}' +
+      '.msel .mrow:hover{background:#eef2f6}' +
+      '.msel .mrow input{margin:0;flex:none}' +
+      '.msel .mclr-row{border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:2px;color:var(--mut)}';
+    var el = document.createElement('style');
+    el.textContent = css;
+    if (document.head && document.head.appendChild) document.head.appendChild(el);
+  }
+
+  function sortDepts() {
+    /* D.depts 的顺序来自装载时的行序（库里是 三室/一室/二室/四室/药理室）。科室下拉、
+       人员效率的科室表、编辑表单都该按 一室→二室→三室→四室→药理室 排，
+       兜底行（未分配·所级）排最后。只动展示顺序，不碰库。 */
+    var CN = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
+    function rank(name) {
+      var m = /^化学研究([一二三四五六七八九十]+)室$/.exec(name || '');
+      if (m) return CN[m[1]] || 50;
+      if (name === '药理室') return 90;
+      return 99;
+    }
+    var depts = (window.D || {}).depts;
+    if (Array.isArray(depts)) {
+      depts.sort(function (a, b) { return rank(a && a.dept) - rank(b && b.dept); });
+    }
+  }
+
+  /* ---- 项目进度（V6 pgProgress，科室/年度目标改多选） ---- */
+  function multiProgress() {
+    var fd = msVal(S.f.pdept), fg = msVal(S.f.pgoal), gran = S.f.gran || 'month';
+    var allG = visGoals().filter(function (g) { return g.inKpi === '是'; });
+    var G = allG.filter(function (g) { return msSub(fd, g.dept) && msEq(fg, g.goal); });
+    var ach = achieveNow(fd.length ? visGoals().filter(function (g) { return msSub(fd, g.dept); }) : null)
+      .filter(function (a) { return msEq(fg, a.goal); });
+    var fin = G.filter(done), on = fin.filter(function (g) { return g.ontime !== '逾期'; });
+    var planN = sum(ach, function (a) { return a.planN; });
+    var rate = planN ? fin.length / planN * 100 : 0, onRate = fin.length ? on.length / fin.length * 100 : 0;
+    var lag = G.filter(function (g) { return (!done(g) && dueBy(g)) || g.ontime === '逾期'; });
+    var lagRate = G.length ? lag.length / G.length * 100 : 0;
+
+    var goalNames = uniq(D.achieve.map(function (a) { return a.goal; }));
+    var h = '<div class="flt">' +
+      '<label>科室 ' + msel('pdept', '全部科室', deptList()) + '</label>' +
+      '<label>年度目标 ' + msel('pgoal', '全部目标', goalNames) + '</label>' +
+      '<span class="rs muted">当前筛选出 <b>' + G.length + '</b> 项年度目标' +
+      ((fd.length || fg.length) ? ' <a href="javascript:;" onclick="mselClear(\'pdept\',\'pgoal\')">清除筛选</a>' : '') + '</span></div>';
+
+    h += '<div class="kpis">' +
+      kpi('年度计划目标', fmt(planN, 0), (msLabel(fd, '个科室') || '全所') + (fg.length ? ' · ' + msLabel(fg, '项目') : ''), '', '项') +
+      kpi('已完成', fmt(fin.length, 0), '完成率 ' + pc(rate), rate >= 70 ? 'ok' : rate >= 45 ? 'warn' : 'bad', '项',
+        function () { drillGoals('已完成的年度目标', fin); }) +
+      kpi('按期完成', fmt(on.length, 0), '按期完成率 ' + pc(onRate), onRate >= 80 ? 'ok' : 'warn', '项',
+        function () { drillGoals('按期完成的年度目标', on); }) +
+      kpi('滞后', fmt(lag.length, 0), '滞后率 ' + pc(lagRate), lagRate >= 40 ? 'bad' : lagRate >= 20 ? 'warn' : 'ok', '项',
+        function () { drillGoals('滞后的年度目标（逾期完成 + 已过期未完成）', lag); }) +
+      '</div>';
+
+    h += sec('年度目标达成明细', tbl('ach', [
+      { k: 'goal', t: '年度目标' }, { k: 'big', t: '大类', cls: 'ctr' },
+      { k: 'planN', t: '计划', cls: 'num' }, { k: 'finN', t: '实际完成', cls: 'num' },
+      { k: 'onN', t: '其中按期', cls: 'num' }, { k: 'lateN', t: '其中逾期', cls: 'num' },
+      { k: 'unfinN', t: '未完成', cls: 'num' },
+      { k: 'rate', t: '完成率', cls: 'num', r: function (r) { return bar(r.rate) + ' ' + pc(r.rate); } },
+      { k: 'onRate', t: '按期率', cls: 'num', r: function (r) { return pc(r.onRate); } },
+      { k: 'group', t: 'KPI分组', cls: 'ctr' }
+    ], ach, { sort: 'rate', desc: false, onRow: function (r) { drillGoals(r.goal + (fd.length ? ' · ' + msLabel(fd, '个科室') : ''), r.rows, 'KPI分组：' + r.group); } }),
+      (fd.length || fg.length ? '已按筛选条件过滤' : '完成率 = 实际完成 ÷ 年度计划数'));
+
+    var gRows = G.slice().sort(function (a, b) { return (a.planLast || '9') < (b.planLast || '9') ? -1 : 1; }).slice(0, 80)
+      .map(function (g) {
+        return { label: g.code + ' ' + g.goal, plan: g.planLast, fin: done(g) ? g.fin : null,
+                 ontime: g.ontime, overdue: !done(g) && dueBy(g), onClick: function () { projModal(g.code); } };
+      });
+    h += '<div class="sec"><h3>项目进度甘特<span class="sp"></span>' +
+      ['month', 'quarter', 'year'].map(function (x) {
+        return '<span class="chip' + (gran === x ? ' on' : '') + '" onclick="setF(\'gran\',\'' + x + '\')">' + ({ month: '月度', quarter: '季度', year: '年度' })[x] + '</span>';
+      }).join('') + '</h3><div class="bd">' + chGantt(gRows, gran) +
+      '<div class="sm muted" style="margin-top:6px">跟随上方筛选，按计划完成日排序，最多 80 项</div></div></div>';
+
+    var lagRows = lag.map(function (g) {
+      var days = null;
+      if (g.planLast) { var end = done(g) ? new Date(g.fin) : asOfEnd(); days = Math.round((end - new Date(g.planLast)) / 864e5); }
+      return { code: g.code, name: g.name, goal: g.goal, dept: g.dept, owner: g.owner, planLast: g.planLast,
+               fin: done(g) ? g.fin : '', st: done(g) ? '逾期完成' : '已过期未完成', days: days, _g: g };
+    });
+    h += sec('滞后清单（' + lagRows.length + ' 项）', tbl('lag', [
+      { k: 'code', t: '项目代码' }, { k: 'name', t: '项目名称', r: function (r) { return '<span class="el">' + esc(r.name) + '</span>'; } },
+      { k: 'goal', t: '年度目标' }, { k: 'dept', t: '科室' }, { k: 'owner', t: '负责人' },
+      { k: 'planLast', t: '计划完成', cls: 'ctr' },
+      { k: 'fin', t: '实际完成', cls: 'ctr', r: function (r) { return r.fin || '<span class="muted">未完成</span>'; } },
+      { k: 'st', t: '状态', cls: 'ctr', r: function (r) { return stTag(r.st === '逾期完成' ? '逾期' : '滞后'); } },
+      { k: 'days', t: '滞后天数', cls: 'num', r: function (r) { return r.days == null ? '—' : '<b style="color:' + (r.days > 60 ? '#d9534f' : r.days > 30 ? '#e8a33d' : '#6b7c8f') + '">' + r.days + '</b>'; } }
+    ], lagRows, { sort: 'days', onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editGoal(r._g); } }));
+
+    h += PMB.aiBox('progress', function () { return aiProgress({ G: G, finN: fin.length, onN: on.length, planN: planN }, ach, lagRows, rate, onRate, lagRate); });
+    return h;
+  }
+
+  /* ---- 成本分析（V6 pgCost，科室/大类/子类改多选） ---- */
+  function multiCost() {
+    var M = D.meta, P = visProjects();
+    var big = msVal(S.f.big), sub = msVal(S.f.sub), cdept = msVal(S.f.cdept);
+    var rows = P.filter(function (p) {
+      return msEq(big, p.big) && msEq(sub, p.sub) && msSub(cdept, p.dept);
+    });
+    var totB = sum(rows, function (p) { return p.totB; }), totS = sum(rows, function (p) { return p.totS; });
+    var yUse = M.yearBudget ? M.spendAll / M.yearBudget * 100 : 0;
+    var over = rows.filter(function (p) { return p.totR != null && p.totR > 100; });
+    var high = rows.filter(function (p) { return p.totR != null && p.totR >= 80 && p.totR <= 100; });
+    function yr(p) { return (p.yrB && p.yrS != null) ? p.yrS / p.yrB * 100 : null; }
+    var yOver = rows.filter(function (p) { return yr(p) != null && yr(p) > 100; });
+
+    var h = '<div class="flt">' +
+      '<label>科室 ' + msel('cdept', '全部科室', deptList()) + '</label>' +
+      '<label>大类 ' + msel('big', '全部大类', ['制剂', '原料药']) + '</label>' +
+      '<label>子类 ' + msel('sub', '全部子类', D.meta.subtypes['制剂'].concat(D.meta.subtypes['原料药'])) + '</label>' +
+      '<span class="rs muted">筛选出 <b>' + rows.length + '</b> 个项目' +
+      ((big.length || sub.length || cdept.length) ? ' <a href="javascript:;" onclick="mselClear(\'big\',\'sub\',\'cdept\')">清除筛选</a>' : '') + '</span></div>';
+
+    h += '<div class="kpis">' +
+      (isAll() ? kpi('年度总预算', fmt(M.yearBudget), '其中机动 ' + fmt(M.otherBudget) + ' 万元', '', '万元') : '') +
+      (isAll() ? kpi('年度已使用', fmt(M.spendAll), '使用率 ' + pc(yUse) + '（全口径）', yUse >= 90 ? 'bad' : yUse >= 70 ? 'warn' : 'ok', '万元') : '') +
+      kpi('立项总预算', fmt(totB), rows.length + ' 个项目', '', '万元') +
+      kpi('立项累计支出', fmt(totS), '使用率 ' + pc(totB ? totS / totB * 100 : null), '', '万元') +
+      kpi('立项超支项目', fmt(over.length, 0), '另有 ' + high.length + ' 个≥80%', over.length ? 'bad' : 'ok', '个',
+        function () { costDrill('立项预算超支项目', over); }) +
+      kpi('年度预算超支', fmt(yOver.length, 0), '年度使用率>100%', yOver.length ? 'bad' : 'ok', '个',
+        function () { costDrill('年度预算超支项目', yOver); }) +
+      '</div>';
+
+    if (isAll()) {
+      h += '<div class="grid2">' +
+        sec('年度预算结构（万元）', chDonut([{ label: '已明确到项目', value: M.namedBudget, color: '#2e75b6' },
+          { label: '其他预算(机动)', value: M.otherBudget, color: '#a5cbe9' }],
+          { sz: 185, center: fmt(M.yearBudget, 0), sub: '年度总预算' })) +
+        sec('立项预算使用率 TOP15', chHBar(rows.filter(function (p) { return p.totR != null; }).sort(by('totR', true)).slice(0, 15).map(function (p) {
+          return { label: p.code, value: p.totR, color: p.totR > 100 ? '#d9534f' : p.totR >= 80 ? '#e8a33d' : '#4f91c9',
+                   onClick: function () { projModal(p.code); } };
+        }), { suf: '%', dec: 1, lw: 110, rowh: 21 }), '点条看项目详情') + '</div>';
+    }
+
+    h += sec('项目成本明细（' + rows.length + ' 个项目）', tbl('cost', [
+      { k: 'code', t: '项目代码' }, { k: 'name', t: '项目名称', r: function (r) { return '<span class="el">' + esc(r.name) + '</span>'; } },
+      { k: 'dept', t: '牵头科室' }, { k: 'big', t: '大类', cls: 'ctr' },
+      { k: 'sub', t: '子类', cls: 'ctr', r: function (r) { return r.sub || todoSpan(r.code, '待定'); } },
+      { k: 'totB', t: '立项总预算', cls: 'num', r: function (r) { return fmt(r.totB); } },
+      { k: 'totS', t: '累计支出', cls: 'num', r: function (r) { return fmt(r.totS); } },
+      { k: 'totR', t: '立项使用率', cls: 'num', r: function (r) { return r.totR == null ? '<span class="muted">无预算</span>' : bar(r.totR) + ' ' + pc(r.totR); } },
+      { k: 'yrB', t: '年度预算', cls: 'num', r: function (r) { return r.yrB == null ? '<span class="tag t-gray">机动</span>' : fmt(r.yrB); } },
+      { k: 'yrS', t: '年度支出', cls: 'num', r: function (r) { return fmt(r.yrS); } },
+      { k: 'yrR', t: '年度预算使用率', cls: 'num', sv: function (r) { return yr(r); },
+        r: function (r) { var v = yr(r); return v == null ? '<span class="muted">—</span>' : bar(v) + ' ' + pc(v); } }
+    ], rows, { sort: 'totR', onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editProject(r.code); } }),
+      '金额单位：万元 ｜ 单击行看项目详情，双击可编辑预算等信息');
+
+    h += PMB.aiBox('cost', function () { return aiCost(rows, over, high, yUse, yOver); });
+    return h;
+  }
+
+  /* ---- 人员效率（V6 pgStaff，科室/项目阶段改多选） ---- */
+  function multiStaff() {
+    var sdept = msVal(S.f.sdept), sstage = msVal(S.f.sstage);
+    var allP = visProjects(), deps = D.depts.filter(function (d) { return d.inEff; });
+    if (S.role === '科室主任' && S.dept) deps = deps.filter(function (d) { return d.dept === S.dept; });
+    if (sdept.length) deps = deps.filter(function (d) { return msSub(sdept, d.dept); });
+    var P = allP.filter(function (p) {
+      return msSub(sdept, p.dept) && msEq(sstage, p.stage || '');
+    });
+    var effN = sum(deps, function (d) { return d.n; });
+    var stagesAll = stageList();
+
+    var fh = '<div class="flt">' +
+      '<label>科室 ' + msel('sdept', '全部科室', deptList()) + '</label>' +
+      '<label>项目阶段 ' + msel('sstage', '全部阶段', stagesAll) + '</label>' +
+      '<span class="rs muted">筛选出 <b>' + P.length + '</b> 个项目 / <b>' + deps.length + '</b> 个科室' +
+      ((sdept.length || sstage.length) ? ' <a href="javascript:;" onclick="mselClear(\'sdept\',\'sstage\')">清除筛选</a>' : '') + '</span></div>';
+
+    var perPerson = {};
+    P.forEach(function (p) { (p.team || []).forEach(function (nm) { (perPerson[nm] = perPerson[nm] || { name: nm, projs: [], goals: 0, done: 0 }).projs.push(p.code); }); });
+    visGoals().forEach(function (g) { var r = perPerson[g.owner]; if (r) { r.goals++; if (done(g)) r.done++; } });
+    var people = Object.keys(perPerson).map(function (nm) {
+      var r = perPerson[nm], pe = D.people.filter(function (x) { return x.name === nm; })[0] || {};
+      r.n = r.projs.length; r.dept = pe.dept || ''; r.pos = pe.pos || ''; r.no = pe.no || '';
+      r.rate = r.goals ? r.done / r.goals * 100 : null; return r;
+    });
+
+    var deptRows = deps.map(function (d) {
+      var ps = P.filter(function (p) { return (p.dept || '').indexOf(d.dept) >= 0; });
+      var gs = visGoals().filter(function (g) { return (g.dept || '').indexOf(d.dept) >= 0; });
+      var dn = gs.filter(done).length;
+      return { dept: d.dept, director: d.director, n: d.n, projN: ps.length, _ps: ps,
+        eff: d.n ? ps.length / d.n : null, goals: gs.length, done: dn,
+        gEff: d.n ? dn / d.n : null, rate: gs.length ? dn / gs.length * 100 : null,
+        score: sum(ps, function (p) { return projScore(p); }) };
+    });
+    var avgEff = deptRows.length ? sum(deptRows, function (d) { return d.gEff; }) / deptRows.length : 0;
+    var best = deptRows.slice().sort(by('gEff', true))[0], worst = deptRows.slice().sort(by('gEff'))[0];
+    var topP = people.slice().sort(by('done', true))[0];
+
+    var h = fh + '<div class="kpis">' +
+      kpi('研发人员', fmt(effN, 0), deps.length + ' 个科室（所级 3 人不计入分母）', '', '人') +
+      kpi('人均在研项目', effN ? (P.length / effN).toFixed(2) : '—', P.length + ' 个项目 ÷ ' + effN + ' 人', '', '项/人') +
+      kpi('人均完成目标', effN ? (visGoals().filter(done).length / effN).toFixed(2) : '—', '截止 ' + S.asOf, '', '项/人') +
+      (best ? kpi('人效最高科室', esc(best.dept.replace('化学研究', '')), '每人完成 ' + (best.gEff || 0).toFixed(2) + ' 项目标', 'ok') : '') +
+      (topP ? kpi('个人产出第一', esc(topP.name), '完成 ' + topP.done + ' 项 ｜ 参与 ' + topP.n + ' 个项目', 'ok', '',
+        function () { personDrill(topP); }) : '') +
+      '</div>';
+
+    /* ---- 科室 × 阶段 投入分析 ---- */
+    var stages = sstage.length ? sstage : stagesAll;
+    var cross = deptRows.map(function (d) {
+      var o = { dept: d.dept, director: d.director, n: d.n, _cells: {} };
+      stages.forEach(function (st) {
+        var ps = d._ps.filter(function (p) { return (p.stage || '') === st; });
+        var ppl = {}; ps.forEach(function (p) { (p.team || []).forEach(function (x) { ppl[x] = 1; }); });
+        o._cells[st] = { projs: ps, n: ps.length, people: Object.keys(ppl) };
+      });
+      return o;
+    });
+    var crossCols = [{ k: 'dept', t: '科室' }, { k: 'n', t: '编制', cls: 'num' }];
+    stages.forEach(function (st) {
+      crossCols.push({
+        k: 'st_' + st, t: st, cls: 'ctr',
+        sv: function (r) { return r._cells[st].n; },
+        r: function (r) {
+          var c = r._cells[st];
+          if (!c.n) return '<span class="muted">—</span>';
+          return '<a href="javascript:;" onclick="fire(\'' + reg(function () {
+            drill(r.dept + ' · ' + st + '（' + c.n + ' 个项目 / ' + c.people.length + ' 人）', [
+              { k: 'code', t: '项目代码' }, { k: 'name', t: '项目名称', r: function (x) { return '<span class="el">' + esc(x.name) + '</span>'; } },
+              { k: 'owner', t: '负责人', cls: 'ctr' }, { k: 'teamN', t: '团队人数', cls: 'num' },
+              { k: 'tech', t: '工艺人员', r: function (x) { return '<span class="el2 sm">' + esc((x.tech || []).join('、')) + '</span>'; } },
+              { k: 'qa', t: '质量人员', r: function (x) { return '<span class="el2 sm">' + esc((x.qa || []).join('、')) + '</span>'; } }
+            ], c.projs, { head: '<div class="sumbar">投入人员共 <b>' + c.people.length + '</b> 人：' + esc(c.people.join('、')) + '</div>',
+                          onRow: function (x) { projModal(x.code); } });
+          }) + '\')"><b>' + c.n + '</b> 个<br><span class="sm muted">' + c.people.length + ' 人</span></a>';
+        }
+      });
+    });
+    h += sec('各科室 × 项目阶段 人员投入', tbl('cross', crossCols, cross, {}),
+      '每格为「项目数 / 投入人数」，点击看具体项目与人员（同一人参与多项目只计一次）');
+
+    h += '<div class="grid2">' +
+      sec('各科室人数与在研项目数', chBar(deptRows.map(function (d) {
+        return { label: d.dept.replace('化学研究', '') + '\n' + d.n + '人', value: d.projN,
+          onClick: function () { drill(d.dept + ' 的在研项目', [
+            { k: 'code', t: '项目代码' }, { k: 'name', t: '项目名称', r: function (x) { return '<span class="el">' + esc(x.name) + '</span>'; } },
+            { k: 'stage', t: '阶段', cls: 'ctr' }, { k: 'owner', t: '负责人', cls: 'ctr' }, { k: 'teamN', t: '团队人数', cls: 'num' }
+          ], d._ps, { onRow: function (x) { projModal(x.code); } }); } };
+      }), { h: 205, dec: 0 }), '柱高=在研项目数，点击看清单') +
+      sec('科室人效比（每人完成目标数）', chHBar(deptRows.slice().sort(by('gEff', true)).map(function (d) {
+        return { label: d.dept, value: d.gEff, color: d.gEff >= avgEff ? '#2e9e6b' : '#e8a33d' };
+      }), { dec: 2, lw: 130, rowh: 25 })) + '</div>';
+
+    h += sec('科室效率明细', tbl('dept', [
+      { k: 'dept', t: '科室' }, { k: 'director', t: '主任', cls: 'ctr' },
+      { k: 'n', t: '总人数', cls: 'num' }, { k: 'projN', t: '在研项目', cls: 'num' },
+      { k: 'eff', t: '人均项目', cls: 'num', r: function (r) { return r.eff == null ? '—' : r.eff.toFixed(2); } },
+      { k: 'goals', t: '年度目标', cls: 'num' }, { k: 'done', t: '已完成', cls: 'num' },
+      { k: 'rate', t: '完成率', cls: 'num', r: function (r) { return bar(r.rate) + ' ' + pc(r.rate); } },
+      { k: 'gEff', t: '人效比', cls: 'num', r: function (r) { return r.gEff == null ? '—' : '<b>' + r.gEff.toFixed(2) + '</b>'; } },
+      { k: 'score', t: '绩效得分', cls: 'num', r: function (r) { return fmt(r.score, 2); } }
+    ], deptRows, { sort: 'gEff', onEdit: function (r) { editDept(D.depts.filter(function (d) { return d.dept === r.dept; })[0]); } }),
+      '人效比 = 已完成年度目标数 ÷ 科室人数 ｜ 双击行可改主任 / 编制人数');
+
+    h += sec('个人负荷与产出（' + people.length + ' 人参与项目）', tbl('ppl', [
+      { k: 'name', t: '姓名' }, { k: 'no', t: '工号', cls: 'ctr' }, { k: 'dept', t: '科室' },
+      { k: 'pos', t: '岗位', r: function (r) { return '<span class="el">' + esc(r.pos) + '</span>'; } },
+      { k: 'n', t: '参与项目数', cls: 'num' }, { k: 'goals', t: '负责年度目标', cls: 'num' },
+      { k: 'done', t: '已完成', cls: 'num' },
+      { k: 'rate', t: '完成率', cls: 'num', r: function (r) { return r.rate == null ? '—' : bar(r.rate) + ' ' + pc(r.rate); } },
+      { k: 'projs', t: '项目', r: function (r) { return '<span class="el sm muted">' + esc(r.projs.join('、')) + '</span>'; } }
+    ], people, { sort: 'n', onRow: function (r) { personDrill(r); },
+        onEdit: function (r) { editPerson(D.people.filter(function (x) { return x.name === r.name; })[0] || r); } }));
+
+    h += PMB.aiBox('staff', function () { return aiStaff(deptRows, people, best, worst, avgEff); });
+    return h;
+  }
+
+  /* ---- 问题闭环（V6 pgIssues，类别 / 状态 / 责任部门改多选） ---- */
+  function multiIssues() {
+    var I = visIssues();
+    var fcat = msVal(S.f.cat), fst = msVal(S.f.ist), fdept = msVal(S.f.idept);
+    var rows = I.filter(function (r) {
+      return msEq(fcat, r.cat || '') && msEq(fst, r.status || '') && msSub(fdept, r.respDept || '');
+    });
+    var closed = I.filter(function (r) { return r.status === '已闭环'; });
+    var cur = ym(S.asOf);
+    var overdue = I.filter(function (r) { return r.status !== '已闭环' && r.targetYm && r.targetYm < cur; });
+    var hi = I.filter(function (r) { return r.prio === '高' && r.status !== '已闭环'; });
+    var cats = {}; I.forEach(function (r) { (cats[r.cat] = cats[r.cat] || []).push(r); });
+
+    var h = '<div class="kpis">' +
+      kpi('问题总数', fmt(I.length, 0), '截止 ' + S.asOf, '', '条', function () { issDrill('全部问题', I); }) +
+      kpi('已闭环', fmt(closed.length, 0), '闭环率 ' + pc(I.length ? closed.length / I.length * 100 : 0),
+          closed.length / (I.length || 1) >= .5 ? 'ok' : 'warn', '条', function () { issDrill('已闭环问题', closed); }) +
+      kpi('高优先未闭环', fmt(hi.length, 0), '需重点督办', hi.length > 10 ? 'bad' : hi.length ? 'warn' : 'ok', '条',
+          function () { issDrill('高优先级未闭环问题', hi); }) +
+      kpi('已逾期', fmt(overdue.length, 0), '目标闭环月已过', overdue.length ? 'bad' : 'ok', '条',
+          function () { issDrill('已逾期问题', overdue); }) +
+      '</div>';
+
+    var respDepts = uniq(I.map(function (r) { return (r.respDept || '').split('、')[0]; }).filter(Boolean)).sort();
+    /* 状态取值照底单里实际写着的取。看板原来写死 ['进行中','已闭环']，底单里还有
+       「持续跟进」这种自造的值，写死的话它们在这一页筛都筛不出来。 */
+    var statuses = uniq(I.map(function (r) { return r.status; }).filter(Boolean));
+    h += '<div class="flt">' +
+      '<label>类别 ' + msel('cat', '全部类别', D.meta.issueCats) + '</label>' +
+      '<label>状态 ' + msel('ist', '全部状态', statuses) + '</label>' +
+      '<label>责任部门 ' + msel('idept', '全部部门', respDepts) + '</label>' +
+      (canEdit() ? '<button class="btn" onclick="newIssue()">+ 新增问题</button>' : '') +
+      '<span class="rs muted">筛选出 <b>' + rows.length + '</b> 条' +
+      ((fcat.length || fst.length || fdept.length) ? ' <a href="javascript:;" onclick="mselClear(\'cat\',\'ist\',\'idept\')">清除筛选</a>' : '') +
+      '</span></div>';
+
+    h += '<div class="grid2">' +
+      sec('问题类别分布', chHBar(Object.keys(cats).map(function (c) {
+        return { label: c, value: cats[c].length, onClick: function () { issDrill('类别：' + c, cats[c]); } };
+      }).sort(by('value', true)), { dec: 0, lw: 120, rowh: 22 }), '点条看清单') +
+      sec('闭环进度分布', chBar([
+        { label: '已闭环', value: closed.length, color: '#2e9e6b', onClick: function () { issDrill('已闭环问题', closed); } },
+        { label: '进行中', value: I.length - closed.length - overdue.length, color: '#4f91c9', onClick: function () { issDrill('进行中问题', I.filter(function (r) { return r.status !== '已闭环' && !(r.targetYm && r.targetYm < cur); })); } },
+        { label: '已逾期', value: overdue.length, color: '#d9534f', onClick: function () { issDrill('已逾期问题', overdue); } }
+      ], { h: 200, dec: 0 })) + '</div>';
+
+    h += sec('问题台账（' + rows.length + ' 条）', tbl('iss', issCols(cur), rows,
+      { sort: 'prio', onRow: function (r) { issDetail(r); }, onEdit: function (r) { editIssue(r); } }),
+      '默认按优先级 高→低 ｜ 单击看详情，双击可编辑反馈进度');
+
+    h += PMB.aiBox('issues', function () { return aiIssues(I, hi, overdue, closed, cats); });
+    return h;
+  }
+
+  /* ---- 当前视图导出也要按多选过滤（V6 viewRows） ---- */
+  function multiViewRows(type) {
+    if (type === '项目主数据底单') {
+      var big = msVal(S.f.big), sub = msVal(S.f.sub), cdept = msVal(S.f.cdept);
+      var rows = visProjects();
+      if (S.page === 'cost') rows = rows.filter(function (p) {
+        return msEq(big, p.big) && msEq(sub, p.sub) && msSub(cdept, p.dept); });
+      return rows;
+    }
+    if (type === '年度目标明细底单') {
+      var fd = msVal(S.f.pdept), fg = msVal(S.f.pgoal);
+      return visGoals().filter(function (g) {
+        return msSub(fd, g.dept) && msEq(fg, g.goal); });
+    }
+    if (type === '问题闭环底单') {
+      var cat = msVal(S.f.cat), st = msVal(S.f.ist), idept = msVal(S.f.idept);
+      return visIssues().filter(function (r) {
+        return msEq(cat, r.cat || '') && msEq(st, r.status || '') && msSub(idept, r.respDept || ''); });
+    }
+    if (type === '风险预警底单') return visRisks();
+    if (type === '人员名册底单') {
+      var sdept = msVal(S.f.sdept);
+      return D.people.filter(function (p) { return msSub(sdept, p.dept); });
+    }
+    return D[IMPMAP[type].key] || [];
+  }
+
+  function multiSelectFilters() {
+    /* 面板里勾一项就存一项、重画一次；MS_OPEN 让重画后面板还开着。
+       点到面板外面直接收起，不走 render()，免得踩到正开着的弹窗。 */
+    if (!window.pgProgress || !window.pgCost || !window.pgStaff || !window.pgIssues || !window.viewRows) return;
+    injectMselCss();
+    window.mselToggle = function (ev, k) {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      MS_OPEN = MS_OPEN === k ? null : k;
+      if (window.render) window.render();
+    };
+    window.mselPick = function (ev, k) {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      var vals = [];
+      var box = ev && ev.target && ev.target.closest ? ev.target.closest('.msel') : null;
+      if (box && box.querySelectorAll) {
+        [].forEach.call(box.querySelectorAll('input.mopt:checked'), function (cb) { vals.push(cb.value); });
+      }
+      S.f[k] = vals;
+      save(); render();
+    };
+    window.mselAll = function (ev, k) {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      S.f[k] = '';
+      save(); render();
+    };
+    window.mselClear = function () {
+      for (var i = 0; i < arguments.length; i++) S.f[arguments[i]] = '';
+      save(); render();
+    };
+    document.addEventListener('click', function (ev) {
+      if (!MS_OPEN) return;
+      if (ev && ev.target && ev.target.closest && ev.target.closest('.msel')) return;
+      MS_OPEN = null;
+      if (document.querySelector) {
+        var open = document.querySelector('.msel.open');
+        if (open) open.className = open.className.replace(/\s*open\b/, '');
+      }
+    });
+    window.pgProgress = function () { return cleanHTML(multiProgress()); };
+    window.pgCost = function () { return cleanHTML(multiCost()); };
+    window.pgStaff = function () { return cleanHTML(multiStaff()); };
+    window.pgIssues = function () { return cleanHTML(multiIssues()); };
+    window.viewRows = multiViewRows;
+  }
+
+  /* ---------- 13. 问题闭环：月份归一 + 进度与状态对齐 ---------- */
+
+  /* 底单里的月份是从 Excel 另存 CSV 出来的：Excel 把「2026-08」当日期解析，导出时按自己
+     的区域格式写回文本，同一列里就混进了 26-Aug / 26-9月 / 25-Oct 好几种写法。看板判逾期
+     是 `targetYm < cur` 的字符串比较，'26-9月' < '2026-08' 为假 —— 那一行的逾期判定直接
+     失效，界面上看不出任何异常。实测库里 50 行的提出月全是这种写法。
+
+     归一：认得出的写法写成 YYYY-MM，认不出的原样留着 —— 宁可显示得怪，也不猜一个月份
+     写进底单。载入时归一一次（显示用），导入落库前再归一一次：源文件就是这么写的，
+     不在入口拦下来，下次导入又把它写回库。 */
+  var MONTH_EN = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+  function ymText(year, month) {
+    return (year >= 1900 && year <= 2999 && month >= 1 && month <= 12)
+      ? year + '-' + (month < 10 ? '0' : '') + month : '';
+  }
+
+  function normYm(text) {
+    var s = String(text == null ? '' : text).trim();
+    if (!s) return '';
+    var m = /^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*月?/.exec(s);      // 2026-08 / 2026年8月 / 2026-08-15
+    if (m) return ymText(+m[1], +m[2]) || s;
+    m = /^(\d{2})\s*[-/.]\s*(\d{1,2})\s*月?$/.exec(s);           // 26-8 / 26-9月
+    if (m) return ymText(2000 + +m[1], +m[2]) || s;
+    m = /^(\d{2})\s*[-/.]?\s*([A-Za-z]{3})/.exec(s);             // 26-Aug / 26Aug
+    if (m) return ymText(2000 + +m[1], MONTH_EN[m[2].toLowerCase()]) || s;
+    m = /^([A-Za-z]{3})[a-z]*\s*[-/.]?\s*(\d{2,4})$/.exec(s);    // Aug-26 / Aug 2026
+    if (m) return ymText(+m[2] < 100 ? 2000 + +m[2] : +m[2], MONTH_EN[m[1].toLowerCase()]) || s;
+    return s;
+  }
+
+  /* 进度 100% 就是干完了（2026-09-18 定）。只往「已闭环」一个方向改：拿「已闭环」反推
+     100% 不成立 —— 带百分号的进度在导入时会被 num() 判成 null，那不是「没进度」。
+     「已完成」和「已闭环」是同一件事的两种写法，底单里两种都有，一并归到「已闭环」：
+     看板的闭环率只认后者，留着「已完成」它就是永远漏网的那一条。 */
+  function normIssue(row) {
+    if (!row) return row;
+    var raise = normYm(row.raiseYm), target = normYm(row.targetYm);
+    if (raise) row.raiseYm = raise;
+    if (target) row.targetYm = target;
+    var prog = window.num ? window.num(row.prog) : null;
+    if (row.status !== '已闭环' && ((prog != null && prog >= 100) || row.status === '已完成')) {
+      row.status = '已闭环';
+    }
+    return row;
+  }
+
+  function normalizeIssueData() {
+    var rows = (window.D || {}).issues;
+    if (Array.isArray(rows)) rows.forEach(normIssue);
+  }
+
+  PMB.fixWording = fixWording;
+  PMB.normIssue = normIssue;
+
+  PMB.init.fixGoalCompletion = fixGoalCompletion;
+  PMB.init.normalizeIssueData = normalizeIssueData;
+  PMB.init.fixStaleHints = fixStaleHints;
+  PMB.init.fixScopeDeadEnd = fixScopeDeadEnd;
+  PMB.init.lockMonthlyFields = lockMonthlyFields;
+  PMB.init.pinLatestMonth = pinLatestMonth;
+  PMB.init.multiSelectFilters = multiSelectFilters;
+  PMB.init.sortDepts = sortDepts;
+  PMB.init.widenIssueDesc = widenIssueDesc;
+  PMB.init.lockRoleSelector = lockRoleSelector;
+})(window.__PMB__);

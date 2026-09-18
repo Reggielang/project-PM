@@ -1,5 +1,5 @@
 /* 显示层探针 v2：按服务端 render_board() 的真实顺序装配整页
- *   __BRIDGE__ → bridge.js → __DATA__ + 看板脚本 → DOMContentLoaded
+ *   __BRIDGE__ → bridge-*.js → __DATA__ + 看板脚本 → DOMContentLoaded
  * 然后调看板自己的列渲染函数，看「库里已确认写入的值」被渲染成什么。 */
 process.env.TZ = 'Asia/Shanghai';
 const fs = require('fs');
@@ -8,7 +8,9 @@ const vm = require('vm');
 
 const DIR = path.join(__dirname, '..', 'static') + path.sep;
 const HTML = fs.readFileSync(DIR + 'board.html', 'utf8');
-const BRIDGE = fs.readFileSync(DIR + 'bridge.js', 'utf8');
+const BRIDGE = ['bridge-core.js', 'bridge-ai.js', 'bridge-import.js',
+                'bridge-projects.js', 'bridge-ui.js']
+  .map((name) => fs.readFileSync(DIR + name, 'utf8')).join('\n');
 
 function boardScript() {
   const first = HTML.indexOf('<script>');
@@ -79,7 +81,7 @@ function build(data, bridgeData, asOf) {
   sandbox.window = sandbox;
   sandbox.window.__BRIDGE__ = bridgeData;
   vm.createContext(sandbox);
-  vm.runInContext(BRIDGE, sandbox, { filename: 'bridge.js' });   // 1. 桥接层先跑
+  vm.runInContext(BRIDGE, sandbox, { filename: 'bridge-*.js' });   // 1. 桥接层先跑
   sandbox.window.__DATA__ = data;
   vm.runInContext(boardScript(), sandbox, { filename: 'board.html' });  // 2. 看板脚本
   sandbox.S.asOf = asOf;

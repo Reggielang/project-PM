@@ -8,7 +8,13 @@ const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
 
-const BRIDGE = fs.readFileSync(path.join(__dirname, '..', 'static', 'bridge.js'), 'utf8');
+/* 桥接层拆成了 5 个文件。core 必须排第一（它建 window.__PMB__），顺序与
+   data/board_html.py 的 BRIDGE_SCRIPTS 一致——有用例盯着这两处别漂。 */
+const BRIDGE_FILES = ['bridge-core.js', 'bridge-ai.js', 'bridge-import.js',
+                      'bridge-projects.js', 'bridge-ui.js'];
+const BRIDGE = BRIDGE_FILES
+  .map((name) => fs.readFileSync(path.join(__dirname, '..', 'static', name), 'utf8'))
+  .join(String.fromCharCode(10));
 const BOARD_HTML = fs.readFileSync(path.join(__dirname, '..', 'static', 'board.html'), 'utf8');
 
 /* 从 board.html 里原样抠出一个顶层函数的源码，好让测试跑真货而不是手写桩。
@@ -2599,7 +2605,13 @@ test('删除项目：确认框把影响面摊开，没有具体数字的确认�
   assert.ok(html.indexOf('关键节点 10 条') >= 0);
   assert.ok(html.indexOf('关键指标台账 22 条') >= 0, '14 张台账合并成一个数报出来');
   assert.ok(html.indexOf('月度累计支出 4 条') >= 0, '财务底单要说明是保留的');
-  assert.ok(html.indexOf('没有恢复入口') >= 0, '软删归软删，页面上捞不回来就得说清楚');
+  assert.ok(html.indexOf('无法在页面上恢复') >= 0, '不可逆的操作得先说后果');
+  assert.ok(html.indexOf('总数不变') >= 0, '财务底单留着，得让人知道全所口径不受影响');
+  /* 确认框是给业务老师看的，只讲后果不讲机制。下面这几个词都是我们内部的叫法，
+     写进去只会让人以为数据出了问题——哪个又被写回来了，这里就红。 */
+  ['快照', '数据库', '孤儿'].forEach((word) => {
+    assert.strictEqual(html.indexOf(word), -1, '确认框里不该出现内部说法：' + word);
+  });
 });
 
 test('删除项目：确认之后才发 DELETE，代码同样编码', async () => {
@@ -2620,4 +2632,36 @@ test('删除项目：名下没有关联数据时也说得明白', async () => {
   fireButton(ctx, ctx.env.sandbox.pgData(), '删除');
   await tick();
   assert.ok(ctx.modals[0].html.indexOf('这个项目名下没有关联数据') >= 0, ctx.modals[0].html);
+});
+
+
+/* ---- AI 提示词里的完成率必须现算 ---- */
+
+test('AI 提示词的目标完成率按当前 goals 现算，不读 projects.cr', async () => {
+  /* projects.cr 是首次装载时的快照，页面从来不用它——表格和详情都走 projStat(code)。
+     只有这份提示词还在读存量值，于是模型看到的完成率和人看到的是两个数：
+     2026-09-18 实测真库 76 个项目里 12 个对不上，CA214 存 100 / 现算 0，FD242-A 反过来。
+     项目删除会连带删年度目标，不现算只会更歪。 */
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  const data = withData(env);
+  data.projects[0].cr = 100;                       // 库里存的快照
+  data.goals = data.goals.map((g) => (g.code === data.projects[0].code
+    ? Object.assign({}, g, { fin: '' }) : g));     // 但这个项目一条都没完成
+  /* 用看板真货，别手写一份近似实现。 */
+  vm.runInContext(boardFn('projStat') + ';window.projStat = projStat;', env.context);
+  env.sandbox.done = (goal) => !!String(goal.fin || '').trim();
+
+  await reanalyze(env, 'cost', () => RULE_HTML);
+  const line = aiCalls(env)[0].body.prompt.split(String.fromCharCode(10))
+    .filter((l) => l.indexOf(data.projects[0].code + '|') === 0)[0];
+  assert.ok(line, '明细段里没有这个项目');
+  assert.strictEqual(line.split('|')[5], '0', '应当是现算的 0，不是库里存的 100：' + line);
+});
+
+test('看板还没定义 projStat 时退回行上的值，不把明细段整段弄丢', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  const data = withData(env);                      // 没注入 projStat
+  await reanalyze(env, 'cost', () => RULE_HTML);
+  const prompt = aiCalls(env)[0].body.prompt;
+  assert.ok(prompt.indexOf(data.projects[0].code + '|') >= 0, '明细段还得在');
 });

@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 from auth.permissions import SCOPE_ALL, SCOPE_DEPT, SCOPE_NONE, SCOPE_OWN
-from data.visibility import filter_datasets, restrict_org_wide, visible_projects
+from data.visibility import (
+    derive_totals,
+    filter_datasets,
+    restrict_org_wide,
+    visible_projects,
+)
 
 
 PROJECTS = [
@@ -115,6 +120,8 @@ def _scoped(scope, department=None):
     data["projects"] = visible_projects(data["projects"], scope, department, None)
     data["goals"] = [g for g in data["goals"]
                      if g["code"] in {p["code"] for p in data["projects"]}]
+    # 与 build_board_payload() 同序：先现算汇总，再按可见范围收口。
+    derive_totals(data)
     restrict_org_wide(data, scope, department)
     return data
 
@@ -173,3 +180,58 @@ def test_view_all_is_untouched():
     assert data["people"] == before["people"]
     assert data["achieve"] == before["achieve"]
     assert data["meta"] == before["meta"]
+
+
+# ---- 汇总一律现算，不用 meta 里存着的快照 ----
+
+def test_named_budget_is_recomputed_from_the_project_rows():
+    """meta 是首次装载时写死的，项目的年度预算天天在改，它不会跟着变。
+
+    2026-09-18 实测真库：存的 namedBudget=9548.56，而 Σ projects.yrB=11919.63，
+    差 2371 万元——成本页那个「已明确到项目」是两个月前的快照。
+    """
+    data = _org_data()
+    derive_totals(data)
+    assert data["meta"]["namedBudget"] == 1000.0, "= Σ projects.yrB，不是存着的 9548.56"
+
+
+def test_the_budget_pool_is_kept_because_no_ledger_can_derive_it():
+    """年度总预算是财务给的盘子，任何一张底单里都没有它的来源，只能沿用存的值。"""
+    data = _org_data()
+    derive_totals(data)
+    meta = data["meta"]
+    assert meta["yearBudget"] == 17860.52
+    assert meta["otherBudget"] == 16860.52, "机动 = 盘子 − 已明确到项目，跟着现算"
+
+
+def test_a_project_without_a_budget_does_not_break_the_sum():
+    data = _org_data()
+    data["projects"].append({"code": "P3", "dept": "药理室", "yrB": None})
+    derive_totals(data)
+    assert data["meta"]["namedBudget"] == 1000.0
+
+
+def test_without_a_stored_pool_the_discretionary_budget_is_left_alone():
+    """算不出来就别乱写——凭空写个 0 会让成本页显示「机动预算 0」，那是假的。"""
+    data = _org_data()
+    del data["meta"]["yearBudget"]
+    derive_totals(data)
+    assert data["meta"]["otherBudget"] == 8311.96
+
+
+def test_plan_count_is_recomputed_for_everyone_not_only_scoped_users():
+    """删一个项目会连带删掉它的年度目标。分母不跟着变，完成率当场虚高。
+
+    以前只有「看不到全部」的人这里是现算的，全所可见的人读 achieve 行里存的 planN。
+    """
+    data = _org_data()
+    data["goals"] = [g for g in data["goals"] if g["code"] != "P2"]   # P2 连目标一起删了
+    derive_totals(data)
+    assert data["achieve"][0]["planN"] == 2, "存的还是 3，现算应当是 2"
+
+
+def test_restrict_org_wide_still_wins_for_scoped_users():
+    """现算是给全所口径兜底的，科室口径仍由 restrict_org_wide 说了算。"""
+    data = _scoped(SCOPE_DEPT, "化学研究一室")
+    assert data["meta"]["namedBudget"] == 100.0, "本科室项目的年度预算之和"
+    assert data["meta"]["otherBudget"] == 0.0, "机动预算是所级池子，落不到科室头上"

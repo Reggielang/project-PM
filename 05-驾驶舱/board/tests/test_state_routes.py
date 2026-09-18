@@ -640,3 +640,27 @@ def test_delete_reports_a_version_conflict(client, monkeypatch, fake_engine):
     monkeypatch.setattr(fake_engine, "RowVersionConflict", RowVersionConflict, raising=False)
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
     assert client.delete("/api/rows/issues/%233").status_code == 409
+
+
+def test_importing_projects_recomputes_the_team_and_headcount(client, monkeypatch, fake_engine):
+    """项目主数据底单里没有「团队」这一列，导入只更新工艺 / 质量 / 药理三列。
+
+    不在这里补，team 与 teamN 会一直停在上一轮的值：实测 76 个项目里 3 个对不上，
+    HY-1024-F 的负责人根本不在团队里、teamN 是 null。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    response = client.put("/api/datasets/projects", json={"rows": [
+        {"code": "P1", "owner": "杨琳", "tech": ["刘云龙"], "qa": ["刘丹"], "pharm": [],
+         "team": ["上一轮留下的"], "teamN": 1},
+    ]})
+    assert response.status_code == 200
+    _key, row = fake_engine.datasets["projects"][0]
+    assert row["team"] == ["杨琳", "刘云龙", "刘丹"]
+    assert row["teamN"] == 3
+
+
+def test_importing_another_ledger_is_not_touched_by_the_team_rule(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    client.put("/api/datasets/people", json={"rows": [{"no": "5379", "name": "杨琳"}]})
+    _key, row = fake_engine.datasets["people"][0]
+    assert "team" not in row and "teamN" not in row
