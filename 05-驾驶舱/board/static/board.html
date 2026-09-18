@@ -346,15 +346,15 @@ function chDonut(data, o) {
   return sv(sz, sz, g, 'style="margin:0 auto"') + lg;
 }
 function chGauge(v, o) {
-  o = o || {}; var w = o.w || 200, h = 116, cx = w / 2, cy = 96, r = 74;
+  o = o || {}; var w = o.w || 200, h = 124, cx = w / 2, cy = 96, r = 74;
   v = clamp(num(v) || 0, 0, o.max || 100); var mx = o.max || 100;
   function pt(f) { var a = Math.PI * (1 - f); return [cx + r * Math.cos(a), cy - r * Math.sin(a)]; }
   var a0 = pt(0), a1 = pt(1), av = pt(v / mx);
   var g = '<path d="M' + a0[0] + ' ' + a0[1] + ' A' + r + ' ' + r + ' 0 0 1 ' + a1[0] + ' ' + a1[1] + '" fill="none" stroke="#e8eff7" stroke-width="13" stroke-linecap="round"/>';
   var col = o.color || (v / mx >= .9 ? '#d9534f' : v / mx >= .7 ? '#e8a33d' : '#2e9e6b');
-  g += '<path d="M' + a0[0] + ' ' + a0[1] + ' A' + r + ' ' + r + ' 0 ' + (v / mx > .5 ? 1 : 0) + ' 1 ' + av[0] + ' ' + av[1] + '" fill="none" stroke="' + col + '" stroke-width="13" stroke-linecap="round"/>';
+  g += '<path d="M' + a0[0] + ' ' + a0[1] + ' A' + r + ' ' + r + ' 0 0 1 ' + av[0] + ' ' + av[1] + '" fill="none" stroke="' + col + '" stroke-width="13" stroke-linecap="round"/>';
   g += txt(cx, cy - 12, (o.fmt ? o.fmt(v) : v.toFixed(1) + '%'), { fs: 22, fill: col, fw: 700 });
-  g += txt(cx, cy + 6, o.label || '', { fs: 11 });
+  g += txt(cx, cy + 20, o.label || '', { fs: 11 });
   return sv(w, h, g, 'style="margin:0 auto"');
 }
 function chBubble(pts, o) {
@@ -1339,7 +1339,10 @@ function issCols(cur) {
     { k: 'raiseYm', t: '提出月', cls: 'ctr' },
     { k: 'targetYm', t: '目标闭环', cls: 'ctr', r: function (r) { return r.targetYm ? (r.status !== '已闭环' && r.targetYm < cur ? '<b style="color:#d9534f">' + r.targetYm + '</b>' : r.targetYm) : '<span class="muted">—</span>'; } },
     { k: 'prog', t: '进度', cls: 'num', r: function (r) { return r.prog == null ? '<span class="muted">—</span>' : bar(r.prog) + ' ' + pc(r.prog, 0); } },
-    { k: 'status', t: '状态', cls: 'ctr', r: function (r) { return stTag(r.status); } }
+    { k: 'status', t: '状态', cls: 'ctr', r: function (r) { return stTag(r.status); } },
+    /* 放在最后：这一列是整段文字，摆在中间会把前面几列挤窄。空值给「暂无反馈」，
+       跟详情弹窗里的说法一致，免得让人以为是加载失败。 */
+    { k: 'detail', t: '进度详情', r: function (r) { return r.detail ? '<span class="el2" title="' + esc(r.detail) + '">' + esc(r.detail) + '</span>' : '<span class="muted">暂无反馈</span>'; } }
   ];
 }
 function issDrill(title, list) {
@@ -1758,9 +1761,12 @@ function saveFb(i) {
 
 /* ============ 日志 ============ */
 function getLog() { try { return JSON.parse(localStorage.getItem('pmc_log') || '[]'); } catch (e) { return []; } }
+/* 记下这条改动是在哪一页做的。光看「操作 + 详情」分不出「编辑问题反馈」是在问题闭环页
+   点的，还是从项目总览的问题清单里点的——出事故倒查时要的就是这个。 */
+function pgName(k) { var n = NAV.filter(function (x) { return x.k === (k || ''); })[0]; return n ? n.t : ''; }
 function log(act, det) {
   var l = getLog();
-  l.push({ t: new Date().toLocaleString('zh-CN', { hour12: false }), who: S.role + (S.person ? '/' + S.person : S.dept ? '/' + S.dept : ''), act: act, det: det || '' });
+  l.push({ t: new Date().toLocaleString('zh-CN', { hour12: false }), who: S.role + (S.person ? '/' + S.person : S.dept ? '/' + S.dept : ''), pg: pgName(S.page), act: act, det: det || '' });
   if (l.length > 800) l = l.slice(-800);
   localStorage.setItem('pmc_log', JSON.stringify(l));
 }
@@ -1833,7 +1839,7 @@ function doImport() {
     modal('表头不匹配，未导入', '<div class="hint">系统在你的 CSV 首行里没有找到任何可识别的列名。</div>' +
       '<div class="ph2">你的 CSV 首行（' + hdr.length + ' 列）</div><div class="plist">' + esc(hdr.join(' ｜ ')) + '</div>' +
       '<div class="ph2">「' + esc(type) + '」可识别的列名</div><div class="plist">' + esc(Object.keys(cfg.m).join(' ｜ ')) + '</div>' +
-      '<div class="hint" style="margin-top:12px">常见原因：① 选错了底单类型；② 用的是原始底单而非 _优化 底单；③ 首行不是表头（_优化 底单第 1 行是说明、<b>第 2 行才是表头</b>，另存 CSV 前请先删掉说明行）。<br>最省事的办法：先点「下载CSV模板」，照着模板的表头填。</div>' +
+      '<div class="hint" style="margin-top:12px">常见原因：① 文件被加密、或不是 UTF-8 编码——本机 Excel 保存的 CSV 两种情况都会出现，桥接层通常会先拦下来把原因说清楚；② 选错了底单类型；③ 首行不是表头（前面还有说明行，另存前先删掉）。<br>最省事的办法：先点「下载CSV模板」，照着模板的表头填。</div>' +
       '<button class="btn" onclick="fire(\'' + reg(function () { csvTemplate(type); }) + '\')">下载 ' + esc(type) + ' 模板</button>');
     return;
   }
@@ -1841,7 +1847,9 @@ function doImport() {
     var o = {};
     Object.keys(idx).forEach(function (f) {
       var v = String(r[idx[f]] == null ? '' : r[idx[f]]).trim();
-      o[f] = NUMF[f] ? (v === '' ? null : num(v)) : (LISTF[f] ? (v ? v.split('、').filter(Boolean) : []) : v);
+      /* 进度列手写「90%」很常见，num('90%') 是 NaN → 判成 null，那一格的进度就静默没了。
+         数字列一律先剥掉尾巴上的百分号。 */
+      o[f] = NUMF[f] ? (v === '' ? null : num(v.replace(/[%％]\s*$/, ''))) : (LISTF[f] ? (v ? v.split('、').filter(Boolean) : []) : v);
     });
     return o;
   }).filter(function (o) { return Object.keys(o).some(function (k) { var v = o[k]; return v !== '' && v !== null && !(Array.isArray(v) && !v.length); }); });
@@ -2099,13 +2107,18 @@ function pgData() {
 
   var lg = getLog();
   h += sec('填报日志（' + lg.length + ' 条）', lg.length ? tbl('log', [
-    { k: 't', t: '时间', cls: 'ctr' }, { k: 'who', t: '角色' }, { k: 'act', t: '操作' },
+    { k: 't', t: '时间', cls: 'ctr' }, { k: 'who', t: '角色' },
+    /* 早于这次改动记下的条目没有 pg，显示「—」，别硬猜。 */
+    { k: 'pg', t: '页面', cls: 'ctr', sv: function (r) { return r.pg || ''; },
+      r: function (r) { return r.pg ? esc(r.pg) : '<span class="muted">—</span>'; } },
+    { k: 'act', t: '操作' },
     { k: 'det', t: '详情', r: function (r) { return '<span class="el2">' + esc(r.det) + '</span>'; } }
   ], lg.slice().reverse(), {}) + '<div style="margin-top:8px"><button class="btn gh" onclick="expLog()">导出日志</button></div>'
     : '<div class="empty">暂无操作记录。导入数据、编辑进度、下达批示、回填反馈都会在此留痕。</div>');
   return h;
 }
-function expLog() { var l = getLog(); if (!l.length) { toast('无日志'); return; } dl('填报日志_' + S.asOf + '.csv', toCSV(l)); toast('已导出 ' + l.length + ' 条'); }
+/* 列名写死：老条目没有 pg，toCSV 默认拿第一行的键当表头，第一行是旧的就整列丢掉。 */
+function expLog() { var l = getLog(); if (!l.length) { toast('无日志'); return; } dl('填报日志_' + S.asOf + '.csv', toCSV(l, ['t', 'who', 'pg', 'act', 'det'])); toast('已导出 ' + l.length + ' 条'); }
 
 /* ============ 路由 / 启动 ============ */
 function setF(k, v) { S.f[k] = v; save(); render(); }

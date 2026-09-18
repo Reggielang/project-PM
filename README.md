@@ -530,6 +530,38 @@ resp: text/event-stream，事件 delta / error / done
 | **默认开着思考链** | DeepSeek-V4.1-Flash 默认是思考模型，同一条分析 12.6s、1700 多个 token 花在思考上。请求体里带 `chat_template_kwargs: {"thinking": false}` 后降到 2.1s；顶层写 `enable_thinking` 会被忽略 |
 | **`max_tokens` 卡小了会拿到空正文** | 额度被思考吃光时 `content` 直接返回 `null`。看板的解析链里有 `\|\| JSON.stringify(j)` 兜底，`null` 会让它把整个响应体糊在面板上。服务端已把空正文当成错误抛出，不写缓存 |
 
+### 调用台账：每次真调模型记一行
+
+`board_ai_call_log` 记下每一次真打模型的调用。分析面板读缓存的那次**不记**——这张表按
+「一次模型调用一行」看用量，把缓存命中算进去用量就虚高了。
+
+关键是别再出现「模型没答完却记成成功」：流式的 token 数在末尾那个 `choices` 为空的块里，
+而**流结束的依据是 `data: [DONE]`，不是连接读到 EOF**。连接被掐断时那个 `for` 循环也会
+正常走完，早先没有这道判断，半截答案会一路当成完整回答返回、台账上还记一笔成功。
+现在没等到 `[DONE]` 就抛 `stream_broken`，前端照常显示「本次回答未完整生成」。
+
+**行在开始吐字之前就落下来**（`finished=0`），答完再回填。这不是保险起见：对话跑在
+SSE 生成器里，客户端半路关掉页面时 Starlette 把生成器直接丢掉、**不会 `close()`**，
+生成器里的 `finally` 根本不执行（实测，长短回答都一样）。等答完再写一整行，那条路径
+上就等于什么都没记。现在断线的停在 `finished=0`，`WHERE finished = 0` 就是「发起过、
+没收尾」的调用。
+
+| 列 | 说明 |
+|---|---|
+| `kind` | `analyze`（面板）/ `chat`（对话） |
+| `user_id` / `actor_name` | 由服务端按会话写入，前端伪造不了 |
+| `model` / `duration_ms` | 当时用的模型、这次调用的耗时 |
+| `finished` | 1 = 已收尾（成功、失败都算）；0 = 只落了行、没答完（客户端关页面 / 进程重启） |
+| `ok` / `error_type` | 成败与稳定错误码（`unreachable` / `http_500` / `empty_content` / `stream_broken` / `disconnected`），记的不是中文提示 |
+| `prompt_tokens` / `completion_tokens` | 模型返回的真实 usage；拿不到就留 NULL，不拿字符数估算冒充 |
+| `question` / `answer` | 全文。断流时 `answer` 是已经吐出去的那半截 |
+| `context_chars` / `context_hash` | **对话那条上下文只留这两个**，不存正文 |
+
+最后一条是刻意的：那 60KB 看板上下文是底单派生的，而台账不受可见范围约束，全文入库
+等于在一张谁都能查的表里复制一份底单。留字符数加 sha256，够核对两次提问是不是同一份数据。
+
+写台账失败只记一条 warning，不影响这次调用——模型答得出来才是主路径。
+
 ## 数据库表
 
 库和账号取自 `.env` 的 `PM_MYSQL_*`。看板只用下面 7 张 `board_*` 表，全部由 `db/engine.py`
@@ -545,6 +577,7 @@ resp: text/event-stream，事件 delta / error / done
 | `board_action_log` | 填报操作日志 | `POST /api/log`（只补发新增条目） |
 | `board_files` | 导入 / 导出原文、覆盖前快照 | 导入、导出、`restore_snapshot.py` |
 | `board_shared_state` | 批示、AI 结论缓存这类全体共用的小块状态 | 批示、AI 分析 |
+| `board_ai_call_log` | 每次模型调用的台账：谁、哪页、耗时、token、问答全文 | `/api/ai/analyze`、`/api/ai/chat` |
 
 ### 各表结构
 
@@ -622,6 +655,8 @@ CSV→xlsx 转换失败只记日志、不影响原文留档——原文才是可
 | `directives` | 批示记录数组。**全所共用一份**，下发时按当前登录人的可见范围过滤 |
 | `ai-<32 位摘要>` | AI 分析结论，键 = `sha256(模型名 + prompt)` 前 32 位。prompt 由看板按登录人可见的数据生成，可见范围不同的人不会串用同一份结论 |
 
+**`board_ai_call_log`** — 模型调用台账，只增不改，结构见上面的「调用台账」小节。
+
 ### 成本底单与项目主数据的双份金额（已作废）
 
 `projects` 和 `cost` 曾经各存一份同一个项目的四个金额，靠 `scripts/sync_cost_from_projects.py`
@@ -691,7 +726,12 @@ cd 05-驾驶舱 && docker compose --env-file ../.env up -d --build
 | **compose 的 `${}` 插值不读 `env_file:`** | 它只读 shell 环境或 compose 同目录的 `.env`。所以命令要带 `--env-file ../.env`，否则 `BOARD_PORT` 会退回默认值 |
 | **容器内的项目根是 `/`** | `config.py` 按相对路径往上推两级，容器里 WORKDIR 是 `/app/board`，推出来的根就是 `/`。token 缓存已在 compose 里显式指到 `/app/.dingtalk_token.json` |
 
-数据库账号需要建表权限（首次会 `CREATE TABLE` 7 张 `board_*` 表，之后每次部署只做幂等加列）。
+日志按 `INFO` 出到容器 stdout，`docker compose logs -f board-web` 能看；要降噪设
+`BOARD_LOG_LEVEL=WARNING`。注意 `uvicorn` 只配置自己那几个 logger、**不管 root logger**，
+`main.py` 里那句 `logging.basicConfig` 是必需的——删掉之后全项目的 `LOGGER.info` 会静默消失，
+不报错、也没有任何提示，AI 调用记录会跟着一起没了。
+
+数据库账号需要建表权限（首次会 `CREATE TABLE` 8 张 `board_*` 表，之后每次部署只做幂等加列）。
 权限不足时 `deploy.sh` 的第 4 步会直接报错停下，不会带着半套表继续启动。
 
 ## 接口

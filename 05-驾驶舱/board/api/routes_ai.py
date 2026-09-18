@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -78,6 +79,51 @@ def _cached(key: str) -> dict | None:
     return None
 
 
+def _elapsed_ms(started: float) -> int:
+    return int((time.perf_counter() - started) * 1000)
+
+
+def _start_ai_call(kind, identity, *, question="", context="", page=None, as_of=None):
+    """模型调用开始前先落一行台账，返回行号。
+
+    写台账失败绝不能把这次调用带崩，所以异常全在这里吃掉——台账是旁路，模型
+    答得出来才是主路径。
+    """
+    try:
+        return engine.start_ai_call(
+            kind,
+            user_id=identity.user_id,
+            actor_name=identity.display_name,
+            page=page,
+            as_of=as_of,
+            model=config.AI_MODEL,
+            question=question,
+            context_chars=len(context),
+            context_hash=hashlib.sha256(context.encode("utf-8")).hexdigest() if context else None,
+        )
+    except Exception as exc:  # noqa: BLE001 - 记日志失败不是业务失败
+        LOGGER.warning("ai_call_log_start_failed kind=%s error_type=%s", kind, type(exc).__name__)
+        return None
+
+
+def _finish_ai_call(call_id, *, ok, error_type="", duration_ms=0, usage=None, answer=""):
+    if call_id is None:
+        return
+    usage = usage or {}
+    try:
+        engine.finish_ai_call(
+            call_id,
+            ok=ok,
+            error_type=error_type,
+            duration_ms=duration_ms,
+            prompt_tokens=usage.get("prompt_tokens"),
+            completion_tokens=usage.get("completion_tokens"),
+            answer=answer,
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("ai_call_log_finish_failed id=%s error_type=%s", call_id, type(exc).__name__)
+
+
 @router.get("/api/ai/analysis")
 def cached_analysis(request: Request, page: str, asOf: str = ""):  # noqa: N803 - 前端按看板字段名传参
     """只读上次的结论，**任何情况下都不调模型**。
@@ -104,15 +150,24 @@ def analyze(request: Request, body: AnalyzeRequest):
             detail="服务端未配置 AI 服务。",
         )
 
-    key = _cache_key(body.page, body.as_of, body.prompt, board_identity(principal, grant))
+    identity = board_identity(principal, grant)
+    key = _cache_key(body.page, body.as_of, body.prompt, identity)
     if not body.refresh:
         cached = _cached(key)
         if cached:
+            # 读缓存没打模型，不记台账——这张表按「每次真调模型一行」看用量，
+            # 把缓存命中也算进去，用量就虚高了。
             return {"content": cached["content"], "cached": True, "at": cached.get("at")}
 
+    call_id = _start_ai_call("analyze", identity, question=body.prompt,
+                             page=body.page, as_of=body.as_of)
+    usage: dict = {}
+    started = time.perf_counter()
     try:
-        content = ai_client.chat(body.prompt)
+        content = ai_client.chat(body.prompt, usage)
     except ai_client.AIError as exc:
+        _finish_ai_call(call_id, ok=False, error_type=exc.code,
+                        duration_ms=_elapsed_ms(started), usage=usage)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     analyzed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -123,6 +178,7 @@ def analyze(request: Request, body: AnalyzeRequest):
     except Exception as exc:  # noqa: BLE001 - 缓存写失败不该让这次分析作废
         LOGGER.warning("ai_cache_write_failed key=%s error_type=%s", key, type(exc).__name__)
 
+    _finish_ai_call(call_id, ok=True, duration_ms=_elapsed_ms(started), usage=usage, answer=content)
     LOGGER.info("ai_analyzed key=%s page=%s prompt_chars=%d", key, body.page or "-", len(body.prompt))
     return {"content": content, "cached": False, "at": analyzed_at}
 
@@ -204,26 +260,46 @@ def chat(request: Request, body: ChatRequest):
             detail="服务端未配置 AI 服务。",
         )
 
-    messages = _chat_messages(body, board_identity(principal, grant))
+    identity = board_identity(principal, grant)
+    messages = _chat_messages(body, identity)
     LOGGER.info(
         "ai_chat user=%s page=%s question_chars=%d context_chars=%d turns=%d",
         principal.user_id, body.page or "-", len(body.question), len(body.context), len(body.history),
     )
 
     def event_stream():
-        answered = 0
+        pieces: list[str] = []
+        usage: dict = {}
+        # 必须在第一次 yield 之前落行。客户端半路关页面时 Starlette 把生成器直接
+        # 丢掉、不会 close()，下面的 finally 根本不执行（实测），事后补记没机会跑。
+        # 行先写下来，断线的就停在 finished=0 上。
+        call_id = _start_ai_call("chat", identity, question=body.question, context=body.context,
+                                 page=body.page, as_of=body.as_of)
+        started = time.perf_counter()
+        # 成功是空串，否则是错误码；收到客户端断开时根本走不到 finally，这个值只在
+        # 答空 / 模型报错时用得上。
+        status = "disconnected"
         try:
-            for piece in ai_client.stream_chat(messages):
-                answered += len(piece)
-                yield _sse("delta", {"text": piece})
-        except ai_client.AIError as exc:
-            # 流一旦开始就不能再改 HTTP 状态码了，错误只能当成一条事件补在后面。
-            yield _sse("error", {"message": str(exc)})
-            return
-        if not answered:
-            yield _sse("error", {"message": "模型没有返回正文（可能被 max_tokens 截断）"})
-            return
-        yield _sse("done", {"chars": answered})
+            try:
+                for piece in ai_client.stream_chat(messages, usage):
+                    pieces.append(piece)
+                    yield _sse("delta", {"text": piece})
+            except ai_client.AIError as exc:
+                # 流一旦开始就不能再改 HTTP 状态码了，错误只能当成一条事件补在后面。
+                status = exc.code
+                yield _sse("error", {"message": str(exc)})
+                return
+            if not pieces:
+                status = "empty_content"
+                yield _sse("error", {"message": "模型没有返回正文（可能被 max_tokens 截断）"})
+                return
+            status = ""
+            yield _sse("done", {"chars": sum(len(piece) for piece in pieces)})
+        finally:
+            # answer 记已经吐出去的那部分，答空 / 报错的一眼能看出来。
+            _finish_ai_call(call_id, ok=not status, error_type=status,
+                            duration_ms=_elapsed_ms(started), usage=usage,
+                            answer="".join(pieces))
 
     return StreamingResponse(
         event_stream(),

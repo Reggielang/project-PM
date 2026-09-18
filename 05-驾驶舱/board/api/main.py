@@ -11,6 +11,12 @@ from fastapi import FastAPI, HTTPException, Request, Response
 import config
 from api import routes_ai, routes_auth, routes_board, routes_km, routes_state
 
+# 必须在任何日志发出之前执行：没有这一行，下面所有 LOGGER.info 都被静默丢掉。
+logging.basicConfig(
+    level=config.BOARD_LOG_LEVEL,
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
+
 app = FastAPI(title="PM Board", version="0.1.0", docs_url=None, redoc_url=None)
 LOGGER = logging.getLogger(__name__)
 
