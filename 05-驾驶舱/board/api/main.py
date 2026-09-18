@@ -9,7 +9,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Request, Response
 
 import config
-from api import routes_ai, routes_auth, routes_board, routes_km, routes_state
+from api import routes_ai, routes_auth, routes_board, routes_km, routes_projects, routes_state
 
 # 必须在任何日志发出之前执行：没有这一行，下面所有 LOGGER.info 都被静默丢掉。
 logging.basicConfig(
@@ -65,3 +65,5 @@ app.include_router(routes_state.router)
 app.include_router(routes_ai.router)
 # V8：关键指标模块（按需拉取 + 到期预警）
 app.include_router(routes_km.router)
+# 项目主数据的新增与级联删除，权限位与整表导入同级
+app.include_router(routes_projects.router)

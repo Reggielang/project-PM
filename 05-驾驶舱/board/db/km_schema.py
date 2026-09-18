@@ -27,6 +27,9 @@ from data import km
 
 TABLE_PREFIX = "board_km_"
 
+# 软删除标记列。读路径一律带 `deleted_at IS NULL`，写路径只置时间戳不真删。
+DELETED_COLUMN = "deleted_at"
+
 # 字段 kind → 列类型。enum 用 VARCHAR 不用 MySQL ENUM：选项来自 km.py，
 # 改一个选项不该变成一次 ALTER，取值合法性由 routes_km 校验。
 COLUMN_TYPES = {
@@ -48,6 +51,9 @@ AUDIT_COLUMNS = (
     ("updated_by", "VARCHAR(64) NULL"),
     ("updated_at", "DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"),
     ("created_at", "DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"),
+    # 与 board_dataset_rows 同一口径的软删除。删一个项目会连带清掉它的台账，
+    # 真删之后 board_row_history 里那些留痕就成了断线的引用，捞也捞不回来。
+    (DELETED_COLUMN, "DATETIME NULL"),
 )
 
 
@@ -92,8 +98,13 @@ def all_statements() -> list[str]:
 
 
 def expected_columns(module) -> dict[str, str]:
-    """列名 → 类型。``ensure_km_schema()` 拿它补齐已存在的表。"""
+    """列名 → 类型。``ensure_km_schema()` 拿它补齐已存在的表。
+
+    deleted_at 是后加的列，14 张表都已经建好了，所以它也必须走这条补列路径，
+    不能只写在 CREATE TABLE 里——那条语句带 IF NOT EXISTS，对已存在的表不生效。
+    """
     columns = {name: kind for name, kind, _f in field_columns(module)}
+    columns[DELETED_COLUMN] = "DATETIME"
     return columns
 
 

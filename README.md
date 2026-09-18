@@ -19,6 +19,7 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | `board/dingtalk/directory.py` | 钉钉部门路径 → 「化学研究X室」 |
 | `board/data/datasets.py` | 12 张底单的定义与 row_key 规则 |
 | `board/data/spend.py` | 月度投入 → 项目支出的服务端加和（纯计算，不碰库，方便单测） |
+| `board/data/projects.py` | 新增 / 删除项目的纯逻辑：字段清洗、关联代码展开（拆分项目子代码的认领规则） |
 | `board/data/visibility.py` | **服务端可见范围过滤**（数据隔离的唯一防线）：按项目裁剪 + `restrict_org_wide()` 收口无项目号的表 |
 | `board/data/board_html.py` | 把底单注入看板的 `window.__DATA__` |
 | `board/db/engine.py` | MySQL 连接、建表与行读写 |
@@ -124,6 +125,11 @@ localStorage 键与接口的对应：
 主键与引用的区别要记住：`projects`/`goals` 的 `code` 是**主键**，建行时可写、建完锁死；
 `issues`/`risks` 的 `code` 是**引用**（这条问题挂在哪个项目），随时可改，但不能指向看不见的项目，
 留空则是全所级事项（与 V6 的 `fCode()` 语义一致）。
+
+**新建项目是这三道校验都够不着的地方。** 行还不存在，可见范围无从判；`projects` 的 `code`
+是主键，引用完整性那道直接跳过；字段白名单拦得住字段名，拦不住「谁能往全所项目池里塞行」。
+剩下的就只有权限位——所以它单开一个接口、要的是「导入 / 导出底单」而不是「填报任务 / 问题」，
+见下面的「新增与删除项目」。
 
 **批示只能新增与回填，不能删除。** 它存的是整个数组、一次 PUT 覆盖全部，
 发一个空数组就能把全所的批示历史清光；而看板里根本没有删除入口。
@@ -273,9 +279,77 @@ localStorage 键与接口的对应：
 `deleted_at IS NULL`）。留着行本身，是因为 `board_row_history` 的留痕和导出的历史文件
 都还指向它，真删之后这些引用就断了。
 
-只有 `issues` / `risks` 能删——它们是人在页面上建出来的，误建一条原本永远去不掉，
-只能靠改描述遮盖。`projects` / `goals` 来自整表导入，要去掉就重导底单，服务端也这么判（422）。
+这条路只管 `issues` / `risks`——它们是人在页面上建出来的，误建一条原本永远去不掉，
+只能靠改描述遮盖。`goals` 来自整表导入，要去掉就重导底单，服务端也这么判（422）。
+`projects` 走下面专门的那套。
 入口是桥接层往问题 / 风险编辑弹窗里注入的「删除这条…」按钮，点了要二次确认。
+
+### 新增与删除项目
+
+入口在**数据中心页**的「项目主数据管理」一节（桥接层包住 `pgData()` 追加），
+权限位是**导入 / 导出底单**，没有这个权限位连这一节都不渲染。
+
+选这个权限位不是因为它更严，而是因为**这个能力本来就在它手里**：导入走的是「按主键增改」，
+文件里出现的新代码会直接 push 成新行——持有该权限的人导一份单行 CSV 一直都能建项目，
+加个按钮不放大任何人的能力。反过来，挂到「填报任务 / 问题」上就是实打实的放开：
+那个权限位科室主任和项目负责人都有，而新建项目没有第二道防线（见上一节）。
+
+服务端另外要求**新项目必须落在自己的可见范围内**，判定直接复用 `project_predicate()`：
+科室主任只能建本科室的，弹窗里科室那一格干脆锁死。
+
+| 接口 | 做什么 |
+|---|---|
+| `POST /api/projects` | 只收 6 个字段（代码 / 名称 / 大类 / 科室 / 负责人 / 阶段），其余到项目总览双击补 |
+| `GET /api/projects/impact?code=` | 删除预演，只读 |
+| `DELETE /api/projects?code=` | 级联软删 |
+
+**项目代码走查询参数，不走路径段。** 库里有 `CR287/CA288` 和 `MT002-2/3` 这两个带斜杠的代码，
+放进路径里 `%2F` 会在路由之前被还原成分隔符，这两个项目永远命不中。
+
+删除的级联范围：
+
+| 存储 | 处理 |
+|---|---|
+| `board_dataset_rows` 的 `projects` | 软删，只认 `row_key == code` 精确匹配 |
+| 同表的 `tasks` / `goals` / `nodes` / `issues` / `risks` | 按 `payload.code` 归属，软删 |
+| `board_km_*` 14 张台账 | 按 `project_code` 归属，软删 |
+| 同表的 `cost` / `monthly` | **不动**（见下） |
+| `board_row_edits` | 删掉这些行的覆盖层 |
+| `board_row_history` | 不动，且每删一行补一条 `patch_before` 快照 |
+
+**财务底单不跟着删。** `cost` / `monthly` 是财务的账，看板不替财务销账：删了它全所年度支出会
+跟着变小，而下次财务导月度底单这些行又原样回来，期间的数字对不上财务账。留下的行成为孤儿，
+`refresh_project_spend()` 本来就会把孤儿报出来（当前库里已有 139 个这样的代码）。
+确认框里会把「保留不动：月度累计支出 N 条」一并列出来。
+
+**拆分项目的子代码要认领，但认领得有边界。** `CR287/CA288` 的台账是挂在 `CA288` 名下的
+（`PROJECT_SPLITS`），不认领这些行就成了永远删不掉的孤儿。可是主数据里 `MT002-2/3` 与
+`MT002-3` 是**并存的两个项目**（同名、同科室、同负责人），认领子代码会把后者的进度、目标、
+节点一起删掉。所以 `related_codes()` 展开之后要减去其它在管项目的代码，而且这个「其它」
+必须拿**全量项目**算——只拿可见范围内的算，别科室的同名子代码会被当成不存在而误删。
+
+删除前会先调预演接口，把「一并移除 X 条、保留不动 Y 条」摊在确认框里。没有具体数字的
+确认框等于没有确认框。全部是软删，`board_row_history` 里有每一行的改动前快照，
+但**页面上没有恢复入口**，要找回只能从数据库捞。
+
+删过的项目代码可以重新建：唯一键是 `(dataset, row_key)`、**不看 `deleted_at`**，
+所以 `create_dataset_row()` 撞到软删过的同名行时走复活路径（改 payload、清 `deleted_at`、
+顺手清掉它当年的覆盖层）。不这么做的话，删掉 P1 之后 P1 这个代码就永久不可用，
+而用户只会看到「新增失败，请稍后重试」。
+
+新增与删除之后都会调一次 `refresh_project_spend()`：新代码可能正好接上月度底单里
+原本挂不上的孤儿行，删除则反过来，两边的 `spendProj` / `nonProj` 都要跟着挪。
+
+> 已知缺口：`namedBudget` / `yearBudget` 存在库里（`board_dataset_rows` 的 `meta` 行），
+> 但**没有任何服务端代码从 `projects.yrB` 反算它**——`refresh_project_spend()` 只写
+> `spendProj` / `nonProj` / `spendAll` / `asOf`。所以删掉一个有年度预算的项目之后，
+> 成本页顶上的「年度总预算」不会变。
+>
+> 这不是删除功能引入的，它早就对不上了：2026-09-18 实测库里 `namedBudget` = 9548.56，
+> 而当时 76 个在管项目的 `Σ yrB` = 11919.63，差 2371.07 万元。
+> 唯一会现算这两个数的是 `restrict_org_wide()`，而它 `scope == all` 时第一行就 return——
+> 也就是说**科室主任看到的是按可见项目现算的，全所可见的人看到的是库里那个存量值**，
+> 两个口径。要收口得单独做，不在本次改动范围内。
 
 ### 后台重绘不能踩正开着的弹窗
 
@@ -564,8 +638,10 @@ SSE 生成器里，客户端半路关掉页面时 Starlette 把生成器直接�
 
 ## 数据库表
 
-库和账号取自 `.env` 的 `PM_MYSQL_*`。看板只用下面 7 张 `board_*` 表，全部由 `db/engine.py`
-的 `ensure_schema()` 在启动时幂等创建（`CREATE TABLE IF NOT EXISTS` + 需要时显式补列），
+库和账号取自 `.env` 的 `PM_MYSQL_*`。看板用下面 8 张公共 `board_*` 表，外加 14 张
+`board_km_*` 关键指标台账表（一个专项一张，列由 `db/km_schema.py` 从 `data/km.py` 的字段
+定义生成）。全部由 `db/engine.py` 的 `ensure_schema()` 幂等创建（`CREATE TABLE IF NOT EXISTS`
+＋需要时显式补列；台账表走 `ensure_km_schema()` 的自动补列，后加的列不必手写 DDL），
 所以部署账号得有建表权限。库里其余 `pipeline_*` / `v1_*` / `f7_*` 等表属于旧系统，看板不读不写。
 
 | 表 | 存什么 | 谁在写 |
@@ -578,11 +654,13 @@ SSE 生成器里，客户端半路关掉页面时 Starlette 把生成器直接�
 | `board_files` | 导入 / 导出原文、覆盖前快照 | 导入、导出、`restore_snapshot.py` |
 | `board_shared_state` | 批示、AI 结论缓存这类全体共用的小块状态 | 批示、AI 分析 |
 | `board_ai_call_log` | 每次模型调用的台账：谁、哪页、耗时、token、问答全文 | `/api/ai/analyze`、`/api/ai/chat` |
+| `board_km_*`（14 张） | 关键指标各专项台账，按 `project_code` 索引 | `/api/km/*`；删项目时连带软删 |
 
 ### 各表结构
 
-**`board_dataset_rows`** — 底单基线。看板全程只读它，唯一的写入口是整表导入
-（`PUT /api/datasets/{name}`，先删该 `dataset` 再整表写入，单事务）和首次装载脚本。
+**`board_dataset_rows`** — 底单基线。写入口有四个：整表导入（`PUT /api/datasets/{name}`，
+先删该 `dataset` 再整表写入，单事务）、首次装载脚本、行编辑（`POST /api/edits` 直接改
+`payload`，见「一条记录只有一个当前值」）、以及新增 / 删除行与项目（软删，置 `deleted_at`）。
 
 | 列 | 类型 | 说明 |
 |---|---|---|
@@ -590,6 +668,8 @@ SSE 生成器里，客户端半路关掉页面时 Starlette 把生成器直接�
 | `row_key` | varchar(191) | 行主键，规则见下 |
 | `row_index` | int | 导入顺序，**下发顺序靠它** |
 | `payload` | json | 整行数据 |
+| `version` | int | 行版本号，每次写 +1。提交编辑要带上「我读到时它是第几版」，对不上就 409 |
+| `deleted_at` | datetime | 软删除标记，所有读取带 `deleted_at IS NULL`。**唯一键不看它**，所以重建同一个主键要走复活路径 |
 | `updated_by` / `updated_at` | | 最后写它的人和时间 |
 
 唯一键 `(dataset, row_key)`，另建 `(dataset, row_index)` 索引。
@@ -665,7 +745,9 @@ CSV→xlsx 转换失败只记日志、不影响原文留档——原文才是可
 
 ### 两条不能破的约定
 
-1. **基线只有整表导入才动**。日常编辑、新增行都走覆盖层，这是并发不互相覆盖的前提。
+1. **写基线一律带版本号或行锁**。这一条曾经是「基线只有整表导入才动、日常编辑走覆盖层」，
+   现在不成立了：编辑直接改 `payload`，新增 / 删除项目也直接写基线。并发改靠 `version`
+   比对（对不上 409）与 `FOR UPDATE`，不再靠「基线不动」。覆盖层只剩兜底作用，正常是空的。
 2. **`row_index` 决定下发顺序**。V6 对 `issues` / `risks` 用数组下标做编辑键，服务端下发时
    按 `(dataset, row_index)` 排序，并由桥接层用 `rowKeys` 映射表在下面与 `row_key` 之间换算。
    顺序变了，编辑就会写到别的行上。
@@ -696,8 +778,8 @@ BOARD_AUTH_ENABLED=false BOARD_SESSION_SECRET=dev \
 ## 测试
 
 ```bash
-cd board && python -m pytest tests/ -q      # 服务端 142 个用例
-cd board && node tests/bridge.test.js       # 桥接层 103 个用例（需要 node）
+cd board && python -m pytest tests/ -q      # 服务端 304 个用例
+cd board && node tests/bridge.test.js       # 桥接层 147 个用例（需要 node）
 ```
 
 测试不触达钉钉、宜搭或 MySQL；若某个用例耗时明显变长或返回真实人数，说明打桩失效了。
@@ -747,6 +829,9 @@ cd 05-驾驶舱 && docker compose --env-file ../.env up -d --build
 | `POST /api/rows` | 新增一行底单 | 填报任务 / 问题 |
 | `PUT /api/datasets/{name}` | 整表导入（覆盖前自动存快照） | 导入 / 导出底单 |
 | `DELETE /api/rows/{dataset}/{rowKey}` | 软删除一行（仅 issues / risks） | 填报任务 / 问题 |
+| `POST /api/projects` | 新建项目：代码查重，且必须落在自己的可见范围内 | 导入 / 导出底单 |
+| `GET /api/projects/impact?code=` | 删除预演，只读；确认框上的数字来自它 | 导入 / 导出底单 |
+| `DELETE /api/projects?code=` | 删除项目，级联软删关联底单与台账 | 导入 / 导出底单 |
 | `POST /api/files` | 导出留档 | 按 category |
 | `GET /api/files`、`GET /api/files/{id}` | 留档列表与下载（默认 xlsx，`?fmt=csv` 取原文） | 导入 / 导出底单 |
 | `PUT /api/shared/directives` | 批示 | 下达批示 |

@@ -1,0 +1,102 @@
+# -*- coding: utf-8 -*-
+"""新增 / 删除项目的纯逻辑。
+
+``related_codes`` 值得有自己的用例：它算错一个代码，删一个项目就会顺手把另一个
+在管项目的进度、目标、节点一起软删掉，而页面上只会表现为「那个项目的数据忽然空了」。
+"""
+from __future__ import annotations
+
+import pytest
+
+from data.projects import ProjectInputError, clean_new_project, related_codes
+
+
+# ---- 关联代码的展开 ----
+
+def test_a_split_project_claims_its_sub_codes():
+    """CR287/CA288 的台账挂在 CA288 名下，不认领的话那些行永远删不掉。"""
+    assert related_codes("CR287/CA288", ["CR287/CA288", "LU172"]) == {
+        "CR287/CA288", "CR287", "CA288",
+    }
+
+
+def test_a_sub_code_that_is_itself_a_live_project_is_not_claimed():
+    """主数据里 MT002-2/3 与 MT002-3 是并存的两个项目（同名同科室同负责人）。
+
+    认领子代码会把后者的底单一起删掉——本用例用 CA288 摆出同样的局面，
+    因为守卫是通用的，不依赖 PROJECT_SPLITS 里登记了哪几个。
+    """
+    assert related_codes("CR287/CA288", ["CR287/CA288", "CA288"]) == {
+        "CR287/CA288", "CR287",
+    }
+
+
+def test_an_ordinary_code_claims_only_itself():
+    assert related_codes("LU172", ["LU172", "LU172-A"]) == {"LU172"}
+
+
+def test_a_blank_code_claims_nothing():
+    assert related_codes("", ["LU172"]) == set()
+    assert related_codes("   ", ["LU172"]) == set()
+
+
+def test_the_real_mt002_pair_stays_separate():
+    """按库里真实的 76 个代码回归一次：删 MT002-2/3 不能碰 MT002-3。"""
+    live = ["MT002-2/3", "MT002-3", "MT002-A", "CR287/CA288"]
+    claimed = related_codes("MT002-2/3", live)
+    assert "MT002-3" not in claimed
+    assert claimed == {"MT002-2/3"}
+
+
+# ---- 新项目的字段清洗 ----
+
+def _payload(**over):
+    base = {"code": "NEW01", "name": "测试项目", "big": "制剂",
+            "dept": "化学研究一室", "owner": "杨琳", "stage": "工艺路线"}
+    base.update(over)
+    return base
+
+
+def test_a_clean_project_gets_the_derived_fields():
+    row = clean_new_project(_payload())
+    assert row["code"] == "NEW01"
+    # saveProject() 保存时会重算这几项，新建时不给出的话人员效率页会当成 0 人团队。
+    assert row["team"] == ["杨琳"] and row["teamN"] == 1
+    assert row["yrBelong"] == "其他预算(机动项目预算)"
+    assert row["totR"] is None
+
+
+def test_required_fields_are_enforced():
+    for field in ("code", "name", "dept", "owner"):
+        with pytest.raises(ProjectInputError, match="必填项未填"):
+            clean_new_project(_payload(**{field: "  "}))
+
+
+def test_the_stage_and_big_are_optional_but_big_is_checked():
+    assert clean_new_project(_payload(big="", stage=""))["big"] == ""
+    with pytest.raises(ProjectInputError, match="项目大类"):
+        clean_new_project(_payload(big="生物药"))
+
+
+def test_unknown_fields_are_rejected_not_dropped():
+    """静默丢弃会让「我明明填了预算」这类问题查不出来。"""
+    with pytest.raises(ProjectInputError, match="不认识"):
+        clean_new_project(_payload(totB=1832.96))
+
+
+def test_codes_with_slashes_and_spaces_are_allowed():
+    """库里真有 CR287/CA288 和 HY-0001-Plan A-X1 这种写法。"""
+    assert clean_new_project(_payload(code="CR900/CA901"))["code"] == "CR900/CA901"
+    assert clean_new_project(_payload(code="HY-0001-Plan A-X1"))["code"] == "HY-0001-Plan A-X1"
+
+
+@pytest.mark.parametrize("code", ["-LEAD", "/P1", "a" * 64, "P1<script>", "项目一"])
+def test_bad_codes_are_rejected(code):
+    """code 同时是 row_key 和查询参数，收紧字符集。"""
+    with pytest.raises(ProjectInputError):
+        clean_new_project(_payload(code=code))
+
+
+def test_values_are_trimmed():
+    row = clean_new_project(_payload(code="  NEW02 ", owner=" 杨琳 "))
+    assert row["code"] == "NEW02" and row["owner"] == "杨琳"

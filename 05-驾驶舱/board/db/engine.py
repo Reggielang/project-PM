@@ -14,6 +14,7 @@ from pymysql.cursors import DictCursor
 
 from config import MYSQL, mysql_configured
 from data import km
+from data import projects as projects_data
 from db import km_schema
 
 
@@ -144,6 +145,15 @@ class RowVersionConflict(RuntimeError):
 
     def __init__(self, dataset: str, row_key: str):
         super().__init__(f"{dataset}/{row_key} 已被其他人修改")
+        self.dataset = dataset
+        self.row_key = row_key
+
+
+class DuplicateRowKey(RuntimeError):
+    """这个主键已经有人用了。建项目时代码撞车走这里，不能兜成「请稍后重试」。"""
+
+    def __init__(self, dataset: str, row_key: str):
+        super().__init__(f"{dataset}/{row_key} 已存在")
         self.dataset = dataset
         self.row_key = row_key
 
@@ -421,10 +431,10 @@ def fetch_km_rows(
     try:
         with conn.cursor() as cur:
             for module in modules:
-                sql = _km_select(module)
+                sql = _km_select(module) + " WHERE `deleted_at` IS NULL"
                 params: tuple = ()
                 if code_list is not None:
-                    sql += " WHERE `project_code` IN (%s)" % ",".join(["%s"] * len(code_list))
+                    sql += " AND `project_code` IN (%s)" % ",".join(["%s"] * len(code_list))
                     params = tuple(code_list)
                 sql += " ORDER BY `id`"
                 cur.execute(sql, params)
@@ -445,7 +455,10 @@ def fetch_km_row(dataset: str, row_key: str) -> dict[str, Any] | None:
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            cur.execute(_km_select(module) + " WHERE `row_key` = %s", (row_key,))
+            cur.execute(
+                _km_select(module) + " WHERE `row_key` = %s AND `deleted_at` IS NULL",
+                (row_key,),
+            )
             record = cur.fetchone()
     finally:
         conn.close()
@@ -512,7 +525,12 @@ def save_km_row(
 
 
 def delete_km_row(dataset: str, row_key: str, actor: str, actor_name: str = "") -> bool:
-    """删除一行台账并留痕。返回是否真的删掉了一行。"""
+    """软删一行台账并留痕。返回是否真的删掉了一行。
+
+    以前这里是 ``DELETE FROM``，真删。行没了，上面那条 board_row_history 的留痕
+    就指向一个不存在的行，误删无从恢复。现在与 board_dataset_rows 同一口径：
+    只置 deleted_at，读路径一律带 ``deleted_at IS NULL``。
+    """
     module = km.MODULES_BY_DATASET.get(dataset)
     if module is None:
         return False
@@ -520,13 +538,20 @@ def delete_km_row(dataset: str, row_key: str, actor: str, actor_name: str = "") 
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            cur.execute(_km_select(module) + " WHERE `row_key` = %s FOR UPDATE", (row_key,))
+            cur.execute(
+                _km_select(module) + " WHERE `row_key` = %s AND `deleted_at` IS NULL FOR UPDATE",
+                (row_key,),
+            )
             current = cur.fetchone()
             if current is None:
                 conn.rollback()
                 return False
             before = km_schema.columns_to_row(module, current)
-            cur.execute("DELETE FROM `%s` WHERE `row_key` = %%s" % table, (row_key,))
+            cur.execute(
+                "UPDATE `%s` SET `deleted_at` = NOW(), `updated_by` = %%s WHERE `row_key` = %%s"
+                % table,
+                (actor, row_key),
+            )
             cur.execute(
                 "INSERT INTO `board_row_history` "
                 "(`dataset`, `row_key`, `patch_before`, `patch_after`, `actor`, `actor_name`) "
@@ -555,10 +580,11 @@ def km_row_counts(datasets: Iterable[str], codes: Iterable[str] | None = None) -
     try:
         with conn.cursor() as cur:
             for module in modules:
-                sql = "SELECT COUNT(*) AS `n` FROM `%s`" % km_schema.table_name(module)
+                sql = ("SELECT COUNT(*) AS `n` FROM `%s` WHERE `deleted_at` IS NULL"
+                       % km_schema.table_name(module))
                 params: tuple = ()
                 if code_list is not None:
-                    sql += " WHERE `project_code` IN (%s)" % ",".join(["%s"] * len(code_list))
+                    sql += " AND `project_code` IN (%s)" % ",".join(["%s"] * len(code_list))
                     params = tuple(code_list)
                 cur.execute(sql, params)
                 counts[module.dataset] = int(cur.fetchone()["n"])
@@ -744,6 +770,251 @@ def append_dataset_row(dataset: str, row_key: str, payload: dict[str, Any], acto
         raise
     finally:
         conn.close()
+
+
+def create_dataset_row(dataset: str, row_key: str, payload: dict[str, Any],
+                       actor: str, actor_name: str = "") -> str:
+    """新建一行底单。主键已被占用就抛 :class:`DuplicateRowKey`，曾被软删过就复活。
+
+    复活这条路径不是锦上添花：唯一键是 ``(dataset, row_key)``，**不看 deleted_at**。
+    删掉 P1 之后再建一个 P1，直接 INSERT 会撞唯一键，而调用方只能兜成「新增失败，
+    请稍后重试」——重试多少次都一样，这个项目代码就此永久不可用。
+    """
+    conn = get_conn()
+    body = json.dumps(payload, ensure_ascii=False)
+    try:
+        with conn.cursor() as cur:
+            # 唯一索引上的 FOR UPDATE：命中就锁住那一行，没命中则锁住间隙，
+            # 并发建同一个代码的第二个请求会等在这里，而不是双双通过检查。
+            cur.execute(
+                "SELECT `id`, `deleted_at` FROM `board_dataset_rows` "
+                "WHERE `dataset` = %s AND `row_key` = %s FOR UPDATE",
+                (dataset, row_key),
+            )
+            found = cur.fetchone()
+            if found and found["deleted_at"] is None:
+                raise DuplicateRowKey(dataset, row_key)
+            if found:
+                cur.execute(
+                    "UPDATE `board_dataset_rows` SET `payload` = %s, `deleted_at` = NULL, "
+                    "`updated_by` = %s, `version` = `version` + 1 WHERE `id` = %s",
+                    (body, actor, found["id"]),
+                )
+                # 复活的行可能还带着它被删之前的编辑覆盖层，留着会盖在新内容上。
+                cur.execute(
+                    "DELETE FROM `board_row_edits` WHERE `dataset` = %s AND `row_key` = %s",
+                    (dataset, row_key),
+                )
+            else:
+                cur.execute(
+                    "SELECT COALESCE(MAX(`row_index`), -1) + 1 AS `next_index` "
+                    "FROM `board_dataset_rows` WHERE `dataset` = %s",
+                    (dataset,),
+                )
+                cur.execute(
+                    "INSERT INTO `board_dataset_rows` "
+                    "(`dataset`, `row_key`, `row_index`, `payload`, `updated_by`) "
+                    "VALUES (%s, %s, %s, %s, %s)",
+                    (dataset, row_key, int(cur.fetchone()["next_index"]), body, actor),
+                )
+            cur.execute(
+                "INSERT INTO `board_row_history` "
+                "(`dataset`, `row_key`, `patch_before`, `patch_after`, `actor`, `actor_name`) "
+                "VALUES (%s, %s, NULL, %s, %s, %s)",
+                (dataset, row_key, body, actor, actor_name),
+            )
+        conn.commit()
+    except pymysql.err.IntegrityError as exc:
+        # 间隙锁没拦住的那一瞬（不同隔离级别、或者已有行刚被提交）仍可能撞唯一键。
+        conn.rollback()
+        raise DuplicateRowKey(dataset, row_key) from exc
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return row_key
+
+
+# ---------- 删除一个项目：主数据行 + 它名下的关联底单 ----------
+
+def _collect_project_rows(cur, codes: set[str], code: str, lock: bool) -> dict[str, list[tuple]]:
+    """这次删除会碰到的底单行，形如 ``{dataset: [(id, row_key), ...]}``。
+
+    ``projects`` 只认 ``row_key == code`` 精确匹配：``codes`` 里的子代码可能是别的
+    在管项目（MT002-2/3 与 MT002-3 并存），认领它等于顺手删掉另一个项目。
+    其余底单按 ``payload.code`` 归属判定。
+    """
+    names = ("projects",) + projects_data.CASCADE_DATASETS
+    sql = (
+        "SELECT `id`, `dataset`, `row_key`, `payload` FROM `board_dataset_rows` "
+        "WHERE `deleted_at` IS NULL AND `dataset` IN (%s)" % ",".join(["%s"] * len(names))
+    )
+    if lock:
+        # 锁住这几张表的全部活行：级联要跨 6 张表，中途被人改一行就会出现
+        # 「项目删了、它的目标还在」的半截状态。操作很短，锁住是划算的。
+        sql += " FOR UPDATE"
+    cur.execute(sql, names)
+    found: dict[str, list[tuple]] = {}
+    for record in cur.fetchall():
+        dataset = record["dataset"]
+        if dataset == "projects":
+            if record["row_key"] != code:
+                continue
+        else:
+            payload = record["payload"]
+            if isinstance(payload, (str, bytes, bytearray)):
+                payload = json.loads(payload)
+            if str((payload or {}).get("code") or "").strip() not in codes:
+                continue
+        found.setdefault(dataset, []).append((record["id"], record["row_key"]))
+    return found
+
+
+def _collect_km_rows(cur, codes: set[str], lock: bool) -> dict[str, list[str]]:
+    """台账里挂在这些代码下的行，形如 ``{dataset: [row_key, ...]}``。"""
+    if not codes:
+        return {}
+    ordered = sorted(codes)
+    placeholders = ",".join(["%s"] * len(ordered))
+    found: dict[str, list[str]] = {}
+    for module in km.MODULES:
+        sql = (
+            "SELECT `row_key` FROM `%s` WHERE `deleted_at` IS NULL AND `project_code` IN (%s)"
+            % (km_schema.table_name(module), placeholders)
+        )
+        if lock:
+            sql += " FOR UPDATE"
+        cur.execute(sql, tuple(ordered))
+        keys = [record["row_key"] for record in cur.fetchall()]
+        if keys:
+            found[module.dataset] = keys
+    return found
+
+
+def _count_kept_rows(cur, codes: set[str]) -> dict[str, int]:
+    """财务底单里会留下的孤儿行数。不删它们，但要让人在确认框里看见。"""
+    if not codes:
+        return {}
+    cur.execute(
+        "SELECT `dataset`, `payload` FROM `board_dataset_rows` "
+        "WHERE `deleted_at` IS NULL AND `dataset` IN (%s)"
+        % ",".join(["%s"] * len(projects_data.KEEP_DATASETS)),
+        projects_data.KEEP_DATASETS,
+    )
+    counts: dict[str, int] = {}
+    for record in cur.fetchall():
+        payload = record["payload"]
+        if isinstance(payload, (str, bytes, bytearray)):
+            payload = json.loads(payload)
+        if str((payload or {}).get("code") or "").strip() in codes:
+            counts[record["dataset"]] = counts.get(record["dataset"], 0) + 1
+    return counts
+
+
+def project_impact(code: str, codes: set[str]) -> dict[str, Any]:
+    """删除预演：只读，返回会删哪些、会留哪些。确认框靠它给出具体数字。"""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            rows = _collect_project_rows(cur, codes, code, lock=False)
+            km_rows = _collect_km_rows(cur, codes, lock=False)
+            kept = _count_kept_rows(cur, codes)
+    finally:
+        conn.close()
+    return {
+        "code": code,
+        "codes": sorted(codes),
+        "exists": bool(rows.get("projects")),
+        "delete": {name: len(items) for name, items in rows.items() if name != "projects"},
+        "km": {name: len(keys) for name, keys in km_rows.items()},
+        "keep": kept,
+    }
+
+
+def delete_project_cascade(code: str, codes: set[str], actor: str,
+                           actor_name: str = "") -> dict[str, Any]:
+    """软删项目主数据行及其名下的关联底单与台账，单事务。
+
+    财务底单（cost / monthly）不动：它们是财务的账，看板不替财务销账。
+    board_row_history 不动，每一行删除都往里补一条 patch_before，误删要靠它捞。
+    """
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            rows = _collect_project_rows(cur, codes, code, lock=True)
+            if not rows.get("projects"):
+                conn.rollback()
+                raise ValueError("项目 %s 不存在或已被删除。" % code)
+            km_rows = _collect_km_rows(cur, codes, lock=True)
+            kept = _count_kept_rows(cur, codes)
+
+            history: list[tuple] = []
+            for dataset, items in rows.items():
+                ids = [row_id for row_id, _key in items]
+                cur.execute(
+                    "SELECT `id`, `payload` FROM `board_dataset_rows` WHERE `id` IN (%s)"
+                    % ",".join(["%s"] * len(ids)),
+                    tuple(ids),
+                )
+                before = {record["id"]: record["payload"] for record in cur.fetchall()}
+                cur.execute(
+                    "UPDATE `board_dataset_rows` SET `deleted_at` = NOW(), `updated_by` = %s, "
+                    "`version` = `version` + 1 WHERE `id` IN (%s)"
+                    % ("%s", ",".join(["%s"] * len(ids))),
+                    tuple([actor] + ids),
+                )
+                cur.execute(
+                    "DELETE FROM `board_row_edits` WHERE `dataset` = %s AND `row_key` IN (%s)"
+                    % ("%s", ",".join(["%s"] * len(items))),
+                    tuple([dataset] + [key for _id, key in items]),
+                )
+                for row_id, row_key in items:
+                    payload = before.get(row_id)
+                    if not isinstance(payload, str):
+                        payload = json.dumps(payload, ensure_ascii=False)
+                    history.append((dataset, row_key, payload, actor, actor_name))
+
+            for dataset, keys in km_rows.items():
+                module = km.MODULES_BY_DATASET[dataset]
+                table = km_schema.table_name(module)
+                cur.execute(
+                    _km_select(module) + " WHERE `row_key` IN (%s)"
+                    % ",".join(["%s"] * len(keys)),
+                    tuple(keys),
+                )
+                for record in cur.fetchall():
+                    history.append((
+                        dataset, record["row_key"],
+                        json.dumps(km_schema.columns_to_row(module, record), ensure_ascii=False),
+                        actor, actor_name,
+                    ))
+                cur.execute(
+                    "UPDATE `%s` SET `deleted_at` = NOW(), `updated_by` = %%s "
+                    "WHERE `row_key` IN (%s)" % (table, ",".join(["%s"] * len(keys))),
+                    tuple([actor] + keys),
+                )
+
+            if history:
+                cur.executemany(
+                    "INSERT INTO `board_row_history` "
+                    "(`dataset`, `row_key`, `patch_before`, `patch_after`, `actor`, `actor_name`) "
+                    "VALUES (%s, %s, %s, NULL, %s, %s)",
+                    history,
+                )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return {
+        "code": code,
+        "codes": sorted(codes),
+        "delete": {name: len(items) for name, items in rows.items() if name != "projects"},
+        "km": {name: len(keys) for name, keys in km_rows.items()},
+        "keep": kept,
+    }
 
 
 # ---------- 个人状态 / 日志 / 共享状态 ----------

@@ -41,7 +41,15 @@ def extract_data(path: Path) -> dict:
     start += len(DATA_MARKER)
     end = html.find("\n", start)
     raw = html[start:end].strip().rstrip(";")
-    return json.loads(raw)
+    data = json.loads(raw)
+    if not data:
+        raise SystemExit(
+            f"{path} 里的 {DATA_MARKER} 是空的。\n"
+            "看板模板自 2026-09-18 起不再内置种子数据（库已是唯一真源，一次性初装早就跑完了）。\n"
+            '要那份旧种子：git show 666decf:"05-驾驶舱/board/static/board.html"\n'
+            "要恢复某张表的历史数据请走 restore_snapshot.py。"
+        )
+    return data
 
 
 def plan_dataset(name: str, rows: list) -> tuple[list[tuple[str, dict]], list[str]]:
@@ -101,6 +109,22 @@ def main() -> None:
 
     print("\n开始装载…")
     engine.ensure_schema()
+
+    # 源里某张表是空的，就等于把库里那张表清空：replace_dataset 是先删后写，而底下那段
+    # 回读核对「写 0 行、读到 0 行」照样判 OK，屏幕上还是「装载完成，回读核对全部一致」。
+    # 两种踩法都真实存在：board.html 自 2026-09-18 起不再内置整套种子（库已是唯一真源）；
+    # 服务端渲染出来的页面则只含当前登录人可见的那部分，拿它当 --template 会按可见范围截断。
+    live = engine.dataset_counts()
+    emptied = [(name, live.get(name, 0)) for name, prepared in plans.items()
+               if not prepared and live.get(name, 0) > 0]
+    if emptied:
+        detail = "；".join(f"{name} 库里 {count} 行 → 源里 0 行" for name, count in emptied)
+        raise SystemExit(
+            f"源数据里这些表是空的，继续下去会把库里对应的表清空：{detail}。\n"
+            f"模板：{args.template}\n"
+            "这个脚本只用于一次性初装。要恢复历史数据请走 restore_snapshot.py。"
+        )
+
     written = {}
     for name, prepared in plans.items():
         written[name] = engine.replace_dataset(name, prepared)
