@@ -1348,6 +1348,208 @@ test('数据中心那张清单和导出按钮里的成本底单也摘掉', () =>
   assert.ok(html.indexOf("expCsv('monthly')") >= 0, '别的导出按钮要留着');
 });
 
+/* ---- 筛选多选 + 科室排序（bridge 第 12 节） ---- */
+
+/* 三个页面函数是整函数替换的，跑它们得把 V6 运行时那一圈全局函数都摆出来。
+   先摆桩、再触发 DOMContentLoaded，多选替换和科室排序才装得上。 */
+function withPages(env, extra) {
+  env.sandbox.pgProgress = () => 'NATIVE_PROGRESS';
+  env.sandbox.pgCost = () => 'NATIVE_COST';
+  env.sandbox.pgStaff = () => 'NATIVE_STAFF';
+  env.sandbox.viewRows = () => [];
+  Object.assign(env.sandbox, {
+    esc: (s) => String(s == null ? '' : s),
+    save: () => {},
+    render: () => {},
+    closeModal: () => {},
+    kpi: (t, v, s) => '<div class="k">' + t + '|' + v + '|' + (s || '') + '</div>',
+    sec: (t, body) => '<section>' + t + '|' + (body || '') + '</section>',
+    tbl: () => '',
+    fmt: (v) => (v == null ? '' : String(v)),
+    sum: (rows, fn) => rows.reduce((a, r) => a + (fn(r) || 0), 0),
+    by: () => () => 0,
+    bar: (v) => 'b' + v,
+    pc: (v) => (v == null ? '—' : v + '%'),
+    isAll: () => true,
+    uniq: (arr) => Array.from(new Set(arr)),
+    chDonut: () => '', chHBar: () => '', chBar: () => '', chGantt: () => '',
+    todoSpan: (c, t) => t,
+    stTag: (s) => s,
+    projModal: () => {}, editProject: () => {}, editGoal: () => {},
+    editDept: () => {}, editPerson: () => {}, personDrill: () => {},
+    costDrill: () => {}, drillGoals: () => {}, drill: () => {},
+    reg: (fn) => 'R' + (withPages.regNo = (withPages.regNo || 0) + 1),
+    fire: () => {},
+    done: (g) => !!g.fin,
+    dueBy: () => false,
+    asOfEnd: () => new Date('2026-08-31T00:00:00'),
+    achieveNow: () => [],
+    aiProgress: () => '', aiCost: () => '', aiStaff: () => '',
+    projScore: () => 0,
+    stageList: () => ['已获批', '发补阶段、已获批'],
+    deptList: () => (env.sandbox.D.depts || []).filter((d) => d.inEff).map((d) => d.dept),
+    visProjects: () => env.sandbox.D.projects || [],
+    visGoals: () => env.sandbox.D.goals || [],
+    visIssues: () => env.sandbox.D.issues || [],
+    visRisks: () => [],
+  }, extra || {});
+  env.sandbox.__fire('DOMContentLoaded');
+  /* applyAI 会把 window.aiBox 换成走服务端的那个；页面测试只要个安静的替身。 */
+  env.sandbox.aiBox = () => '';
+  return env;
+}
+
+const MS_DEPTS = [
+  { dept: '化学研究三室', inEff: true, n: 27 },
+  { dept: '药理室', inEff: true, n: 4 },
+  { dept: '化学研究一室', inEff: true, n: 49 },
+  { dept: '(未分配·所级)', inEff: false, n: 3 },
+  { dept: '化学研究四室', inEff: true, n: 31 },
+  { dept: '化学研究二室', inEff: true, n: 34 },
+];
+
+test('科室按 一室→二室→三室→四室→药理室 排，未分配垫底', () => {
+  /* 库里 depts 的行序是 三室/一室/二室/四室/药理室，装载顺序不该决定展示顺序。 */
+  const env = makeEnv(clone(BASE));
+  withPages(env, { D: { depts: JSON.parse(JSON.stringify(MS_DEPTS)) } });
+  assert.deepStrictEqual(env.sandbox.D.depts.map((d) => d.dept), [
+    '化学研究一室', '化学研究二室', '化学研究三室', '化学研究四室', '药理室', '(未分配·所级)',
+  ]);
+});
+
+test('成本分析的科室是多选：勾一室和二室，三室的项目不进结果', () => {
+  const env = makeEnv(clone(BASE));
+  withPages(env, {
+    D: {
+      meta: { yearBudget: 1000, spendAll: 500, namedBudget: 800, otherBudget: 200,
+              subtypes: { '制剂': ['普通制剂'], '原料药': ['改良新药'] } },
+      projects: [
+        { code: 'A1', name: '甲', dept: '化学研究一室', big: '制剂', sub: '普通制剂', totB: 10, totS: 5, totR: 50, yrB: 5, yrS: 3 },
+        { code: 'A2', name: '乙', dept: '化学研究二室', big: '制剂', sub: '普通制剂', totB: 10, totS: 5, totR: 50, yrB: 5, yrS: 3 },
+        { code: 'A3', name: '丙', dept: '化学研究三室', big: '原料药', sub: '改良新药', totB: 10, totS: 5, totR: 50, yrB: 5, yrS: 3 },
+      ],
+      depts: JSON.parse(JSON.stringify(MS_DEPTS)),
+    },
+    S: { f: { cdept: ['化学研究一室', '化学研究二室'] }, page: 'cost', asOf: '2026-08', role: '所领导' },
+  });
+  const html = env.sandbox.pgCost();
+  assert.ok(html.indexOf('筛选出 <b>2</b> 个项目') >= 0, '一室+二室应筛出 2 个项目');
+  assert.ok(html.indexOf('class="msel') >= 0, '下拉应换成多选控件');
+  assert.ok(html.indexOf('value="化学研究二室" checked') >= 0, '二室那项应勾着');
+  assert.strictEqual(html.indexOf("setF('cdept'"), -1, '旧的单选 select 不该再出现');
+  /* 下拉里的科室顺序跟着排好 */
+  const order = ['化学研究一室', '化学研究二室', '化学研究三室', '化学研究四室', '药理室']
+    .map((d) => html.indexOf('value="' + d + '"'));
+  assert.ok(order.every((i) => i >= 0), '五个科室都得在下拉里');
+  assert.ok(order[0] < order[1] && order[1] < order[2] && order[2] < order[3] && order[3] < order[4],
+    '顺序应为 一室→二室→三室→四室→药理室');
+  /* 「导出当前视图」走同一条多选过滤 */
+  assert.strictEqual(env.sandbox.viewRows('项目主数据底单').length, 2);
+});
+
+test('老状态里存的单值科室照样过滤（字符串当一项）', () => {
+  const env = makeEnv(clone(BASE));
+  withPages(env, {
+    D: {
+      meta: { subtypes: { '制剂': [], '原料药': [] } },
+      projects: [
+        { code: 'A1', dept: '化学研究一室', big: '制剂', sub: '' },
+        { code: 'A3', dept: '化学研究三室', big: '制剂', sub: '' },
+      ],
+      depts: JSON.parse(JSON.stringify(MS_DEPTS)),
+    },
+    S: { f: { cdept: '化学研究一室' }, page: 'cost', asOf: '2026-08', role: '所领导' },
+  });
+  const html = env.sandbox.pgCost();
+  assert.ok(html.indexOf('筛选出 <b>1</b> 个项目') >= 0);
+  assert.ok(html.indexOf('化学研究一室<i class="msar"') >= 0, '按钮上直接显示那一个科室，箭头是 CSS 三角不是字符');
+});
+
+test('项目进度的科室和年度目标都是多选，KPI 小字写明等几项', () => {
+  const env = makeEnv(clone(BASE));
+  withPages(env, {
+    D: {
+      achieve: [{ goal: 'G1' }, { goal: 'G2' }],
+      goals: [
+        { code: 'A1', dept: '化学研究一室', goal: 'G1', inKpi: '是' },
+        { code: 'A2', dept: '化学研究二室', goal: 'G2', inKpi: '是' },
+        { code: 'A3', dept: '化学研究三室', goal: 'G1', inKpi: '是' },
+      ],
+      depts: JSON.parse(JSON.stringify(MS_DEPTS)),
+    },
+    S: { f: { pdept: ['化学研究一室', '化学研究二室'], pgoal: ['G1', 'G2'] }, page: 'progress', asOf: '2026-08', role: '所领导' },
+  });
+  const html = env.sandbox.pgProgress();
+  assert.ok(html.indexOf('当前筛选出 <b>2</b> 项年度目标') >= 0, '三室那条不该进结果');
+  assert.ok(html.indexOf('化学研究一室 等2个科室 · G1 等2项') >= 0, 'KPI 小字要点出选了几个');
+  assert.ok(html.indexOf("mselClear('pdept','pgoal')") >= 0, '清除筛选要一次清两个键');
+  assert.ok(html.indexOf("setF('gran'") >= 0, '月度/季度/年度是视图切换，不能跟着变多选');
+});
+
+test('人员效率的项目阶段多选：勾两个阶段，交叉表只出这两列', () => {
+  const colsSeen = [];
+  const env = makeEnv(clone(BASE));
+  withPages(env, {
+    tbl: (key, cols) => { colsSeen.push(cols.map((c) => c.t)); return ''; },
+    D: {
+      people: [],
+      depts: [
+        { dept: '化学研究一室', inEff: true, n: 10, director: '张三' },
+        { dept: '化学研究二室', inEff: true, n: 5, director: '李四' },
+      ],
+      projects: [
+        { code: 'A1', dept: '化学研究一室', stage: '发补阶段、已获批', team: ['甲'] },
+        { code: 'A2', dept: '化学研究一室', stage: '已获批', team: ['甲'] },
+        { code: 'A3', dept: '化学研究二室', stage: '待启动', team: ['乙'] },
+      ],
+    },
+    S: { f: { sstage: ['已获批', '发补阶段、已获批'] }, page: 'staff', asOf: '2026-08', role: '所领导' },
+  });
+  const html = env.sandbox.pgStaff();
+  assert.ok(html.indexOf('筛选出 <b>2</b> 个项目') >= 0, '「待启动」不该进结果');
+  const cross = Array.from(colsSeen[0]);   /* vm 沙箱里的数组跨 realm，拷出来再比 */
+  assert.deepStrictEqual(cross, ['科室', '编制', '已获批', '发补阶段、已获批'],
+    '交叉表只出勾选的阶段列：' + JSON.stringify(cross));
+});
+
+test('勾选项写进 S.f 并重画；面板在重画后还开着，点外面收起', () => {
+  const env = makeEnv(clone(BASE));
+  withPages(env, {
+    D: {
+      meta: { subtypes: { '制剂': [], '原料药': [] } },
+      projects: [], depts: JSON.parse(JSON.stringify(MS_DEPTS)),
+    },
+    S: { f: {}, page: 'cost', asOf: '2026-08', role: '所领导' },
+  });
+  let renders = 0;
+  env.sandbox.render = () => { renders += 1; };
+  const checked = [{ value: '化学研究一室', checked: true }, { value: '化学研究二室', checked: true }];
+  env.sandbox.mselPick({ target: { closest: () => ({ querySelectorAll: () => checked }) }, stopPropagation() {} }, 'cdept');
+  assert.deepStrictEqual(Array.from(env.sandbox.S.f.cdept), ['化学研究一室', '化学研究二室']);
+  assert.ok(renders >= 1, '勾一项就该重画');
+  env.sandbox.mselToggle({ stopPropagation() {} }, 'cdept');
+  assert.ok(env.sandbox.pgCost().indexOf('msel open') >= 0, '重画后面板应该还开着');
+  env.sandbox.__fire('click');   // 没带 target 的点击 = 点到面板外面
+  assert.strictEqual(env.sandbox.pgCost().indexOf('msel open'), -1, '点外面应收起');
+  env.sandbox.mselAll({ stopPropagation() {} }, 'cdept');
+  assert.strictEqual(env.sandbox.S.f.cdept, '', '「全部」= 清空筛选');
+});
+
+test('问题闭环的筛选还是单选，viewRows 那条路没被改坏', () => {
+  const env = makeEnv(clone(BASE));
+  withPages(env, {
+    D: {
+      issues: [
+        { cat: '注册', status: '进行中', respDept: '化学研究一室' },
+        { cat: '质量', status: '进行中', respDept: '化学研究一室' },
+      ],
+      depts: [],
+    },
+    S: { f: { cat: '注册', ist: '', idept: '' }, page: 'issues', asOf: '2026-08', role: '所领导' },
+  });
+  assert.strictEqual(env.sandbox.viewRows('问题闭环底单').length, 1);
+});
+
 async function main() {
   for (const { name, fn } of TESTS) {
     try {
@@ -1795,7 +1997,7 @@ test('计划完成日正好是截止月最后一天，未完成就算滞后', ()
 
 test('编辑年度目标的提示写明「状态」不进表格', () => {
   /* g.status 全站只有编辑弹窗自己读一次（回显选中项），达成情况是算出来的。
-     不写明白，选了「滞后完成」保存、表格显示「逾期」，看上去就像没存上。 */
+     不写明白，选了「滞后完成」保存、表格的「达成情况」却纹丝不动，看上去就像没存上。 */
   const env = makeEnv(clone(BASE));
   env.sandbox.modal = (title, html) => html;      // 桥接层会包住它，改写里面的文案
   withBoard(env);
