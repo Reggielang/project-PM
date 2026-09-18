@@ -23,6 +23,7 @@ from auth.permissions import (
     PERM_REPORT,
 )
 from data.datasets import DATASET_NAMES, DATASETS_BY_NAME, EDITABLE_FIELDS, META_DATASET, row_key_for
+from data import projects as project_rules
 from data import spreadsheet
 from data.payload import EDITABLE_DATASETS, build_board_payload
 from data import spend
@@ -325,6 +326,9 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
     prepared: list[tuple[str, dict]] = []
     seen: dict[str, int] = {}
     for index, row in enumerate(body.rows):
+        if name == "projects":
+            # 底单里没有「团队」这一列，不在这里补，teamN 会一直停在上一轮的值。
+            row = project_rules.with_team(row)
         key = row_key_for(dataset, row, index)
         if key in seen:
             seen[key] += 1

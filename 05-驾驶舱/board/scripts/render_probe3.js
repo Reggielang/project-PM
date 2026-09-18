@@ -7,7 +7,9 @@ const vm = require('vm');
 
 const DIR = path.join(__dirname, '..', 'static') + path.sep;
 const HTML = fs.readFileSync(DIR + 'board.html', 'utf8');
-const BRIDGE = fs.readFileSync(DIR + 'bridge.js', 'utf8');
+const BRIDGE = ['bridge-core.js', 'bridge-ai.js', 'bridge-import.js',
+                'bridge-projects.js', 'bridge-ui.js']
+  .map((name) => fs.readFileSync(DIR + name, 'utf8')).join('\n');
 
 function boardScript() {
   const first = HTML.indexOf('<script>');
@@ -95,7 +97,7 @@ function build(data, bridgeData, asOf) {
   sandbox.window = sandbox;
   sandbox.window.__BRIDGE__ = bridgeData;
   vm.createContext(sandbox);
-  vm.runInContext(BRIDGE, sandbox, { filename: 'bridge.js' });
+  vm.runInContext(BRIDGE, sandbox, { filename: 'bridge-*.js' });
   sandbox.window.__DATA__ = data;
   vm.runInContext(boardScript(), sandbox, { filename: 'board.html' });
   sandbox.S.asOf = asOf;

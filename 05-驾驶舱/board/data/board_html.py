@@ -16,7 +16,15 @@ from typing import Any
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 TEMPLATE_PATH = STATIC_DIR / "board.html"
-BRIDGE_PATH = STATIC_DIR / "bridge.js"
+# 桥接层按功能拆成 5 个文件。**core 必须第一个**：它建 window.__PMB__，
+# 其余四个都从上面取共享状态。谁先跑由 core 里的 INIT_ORDER 决定，不是这里的顺序。
+BRIDGE_SCRIPTS = (
+    "bridge-core.js",
+    "bridge-ai.js",
+    "bridge-import.js",
+    "bridge-projects.js",
+    "bridge-ui.js",
+)
 DATA_MARKER = "window.__DATA__="
 SCRIPT_OPEN = "<script>"
 
@@ -65,13 +73,16 @@ def load_segments(force: bool = False) -> tuple[str, str]:
 def render_board(data: dict[str, Any], bridge: dict[str, Any]) -> str:
     """生成注入了当前可见数据与桥接层的看板页面。"""
     head, tail = load_segments()
+    # 关键指标模块排在桥接层之后：它要用桥接层覆盖过的权限位，而 DOMContentLoaded
+    # 监听器按注册顺序执行，必须晚于 bridge-core.js 里跑 INIT_ORDER 的那个监听器。
+    scripts = "".join(
+        f'<script src="/static/{name}"></script>\n'
+        for name in BRIDGE_SCRIPTS + ("km.js",)
+    )
     return (
         f"{head}"
         f"<script>window.__BRIDGE__={_dumps(bridge)};</script>\n"
-        f'<script src="/static/bridge.js"></script>\n'
-        # 关键指标模块排在桥接层之后：它要用桥接层覆盖过的权限位，而
-        # DOMContentLoaded 监听器按注册顺序执行，必须晚于 applyPermissions。
-        f'<script src="/static/km.js"></script>\n'
+        f"{scripts}"
         f"{SCRIPT_OPEN}\n{DATA_MARKER}{_dumps(data)};"
         f"{tail}"
     )
@@ -79,7 +90,7 @@ def render_board(data: dict[str, Any], bridge: dict[str, Any]) -> str:
 
 def read_static(name: str) -> tuple[str, str] | None:
     """返回白名单内的静态资源内容与媒体类型。"""
-    allowed = {"bridge.js": "text/javascript", "km.js": "text/javascript"}
+    allowed = {name: "text/javascript" for name in BRIDGE_SCRIPTS + ("km.js",)}
     media_type = allowed.get(name)
     if media_type is None:
         return None

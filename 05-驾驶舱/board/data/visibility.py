@@ -145,6 +145,53 @@ def _sum(rows: list[Row], field: str) -> float:
     return round(total, 2)
 
 
+def recount_achieve(data: dict[str, Any]) -> None:
+    """``achieve.planN`` 一律按当前 goals 现算，**原地改**。
+
+    存的是首次装载时的快照。删一个项目会连带删掉它的年度目标，存量的分母却不动，
+    完成率当场虚高；新增目标则反过来。以前只有「看不到全部」的人这里是现算的
+    （收口在 :func:`restrict_org_wide` 里），全所可见的人读存量值——同一个达成率
+    两个口径。现在提到外面，对所有人都现算。
+
+    ``achieve`` 只有 planN 会被看板取用，其余列 ``achieveNow()`` 都按可见目标现算。
+    """
+    planned: dict[tuple, int] = {}
+    for goal in data.get("goals") or []:
+        if goal.get("inKpi") != "是":
+            continue
+        key = (goal.get("srcGoal"), goal.get("big"))
+        planned[key] = planned.get(key, 0) + 1
+    data["achieve"] = [
+        dict(row, planN=planned.get((row.get("srcGoal"), row.get("big")), 0))
+        for row in (data.get("achieve") or [])
+    ]
+
+
+def derive_totals(data: dict[str, Any]) -> None:
+    """能从底单行算出来的汇总一律现算，不用 meta 里存着的那份。**原地改**。
+
+    存量值会漂：meta 是首次装载时写死的，而项目、目标天天在改。2026-09-18 实测
+    库里 ``namedBudget`` = 9548.56，而当时 76 个在管项目的 ``Σ yrB`` = 11919.63，
+    差 2371 万元——成本页那个「已明确到项目」是个两个月前的快照。
+
+    ``yearBudget`` 是例外：它是财务给的全所盘子，任何一张底单里都没有它的来源，
+    只能沿用库里存的值。机动预算则是「盘子减去已明确到项目的部分」，跟着现算。
+
+    这一层对所有人都跑；``restrict_org_wide()`` 随后会按可见范围再收一次口，
+    那边的口径（机动池归零、总预算即本范围预算）优先。
+    """
+    recount_achieve(data)
+    meta = data.get("meta")
+    if not isinstance(meta, dict):
+        return
+    named = _sum(data.get("projects") or [], "yrB")
+    fresh = dict(meta, namedBudget=named)
+    year = meta.get("yearBudget")
+    if isinstance(year, (int, float)):
+        fresh["otherBudget"] = round(year - named, 2)
+    data["meta"] = fresh
+
+
 def restrict_org_wide(data: dict[str, Any], scope: str, department: str | None) -> None:
     """把 depts / people / achieve / meta 收口到可见范围，**原地改**。
 
@@ -170,18 +217,6 @@ def restrict_org_wide(data: dict[str, Any], scope: str, department: str | None) 
     data["people"] = [
         row for row in (data.get("people") or [])
         if in_scope(row.get("dept")) or str(row.get("name") or "") in teammates
-    ]
-
-    # achieve 只有 planN 会被看板取用（achieveNow 的其余列都按可见目标现算）。
-    # 全所计划数配上本科室完成数，算出来的达成率是混口径的，必须一起收口。
-    kpi_goals = [g for g in (data.get("goals") or []) if g.get("inKpi") == "是"]
-    planned: dict[tuple, int] = {}
-    for goal in kpi_goals:
-        key = (goal.get("srcGoal"), goal.get("big"))
-        planned[key] = planned.get(key, 0) + 1
-    data["achieve"] = [
-        dict(row, planN=planned.get((row.get("srcGoal"), row.get("big")), 0))
-        for row in (data.get("achieve") or [])
     ]
 
     meta = data.get("meta")

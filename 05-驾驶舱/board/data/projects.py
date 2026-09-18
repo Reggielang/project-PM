@@ -35,6 +35,13 @@ CASCADE_DATASETS = ("tasks", "goals", "nodes", "issues", "risks")
 KEEP_DATASETS = ("cost", "monthly")
 
 
+# 团队 = 负责人 + 工艺 + 质量 + 药理，去重保序。与 board.html 的 saveProject() 同一算法。
+TEAM_SOURCES = ("tech", "qa", "pharm")
+
+# 人员串的分隔符，与 saveProject() 里那条正则一致。
+_PEOPLE_SPLIT = re.compile(r"[、,，;；]")
+
+
 class ProjectInputError(ValueError):
     """建项目的入参不合格；调用方转成 422。"""
 
@@ -59,6 +66,42 @@ def related_codes(code: str, all_project_codes: Iterable[str]) -> set[str]:
         if part and part not in others:
             claimed.add(part)
     return claimed
+
+
+def _people(value: Any) -> list[str]:
+    """人员字段归一成姓名列表。
+
+    CSV 导入按看板的 ``LISTF`` 已经转成数组了，但手工构造或接口直传的行可能还是
+    顿号串，两种都收。
+    """
+    if value is None or value == "":
+        return []
+    items = value if isinstance(value, list) else _PEOPLE_SPLIT.split(str(value))
+    return [str(item).strip() for item in items if str(item).strip()]
+
+
+def team_of(project: dict[str, Any]) -> list[str]:
+    """项目团队：负责人打头，再依次是工艺、质量、药理，去重保序。"""
+    names: list[str] = []
+    for field in ("owner",) + TEAM_SOURCES:
+        for name in _people(project.get(field)):
+            if name not in names:
+                names.append(name)
+    return names
+
+
+def with_team(project: dict[str, Any]) -> dict[str, Any]:
+    """补上 ``team`` / ``teamN``，返回新行。
+
+    整表导入必须过这一道：项目主数据底单里根本没有「团队」这一列（``IMPMAP`` 的
+    映射表里只有工艺 / 质量 / 药理），导入只更新了人员三列，``team`` 与 ``teamN``
+    还是上一轮的值。页面上的表现是人员效率页的团队人数不跟着变——2026-09-18 实测
+    76 个项目里 3 个对不上，HY-1024-F 的负责人刘慕华根本不在团队里、teamN 是 null。
+
+    编辑那条路不用管，``saveProject()`` 保存时自己就重算了这两项。
+    """
+    team = team_of(project)
+    return dict(project, team=team, teamN=len(team))
 
 
 def _text(value: Any) -> str:
@@ -97,8 +140,7 @@ def clean_new_project(payload: dict[str, Any]) -> dict[str, Any]:
 
     # saveProject() 保存时会重算这几项，新建时一并给出，否则人员效率页与成本页
     # 会把这个项目当成「团队 0 人、预算口径未定」来算。
-    row["team"] = [row["owner"]]
-    row["teamN"] = 1
+    row = with_team(row)
     row["totR"] = None
     # 年度预算还没填，按看板的口径归入机动预算（board.html saveProject 同一判断）。
     row["yrBelong"] = "其他预算(机动项目预算)"

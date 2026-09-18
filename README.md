@@ -20,7 +20,7 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | `board/data/datasets.py` | 12 张底单的定义与 row_key 规则 |
 | `board/data/spend.py` | 月度投入 → 项目支出的服务端加和（纯计算，不碰库，方便单测） |
 | `board/data/projects.py` | 新增 / 删除项目的纯逻辑：字段清洗、关联代码展开（拆分项目子代码的认领规则） |
-| `board/data/visibility.py` | **服务端可见范围过滤**（数据隔离的唯一防线）：按项目裁剪 + `restrict_org_wide()` 收口无项目号的表 |
+| `board/data/visibility.py` | **服务端可见范围过滤**（数据隔离的唯一防线）：按项目裁剪 + `restrict_org_wide()` 收口无项目号的表 + `derive_totals()` 现算汇总 |
 | `board/data/board_html.py` | 把底单注入看板的 `window.__DATA__` |
 | `board/db/engine.py` | MySQL 连接、建表与行读写 |
 | `board/data/spreadsheet.py` | 留档的 CSV → xlsx 转换 |
@@ -30,7 +30,11 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | `board/scripts/migrate_monthly_to_amounts.py` | 月度底单「累计 → 当月投入」口径切换的一次性迁移 |
 | `board/scripts/merge_edits_into_rows.py` | 把历史编辑覆盖层一次性合并进底单行 |
 | `board/static/board.html` | **V6 看板副本**，业务代码一行未改 |
-| `board/static/bridge.js` | **桥接层**：预载服务端状态、拦截写入、按权限位覆盖看板函数、AI 分析面板与 AI 助手抽屉 |
+| `board/static/bridge-core.js` | **桥接层核心**：共享状态（`window.__PMB__`）、预载、拦截写入、权限覆盖、启动顺序表 |
+| `board/static/bridge-ai.js` | AI 分析面板与 AI 助手抽屉 |
+| `board/static/bridge-import.js` | 导入前校验、按主键增改、月度支出口径 |
+| `board/static/bridge-projects.js` | 问题 / 风险删除按钮、数据中心的项目主数据管理 |
+| `board/static/bridge-ui.js` | 显示层修补：文案、换行、置灰、筛选多选、科室排序、截止月 |
 | `board/api/` | FastAPI 路由与页面 |
 
 ## 宜搭权限表与钉钉身份
@@ -64,7 +68,37 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 
 ## 桥接层怎么工作
 
-看板所有持久化都走 localStorage，`bridge.js` 在不改看板代码的前提下把它接到后端：
+### 五个文件，一个共享面
+
+桥接层原本是一个 2750 行的 `bridge.js`，自带 14 个编号分段。2026-09-18 按功能拆成五个：
+
+| 文件 | 管什么 | 行数 |
+|---|---|---|
+| `bridge-core.js` | 共享状态、预载、拦截写入、权限覆盖、**启动顺序表** | ~470 |
+| `bridge-ai.js` | AI 分析面板 + AI 助手抽屉 | ~860 |
+| `bridge-import.js` | 导入校验、按主键增改、月度支出 | ~405 |
+| `bridge-projects.js` | 删除问题 / 风险、项目主数据管理 | ~260 |
+| `bridge-ui.js` | 显示层修补（文案、换行、置灰、筛选、排序、截止月） | ~850 |
+
+**core 必须第一个加载**——它建 `window.__PMB__`，其余四个都从上面取共享状态，并把自己的启动函数挂回 `PMB.init`。清单在 `data/board_html.py` 的 `BRIDGE_SCRIPTS`。
+
+两件容易踩的事：
+
+* **启动顺序是承重的，而且不由 script 标签决定。** 各文件只负责注册，真正的调用顺序写在
+  core 的 `INIT_ORDER` 里，与拆分前那张表逐字一致：`fixStaleHints` 必须早于
+  `addProjectAdmin`（后者往 `pgData()` 追加的内容不该再过一遍文案清洗），
+  `applyPermissions` 必须早于 `km.js` 的监听器，`render()` 必须最后。
+  改这张表之前先想清楚谁包谁。
+* **可变的共享状态必须挂在 `PMB` 上，不能各拿一份局部副本。** `holdOverride` 与
+  `lastImport` 是 `bridge-import.js` 写、`bridge-core.js` 读的，用 `var` 各存一份
+  就成了两个互不相干的变量——导入期间的 persist 扣不住，留档也拿不到原文。
+
+`bridge.test.js` 按同样的顺序把五个文件拼起来丢进一个 vm 上下文，与浏览器等价；
+`test_api.py` 有一条用例盯着两份清单别漂——漂了测试照样全绿，只是绿的那份不是线上跑的。
+
+### 三层：预载 / 拦截 / 后置
+
+看板所有持久化都走 localStorage，桥接层在不改看板代码的前提下把它接到后端：
 
 | 阶段 | 时机 | 做什么 |
 |---|---|---|
@@ -340,16 +374,9 @@ localStorage 键与接口的对应：
 新增与删除之后都会调一次 `refresh_project_spend()`：新代码可能正好接上月度底单里
 原本挂不上的孤儿行，删除则反过来，两边的 `spendProj` / `nonProj` 都要跟着挪。
 
-> 已知缺口：`namedBudget` / `yearBudget` 存在库里（`board_dataset_rows` 的 `meta` 行），
-> 但**没有任何服务端代码从 `projects.yrB` 反算它**——`refresh_project_spend()` 只写
-> `spendProj` / `nonProj` / `spendAll` / `asOf`。所以删掉一个有年度预算的项目之后，
-> 成本页顶上的「年度总预算」不会变。
->
-> 这不是删除功能引入的，它早就对不上了：2026-09-18 实测库里 `namedBudget` = 9548.56，
-> 而当时 76 个在管项目的 `Σ yrB` = 11919.63，差 2371.07 万元。
-> 唯一会现算这两个数的是 `restrict_org_wide()`，而它 `scope == all` 时第一行就 return——
-> 也就是说**科室主任看到的是按可见项目现算的，全所可见的人看到的是库里那个存量值**，
-> 两个口径。要收口得单独做，不在本次改动范围内。
+删掉项目之后，「已明确到项目」的预算与年度目标计划数都会跟着变小——这两个数现在是
+每次组装 payload 时按库里的行现算的，见「展示的数字一律现算，不读快照」。
+只有 `yearBudget`（财务盘子）不动，因为没有任何底单能推出它。
 
 ### 后台重绘不能踩正开着的弹窗
 
@@ -363,7 +390,7 @@ localStorage 键与接口的对应：
 **「撤销本项目修改」按钮已摘掉**。它紧挨着「保存」，字面像是撤销刚才那一次改动，
 实际是 `delete EDITS.projects[code]` —— 把该项目**历史上所有**编辑一次清光再整页重载，
 而且没有二次确认。年度目标弹窗的「撤销本条修改」保留（那一颗的作用域就是当前这一条目标，
-名副其实）。摘法：`bridge.js` 的 `DROP_BUTTONS` 登记按钮文字，在 `modal()` 出口按文字摘掉——
+名副其实）。摘法：`bridge-ui.js` 的 `DROP_BUTTONS` 登记按钮文字，在 `modal()` 出口按文字摘掉——
 看板这些按钮既没 id 也没类名，`onclick` 又是每次都变的 `fire('rNNN')`。
 有用例盯着这些文字在 `board.html` 里还存不存在，换新版副本时会先红。
 
@@ -396,6 +423,55 @@ localStorage 键与接口的对应：
 
 前端的 `visProjects()` 之类只是二次过滤，**真正的隔离必须在服务端做完**；
 `window.__DATA__` 是注入到页面里的，F12 一开就是全部。
+
+### 展示的数字一律现算，不读快照
+
+页面拿到的 `window.__DATA__` 整个来自数据库：`render_board()` 把模板里那一行赋值**整行替换**
+成当前登录人可见的数据，看板 HTML 里原本内置的 287KB 种子已于 2026-09-18 清空。
+localStorage 也不是数据源——桥接层 `preload()` 每次用服务端的值无条件覆盖页签、编辑、
+日志、批示，并清掉本地残留的导入覆盖层。
+
+底单只是导入导出的桥梁，**库里的行才是唯一真源**。凡是能从行算出来的汇总，
+`derive_totals()`（`data/visibility.py`）在每次组装 payload 时现算一遍，覆盖 `meta` 里存着的
+那一份；它对所有人都跑，`restrict_org_wide()` 随后再按可见范围收一次口。
+
+| `meta` 字段 | 来源 | 谁算 |
+|---|---|---|
+| `namedBudget` | Σ `projects.yrB` | `derive_totals()` 每次现算 |
+| `otherBudget` | `yearBudget` − `namedBudget` | 同上 |
+| `spendProj` / `nonProj` / `spendAll` / `asOf` | 月度投入加和 | `refresh_project_spend()` 在导入、项目增删后写回 |
+| `achieve[].planN` | 当前 `goals` 里 `inKpi=是` 的行数 | `recount_achieve()` 每次现算 |
+| `yearBudget` | **财务给的全所盘子，任何底单里都没有来源** | 只能沿用库里存的值 |
+| `directors` / `msName` / `subtypes` / `issueCats` / `generated` | 参照与枚举，不是指标 | 人工维护 |
+
+> 修之前实测（2026-09-18）：库里 `namedBudget` = 9548.56，而当时 76 个在管项目的
+> `Σ yrB` = 11919.63，**差 2371.07 万元**。那个数是首次装载时写死的快照，项目的年度预算
+> 在页面上改了两个月，它一次都没跟着动。
+>
+> 更隐蔽的是口径分裂：`restrict_org_wide()` 一直在给「看不到全部项目」的人现算这两个数，
+> 而它 `scope == all` 时第一行就 return——于是**科室主任看到的是现算值，所长看到的是存量值**。
+> `achieve.planN` 是同一个毛病，只是当时还没漂（71 = 71）；项目删除会级联删年度目标，
+> 不提出来现算的话，删一个项目全所的完成率分母不变、当场虚高。
+>
+> 现算之后：`namedBudget` 11919.63、`otherBudget` 5940.89、`yearBudget` 17860.52 不变，
+> 成本页使用率仍是 60.9%。库里 `meta` 那两个存量值不再被读，但也没去清，留着不影响。
+
+行上也有几列是「装载时算好存下来」的，逐个查过：
+
+| 行字段 | 谁读 | 结论 |
+|---|---|---|
+| `projects.totR` 立项预算使用率 | 页面多处 | `refresh_project_spend()` 每次导入 / 项目增删都重算，实测 76 个项目 **0 个对不上** |
+| `projects.teamN` 团队人数 | 科室钻取表 | `saveProject()` 保存时重算；整表导入不重算，靠导入的文件自带 |
+| `projects.cr` 完成度 | **只有 AI 提示词** | 存量快照，**实测 12/76 对不上**（CA214 存 100 / 现算 0）。已改成调 `projStat()` 现算 |
+| `projects.score` / `nodeN` / `yrBelong` | 无人读 | 死列，页面走 `projScore()` / 现算，留着不影响 |
+| `achieve` 的 `rate` `onRate` `finN` `dataN` `unfinN` `lateN` `onN` | 无人读 | `achieveNow()` 只从这张表取 `planN` 与标签，其余七列全部现算 |
+
+> `projects.cr` 那条是这次查出来最实的一个：页面表格与项目详情走的都是 `projStat(code)`
+> （按当前 `goals` 现算），**只有喂给模型的明细段读的是行上的存量值**——于是模型会说
+> 「CA214 完成率 100%」，而人在页面上看到的是 0%。项目删除会连带删年度目标，只会更歪。
+
+`yearBudget` 是唯一一个没有维护入口的数——一年只变一次，目前直接改库。
+项目侧不需要入口：`yrB` 在项目总览双击就能编辑，改完 `namedBudget` 下次打开页面自动跟着变。
 
 ## AI：两条互不干扰的路
 
@@ -440,7 +516,7 @@ ai- + sha256(模型名 + 页签 + 截止月 + scope + 科室 + 本人)[:32]
 
 | 接口 | 做什么 | 谁调 |
 |---|---|---|
-| `GET /api/ai/analysis?page=&asOf=` | **只读**上次的结论，任何情况下都不调模型；没有就返回 `{content: null}` | 面板渲染（`bridge.js` 的 `loadCached`） |
+| `GET /api/ai/analysis?page=&asOf=` | **只读**上次的结论，任何情况下都不调模型；没有就返回 `{content: null}` | 面板渲染（`bridge-ai.js` 的 `loadCached`） |
 | `POST /api/ai/analyze` | 拼 prompt、调模型、写缓存；`refresh=false` 时先看缓存 | 只有「重新分析」按钮，恒带 `refresh=true` |
 
 面板的六种状态都由此决定：读缓存中有结论→正文；还没结论→规则引擎兜底 + 「点右侧重新分析生成」；
@@ -465,7 +541,7 @@ ai- + sha256(模型名 + 页签 + 截止月 + scope + 科室 + 本人)[:32]
 可见范围一律由服务端从会话认定（`board_identity`），**前端送什么都不参与键的计算**——
 否则改个参数就能读到别人范围内的结论。这条有专门的测试用例。
 
-### prompt 怎么拼（`bridge.js` 第 4 节）
+### prompt 怎么拼（`bridge-ai.js`）
 
 看板原来那版 prompt 只塞了 `aiFacts()` —— 七行口径摘要（截止月、可见项目数、年度目标、成本、
 问题数、风险数），六个页签发出去的是同一段文字，模型拿不到本页的明细，只能写「建议加强管理」
@@ -743,12 +819,15 @@ CSV→xlsx 转换失败只记日志、不影响原文留档——原文才是可
 一次性补齐、再靠导出时 `alignCost()` 每次对齐。成本底单下架之后这条线整条撤掉：
 金额只有项目主数据一份，由月度投入加和得出。脚本留着备查，但不该再跑。
 
-### 两条不能破的约定
+### 三条不能破的约定
 
 1. **写基线一律带版本号或行锁**。这一条曾经是「基线只有整表导入才动、日常编辑走覆盖层」，
    现在不成立了：编辑直接改 `payload`，新增 / 删除项目也直接写基线。并发改靠 `version`
    比对（对不上 409）与 `FOR UPDATE`，不再靠「基线不动」。覆盖层只剩兜底作用，正常是空的。
-2. **`row_index` 决定下发顺序**。V6 对 `issues` / `risks` 用数组下标做编辑键，服务端下发时
+2. **展示的数字从行现算，不从快照读**。能由底单行推出来的汇总一律现算
+   （`derive_totals()`），`meta` 里存着的同名字段只当历史遗留。唯一的例外是
+   `yearBudget`——财务给的盘子，没有任何一张表能推出它。
+3. **`row_index` 决定下发顺序**。V6 对 `issues` / `risks` 用数组下标做编辑键，服务端下发时
    按 `(dataset, row_index)` 排序，并由桥接层用 `rowKeys` 映射表在下面与 `row_key` 之间换算。
    顺序变了，编辑就会写到别的行上。
 
@@ -778,8 +857,8 @@ BOARD_AUTH_ENABLED=false BOARD_SESSION_SECRET=dev \
 ## 测试
 
 ```bash
-cd board && python -m pytest tests/ -q      # 服务端 304 个用例
-cd board && node tests/bridge.test.js       # 桥接层 147 个用例（需要 node）
+cd board && python -m pytest tests/ -q      # 服务端用例
+cd board && node tests/bridge.test.js       # 桥接层用例（需要 node）
 ```
 
 测试不触达钉钉、宜搭或 MySQL；若某个用例耗时明显变长或返回真实人数，说明打桩失效了。
