@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any, Iterable
 
@@ -149,6 +150,21 @@ class RowVersionConflict(RuntimeError):
         self.row_key = row_key
 
 
+class DatasetChanged(RuntimeError):
+    """整表导入期间，这张底单已经被别人改过。
+
+    行编辑有 version 乐观锁挡着，整表导入一直没有——两个人各自开着页面，
+    后提交的那份整表覆盖先提交的，不报错也不提示。2026-09-18 就这么丢了 17 行问题
+    （15:49 写进 50 行，15:50 另一个人的浏览器拿着 68 行的旧状态又推了一次）。
+    """
+
+    def __init__(self, dataset: str, actor_name: str = "", changed_at: str = ""):
+        super().__init__(f"{dataset} 已被其他人改过")
+        self.dataset = dataset
+        self.actor_name = actor_name
+        self.changed_at = changed_at
+
+
 class DuplicateRowKey(RuntimeError):
     """这个主键已经有人用了。建项目时代码撞车走这里，不能兜成「请稍后重试」。"""
 
@@ -266,21 +282,88 @@ def soft_delete_row(dataset: str, row_key: str, actor: str, actor_name: str = ""
         conn.close()
 
 
-def replace_dataset(dataset: str, rows: Iterable[tuple[str, dict]], updated_by: str | None = None) -> int:
+def _token_of(cur, dataset: str) -> str:
+    """这张底单当前状态的指纹。内容变了它就变，内容没变它就不变。
+
+    不另建版本表：``board_dataset_rows`` 已经有足够的信息推出来。
+    * ``MAX(id)``  —— 整表导入是先删后写，一定插出更大的自增 id；
+    * ``COUNT(*)`` —— 单行增删；
+    * ``MAX(version)`` / ``MAX(updated_at)`` —— 行编辑与软删（不动 id、不动行数）。
+    四个一起取，上面任何一种写法都会让指纹变化。软删的行也算进来，
+    因为「删掉一行」本身就是一次需要被看见的改动。
+    """
+    cur.execute(
+        "SELECT COUNT(*) AS `n`, COALESCE(MAX(`id`), 0) AS `max_id`, "
+        "COALESCE(MAX(`version`), 0) AS `max_v`, "
+        "COALESCE(MAX(`updated_at`), '1970-01-01 00:00:00') AS `max_at` "
+        "FROM `board_dataset_rows` WHERE `dataset` = %s",
+        (dataset,),
+    )
+    row = cur.fetchone() or {}
+    raw = "{}|{}|{}|{}".format(row.get("n"), row.get("max_id"), row.get("max_v"), row.get("max_at"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def dataset_tokens(datasets: Iterable[str]) -> dict[str, str]:
+    """各底单当前的指纹，首屏随 payload 一起下发，导入时原样带回来比对。"""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            return {name: _token_of(cur, name) for name in datasets}
+    finally:
+        conn.close()
+
+
+def _last_writer(cur, dataset: str) -> tuple[str, str]:
+    """这张底单最近一次是谁、什么时候写的。只用来把冲突提示说具体。"""
+    cur.execute(
+        "SELECT `updated_by`, `updated_at` FROM `board_dataset_rows` "
+        "WHERE `dataset` = %s ORDER BY `updated_at` DESC, `id` DESC LIMIT 1",
+        (dataset,),
+    )
+    row = cur.fetchone() or {}
+    return str(row.get("updated_by") or ""), str(row.get("updated_at") or "")
+
+
+def replace_dataset(
+    dataset: str,
+    rows: Iterable[tuple[str, dict]],
+    updated_by: str | None = None,
+    expect_token: str | None = None,
+) -> int:
     """整表替换一个底单：先清空该 dataset 再按序写入，单事务提交。
 
     **连同该底单的编辑覆盖层一起清掉。** 整表导入是「这张表从现在起以这份为准」的声明，
     留着旧覆盖层的话，之前被编辑过的行会在合并时把导入的新值盖回去——
     页面上看起来就是「导入没生效」，而且只对改过的那几行不生效，最难查。
     覆盖前快照已经在路由层存好，需要回退走 restore_snapshot.py。
+
+    ``expect_token`` 是调用方读到这张表时的指纹（见 ``dataset_tokens``）。传了就先比对，
+    对不上抛 ``DatasetChanged``，一行都不写。比对必须和写入在同一段串行区里做，
+    否则「比完 → 写入」之间照样能插进来另一次导入，等于没锁。串行靠 ``GET_LOCK``：
+    它是连接级的咨询锁，两次导入同一张表只能一前一后。
+
+    不传 ``expect_token`` 就是无条件覆盖——脚本（restore_snapshot / migrate / sync_cost）
+    走这条路，那是运维自己挑时间执行的，不该被页面上的指纹挡住。
     """
     payload_rows = [
         (dataset, row_key, index, json.dumps(row, ensure_ascii=False), updated_by)
         for index, (row_key, row) in enumerate(rows)
     ]
+    lock_name = f"pmboard_dataset_{dataset}"
     conn = get_conn()
+    locked = False
     try:
         with conn.cursor() as cur:
+            if expect_token is not None:
+                cur.execute("SELECT GET_LOCK(%s, %s) AS `ok`", (lock_name, 10))
+                locked = bool((cur.fetchone() or {}).get("ok"))
+                if not locked:
+                    # 拿不到锁多半是另一次导入正在写。让他重来，别排队等着写。
+                    raise DatasetChanged(dataset, "", "")
+                current = _token_of(cur, dataset)
+                if current != expect_token:
+                    raise DatasetChanged(dataset, *_last_writer(cur, dataset))
             cur.execute("DELETE FROM `board_dataset_rows` WHERE `dataset` = %s", (dataset,))
             cur.execute("DELETE FROM `board_row_edits` WHERE `dataset` = %s", (dataset,))
             if payload_rows:
@@ -295,6 +378,13 @@ def replace_dataset(dataset: str, rows: Iterable[tuple[str, dict]], updated_by: 
         conn.rollback()
         raise
     finally:
+        # 锁要在关连接之前放掉：连接是从池子里来的话，不放就带着锁回去了。
+        if locked:
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT RELEASE_LOCK(%s)", (lock_name,))
+            except Exception:
+                pass
         conn.close()
     return len(payload_rows)
 

@@ -17,6 +17,9 @@
   /* 行版本号，与 ROW_KEYS 同序。提交编辑时带上「我读到这一行时它是第几版」，
      服务端据此判断中途有没有别人改过；对不上就 409，让人刷新后重来。 */
   var ROW_VERSIONS = B.rowVersions || {};
+  /* 每张底单一个指纹，随首屏下发。整表导入时原样带回去，服务端比对不上就拒绝覆盖。
+     行版本号管不到这件事：它拦的是「两个人改同一行」，而整表导入是把整张表换掉。 */
+  var DATASET_TOKENS = B.datasetTokens || {};
   var INDEXED = { issues: true, risks: true };   // 这两张表的编辑 key 是数组下标
   var EDIT_DATASETS = ['projects', 'goals', 'issues', 'risks'];
 
@@ -271,6 +274,9 @@
     var rows = parse(raw, null);
     if (!rows) return;
     var body = { rows: rows };
+    /* 带上读到这张表时的指纹。服务端比对不上会退 409，整表不写——这比静默把别人
+       刚导的一整张表抹掉强。拿不到指纹（老页面）就不带，服务端按无条件覆盖处理。 */
+    if (DATASET_TOKENS[name]) body.baseToken = DATASET_TOKENS[name];
     if (PMB.lastImport) {
       /* 把导入的原始 CSV 一并送去留档，之后可以逐字回溯当时导入了什么。 */
       body.sourceText = PMB.lastImport.text;
@@ -278,6 +284,9 @@
       PMB.lastImport = null;
     }
     put('/api/datasets/' + encodeURIComponent(name), body).then(function (result) {
+      /* 换上写完之后的新指纹，否则同一个页面连导两次，第二次会拿着旧指纹去比，
+         撞上自己刚造成的变化，报一个「被别人改过」的假冲突。 */
+      if (result.token) DATASET_TOKENS[name] = result.token;
       var done = '已保存到服务器：' + datasetLabel(name) + ' ' + result.rows + ' 行';
       if (result.spend) {
         /* 服务端按月度投入重算了项目支出并落库，浏览器里这份 D.projects 已经是旧的。
@@ -451,7 +460,7 @@
      某个文件没加载时对应的名字取不到，跳过即可，不影响其余。 */
   var INIT_ORDER = [
     'applyPermissions', 'applyAI', 'buildChat', 'guardModalRepaint',
-    'fixGoalCompletion', 'normalizeIssueData', 'fixStaleHints', 'addProjectAdmin',
+    'fixGoalCompletion', 'normalizeIssueData', 'syncOwnerFromProjects', 'fixStaleHints', 'addProjectAdmin',
     'fixScopeDeadEnd', 'lockMonthlyFields', 'addDeleteButton', 'guardImport',
     'retypeMonthlyColumns', 'retireCostLedger', 'stopClientSideMonthly', 'pinLatestMonth',
     'multiSelectFilters', 'sortDepts', 'widenIssueDesc', 'lockRoleSelector',

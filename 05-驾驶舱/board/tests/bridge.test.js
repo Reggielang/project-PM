@@ -314,6 +314,45 @@ test('导入的整表发到底单接口，且不落本地', () => {
   assert.strictEqual(storage.getItem('pmc_ov_projects'), null, '本地副本会在下次加载盖住服务端数据');
 });
 
+/* ---- 整表导入带上指纹（服务端那半在 tests/test_dataset_concurrency.py） ---- */
+
+test('整表导入带上读到这张表时的指纹', () => {
+  /* 不带的话服务端只能无条件覆盖：两个人各自开着页面，后导的那份把先导的整张表抹掉，
+     不报错也不提示。2026-09-18 就这么丢了 17 行问题。 */
+  const data = clone(BASE);
+  data.datasetTokens = { projects: 'tok-p', issues: 'tok-i' };
+  const { storage, calls } = makeEnv(data);
+  storage.setItem('pmc_ov_projects', JSON.stringify([{ code: 'P9' }]));
+  const call = calls.filter((c) => c.url.indexOf('/api/datasets/') === 0)[0];
+  assert.strictEqual(call.body.baseToken, 'tok-p', '要带这张表自己的指纹，不是别的表的');
+});
+
+test('服务端没下发指纹时不硬编一个，让服务端按无条件覆盖处理', () => {
+  const { storage, calls } = makeEnv(clone(BASE));      // BASE 里没有 datasetTokens
+  storage.setItem('pmc_ov_projects', JSON.stringify([{ code: 'P9' }]));
+  const call = calls.filter((c) => c.url.indexOf('/api/datasets/') === 0)[0];
+  assert.ok(!('baseToken' in call.body), '瞎编一个指纹只会让每次导入都撞假冲突');
+});
+
+test('导入成功后换上新指纹，连导两次不会自己撞自己', async () => {
+  /* 不换的话，第二次会拿着导入前的旧指纹去比，撞上自己刚造成的变化——
+     报一个「已被其他人改过」的假冲突，而其实就是他自己。 */
+  const data = clone(BASE);
+  data.datasetTokens = { projects: 'tok-1' };
+  const env = makeEnv(data);
+  env.sandbox.fetch = function (url, options) {
+    env.calls.push({ url, method: (options && options.method) || 'GET',
+                     body: options && options.body ? JSON.parse(options.body) : null });
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ rows: 1, token: 'tok-2' }) });
+  };
+  env.storage.setItem('pmc_ov_projects', JSON.stringify([{ code: 'P9' }]));
+  await tick();
+  env.storage.setItem('pmc_ov_projects', JSON.stringify([{ code: 'P9' }, { code: 'PA' }]));
+  const puts = Array.from(env.calls).filter((c) => c.url.indexOf('/api/datasets/') === 0);
+  assert.strictEqual(puts.length, 2, '两次导入都该发出去');
+  assert.strictEqual(puts[1].body.baseToken, 'tok-2', '第二次要用服务端刚回的那个指纹');
+});
+
 test('日志只补发新增条目', () => {
   const { storage, calls } = makeEnv(clone(BASE));
   storage.setItem('pmc_log', JSON.stringify([{ act: '登录' }, { act: '编辑项目' }]));
@@ -2285,6 +2324,63 @@ test('载入时把月份统一成 YYYY-MM，认不出的原样留着', () => {
     ['2026-09', '2026-08', '2026-08', '2026-08', '待定', '不认识的写法']);
 });
 
+/* ---- 负责人以项目主数据为准 ---- */
+
+/* 年度目标 / 进度计划 / 风险各自存了一份 owner，导入时从项目主数据抄过来。改项目负责人
+   只写 projects 一张表，这三张表还留着旧名字：2026-09-20 实测 PA280-A 改成刘慕华之后，
+   项目详情弹窗是刘慕华，滞后清单还是刘劲菲。人员效率页按 goals.owner 归属，所以这些
+   目标还一直算在前一个负责人头上。 */
+function withOwners(extra) {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.num = boardNum;
+  env.sandbox.D = Object.assign({
+    projects: [
+      { code: 'PA280-A', owner: '刘慕华', dept: '化学研究三室' },
+      { code: 'GO086-1', owner: '张吉旺', dept: '化学研究一室' },
+    ],
+  }, extra);
+  withBoard(env);
+  return env.sandbox.D;
+}
+
+test('年度目标 / 进度计划 / 风险的负责人跟着项目主数据走', () => {
+  const D = withOwners({
+    goals: [{ code: 'PA280-A', owner: '刘劲菲' }],
+    tasks: [{ code: 'PA280-A', owner: '刘劲菲' }],
+    risks: [{ code: 'PA280-A', owner: '刘劲菲' }],
+  });
+  assert.strictEqual(D.goals[0].owner, '刘慕华', '滞后清单读的就是这个值');
+  assert.strictEqual(D.tasks[0].owner, '刘慕华');
+  assert.strictEqual(D.risks[0].owner, '刘慕华');
+});
+
+test('查不到项目的行保持原样，不要清空成空白', () => {
+  /* 科室主任看到的 D.projects 只有本科室那些，别的科室的目标行照样在列表里。 */
+  const D = withOwners({ goals: [{ code: '别的科室的项目', owner: '张三' }, { code: '', owner: '李四' }] });
+  assert.deepStrictEqual(Array.from(D.goals, (r) => r.owner), ['张三', '李四']);
+});
+
+test('节点负责人不跟项目走——那是另一个人', () => {
+  /* nodes.owner 是「这个节点谁负责」，库里有「临床部」「张瑜（项目经理）」这种值，
+     按项目覆盖会把真信息抹掉。95 行实测差异里大半是这种。 */
+  const D = withOwners({ nodes: [{ code: 'PA280-A', owner: '临床部' }] });
+  assert.strictEqual(D.nodes[0].owner, '临床部');
+});
+
+test('科室不跟项目走——目标可以跨科室，项目只记牵头科室', () => {
+  /* 实测 GO086-1：goals/risks 写「化学研究一室、二室」，projects 写「化学研究一室」。 */
+  const D = withOwners({ goals: [{ code: 'GO086-1', owner: '张吉旺', dept: '化学研究一室、二室' }] });
+  assert.strictEqual(D.goals[0].dept, '化学研究一室、二室');
+});
+
+test('项目主数据自己没填负责人时，不要拿空值去覆盖', () => {
+  const D = withOwners({
+    projects: [{ code: 'X1', owner: null }, { code: 'X2' }],
+    goals: [{ code: 'X1', owner: '原来的人' }, { code: 'X2', owner: '另一个人' }],
+  });
+  assert.deepStrictEqual(Array.from(D.goals, (r) => r.owner), ['原来的人', '另一个人']);
+});
+
 test('进度 100% 和「已完成」都归到「已闭环」，进行中 / 持续跟进 不动', () => {
   const env = makeEnv(clone(BASE));
   env.sandbox.num = boardNum;
@@ -2688,6 +2784,24 @@ test('删除项目：确认之后才发 DELETE，代码同样编码', async () =
   assert.strictEqual(call.url, '/api/projects?code=CR287%2FCA288');
 });
 
+test('删除项目：确认按钮按下就禁掉，手快点第二下不会发第二个 DELETE', async () => {
+  /* 成功之后还要等 700ms 才 reload，这段时间按钮仍在页面上。软删幂等，重复请求不会
+     多删东西，但第二个多半撞 404 弹出「删除失败」——明明删成功了却报错。 */
+  const ctx = projectAdminEnv();
+  fireButton(ctx, ctx.env.sandbox.pgData(), '删除');
+  await tick();
+  const button = { id: 'pmDelGo', disabled: false, textContent: '', style: {} };
+  ctx.env.sandbox.__elements.pmDelGo = button;
+
+  fireButton(ctx, ctx.modals[0].html, '确认删除');
+  assert.strictEqual(button.disabled, true, '按下之后就该禁掉');
+  assert.strictEqual(button.textContent, '删除中…');
+  fireButton(ctx, ctx.modals[0].html, '确认删除');      // 手快的第二下
+  await tick();
+  assert.strictEqual(ctx.env.calls.filter((c) => c.method === 'DELETE').length, 1,
+    '只该发一个 DELETE');
+});
+
 test('删除项目：名下没有关联数据时也说得明白', async () => {
   const ctx = projectAdminEnv({ impact: { code: 'CR287/CA288', delete: {}, km: {}, keep: {} } });
   fireButton(ctx, ctx.env.sandbox.pgData(), '删除');
@@ -2725,4 +2839,71 @@ test('看板还没定义 projStat 时退回行上的值，不把明细段整段�
   await reanalyze(env, 'cost', () => RULE_HTML);
   const prompt = aiCalls(env)[0].body.prompt;
   assert.ok(prompt.indexOf(data.projects[0].code + '|') >= 0, '明细段还得在');
+});
+
+/* ---- 年度目标下钻的汇总条 ---- */
+
+/* 原先写的是「已完成 N ｜ 其中按期 N」：两个数相等时读着像同义反复——用户问的就是
+   「已完成不就是按期么」。而且下面表格的「达成情况」有四种取值（按期 / 滞后完成 /
+   进行中 / 滞后），汇总条只报两个半，对不上。 */
+function goalDrillHead(rows) {
+  const vm2 = require('vm');
+  const box = vm2.createContext({});
+  vm2.runInContext(boardFn('drillGoals'), box);
+  /* 完成判定用桥接层覆盖后的口径：填了实际完成日即完成，不看截止月。 */
+  box.done = (g) => !!(g && g.fin);
+  box.dueBy = (g) => {
+    const plan = g && (g.planLast || g.planFirst);
+    return plan ? new Date(plan) <= new Date('2026-08-31') : false;
+  };
+  box.goalCols = () => [];
+  box.projModal = () => {};
+  box.editGoal = () => {};
+  let head = '';
+  box.drill = (t, c, r, o) => { head = o.head; };
+  vm2.runInContext('drillGoals', box)('标题', rows);
+  return head.replace(/<[^>]+>/g, '');
+}
+
+test('下钻汇总条的四个数和「达成情况」那一列一一对应，加起来等于总数', () => {
+  /* 这组就是库里 goal='获得批件' 那 9 条的真实形态。 */
+  const head = goalDrillHead([
+    { code: 'WT2206', fin: '2026-01-30', planLast: '2026-02-28', ontime: '按期' },
+    { code: 'CA026', fin: '2026-03-10', planLast: '2026-03-31', ontime: '按期' },
+    { code: 'LA114', planLast: '2026-09-30' },        // 计划日还没到 → 进行中
+    { code: 'LA231', planLast: '2026-12-31' },
+    { code: 'FL058-1', planLast: '2026-12-31' },
+    { code: 'ET142-1', planLast: '2026-12-31' },
+    { code: 'FC181', planLast: '2026-06-30' },        // 计划日过了还没完成 → 滞后
+    { code: 'WT2203', planLast: '2026-03-31' },
+    { code: 'AM059', planLast: '2026-06-30' },
+  ]);
+  assert.strictEqual(head, '9 项目标 ｜ 已完成 2（按期 2 ｜ 滞后完成 0） ｜ 未完成 7（进行中 4 ｜ 滞后 3）');
+  assert.strictEqual(head.indexOf('其中按期'), -1, '「已完成 N ｜ 其中按期 N」那个写法不要再回来');
+});
+
+test('已完成里分得出按期和滞后完成——这俩本来就不是一回事', () => {
+  /* 用户问「已完成不就是按期么」：不是。拖过计划日才完成的算「滞后完成」，
+     原来的汇总条把它藏在「已完成」里不单独报，才让人以为两者等同。 */
+  const head = goalDrillHead([
+    { code: 'A', fin: '2026-03-10', planLast: '2026-03-31', ontime: '按期' },
+    { code: 'B', fin: '2026-05-20', planLast: '2026-03-31', ontime: '逾期' },
+  ]);
+  assert.strictEqual(head, '2 项目标 ｜ 已完成 2（按期 1 ｜ 滞后完成 1） ｜ 未完成 0（进行中 0 ｜ 滞后 0）');
+});
+
+test('一条都没有时四个数全是 0，不要出现空白或 NaN', () => {
+  assert.strictEqual(goalDrillHead([]),
+    '0 项目标 ｜ 已完成 0（按期 0 ｜ 滞后完成 0） ｜ 未完成 0（进行中 0 ｜ 滞后 0）');
+});
+
+test('同一件事全站一个名字：滞后完成，不要再冒出「逾期」', () => {
+  /* 「完成了，但拖过了计划日」这一档，stTag、下钻弹窗的「达成情况」列、月报 CSV 都叫
+     「滞后完成」，只有达成明细表的列头和 KPI 卡的下钻标题写「逾期」，看的人会当成两回事。
+     底单字段 g.ontime 里存的确实是「逾期」，那是底单口径，不该漏到页面标签上——所以这里
+     只禁标签，不禁 `g.ontime === '逾期'` 这种取值比较。 */
+  assert.ok(BRIDGE.indexOf("t: '其中滞后完成'") >= 0, '达成明细表的列头要用统一的叫法');
+  assert.strictEqual(BRIDGE.indexOf("t: '其中逾期'"), -1);
+  assert.strictEqual(BRIDGE.indexOf('逾期完成 + 已过期未完成'), -1,
+    'KPI 卡的下钻标题也是同一处毛病');
 });

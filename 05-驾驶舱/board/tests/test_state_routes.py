@@ -51,6 +51,7 @@ class RecordingEngine:
         self.log = None
         self.shared = {}
         self.datasets = {}
+        self.expect_tokens = []
         self.files = []
         self.existing = {}
         self.merged = []
@@ -75,9 +76,15 @@ class RecordingEngine:
     def save_shared_state(self, key, payload, updated_by):
         self.shared[key] = (payload, updated_by)
 
-    def replace_dataset(self, name, rows, updated_by=None):
+    def replace_dataset(self, name, rows, updated_by=None, expect_token=None):
+        # expect_token 是整表导入的并发保护：调用方读到这张表时的指纹。
+        # 这个假 engine 不模拟冲突，只把它记下来，好让用例断言路由确实传了。
+        self.expect_tokens.append((name, expect_token))
         self.datasets[name] = list(rows)
         return len(self.datasets[name])
+
+    def dataset_tokens(self, datasets):
+        return {name: "tok-" + name for name in datasets}
 
     def save_file(self, kind, filename, **kwargs):
         self.files.append(dict(kind=kind, filename=filename, **kwargs))
@@ -228,6 +235,56 @@ def test_dataset_import_dedupes_repeated_keys(client, monkeypatch, fake_engine):
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
     client.put("/api/datasets/projects", json={"rows": [{"code": "P1"}, {"code": "P1"}]})
     assert [key for key, _row in fake_engine.datasets["projects"]] == ["P1", "P1#1"]
+
+
+# ---- 整表导入的并发保护（engine 那一层在 test_dataset_concurrency.py） ----
+
+def test_import_passes_the_caller_token_down_to_the_engine(client, monkeypatch, fake_engine):
+    """指纹得原样传到 engine，比对和写入在那儿是一个原子动作。
+
+    路由层自己比对没有意义：「比完」和「写入」之间照样能插进来另一次导入。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    client.put("/api/datasets/projects", json={"rows": [{"code": "P1"}], "baseToken": "tok-abc"})
+    assert fake_engine.expect_tokens == [("projects", "tok-abc")]
+
+
+def test_import_returns_the_new_token_so_a_second_import_does_not_self_conflict(
+    client, monkeypatch, fake_engine
+):
+    """不回传新指纹的话，同一个页面连导两次，第二次会撞上自己刚造成的变化。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    response = client.put("/api/datasets/projects", json={"rows": [{"code": "P1"}]})
+    assert response.json()["token"] == "tok-projects"
+
+
+def test_import_without_a_token_still_goes_through(client, monkeypatch, fake_engine):
+    """老页面没有指纹可带。挡掉它只会让人一脸茫然，交给 engine 按无条件覆盖处理。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    response = client.put("/api/datasets/projects", json={"rows": [{"code": "P1"}]})
+    assert response.status_code == 200
+    assert fake_engine.expect_tokens == [("projects", None)]
+
+
+def test_import_conflict_is_409_and_says_what_to_do(client, monkeypatch, fake_engine):
+    """冲突不是故障：503「请稍后重试」会让人反复重试，反复把别人的改动覆盖掉。"""
+    from db.engine import DatasetChanged
+
+    def boom(name, rows, updated_by=None, expect_token=None):
+        raise DatasetChanged(name, "uid-9", "2026-09-18 15:49:12")
+
+    monkeypatch.setattr(fake_engine, "replace_dataset", boom, raising=False)
+    # 路由里写的是 `except engine.DatasetChanged`，而 engine 这会儿是这个假对象，
+    # 取不到这个名字的话 except 子句本身就抛 AttributeError（和 RowVersionConflict 同坑）。
+    monkeypatch.setattr(fake_engine, "DatasetChanged", DatasetChanged, raising=False)
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    response = client.put("/api/datasets/projects", json={"rows": [{"code": "P1"}], "baseToken": "old"})
+
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert "2026-09-18 15:49:12" in detail, "要说清是什么时候被改的"
+    assert "刷新" in detail, "要告诉人下一步干什么"
+    assert "uid-9" not in detail, "actor 那列是钉钉 userId，不该摆给用户看"
 
 
 def test_write_endpoints_require_login(client, monkeypatch, fake_engine):
@@ -570,7 +627,7 @@ def test_full_import_clears_the_edit_overlay_for_that_dataset(client, monkeypatc
     """
     calls = []
 
-    def replace_dataset(name, rows, updated_by=None):
+    def replace_dataset(name, rows, updated_by=None, expect_token=None):
         calls.append(name)
         return len(list(rows))
 

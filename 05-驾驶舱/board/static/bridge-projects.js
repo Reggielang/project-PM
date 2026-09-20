@@ -225,7 +225,7 @@
     h += '<div class="hint" style="margin-top:8px">' +
       '删除后<b>无法在页面上恢复</b>，请确认项目代码没点错。</div>';
     h += '<div style="margin-top:12px">' +
-      '<button class="btn" style="background:#d9534f;border-color:#d9534f" onclick="fire(\'' +
+      '<button class="btn" id="pmDelGo" style="background:#d9534f;border-color:#d9534f" onclick="fire(\'' +
       window.reg(function () { doDeleteProject(code); }) + '\')">确认删除 ' + window.esc(code) +
       '</button> ' +
       '<button class="btn gh" onclick="fire(\'' +
@@ -235,11 +235,31 @@
   }
 
   function doDeleteProject(code) {
+    /* 按下就禁掉：成功之后还要等 700ms 才 reload，这段时间里按钮仍在页面上，
+       手快点第二下就是第二个 DELETE。软删幂等，重复请求不会多删东西，但第二个
+       多半撞 404，弹一个「删除失败」出来——明明删成功了却报错，最没必要。 */
+    var button = document.getElementById('pmDelGo');
+    if (button) {
+      if (button.disabled) return;
+      button.disabled = true;
+      button.textContent = '删除中…';
+      button.style.opacity = '.6';
+      button.style.cursor = 'not-allowed';
+    }
     post('/api/projects?code=' + encodeURIComponent(code), { __method: 'DELETE', data: null })
       .then(function () {
         if (window.closeModal) window.closeModal();
         notify('已删除项目 ' + code + '，正在刷新…');
         setTimeout(function () { location.reload(); }, 700);
+      }, function () {
+        /* 失败要把按钮放回去，否则弹窗还开着但什么也点不动，只能刷新页面。
+           这里不再往外抛：post 自己已经 catch 过、也提示过了，再抛就是一个没人接的 rejection。 */
+        if (button) {
+          button.disabled = false;
+          button.textContent = '确认删除 ' + code;
+          button.style.opacity = '';
+          button.style.cursor = '';
+        }
       });
   }
 

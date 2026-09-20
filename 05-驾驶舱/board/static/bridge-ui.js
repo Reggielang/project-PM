@@ -467,13 +467,16 @@
       kpi('按期完成', fmt(on.length, 0), '按期完成率 ' + pc(onRate), onRate >= 80 ? 'ok' : 'warn', '项',
         function () { drillGoals('按期完成的年度目标', on); }) +
       kpi('滞后', fmt(lag.length, 0), '滞后率 ' + pc(lagRate), lagRate >= 40 ? 'bad' : lagRate >= 20 ? 'warn' : 'ok', '项',
-        function () { drillGoals('滞后的年度目标（逾期完成 + 已过期未完成）', lag); }) +
+        function () { drillGoals('滞后的年度目标（滞后完成 + 已过期未完成）', lag); }) +
       '</div>';
 
     h += sec('年度目标达成明细', tbl('ach', [
       { k: 'goal', t: '年度目标' }, { k: 'big', t: '大类', cls: 'ctr' },
       { k: 'planN', t: '计划', cls: 'num' }, { k: 'finN', t: '实际完成', cls: 'num' },
-      { k: 'onN', t: '其中按期', cls: 'num' }, { k: 'lateN', t: '其中逾期', cls: 'num' },
+      /* 叫「滞后完成」，不叫「逾期」：同一件事全站得是一个名字。stTag、下钻弹窗的
+         「达成情况」列、月报 CSV 都写「滞后完成」，只有这里写「逾期」，看的人会以为
+         是两回事。（g.ontime 那个字段里存的值确实是「逾期」，但那是底单口径，不该漏到页面上。） */
+      { k: 'onN', t: '其中按期', cls: 'num' }, { k: 'lateN', t: '其中滞后完成', cls: 'num' },
       { k: 'unfinN', t: '未完成', cls: 'num' },
       { k: 'rate', t: '完成率', cls: 'num', r: function (r) { return bar(r.rate) + ' ' + pc(r.rate); } },
       { k: 'onRate', t: '按期率', cls: 'num', r: function (r) { return pc(r.onRate); } },
@@ -870,6 +873,41 @@
     if (Array.isArray(rows)) rows.forEach(normIssue);
   }
 
+  /* ---------- 14. 负责人以项目主数据为准 ---------- */
+
+  /* 年度目标 / 进度计划 / 风险这三张底单各自存了一份 owner，导入时是从项目主数据抄过来的。
+     但改项目负责人只写 projects 一张表，这三张表还留着旧名字——2026-09-20 实测：PA280-A
+     的负责人改成刘慕华之后，项目详情弹窗显示刘慕华，滞后清单里还是刘劲菲。
+     受影响的不只是看着别扭：人员效率页是按 goals.owner 归属的（board.html 的
+     `perPerson[g.owner]`），旧名字意味着这些目标一直算在前一个负责人头上。
+
+     在载入时按 code 统一从 projects 取，而不是在编辑时级联写库：级联要求每一条写路径
+     都记得这回事，漏一条就又不一致了；载入时归一只有这一处，而且对已经写歪的行立刻生效。
+     D.projects 是当前可见范围内的那些，查不到项目的行保持原样。
+
+     只动这三张表的 owner，不要顺手推广：
+     * nodes.owner 是**节点**负责人，不是项目负责人——库里有「临床部」「张瑜（项目经理）」
+       这种值，按项目覆盖会把真信息抹掉；
+     * goals/risks 的 dept 有「化学研究一室、二室」这种跨科室写法，projects 只记牵头科室。 */
+  var OWNER_FROM_PROJECT = ['goals', 'tasks', 'risks'];
+
+  function syncOwnerFromProjects() {
+    var D = window.D || {};
+    if (!Array.isArray(D.projects)) return;
+    var owners = {};
+    D.projects.forEach(function (p) {
+      if (p && p.code && p.owner) owners[p.code] = p.owner;
+    });
+    OWNER_FROM_PROJECT.forEach(function (name) {
+      var rows = D[name];
+      if (!Array.isArray(rows)) return;
+      rows.forEach(function (row) {
+        var owner = row && row.code ? owners[row.code] : null;
+        if (owner && row.owner !== owner) row.owner = owner;
+      });
+    });
+  }
+
   PMB.fixWording = fixWording;
   PMB.normIssue = normIssue;
 
@@ -884,4 +922,5 @@
   PMB.init.widenIssueDesc = widenIssueDesc;
   PMB.init.lockRoleSelector = lockRoleSelector;
   PMB.init.addLogout = addLogout;
+  PMB.init.syncOwnerFromProjects = syncOwnerFromProjects;
 })(window.__PMB__);

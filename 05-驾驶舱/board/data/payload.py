@@ -52,10 +52,14 @@ def build_board_payload(scope: str, department: str | None, person: str | None) 
         name: [versions.get(name, {}).get(key, 1) for key in keys]
         for name, keys in row_keys.items()
     }
+    # 整表导入用的指纹，一张底单一个。行版本号管的是单行编辑，管不到整表覆盖：
+    # 两个人各自开着页面，后导的那份会把先导的整张表抹掉，不报错也不提示。
+    dataset_tokens = engine.dataset_tokens(DATASET_NAMES)
     return {
         "data": data,
         "rowKeys": row_keys,
         "rowVersions": row_versions,
+        "datasetTokens": dataset_tokens,
         "edits": {name: {} for name in EDITABLE_DATASETS},
     }
 
