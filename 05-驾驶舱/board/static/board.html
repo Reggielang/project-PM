@@ -418,7 +418,7 @@ function chGantt(rows, gran) {
   });
   return '<div class="gt"><div class="gthd">' + sv(w, 26, hd, 'style="min-width:' + w + 'px"') + '</div>' +
     '<div class="gtbd">' + sv(w, bh, g, 'style="min-width:' + w + 'px"') + '</div></div>' +
-    '<div class="lg"><span><i style="background:#2e9e6b"></i>按期完成</span><span><i style="background:#e8a33d"></i>滞后完成</span><span><i style="background:#d9534f"></i>已过期未完成</span><span><i style="background:#4f91c9"></i>进行中</span><span>│ 竖线=计划完成日，圆点=实际完成日 │ 点任意行看项目详情</span></div>';
+    '<div class="lg"><span><i style="background:#2e9e6b"></i>按期</span><span><i style="background:#e8a33d"></i>滞后完成</span><span><i style="background:#d9534f"></i>滞后</span><span><i style="background:#4f91c9"></i>进行中</span><span>│ 竖线=计划完成日，圆点=实际完成日 │ 点任意行看项目详情</span></div>';
 }
 
 /* ---------- 表格 ---------- */
@@ -512,7 +512,10 @@ function sec(title, body, note) { return '<div class="sec"><h3>' + esc(title) + 
 function bar(v) { var n = clamp(num(v) || 0, 0, 100); var c = n >= 100 ? '#d9534f' : n >= 80 ? '#e8a33d' : '#4f91c9'; return '<span class="bar" title="' + pc(v) + '"><i style="width:' + n + '%;background:' + c + '"></i></span>'; }
 function lvTag(v) { return v === '高' ? '<span class="tag t-bad">高</span>' : v === '中' ? '<span class="tag t-warn">中</span>' : v === '低' ? '<span class="tag t-gray">低</span>' : '<span class="muted">—</span>'; }
 function stTag(s) {
-  var m = { '已完成': 't-ok', '按期': 't-ok', '已闭环': 't-ok', '进行中': 't-blue', '滞后': 't-bad', '逾期': 't-warn', '滞后完成': 't-warn', '已取消': 't-gray', '待落实': 't-warn', '已落实': 't-ok' };
+  /* 达成情况全站只有四个标签：按期 / 滞后完成 / 滞后 / 进行中。表里没有「逾期」——
+     底单字段 g.ontime 存的那个「逾期」是底单口径，不该漏到页面上，加回来就又会出现
+     「逾期到底是滞后完成还是没完成」的歧义。后三个是关键节点自己的状态，颜色跟 NODE_COL 对齐。 */
+  var m = { '已完成': 't-ok', '按期': 't-ok', '已闭环': 't-ok', '进行中': 't-blue', '滞后': 't-bad', '滞后完成': 't-warn', '已取消': 't-gray', '待落实': 't-warn', '已落实': 't-ok', '计划中': 't-blue', '未完成': 't-warn', '暂停': 't-bad' };
   return s ? '<span class="tag ' + (m[s] || 't-gray') + '">' + esc(s) + '</span>' : '<span class="muted">—</span>';
 }
 
@@ -717,7 +720,7 @@ function nodeTable(code) {
     { k: 'node', t: '关键节点' },
     { k: 'st', t: '计划开始', cls: 'ctr', r: function (r) { return r.st ? (r.st + (r.stp === '月' ? '' : '')) : '<span class="muted">—</span>'; } },
     { k: 'en', t: '计划完成', cls: 'ctr', r: function (r) { return r.en || '<span class="muted">—</span>'; } },
-    { k: 'status', t: '状态', cls: 'ctr', r: function (r) { return r.status ? stTag(r.status === '未完成' ? '逾期' : r.status) : '<span class="muted">—</span>'; } },
+    { k: 'status', t: '状态', cls: 'ctr', r: function (r) { return r.status ? stTag(r.status) : '<span class="muted">—</span>'; } },
     { k: 'bud', t: '节点预算', cls: 'num', r: function (r) { return r.bud == null ? '—' : fmt(r.bud); } },
     { k: 'spend', t: '节点累计支出', cls: 'num', r: function (r) { return r.spend == null ? '—' : fmt(r.spend); } },
     { k: 'raw', t: '起止时间（PPT原文）', r: function (r) { return '<span class="el2 sm muted" title="' + esc(r.raw) + '">' + esc(r.raw) + '</span>'; } }
@@ -1015,8 +1018,8 @@ function pgOverview() {
         function () { projDrill('按立项预算使用率排序', P.slice().sort(by('totR', true))); }) +
     (scope ? kpi('研发人员', fmt(effN, 0), eff.length + ' 个科室 ｜ 人效比 ' + (effN ? (P.length / effN).toFixed(2) : '—') + ' 项目/人', '', '人',
         function () { S.page = 'staff'; render(); }) : '') +
-    kpi('已过期未完成', fmt(f.overdue.length, 0), '计划日已过但未完成', f.overdue.length > 10 ? 'bad' : f.overdue.length ? 'warn' : 'ok', '项',
-        function () { drillGoals('已过期未完成的年度目标', f.overdue); }) +
+    kpi('滞后', fmt(f.overdue.length, 0), '计划日已过但未完成', f.overdue.length > 10 ? 'bad' : f.overdue.length ? 'warn' : 'ok', '项',
+        function () { drillGoals('滞后的年度目标', f.overdue); }) +
     '</div>';
 
   var ach = achieveNow();
@@ -1084,7 +1087,7 @@ function pgProgress() {
     kpi('按期完成', fmt(on.length, 0), '按期完成率 ' + pc(onRate), onRate >= 80 ? 'ok' : 'warn', '项',
         function () { drillGoals('按期完成的年度目标', on); }) +
     kpi('滞后', fmt(lag.length, 0), '滞后率 ' + pc(lagRate), lagRate >= 40 ? 'bad' : lagRate >= 20 ? 'warn' : 'ok', '项',
-        function () { drillGoals('滞后的年度目标（滞后完成 + 已过期未完成）', lag); }) +
+        function () { drillGoals('滞后的年度目标（滞后完成 + 滞后）', lag); }) +
     '</div>';
 
   h += sec('年度目标达成明细', tbl('ach', [
@@ -1113,14 +1116,14 @@ function pgProgress() {
     var days = null;
     if (g.planLast) { var end = done(g) ? new Date(g.fin) : asOfEnd(); days = Math.round((end - new Date(g.planLast)) / 864e5); }
     return { code: g.code, name: g.name, goal: g.goal, dept: g.dept, owner: g.owner, planLast: g.planLast,
-             fin: done(g) ? g.fin : '', st: done(g) ? '滞后完成' : '已过期未完成', days: days, _g: g };
+             fin: done(g) ? g.fin : '', st: done(g) ? '滞后完成' : '滞后', days: days, _g: g };
   });
   h += sec('滞后清单（' + lagRows.length + ' 项）', tbl('lag', [
     { k: 'code', t: '项目代码' }, { k: 'name', t: '项目名称', r: function (r) { return '<span class="el">' + esc(r.name) + '</span>'; } },
     { k: 'goal', t: '年度目标' }, { k: 'dept', t: '科室' }, { k: 'owner', t: '负责人' },
     { k: 'planLast', t: '计划完成', cls: 'ctr' },
     { k: 'fin', t: '实际完成', cls: 'ctr', r: function (r) { return r.fin || '<span class="muted">未完成</span>'; } },
-    { k: 'st', t: '状态', cls: 'ctr', r: function (r) { return stTag(r.st === '滞后完成' ? r.st : '滞后'); } },
+    { k: 'st', t: '状态', cls: 'ctr', r: function (r) { return stTag(r.st); } },
     { k: 'days', t: '滞后天数', cls: 'num', r: function (r) { return r.days == null ? '—' : '<b style="color:' + (r.days > 60 ? '#d9534f' : r.days > 30 ? '#e8a33d' : '#6b7c8f') + '">' + r.days + '</b>'; } }
   ], lagRows, { sort: 'days', onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editGoal(r._g); } }));
 
@@ -1361,8 +1364,8 @@ function pgIssues() {
         closed.length / (I.length || 1) >= .5 ? 'ok' : 'warn', '条', function () { issDrill('已闭环问题', closed); }) +
     kpi('高优先未闭环', fmt(hi.length, 0), '需重点督办', hi.length > 10 ? 'bad' : hi.length ? 'warn' : 'ok', '条',
         function () { issDrill('高优先级未闭环问题', hi); }) +
-    kpi('已逾期', fmt(overdue.length, 0), '目标闭环月已过', overdue.length ? 'bad' : 'ok', '条',
-        function () { issDrill('已逾期问题', overdue); }) +
+    kpi('滞后', fmt(overdue.length, 0), '目标闭环月已过', overdue.length ? 'bad' : 'ok', '条',
+        function () { issDrill('滞后问题', overdue); }) +
     '</div>';
 
   var respDepts = uniq(I.map(function (r) { return (r.respDept || '').split('、')[0]; }).filter(Boolean)).sort();
@@ -1383,7 +1386,7 @@ function pgIssues() {
     sec('闭环进度分布', chBar([
       { label: '已闭环', value: closed.length, color: '#2e9e6b', onClick: function () { issDrill('已闭环问题', closed); } },
       { label: '进行中', value: I.length - closed.length - overdue.length, color: '#4f91c9', onClick: function () { issDrill('进行中问题', I.filter(function (r) { return r.status !== '已闭环' && !(r.targetYm && r.targetYm < cur); })); } },
-      { label: '已逾期', value: overdue.length, color: '#d9534f', onClick: function () { issDrill('已逾期问题', overdue); } }
+      { label: '滞后', value: overdue.length, color: '#d9534f', onClick: function () { issDrill('滞后问题', overdue); } }
     ], { h: 200, dec: 0 })) + '</div>';
 
   h += sec('问题台账（' + rows.length + ' 条）', tbl('iss', issCols(cur), rows,
@@ -1643,7 +1646,7 @@ function aiIssues(I, hi, overdue, closed, cats) {
   var act = [];
   if (closed.length / (I.length || 1) < .2) act.push('【数据】闭环率偏低很可能不是执行问题，而是状态没更新——请各责任人在本页双击问题行回填反馈进度。');
   if (hi.length) act.push('【督办】' + b(hi.length + ' 条高优先级未闭环') + '，建议月例会逐条过：' + hi.slice(0, 4).map(function (r) { return (r.code || '全所') + '·' + r.desc.slice(0, 22) + '…'; }).join('；'));
-  if (overdue.length) act.push('【逾期】' + b(overdue.length + ' 条') + '已过目标闭环月，需重新确认闭环时间或升级处理。');
+  if (overdue.length) act.push('【滞后】' + b(overdue.length + ' 条') + '已过目标闭环月，需重新确认闭环时间或升级处理。');
   if (top.length) act.push('【集中度】问题集中在 ' + b(top.map(function (c) { return c + '(' + cats[c].length + '条)'; }).join('、')) + '，可专项推进而非逐条跟踪。');
   if (busy.length) act.push('【负荷】未闭环最多的责任人：' + b(busy.map(function (n) { return n + '(' + byResp[n] + '条)'; }).join('、')) + '，避免责任过度集中导致闭环变慢。');
   return out.join('') + li(act);
@@ -2041,7 +2044,7 @@ function reportHTML(m) {
     if (!list.length) return '<p class="muted">无</p>';
     return '<ol>' + list.map(function (g) {
       var st = done(g) ? (g.ontime === '逾期' ? '滞后完成（' + g.fin + '）' : '按期完成（' + g.fin + '）')
-        : (dueBy(g) ? '未完成（计划 ' + (g.planLast || '—') + '，已过期）' : '进行中（计划 ' + (g.planLast || '—') + '）');
+        : (dueBy(g) ? '滞后（计划 ' + (g.planLast || '—') + '，已过期）' : '进行中（计划 ' + (g.planLast || '—') + '）');
       return '<li><b>' + esc(g.code) + '</b> ' + esc(g.name) + ' — ' + esc(g.goal || g.srcGoal) +
         '<br><span style="color:#555">责任人：' + esc(g.owner || '—') + '　科室：' + esc(g.dept || '—') + '　情况：' + esc(st) + '</span></li>';
     }).join('') + '</ol>';
@@ -2110,7 +2113,7 @@ function exportMonthlyCsv() {
   L.push('截止月份,' + S.asOf + ',范围,' + S.role + (S.person ? '/' + S.person : S.dept ? '/' + S.dept : '') + ',生成,' + new Date().toLocaleString('zh-CN', { hour12: false }));
   sect('一、年度目标达成（对标年度KPI）');
   L.push(toCSV(ach.map(function (a) { return { 年度目标: a.goal, 项目大类: a.big, 年度计划数: a.planN, 实际完成: a.finN, 其中按期: a.onN, 其中滞后完成: a.lateN, 未完成: a.unfinN, '完成率%': a.rate == null ? '' : a.rate.toFixed(1), '按期完成率%': a.onRate == null ? '' : a.onRate.toFixed(1) }; })));
-  function gRows(list) { return list.map(function (g) { return { 项目代码: g.code, 项目名称: g.name, 牵头科室: g.dept, 责任人: g.owner, 年度目标: g.goal || g.srcGoal, 计划完成: g.planLast || '', 实际完成: done(g) ? g.fin : '', 情况: done(g) ? (g.ontime === '逾期' ? '滞后完成' : '按期完成') : (dueBy(g) ? '已过期未完成' : '进行中') }; }); }
+  function gRows(list) { return list.map(function (g) { return { 项目代码: g.code, 项目名称: g.name, 牵头科室: g.dept, 责任人: g.owner, 年度目标: g.goal || g.srcGoal, 计划完成: g.planLast || '', 实际完成: done(g) ? g.fin : '', 情况: done(g) ? (g.ontime === '逾期' ? '滞后完成' : '按期') : (dueBy(g) ? '滞后' : '进行中') }; }); }
   sect('二、上月(' + m.prev + ')应完成 ' + m.duePrev.length + ' 项'); L.push(toCSV(gRows(m.duePrev)));
   sect('三、本月(' + m.mo + ')实际完成 ' + m.finThis.length + ' 项'); L.push(toCSV(gRows(m.finThis)));
   sect('四、历史遗留未完成 ' + m.carry.length + ' 项'); L.push(toCSV(gRows(m.carry)));

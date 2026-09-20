@@ -2929,15 +2929,40 @@ test('一条都没有时四个数全是 0，不要出现空白或 NaN', () => {
     '0 项目标 ｜ 已完成 0（按期 0 ｜ 滞后完成 0） ｜ 未完成 0（进行中 0 ｜ 滞后 0）');
 });
 
-test('同一件事全站一个名字：滞后完成，不要再冒出「逾期」', () => {
-  /* 「完成了，但拖过了计划日」这一档，stTag、下钻弹窗的「达成情况」列、月报 CSV 都叫
-     「滞后完成」，只有达成明细表的列头和 KPI 卡的下钻标题写「逾期」，看的人会当成两回事。
-     底单字段 g.ontime 里存的确实是「逾期」，那是底单口径，不该漏到页面标签上——所以这里
-     只禁标签，不禁 `g.ontime === '逾期'` 这种取值比较。 */
+/* 扫出源码里所有含「逾期」的字符串字面量，并把「底单口径的取值比较」放行。
+
+   放行的判据是同一行里出现 ontime：g.ontime 这个字段存的值确实是「按期 / 逾期」，
+   那是底单的写法，代码里要拿它做判断；不带 ontime 的就是往页面上写的标签。
+   注释里用的是「逾期」（全角引号），不会被这条正则捞到。 */
+function overdueLabels(src) {
+  const bad = [];
+  src.split(String.fromCharCode(10)).forEach((line, i) => {
+    const hits = line.match(/'[^']*逾期[^']*'/g) || [];
+    hits.forEach((lit) => {
+      if (lit === "'逾期'" && line.indexOf('ontime') >= 0) return;
+      bad.push((i + 1) + ': ' + lit);
+    });
+  });
+  return bad;
+}
+
+test('同一件事全站一个名字：滞后完成 / 滞后，页面上不许出现「逾期」', () => {
+  /* 四个标签是 按期 / 滞后完成 / 滞后 / 进行中。之前 board.html 改过了、bridge-ui.js 里
+     那份 multiProgress 的副本没改，滞后清单照旧渲染「逾期」——而同一页的下钻弹窗写
+     「滞后完成」，用户看到的就是同一件事两个名字，问「逾期到底是滞后完成还是没完成」。
+
+     上一版这条只盯了列头和下钻标题两个写死的字符串，漏的正是滞后清单那两行。改成扫
+     全部字面量：只要不是 `g.ontime === '逾期'` 这种取值比较，一律算漏到页面上。 */
   assert.ok(BRIDGE.indexOf("t: '其中滞后完成'") >= 0, '达成明细表的列头要用统一的叫法');
-  assert.strictEqual(BRIDGE.indexOf("t: '其中逾期'"), -1);
-  assert.strictEqual(BRIDGE.indexOf('逾期完成 + 已过期未完成'), -1,
-    'KPI 卡的下钻标题也是同一处毛病');
+  assert.deepStrictEqual(overdueLabels(BRIDGE), [], 'bridge 里有「逾期」漏到页面标签上');
+  assert.deepStrictEqual(overdueLabels(BOARD_HTML), [], 'board.html 里有「逾期」漏到页面标签上');
+});
+
+test('「已过期未完成」是「滞后」的另一个名字，两个不能并存', () => {
+  /* 同一档数据，KPI 卡叫「已过期未完成」、表格标签叫「滞后」、甘特图例又叫
+     「已过期未完成」，对不上号。统一到标签那个词。 */
+  assert.strictEqual(BRIDGE.indexOf('已过期未完成'), -1);
+  assert.strictEqual(BOARD_HTML.indexOf('已过期未完成'), -1);
 });
 
 /* ---- 系统日志页 ---- */

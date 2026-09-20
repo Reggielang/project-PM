@@ -467,7 +467,7 @@
       kpi('按期完成', fmt(on.length, 0), '按期完成率 ' + pc(onRate), onRate >= 80 ? 'ok' : 'warn', '项',
         function () { drillGoals('按期完成的年度目标', on); }) +
       kpi('滞后', fmt(lag.length, 0), '滞后率 ' + pc(lagRate), lagRate >= 40 ? 'bad' : lagRate >= 20 ? 'warn' : 'ok', '项',
-        function () { drillGoals('滞后的年度目标（滞后完成 + 已过期未完成）', lag); }) +
+        function () { drillGoals('滞后的年度目标（滞后完成 + 滞后）', lag); }) +
       '</div>';
 
     h += sec('年度目标达成明细', tbl('ach', [
@@ -499,14 +499,14 @@
       var days = null;
       if (g.planLast) { var end = done(g) ? new Date(g.fin) : asOfEnd(); days = Math.round((end - new Date(g.planLast)) / 864e5); }
       return { code: g.code, name: g.name, goal: g.goal, dept: g.dept, owner: g.owner, planLast: g.planLast,
-               fin: done(g) ? g.fin : '', st: done(g) ? '逾期完成' : '已过期未完成', days: days, _g: g };
+               fin: done(g) ? g.fin : '', st: done(g) ? '滞后完成' : '滞后', days: days, _g: g };
     });
     h += sec('滞后清单（' + lagRows.length + ' 项）', tbl('lag', [
       { k: 'code', t: '项目代码' }, { k: 'name', t: '项目名称', r: function (r) { return '<span class="el">' + esc(r.name) + '</span>'; } },
       { k: 'goal', t: '年度目标' }, { k: 'dept', t: '科室' }, { k: 'owner', t: '负责人' },
       { k: 'planLast', t: '计划完成', cls: 'ctr' },
       { k: 'fin', t: '实际完成', cls: 'ctr', r: function (r) { return r.fin || '<span class="muted">未完成</span>'; } },
-      { k: 'st', t: '状态', cls: 'ctr', r: function (r) { return stTag(r.st === '逾期完成' ? '逾期' : '滞后'); } },
+      { k: 'st', t: '状态', cls: 'ctr', r: function (r) { return stTag(r.st); } },
       { k: 'days', t: '滞后天数', cls: 'num', r: function (r) { return r.days == null ? '—' : '<b style="color:' + (r.days > 60 ? '#d9534f' : r.days > 30 ? '#e8a33d' : '#6b7c8f') + '">' + r.days + '</b>'; } }
     ], lagRows, { sort: 'days', onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editGoal(r._g); } }));
 
@@ -714,8 +714,8 @@
           closed.length / (I.length || 1) >= .5 ? 'ok' : 'warn', '条', function () { issDrill('已闭环问题', closed); }) +
       kpi('高优先未闭环', fmt(hi.length, 0), '需重点督办', hi.length > 10 ? 'bad' : hi.length ? 'warn' : 'ok', '条',
           function () { issDrill('高优先级未闭环问题', hi); }) +
-      kpi('已逾期', fmt(overdue.length, 0), '目标闭环月已过', overdue.length ? 'bad' : 'ok', '条',
-          function () { issDrill('已逾期问题', overdue); }) +
+      kpi('滞后', fmt(overdue.length, 0), '目标闭环月已过', overdue.length ? 'bad' : 'ok', '条',
+          function () { issDrill('滞后问题', overdue); }) +
       '</div>';
 
     var respDepts = uniq(I.map(function (r) { return (r.respDept || '').split('、')[0]; }).filter(Boolean)).sort();
@@ -738,7 +738,7 @@
       sec('闭环进度分布', chBar([
         { label: '已闭环', value: closed.length, color: '#2e9e6b', onClick: function () { issDrill('已闭环问题', closed); } },
         { label: '进行中', value: I.length - closed.length - overdue.length, color: '#4f91c9', onClick: function () { issDrill('进行中问题', I.filter(function (r) { return r.status !== '已闭环' && !(r.targetYm && r.targetYm < cur); })); } },
-        { label: '已逾期', value: overdue.length, color: '#d9534f', onClick: function () { issDrill('已逾期问题', overdue); } }
+        { label: '滞后', value: overdue.length, color: '#d9534f', onClick: function () { issDrill('滞后问题', overdue); } }
       ], { h: 200, dec: 0 })) + '</div>';
 
     h += sec('问题台账（' + rows.length + ' 条）', tbl('iss', issCols(cur), rows,

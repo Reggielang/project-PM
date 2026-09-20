@@ -205,7 +205,7 @@
     return '<div class="kpis">' +
       kpi('', '专项台账', META.modules.length, '个', ready + ' 个已开放填报') +
       kpi(bad ? 'bad' : (warn ? 'warn' : 'ok'), '本项目到期预警', bad + warn, '条',
-          bad + ' 条已逾期 / ' + warn + ' 条临近') +
+          bad + ' 条已过期 / ' + warn + ' 条临近') +
       kpi(gray ? 'warn' : '', '缺日期锚点', gray, '条', gray ? '这些行不会自动提醒' : '锚点齐全') +
       kpi('', '当前项目', esc(ST.proj), '', META.scope === 'all' ? '可见全部项目' : '按可见范围过滤') +
       '</div>';
