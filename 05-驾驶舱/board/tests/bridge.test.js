@@ -136,7 +136,9 @@ function makeEnv(bridgeData, presetStorage, ai) {
     __fire(event) { (listeners[event] || []).forEach((fn) => fn()); },
     fetch(url, options) {
       const body = options && options.body ? JSON.parse(options.body) : null;
-      calls.push({ url, method: (options && options.method) || 'GET', body });
+      /* credentials 也记下来：写接口不带 cookie，服务端认不出是谁，退登录尤其明显。 */
+      calls.push({ url, method: (options && options.method) || 'GET', body,
+                   credentials: options && options.credentials });
       if (String(url).indexOf('/api/ai/analysis') === 0) {
         /* 只读缓存的接口：默认「这一页还没人分析过」，用例要测命中就给 ai.stored。 */
         return Promise.resolve({
@@ -423,6 +425,65 @@ test('科室未解析时明确提示，而不是显示为可见全部', () => {
   env.sandbox.__elements.scopeWrap = wrap;
   env.sandbox.__fire('DOMContentLoaded');
   assert.ok(wrap.innerHTML.indexOf('未能识别') >= 0);
+});
+
+/* ---- 退出登录 ---- */
+
+/* 页头挂一个退出入口。/auth/logout 接口一直都在，但入口只写在无权限页上——
+   有权限的人进来直接落在看板，既退不出去，也没法换个人在同一台电脑上登录
+   （带着有效 cookie 访问 / 会被直接渲染成看板，走不到登录页）。 */
+function headerWithScope(env) {
+  const wrap = { innerHTML: '', nextSibling: null };
+  const inserted = [];
+  wrap.parentNode = { insertBefore: (node, before) => inserted.push({ node, before }) };
+  env.sandbox.__elements.scopeWrap = wrap;
+  return { wrap, inserted };
+}
+
+test('页头挂出退出登录入口', () => {
+  const env = makeEnv(clone(BASE));
+  const header = headerWithScope(env);
+  env.sandbox.__fire('DOMContentLoaded');
+  assert.strictEqual(header.inserted.length, 1, '应该往页头插一个节点');
+  const link = header.inserted[0].node;
+  assert.strictEqual(link.id, 'btnLogout');
+  assert.strictEqual(link.textContent, '退出登录');
+  assert.strictEqual(header.inserted[0].before, header.wrap.nextSibling,
+    '插在可见范围标签后面，跟身份挨着，别挤到「导出月报」旁边去');
+});
+
+test('点退出登录：POST /auth/logout 带上 cookie，然后回登录页', async () => {
+  const env = makeEnv(clone(BASE));
+  const header = headerWithScope(env);
+  env.sandbox.__fire('DOMContentLoaded');
+  const link = header.inserted[0].node;
+
+  const gone = [];
+  env.sandbox.location = { set href(value) { gone.push(value); } };
+  link.onclick({ preventDefault: () => {} });
+  assert.strictEqual(link.textContent, '退出中…', '点下去要有反馈，别让人以为没响应');
+
+  const call = Array.from(env.calls).filter((c) => c.url === '/auth/logout')[0];
+  assert.ok(call, '应该调 /auth/logout：' + JSON.stringify(Array.from(env.calls).map((c) => c.url)));
+  assert.strictEqual(call.method, 'POST');
+  assert.strictEqual(call.credentials, 'same-origin', '不带 cookie 的话服务端不知道清谁的会话');
+  await tick();
+  assert.deepStrictEqual(Array.from(gone), ['/'], '清完会话回根路径，那里会渲染登录页');
+});
+
+test('退出接口失败也要放人走，不能卡在看板上', async () => {
+  const env = makeEnv(clone(BASE));
+  const header = headerWithScope(env);
+  env.sandbox.__fire('DOMContentLoaded');
+  const link = header.inserted[0].node;
+
+  const gone = [];
+  env.sandbox.location = { set href(value) { gone.push(value); } };
+  env.sandbox.fetch = () => Promise.reject(new Error('断网了'));
+  link.onclick({ preventDefault: () => {} });
+  await tick();
+  assert.deepStrictEqual(Array.from(gone), ['/'],
+    'cookie 清没清成另说，停在一个退不出去的页面上更糟');
 });
 
 /* ---- 身份展示 ---- */

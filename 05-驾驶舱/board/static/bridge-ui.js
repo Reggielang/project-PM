@@ -335,6 +335,38 @@
     window.buildScope();
   }
 
+  /* 页头一直没有注销入口。/auth/logout 接口早就在，「退出登录」也写了——但只写在
+     无权限页上，有权限的人进来直接落在看板，反而没地方退。
+
+     卡住的不只是「退不出去」：换个人用同一台电脑扫码也做不到。带着有效 cookie 访问 /，
+     服务端直接渲染看板，根本走不到登录页，只能手工清 cookie。
+
+     不用顺手清 localStorage：preload() 每次加载都拿服务端数据重建 state / edits / log /
+     directives，还会清掉 pmc_ai 和全部 pmc_ov_*，上一个人的残留自然就没了。 */
+  function addLogout() {
+    var scope = document.getElementById('scopeWrap');
+    if (!scope || !scope.parentNode) return;
+
+    var link = document.createElement('a');
+    link.id = 'btnLogout';
+    link.href = '#';
+    link.textContent = '退出登录';
+    link.title = '退出后回到登录页，可换其他钉钉账号进入';
+    /* 做成淡色文字链，不做成按钮：它挨着「导出月报」，做成按钮容易误点。 */
+    link.style.cssText = 'margin-left:10px;color:#6680a3;font-size:12px;text-decoration:none';
+    link.onmouseover = function () { link.style.color = '#1768c8'; };
+    link.onmouseout = function () { link.style.color = '#6680a3'; };
+    link.onclick = function (event) {
+      event.preventDefault();
+      link.textContent = '退出中…';
+      /* 退不干净也要走：cookie 清没清成，回登录页都比停在这儿强。 */
+      var leave = function () { window.location.href = '/'; };
+      window.fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' })
+        .then(leave, leave);
+    };
+    scope.parentNode.insertBefore(link, scope.nextSibling);
+  }
+
   /* ---------- 12. 筛选下拉多选 + 科室排序 ---------- */
 
   /* 项目进度 / 成本分析 / 人员效率三页的筛选下拉，V6 是单选 <select>：想看一室和二室
@@ -851,4 +883,5 @@
   PMB.init.sortDepts = sortDepts;
   PMB.init.widenIssueDesc = widenIssueDesc;
   PMB.init.lockRoleSelector = lockRoleSelector;
+  PMB.init.addLogout = addLogout;
 })(window.__PMB__);
