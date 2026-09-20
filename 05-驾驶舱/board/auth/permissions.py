@@ -54,6 +54,11 @@ ROLE_TO_BOARD_ROLE = {
 # 一人出现在多行时的取舍顺序，靠前者胜出。
 ROLE_PRIORITY = ("Admin", "董事长", "所长", "PMO", "科室主任", "项目负责人")
 
+# 能看系统日志的角色。存的是**看板角色名**（ROLE_TO_BOARD_ROLE 的值），不是宜搭原值：
+# 宜搭里叫 PMO，看板里叫「项目管理员(PMO)」，这里必须用后者。
+# 日志里有全所每个人的登录时间、IP 和改过什么，不是业务数据，只给管理员和 PMO。
+LOG_VIEWER_ROLES = frozenset({"Admin", "项目管理员(PMO)"})
+
 SCOPE_ALL = "all"
 SCOPE_DEPT = "dept"
 SCOPE_OWN = "own"
@@ -101,6 +106,17 @@ class BoardGrant:
     def can_direct(self) -> bool:
         """对应 V6 的 canDirect()：下达批示。"""
         return self.has(PERM_DIRECT)
+
+    @property
+    def can_view_log(self) -> bool:
+        """能不能看系统日志（谁登录过、谁改了什么、从哪个 IP）。
+
+        按**角色**判，不另开一个宜搭权限位：需求就是「只有管理员和 PMO 能看」，
+        而这两个是角色不是权限；另开权限位得让管理员逐人去宜搭里勾一遍，多一道手续。
+        要改成可逐人授权的话，把这里换成 ``self.has("查看系统日志")`` 并把它加进
+        ALL_PERMISSIONS，前后端其余地方都不用动。
+        """
+        return self.board_role in LOG_VIEWER_ROLES
 
     @property
     def scope(self) -> str:

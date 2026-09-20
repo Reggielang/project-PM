@@ -464,7 +464,7 @@
     'fixScopeDeadEnd', 'lockMonthlyFields', 'addDeleteButton', 'guardImport',
     'retypeMonthlyColumns', 'retireCostLedger', 'stopClientSideMonthly', 'pinLatestMonth',
     'multiSelectFilters', 'sortDepts', 'widenIssueDesc', 'lockRoleSelector',
-    'addLogout'
+    'addLogout', 'addLogPage'
   ];
 
   preload();

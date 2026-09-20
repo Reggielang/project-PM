@@ -241,6 +241,33 @@ def test_board_page_injects_the_bridge_before_the_board_script(client, monkeypat
     assert '"rowKeys"' in html and '"edits"' in html
 
 
+def test_the_log_page_flag_follows_the_role(client, monkeypatch):
+    """页签靠这个标志位显示。PMO 有、董事长没有。"""
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
+    _use_board_payload(monkeypatch)
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    assert '"viewLog":true' in client.get("/").text.replace(" ", "")
+
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant("董事长", "董事长")}))
+    assert '"viewLog":false' in client.get("/").text.replace(" ", "")
+
+
+def test_the_log_itself_is_withheld_server_side_not_just_hidden(client, monkeypatch):
+    """看不到这一页的人，连数据都不下发。
+
+    只藏前端页签是假防护：日志里有全所每个人的登录时间和来源 IP，
+    __BRIDGE__ 就在页面源码里，打开开发者工具直接就能读。
+    """
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant("董事长", "董事长")}))
+    _use_board_payload(monkeypatch)
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    html = client.get("/").text
+    assert '"log":[]' in html.replace(" ", ""), "董事长不该拿到任何一条日志：" + html[:200]
+
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
+    assert '"log":[]' not in client.get("/").text.replace(" ", ""), "PMO 该拿得到"
+
+
 def test_board_page_ships_row_versions_next_to_row_keys(client, monkeypatch):
     """行版本号漏发 = 并发保护整段失效。
 
@@ -534,9 +561,9 @@ def test_action_log_round_trips_the_page_it_happened_on(monkeypatch):
         def fetchall(self):
             return [
                 {"acted_at": "2026/9/18 15:50:30", "actor_name": "罗洪浪", "action": "导入底单",
-                 "detail": "问题闭环底单（50 行）", "page": "数据中心"},
+                 "detail": "问题闭环底单（50 行）", "page": "数据中心", "ip": "10.1.2.3"},
                 {"acted_at": "2026/9/18 09:00:00", "actor_name": "罗洪浪", "action": "编辑",
-                 "detail": "老记录", "page": None},
+                 "detail": "老记录", "page": None, "ip": None},
             ]
 
         def __enter__(self):
@@ -558,14 +585,22 @@ def test_action_log_round_trips_the_page_it_happened_on(monkeypatch):
     monkeypatch.setattr(real_engine, "get_conn", lambda: Conn())
 
     real_engine.append_action_log("uid-1", [
-        {"t": "2026/9/18 15:50:30", "who": "罗洪浪", "pg": "数据中心", "act": "导入底单", "det": "问题闭环底单（50 行）"},
+        {"t": "2026/9/18 15:50:30", "who": "罗洪浪", "pg": "数据中心", "act": "导入底单",
+         "det": "问题闭环底单（50 行）"},
         {"t": "2026/9/18 15:51:00", "who": "罗洪浪", "act": "查看", "det": "没记页面"},
+        {"t": "2026/9/20 08:00:00", "who": "罗洪浪", "act": "登录", "det": "浏览器钉钉扫码",
+         "ip": "10.1.2.3"},
     ])
     assert "`page`" in seen["sql"][0], "INSERT 要带上 page 列"
-    assert logged[0] == ("uid-1", "罗洪浪", "2026/9/18 15:50:30", "导入底单", "问题闭环底单（50 行）", "数据中心")
-    assert logged[1][-1] is None, "没记页面的写 NULL，不写空串"
+    assert "`ip`" in seen["sql"][0], "INSERT 要带上 ip 列——登录留痕靠它"
+    assert logged[0] == ("uid-1", "罗洪浪", "2026/9/18 15:50:30", "导入底单",
+                         "问题闭环底单（50 行）", "数据中心", None)
+    assert logged[1][-2] is None, "没记页面的写 NULL，不写空串"
+    assert logged[2][-1] == "10.1.2.3", "登录那条要带上来源 IP"
 
     rows = real_engine.fetch_action_log("uid-1")
     assert "`page`" in seen["sql"][-1], "SELECT 要带上 page 列"
+    assert "`ip`" in seen["sql"][-1], "SELECT 要带上 ip 列"
     # 假游标按 `ORDER BY id DESC` 给（新在前），函数再翻回旧在前。
     assert [r["pg"] for r in rows] == ["", "数据中心"], "顺序仍是旧在前，老记录给空串"
+    assert [r["ip"] for r in rows] == ["", "10.1.2.3"], "老记录没有 IP，给空串不硬猜"

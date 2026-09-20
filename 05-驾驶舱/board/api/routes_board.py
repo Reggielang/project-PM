@@ -62,6 +62,8 @@ def build_bootstrap(principal: Principal, grant: BoardGrant) -> dict:
             "direct": grant.can_direct,
             "exportMonthly": grant.has("导出月度报告"),
             "importExport": grant.has("导入 / 导出底单"),
+            # 系统日志页：里面有全所的登录时间、IP 和改动明细，只给管理员和 PMO。
+            "viewLog": grant.can_view_log,
         },
     }
 
@@ -157,7 +159,10 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
     try:
         payload = build_board_payload(identity.scope, identity.department, identity.person)
         user_state = engine.fetch_user_state(principal.user_id) or {}
-        action_log = engine.fetch_action_log(principal.user_id, **_log_scope(identity, payload))
+        # 日志一律服务端收口：看不到这一页的人，连数据都不下发——只藏页签的话，
+        # 打开开发者工具看 __BRIDGE__ 就能把别人的登录记录和 IP 全读出来。
+        action_log = (engine.fetch_action_log(principal.user_id, **_log_scope(identity, payload))
+                      if grant.can_view_log else [])
         directives = engine.fetch_shared_state(SHARED_DIRECTIVES)
     except DatabaseNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

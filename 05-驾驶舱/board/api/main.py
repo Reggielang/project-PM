@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import logging
 import time
+from contextlib import asynccontextmanager
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response
 
 import config
 from api import routes_ai, routes_auth, routes_board, routes_km, routes_projects, routes_state
+from db import engine
+from db.engine import DatabaseNotConfigured
 
 # 必须在任何日志发出之前执行：没有这一行，下面所有 LOGGER.info 都被静默丢掉。
 logging.basicConfig(
@@ -17,8 +20,31 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
 
-app = FastAPI(title="PM Board", version="0.1.0", docs_url=None, redoc_url=None)
 LOGGER = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """启动时把建表与补列跑一遍。``ensure_schema`` 本身是幂等的。
+
+    以前这件事只有 ``scripts/load_board_data.py`` 会做，那是个一次性初装脚本——
+    等于新加的列没有任何自动上线路径，代码先于列部署上去，SELECT 到不存在的列会让
+    整个看板 503。2026-09-20 加 ``board_action_log.ip`` 时就撞上了。
+
+    数据库没配或暂时连不上时只告警不阻断：让进程起来，/healthz 能应答，
+    受影响的接口各自报 503，比整个服务起不来好排查。
+    """
+    try:
+        engine.ensure_schema()
+    except DatabaseNotConfigured:
+        LOGGER.warning("board_schema_skipped reason=mysql_not_configured")
+    except Exception as exc:
+        LOGGER.error("board_schema_failed error_type=%s", type(exc).__name__)
+    yield
+
+
+app = FastAPI(title="PM Board", version="0.1.0", docs_url=None, redoc_url=None,
+              lifespan=lifespan)
 
 
 @app.middleware("http")

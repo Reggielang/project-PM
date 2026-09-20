@@ -24,6 +24,7 @@ BRIDGE_SCRIPTS = (
     "bridge-import.js",
     "bridge-projects.js",
     "bridge-ui.js",
+    "bridge-log.js",
 )
 DATA_MARKER = "window.__DATA__="
 SCRIPT_OPEN = "<script>"
