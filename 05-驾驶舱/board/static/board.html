@@ -540,8 +540,19 @@ function goalCols() {
 }
 /* 年度目标下钻（点柱子/卡片） */
 function drillGoals(title, list, extra) {
-  var dn = list.filter(done).length, on = list.filter(function (g) { return done(g) && g.ontime !== '逾期'; }).length;
-  var head = '<div class="sumbar"><b>' + list.length + '</b> 项目标 ｜ 已完成 <b style="color:#2e9e6b">' + dn + '</b> ｜ 其中按期 <b>' + on + '</b> ｜ 未完成 <b style="color:#d9534f">' + (list.length - dn) + '</b>' + (extra ? ' ｜ ' + extra : '') + '</div>';
+  /* 四个数字和表格「达成情况」那一列的四种取值一一对应，加起来正好等于总数。
+     原先写的是「已完成 N ｜ 其中按期 N」：这两个数相等时读着像同义反复（用户就是这么问的），
+     而滞后完成 / 进行中 / 滞后三种又全被并进「未完成」一个数里，跟下面的表格对不上。 */
+  var on = 0, late = 0, running = 0, overdue = 0;
+  list.forEach(function (g) {
+    if (done(g)) { if (g.ontime === '逾期') late++; else on++; }
+    else if (dueBy(g)) overdue++;
+    else running++;
+  });
+  var head = '<div class="sumbar"><b>' + list.length + '</b> 项目标 ｜ 已完成 <b style="color:#2e9e6b">' +
+    (on + late) + '</b>（按期 ' + on + ' ｜ 滞后完成 ' + late + '） ｜ 未完成 <b style="color:#d9534f">' +
+    (running + overdue) + '</b>（进行中 ' + running + ' ｜ 滞后 ' + overdue + '）' +
+    (extra ? ' ｜ ' + extra : '') + '</div>';
   drill(title, goalCols(), list, { head: head, sort: 'st', desc: false, onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editGoal(r); } });
 }
 
@@ -2069,7 +2080,9 @@ function reportHTML(m) {
   }).join('') + '</ol>' : '<p class="muted">无</p>';
   var f = portfolio();
   h += '<h5>八、年度KPI与成本概况</h5>';
-  h += '<p>年度目标 ' + f.planN + ' 项，累计完成 ' + f.finN + ' 项（' + pc(f.planN ? f.finN / f.planN * 100 : 0) + '），其中按期 ' + f.onN + ' 项；' +
+  /* 「累计完成 N 项，其中按期 N 项」两个数相等时读着像同义反复，把滞后完成也报出来。 */
+  h += '<p>年度目标 ' + f.planN + ' 项，累计完成 ' + f.finN + ' 项（' + pc(f.planN ? f.finN / f.planN * 100 : 0) + '），' +
+    '其中按期 ' + f.onN + ' 项、滞后完成 ' + (f.finN - f.onN) + ' 项；' +
     '绩效得分 ' + fmt(f.sc, 2) + ' / ' + fmt(f.pw, 2) + ' 分。' +
     (isAll() ? '年度预算 ' + fmt(D.meta.yearBudget) + ' 万元，已使用 ' + fmt(D.meta.spendAll) + ' 万元（' + pc(D.meta.spendAll / D.meta.yearBudget * 100) + '，全口径）。' : '') + '</p>';
   h += '</div>';

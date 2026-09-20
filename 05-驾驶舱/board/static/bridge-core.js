@@ -460,7 +460,7 @@
      某个文件没加载时对应的名字取不到，跳过即可，不影响其余。 */
   var INIT_ORDER = [
     'applyPermissions', 'applyAI', 'buildChat', 'guardModalRepaint',
-    'fixGoalCompletion', 'normalizeIssueData', 'fixStaleHints', 'addProjectAdmin',
+    'fixGoalCompletion', 'normalizeIssueData', 'syncOwnerFromProjects', 'fixStaleHints', 'addProjectAdmin',
     'fixScopeDeadEnd', 'lockMonthlyFields', 'addDeleteButton', 'guardImport',
     'retypeMonthlyColumns', 'retireCostLedger', 'stopClientSideMonthly', 'pinLatestMonth',
     'multiSelectFilters', 'sortDepts', 'widenIssueDesc', 'lockRoleSelector',
