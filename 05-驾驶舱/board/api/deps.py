@@ -25,6 +25,22 @@ DEPARTMENTS = DepartmentResolver()
 LOGGER = logging.getLogger(__name__)
 
 
+def client_ip(request: Request) -> str:
+    """请求来自哪个 IP，写进登录留痕。
+
+    默认只认 TCP 对端地址。``X-Forwarded-For`` 是客户端能随便写的请求头——前面没有
+    反向代理时认它，等于让人自己往审计日志里填一个假 IP。确实挂了会覆写该头的
+    nginx/SLB，再把 ``BOARD_TRUST_PROXY_IP`` 打开，那时取链上最左边那个（原始客户端）。
+    """
+    if config.BOARD_TRUST_PROXY_IP:
+        chain = request.headers.get("x-forwarded-for") or ""
+        first = chain.split(",")[0].strip()
+        if first:
+            return first[:45]
+    peer = request.client.host if request.client else ""
+    return str(peer or "")[:45]
+
+
 def auth_error_status(code: str) -> int:
     """配置缺失与上游不可用是服务端问题，不能报成「未登录」。"""
     if code in {

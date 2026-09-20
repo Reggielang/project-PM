@@ -71,6 +71,12 @@ BOARD_SESSION_SECURE = os.environ.get(
 BOARD_PERMISSION_CACHE_SECONDS = max(
     0, int(os.environ.get("BOARD_PERMISSION_CACHE_SECONDS", "60"))
 )
+# 登录留痕记来源 IP。默认只认 TCP 对端地址：X-Forwarded-For 是客户端可以随便写的头，
+# 前面没有反向代理时认它，等于让人自己填一个假 IP 进审计日志。
+# 确实挂了 nginx/SLB（它会覆写这个头）再打开，否则别开。
+BOARD_TRUST_PROXY_IP = os.environ.get(
+    "BOARD_TRUST_PROXY_IP", "false"
+).strip().lower() in {"1", "true", "yes", "on"}
 
 # ---- 日志 ----
 # root logger 默认没有 handler、阈值是 WARNING，全项目的 LOGGER.info 一条都出不来；

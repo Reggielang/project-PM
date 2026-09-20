@@ -11,7 +11,8 @@ const assert = require('assert');
 /* 桥接层拆成了 5 个文件。core 必须排第一（它建 window.__PMB__），顺序与
    data/board_html.py 的 BRIDGE_SCRIPTS 一致——有用例盯着这两处别漂。 */
 const BRIDGE_FILES = ['bridge-core.js', 'bridge-ai.js', 'bridge-import.js',
-                      'bridge-projects.js', 'bridge-ui.js'];
+                      'bridge-projects.js', 'bridge-ui.js',
+                      'bridge-log.js'];
 const BRIDGE = BRIDGE_FILES
   .map((name) => fs.readFileSync(path.join(__dirname, '..', 'static', name), 'utf8'))
   .join(String.fromCharCode(10));
@@ -175,6 +176,9 @@ function makeEnv(bridgeData, presetStorage, ai) {
       createTextNode(text) { const n = makeNode('#text', null); n.textContent = text; return n; },
       head: makeNode('head', made),
       body: makeNode('body', made),
+      /* 真浏览器上有；桥接层按 '#nav .nv' 批量切页签激活态要用它。
+         这个假 DOM 不建索引，给空列表就够——用例断的是 NAV 数组，不是 class。 */
+      querySelectorAll() { return []; },
     },
   };
   sandbox.window = sandbox;
@@ -2906,4 +2910,79 @@ test('同一件事全站一个名字：滞后完成，不要再冒出「逾期�
   assert.strictEqual(BRIDGE.indexOf("t: '其中逾期'"), -1);
   assert.strictEqual(BRIDGE.indexOf('逾期完成 + 已过期未完成'), -1,
     'KPI 卡的下钻标题也是同一处毛病');
+});
+
+/* ---- 系统日志页 ---- */
+
+/* 原来这张表挂在「数据中心」最底下，和导入导出混在一起——它不是工具，是审计记录，
+   里面有全所每个人的登录时间、来源 IP 和改动明细。拆成独立页签，只给管理员和 PMO。
+   服务端已经收口（看不到的人 B.log 直接是空数组），这里只验前端这一半。 */
+function withLogPage(env, extra) {
+  if (!env.sandbox.S) env.sandbox.S = { page: 'overview', f: {} };
+  env.sandbox.NAV = [{ k: 'overview', t: '项目总览', i: '▦' }, { k: 'data', t: '数据中心', i: '▤' }];
+  env.sandbox.sec = (title, body, note) =>
+    '<sec t="' + title + '" n="' + (note || '') + '">' + body + '</sec>';
+  env.sandbox.tbl = (id, cols, rows) =>
+    '<tbl cols="' + cols.map((c) => c.t).join(',') + '" n="' + rows.length + '">';
+  env.sandbox.getLog = () => (extra && extra.log) || [];
+  env.sandbox.pgData = () => (extra && extra.dataHtml) || '';
+  withBoard(env);
+  return env.sandbox;
+}
+
+test('有权限时，系统日志是独立页签，排在数据中心之后', () => {
+  const data = clone(BASE);
+  data.bootstrap.flags.viewLog = true;
+  const box = withLogPage(makeEnv(data));
+  assert.deepStrictEqual(box.NAV.map((n) => n.k), ['overview', 'data', 'log']);
+  assert.strictEqual(box.NAV[2].t, '系统日志');
+});
+
+test('没权限时不挂页签', () => {
+  const data = clone(BASE);
+  data.bootstrap.flags.viewLog = false;
+  const box = withLogPage(makeEnv(data));
+  assert.deepStrictEqual(box.NAV.map((n) => n.k), ['overview', 'data']);
+});
+
+test('上次停在日志页、这次权限没了，退回总览而不是卡在空白页', () => {
+  /* 换了个人登录、或者角色被调整。不兜住的话 render 会停在一张点不动的空页上。 */
+  const data = clone(BASE);
+  data.bootstrap.flags.viewLog = false;
+  data.state = { page: 'log' };
+  const env = makeEnv(data);
+  env.sandbox.S = { page: 'log', f: {} };
+  withLogPage(env);
+  assert.strictEqual(env.sandbox.S.page, 'overview');
+});
+
+test('日志表带上来源 IP 一列，新的排在前面', () => {
+  const data = clone(BASE);
+  data.bootstrap.flags.viewLog = true;
+  const box = withLogPage(makeEnv(data), {
+    log: [{ t: '08:00', who: '罗洪浪', act: '登录', det: '浏览器钉钉扫码', ip: '10.1.2.3' },
+          { t: '09:00', who: '吴明蓉', act: '编辑项目信息', det: 'PA280-A', pg: '人员效率' }],
+  });
+  /* render 把页面写进 #wrap，假 DOM 里得先有这个节点。 */
+  const wrap = { innerHTML: '' };
+  box.__elements.wrap = wrap;
+  box.__elements.pgTitle = { textContent: '' };
+  box.S = { page: 'log', f: {} };
+  box.render();
+  const html = wrap.innerHTML;
+  assert.ok(html.indexOf('来源 IP') >= 0, '列头要有 IP：' + html);
+  assert.ok(html.indexOf('系统日志（2 条）') >= 0);
+});
+
+test('数据中心不再出现系统操作日志那一节', () => {
+  /* 搬走了就得从原处摘掉，否则同一份日志两个地方显示，而且数据中心是所有人都能进的。 */
+  const data = clone(BASE);
+  data.bootstrap.flags.viewLog = false;      // 没权限时也要摘
+  const box = withLogPage(makeEnv(data), {
+    dataHtml: '<div class="sec"><h3>底单载入情况<span class="sp"></span></h3><div class="bd">保留</div></div>' +
+      '<div class="sec"><h3>系统操作日志（304 条）<span class="sp"></span></h3><div class="bd">要摘掉</div></div>',
+  });
+  const html = box.pgData();
+  assert.strictEqual(html.indexOf('系统操作日志'), -1, '这一节该摘掉：' + html);
+  assert.ok(html.indexOf('底单载入情况') >= 0, '别的节不能误伤');
 });
