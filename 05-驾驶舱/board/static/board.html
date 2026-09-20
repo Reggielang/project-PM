@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>研发项目管理驾驶舱 V6</title>
+<title>研发项目管理驾驶舱</title>
 <style>
 :root{
   --blue:#1f5c99; --blue2:#2e75b6; --blue3:#4f91c9;
@@ -69,8 +69,7 @@ button{font-family:inherit}
 .sec>h3 .note{font-size:11px;font-weight:400;color:var(--mut)}
 .sec .bd{padding:12px 14px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-@media(max-width:1100px){.grid2,.grid3{grid-template-columns:1fr}}
+@media(max-width:1100px){.grid2{grid-template-columns:1fr}}
 @media(max-width:760px){#side{position:static;width:100%;height:auto;flex-direction:row;flex-wrap:wrap}#main{margin-left:0}#nav{display:flex;flex-wrap:wrap}#sidefoot{display:none}}
 
 /* ---------- table ---------- */
@@ -105,7 +104,6 @@ td.ctr,th.ctr{text-align:center}
 .pill{background:var(--blue2);color:#fff;font-size:10px;padding:1px 7px;border-radius:9px;font-weight:600}
 
 /* ---------- misc ---------- */
-.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 .chip{padding:3px 10px;border:1px solid var(--line);border-radius:13px;background:#fff;cursor:pointer;font-size:11.5px;color:var(--mut)}
 .chip:hover{border-color:var(--blue3);color:var(--blue2)}
 .chip.on{background:var(--blue2);border-color:var(--blue2);color:#fff;font-weight:600}
@@ -189,7 +187,6 @@ table.kv td{padding:5px 9px;border:1px solid #e4eef8}
   border-radius:6px;padding:9px 12px;font-size:12px;line-height:1.75;margin-bottom:10px}
 .tl{overflow:auto;border:1px solid var(--line);border-radius:6px;max-height:420px;background:#fff}
 svg{display:block;max-width:100%}
-.gtwrap{overflow:auto;border:1px solid var(--line);border-radius:6px;max-height:560px}
 </style>
 </head>
 <body>
@@ -197,7 +194,7 @@ svg{display:block;max-width:100%}
   <aside id="side">
     <div id="brand"><h1>研发项目管理驾驶舱</h1><p>汇宇制药 · 药物研究院</p></div>
     <nav id="nav"></nav>
-    <div id="sidefoot">数据截止 <b id="sfAsOf"></b><br>生成 <span id="sfGen"></span></div>
+    <div id="sidefoot">数据截止 <b id="sfAsOf"></b></div>
   </aside>
   <div id="main">
     <header id="top">
@@ -274,7 +271,6 @@ function visProjects() {
 function visCodes() { var m = {}; visProjects().forEach(function (p) { m[p.code] = 1; }); return m; }
 function fCode(arr) { var m = visCodes(); return isAll() ? arr : arr.filter(function (r) { return !r.code || m[r.code]; }); }
 function visGoals() { return fCode(D.goals); }
-function visTasks() { return fCode(D.tasks); }
 function visIssues() { return fCode(D.issues); }
 function visRisks() { return fCode(D.risks); }
 function projOf(code) { return D.projects.filter(function (p) { return p.code === code; })[0] || null; }
@@ -633,7 +629,6 @@ function nodesOf(code) {
     .slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
 }
 function mo1(ds) { var d = new Date(ds); return d.getFullYear() * 12 + d.getMonth(); }
-function moLabel(m) { return (Math.floor(m / 12)) + '-' + ('0' + (m % 12 + 1)).slice(-2); }
 
 /* 项目总进度时间轴：横轴按月，跨年自动分组 */
 function chTimeline(code) {
@@ -2248,7 +2243,9 @@ function boot() {
   $('#btnDv').onclick = dvModal;
   $('#btnExp').onclick = previewReport;
   $('#sfAsOf').textContent = D.meta.asOf + ' / 2026-08';
-  $('#sfGen').textContent = D.meta.generated;
+  /* 左下角原来还有一行「生成 <日期>」，写的是 D.meta.generated——V6 单机版打包那天的
+     日期，跟看板里的数据新旧没关系。数据现在实时从库里取，这个日期只会让人误以为
+     「数据只到这天」。整行连同 #sfGen 一起删了。 */
   buildScope(); render();
 }
 boot();

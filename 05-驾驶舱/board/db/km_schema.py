@@ -93,10 +93,6 @@ def create_statement(module) -> str:
     )
 
 
-def all_statements() -> list[str]:
-    return [create_statement(module) for module in km.MODULES]
-
-
 def expected_columns(module) -> dict[str, str]:
     """列名 → 类型。``ensure_km_schema()` 拿它补齐已存在的表。
 

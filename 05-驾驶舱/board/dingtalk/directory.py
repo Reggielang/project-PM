@@ -30,15 +30,6 @@ class DingTalkDirectoryError(RuntimeError):
     """A bounded lookup error that does not expose credentials or response data."""
 
 
-def _as_list(value: Any) -> list[Any]:
-    """Normalize the small list/dict variants returned by DingTalk APIs."""
-    if value is None:
-        return []
-    if isinstance(value, list):
-        return value
-    return [value]
-
-
 def _department_from_path(path: str | None, fallback: str | None = None) -> str | None:
     """Extract the owning research-room name from a full DingTalk path.
 

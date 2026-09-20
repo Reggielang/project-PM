@@ -41,12 +41,6 @@ SPLIT_PARENT: dict[str, str] = {
 NAME_SUPPRESSED: frozenset[str] = frozenset()
 
 
-def canonical_code(code: str | None) -> str:
-    """把台账上的项目代码换算成项目主数据里的代码，用于可见范围判定。"""
-    text = str(code or "").strip()
-    return SPLIT_PARENT.get(text, text)
-
-
 def expand_codes(codes) -> list[str]:
     """把主数据代码展开成关键指标里实际呈现的代码（拆分项目展开成子代码）。"""
     output: list[str] = []
@@ -143,11 +137,6 @@ def sync_gate_field(module: "Module", row: dict) -> dict:
         step = step.get("date") or ""
     row[module.chain_gate_field] = str(step or "").strip()
     return row
-
-
-def chain_done_count(chain) -> int:
-    """已填完成日期的步数。"""
-    return sum(1 for item in (chain or []) if str(item or "").strip())
 
 
 # ---------------------------------------------------------------------------

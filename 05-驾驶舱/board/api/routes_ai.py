@@ -83,7 +83,8 @@ def _elapsed_ms(started: float) -> int:
     return int((time.perf_counter() - started) * 1000)
 
 
-def _start_ai_call(kind, identity, *, question="", context="", page=None, as_of=None):
+def _start_ai_call(kind, identity, *, system_prompt="", user_prompt="", context_chars=0,
+                   page=None, as_of=None):
     """模型调用开始前先落一行台账，返回行号。
 
     写台账失败绝不能把这次调用带崩，所以异常全在这里吃掉——台账是旁路，模型
@@ -97,9 +98,9 @@ def _start_ai_call(kind, identity, *, question="", context="", page=None, as_of=
             page=page,
             as_of=as_of,
             model=config.AI_MODEL,
-            question=question,
-            context_chars=len(context),
-            context_hash=hashlib.sha256(context.encode("utf-8")).hexdigest() if context else None,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            context_chars=context_chars,
         )
     except Exception as exc:  # noqa: BLE001 - 记日志失败不是业务失败
         LOGGER.warning("ai_call_log_start_failed kind=%s error_type=%s", kind, type(exc).__name__)
@@ -159,7 +160,7 @@ def analyze(request: Request, body: AnalyzeRequest):
             # 把缓存命中也算进去，用量就虚高了。
             return {"content": cached["content"], "cached": True, "at": cached.get("at")}
 
-    call_id = _start_ai_call("analyze", identity, question=body.prompt,
+    call_id = _start_ai_call("analyze", identity, user_prompt=body.prompt,
                              page=body.page, as_of=body.as_of)
     usage: dict = {}
     started = time.perf_counter()
@@ -273,7 +274,8 @@ def chat(request: Request, body: ChatRequest):
         # 必须在第一次 yield 之前落行。客户端半路关页面时 Starlette 把生成器直接
         # 丢掉、不会 close()，下面的 finally 根本不执行（实测），事后补记没机会跑。
         # 行先写下来，断线的就停在 finished=0 上。
-        call_id = _start_ai_call("chat", identity, question=body.question, context=body.context,
+        call_id = _start_ai_call("chat", identity, system_prompt=messages[0]["content"],
+                                 user_prompt=body.question, context_chars=len(body.context),
                                  page=body.page, as_of=body.as_of)
         started = time.perf_counter()
         # 成功是空串，否则是错误码；收到客户端断开时根本走不到 finally，这个值只在
