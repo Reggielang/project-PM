@@ -314,6 +314,45 @@ test('导入的整表发到底单接口，且不落本地', () => {
   assert.strictEqual(storage.getItem('pmc_ov_projects'), null, '本地副本会在下次加载盖住服务端数据');
 });
 
+/* ---- 整表导入带上指纹（服务端那半在 tests/test_dataset_concurrency.py） ---- */
+
+test('整表导入带上读到这张表时的指纹', () => {
+  /* 不带的话服务端只能无条件覆盖：两个人各自开着页面，后导的那份把先导的整张表抹掉，
+     不报错也不提示。2026-09-18 就这么丢了 17 行问题。 */
+  const data = clone(BASE);
+  data.datasetTokens = { projects: 'tok-p', issues: 'tok-i' };
+  const { storage, calls } = makeEnv(data);
+  storage.setItem('pmc_ov_projects', JSON.stringify([{ code: 'P9' }]));
+  const call = calls.filter((c) => c.url.indexOf('/api/datasets/') === 0)[0];
+  assert.strictEqual(call.body.baseToken, 'tok-p', '要带这张表自己的指纹，不是别的表的');
+});
+
+test('服务端没下发指纹时不硬编一个，让服务端按无条件覆盖处理', () => {
+  const { storage, calls } = makeEnv(clone(BASE));      // BASE 里没有 datasetTokens
+  storage.setItem('pmc_ov_projects', JSON.stringify([{ code: 'P9' }]));
+  const call = calls.filter((c) => c.url.indexOf('/api/datasets/') === 0)[0];
+  assert.ok(!('baseToken' in call.body), '瞎编一个指纹只会让每次导入都撞假冲突');
+});
+
+test('导入成功后换上新指纹，连导两次不会自己撞自己', async () => {
+  /* 不换的话，第二次会拿着导入前的旧指纹去比，撞上自己刚造成的变化——
+     报一个「已被其他人改过」的假冲突，而其实就是他自己。 */
+  const data = clone(BASE);
+  data.datasetTokens = { projects: 'tok-1' };
+  const env = makeEnv(data);
+  env.sandbox.fetch = function (url, options) {
+    env.calls.push({ url, method: (options && options.method) || 'GET',
+                     body: options && options.body ? JSON.parse(options.body) : null });
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ rows: 1, token: 'tok-2' }) });
+  };
+  env.storage.setItem('pmc_ov_projects', JSON.stringify([{ code: 'P9' }]));
+  await tick();
+  env.storage.setItem('pmc_ov_projects', JSON.stringify([{ code: 'P9' }, { code: 'PA' }]));
+  const puts = Array.from(env.calls).filter((c) => c.url.indexOf('/api/datasets/') === 0);
+  assert.strictEqual(puts.length, 2, '两次导入都该发出去');
+  assert.strictEqual(puts[1].body.baseToken, 'tok-2', '第二次要用服务端刚回的那个指纹');
+});
+
 test('日志只补发新增条目', () => {
   const { storage, calls } = makeEnv(clone(BASE));
   storage.setItem('pmc_log', JSON.stringify([{ act: '登录' }, { act: '编辑项目' }]));
@@ -2686,6 +2725,24 @@ test('删除项目：确认之后才发 DELETE，代码同样编码', async () =
   const call = ctx.env.calls.filter((c) => c.method === 'DELETE')[0];
   assert.ok(call, '确认之后没发删除请求');
   assert.strictEqual(call.url, '/api/projects?code=CR287%2FCA288');
+});
+
+test('删除项目：确认按钮按下就禁掉，手快点第二下不会发第二个 DELETE', async () => {
+  /* 成功之后还要等 700ms 才 reload，这段时间按钮仍在页面上。软删幂等，重复请求不会
+     多删东西，但第二个多半撞 404 弹出「删除失败」——明明删成功了却报错。 */
+  const ctx = projectAdminEnv();
+  fireButton(ctx, ctx.env.sandbox.pgData(), '删除');
+  await tick();
+  const button = { id: 'pmDelGo', disabled: false, textContent: '', style: {} };
+  ctx.env.sandbox.__elements.pmDelGo = button;
+
+  fireButton(ctx, ctx.modals[0].html, '确认删除');
+  assert.strictEqual(button.disabled, true, '按下之后就该禁掉');
+  assert.strictEqual(button.textContent, '删除中…');
+  fireButton(ctx, ctx.modals[0].html, '确认删除');      // 手快的第二下
+  await tick();
+  assert.strictEqual(ctx.env.calls.filter((c) => c.method === 'DELETE').length, 1,
+    '只该发一个 DELETE');
 });
 
 test('删除项目：名下没有关联数据时也说得明白', async () => {

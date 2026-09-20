@@ -173,6 +173,8 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         # 同一行的编辑弹窗，后保存的人会拿自己那份过期快照静默抹掉前一个人的全部改动，
         # 而 apply_row_edits 里那段 409 判断永远走不到。
         "rowVersions": payload["rowVersions"],
+        # 整表导入的指纹：行版本号只管单行编辑，管不到「后导的整表抹掉先导的」。
+        "datasetTokens": payload["datasetTokens"],
         "edits": payload["edits"],
         "state": user_state,
         "log": action_log,

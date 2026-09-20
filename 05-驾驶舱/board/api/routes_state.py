@@ -74,6 +74,8 @@ class DatasetRows(BaseModel):
     # 导入的原始 CSV 原文与文件名，用于留档；桥接层能拿到就一并送来。
     source_text: str | None = Field(default=None, alias="sourceText", max_length=12_000_000)
     filename: str | None = Field(default=None, max_length=255)
+    # 调用方读到这张底单时的指纹。对不上说明期间有人改过，拒绝覆盖（见 engine.replace_dataset）。
+    base_token: str | None = Field(default=None, alias="baseToken", max_length=64)
 
 
 class FileArchive(BaseModel):
@@ -360,7 +362,21 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
         raise HTTPException(status_code=503, detail="无法保存覆盖前快照，已取消导入。") from exc
 
     try:
-        written = engine.replace_dataset(name, prepared, updated_by=principal.user_id)
+        written = engine.replace_dataset(
+            name, prepared, updated_by=principal.user_id, expect_token=body.base_token)
+    except engine.DatasetChanged as exc:
+        # 冲突不是故障：整表导入会把别人刚写的整张表抹掉，宁可让他重来一次。
+        # actor 那列存的是钉钉 userId，不是姓名，摆给用户看既看不懂又是多余的信息，
+        # 只报时间；要查是谁，日志里有 last_by。
+        LOGGER.warning("board_import_conflict dataset=%s last_by=%s at=%s",
+                       name, exc.actor_name, exc.changed_at)
+        when = f"（最近一次改动在 {exc.changed_at}）" if exc.changed_at else ""
+        raise HTTPException(
+            status_code=409,
+            detail=(f"这张底单在你打开页面之后已经被其他人改过{when}。"
+                    "整表导入会把那些改动全部覆盖掉，所以这次没有写入。"
+                    "请刷新页面看过最新内容之后再导一次。"),
+        ) from exc
     except Exception as exc:
         LOGGER.error("board_dataset_replace_failed dataset=%s error_type=%s", name, type(exc).__name__)
         raise HTTPException(status_code=503, detail="导入失败，请稍后重试。") from exc
@@ -388,7 +404,11 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
             )
         except Exception as exc:
             LOGGER.error("board_import_archive_failed dataset=%s error_type=%s", name, type(exc).__name__)
-    return {"dataset": name, "rows": written, "fileId": file_id, "spend": spend_result}
+    # 带上写完之后的新指纹：不回传的话，同一个页面连导两次，第二次会拿着导入前的旧指纹
+    # 去比，撞上自己刚造成的变化——报一个「被别人改过」的假冲突。
+    token = engine.dataset_tokens((name,)).get(name)
+    return {"dataset": name, "rows": written, "fileId": file_id, "spend": spend_result,
+            "token": token}
 
 
 def _archive(*, kind, category, dataset, filename, content, row_count, principal, grant) -> int:

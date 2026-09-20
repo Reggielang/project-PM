@@ -198,6 +198,8 @@ def _use_board_payload(monkeypatch, payload=None, explode=False):
             "rowKeys": {"projects": ["ONLY-ONE"], "goals": [], "issues": ["#0"], "risks": []},
             # 取非 1 的值：这样断言能证明版本号是原样透传的，而不是碰巧等于默认值。
             "rowVersions": {"projects": [4], "goals": [], "issues": [7], "risks": []},
+            # 整表导入的指纹，一张底单一个；漏发就等于整表覆盖没有并发保护。
+            "datasetTokens": {"projects": "tok-projects", "issues": "tok-issues"},
             "edits": {"projects": {}, "goals": {}, "issues": {"#0": {"prog": 50}}, "risks": {}},
         }
 
