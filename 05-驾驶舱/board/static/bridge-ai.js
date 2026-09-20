@@ -543,7 +543,9 @@
         var ordered = /^\s*\d+[.、]\s+/.test(line);
         var list = document.createElement(ordered ? 'ol' : 'ul');
         while (i < lines.length) {
-          var item = lines[i].match(/^\s*(?:[-*+]|\d+[.、])\s+(.+)$/);
+          /* 这里的消费条件必须和上面的进入条件等价：流式渲染时缓冲区会停在只有「- 」
+             还没正文的一瞬，(.+) 匹配不上就 break，i 没推进，外层 while 原地死循环。 */
+          var item = lines[i].match(/^\s*(?:[-*+]|\d+[.、])\s+(.*)$/);
           if (!item) break;
           var li = document.createElement('li');
           mdInline(li, item[1]);

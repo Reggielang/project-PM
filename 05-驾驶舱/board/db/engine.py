@@ -129,10 +129,10 @@ SCHEMA_STATEMENTS = (
       `duration_ms` INT NOT NULL DEFAULT 0,
       `prompt_tokens` INT NULL,
       `completion_tokens` INT NULL,
-      `question` MEDIUMTEXT NULL,
+      `system_prompt` MEDIUMTEXT NULL,
+      `user_prompt` MEDIUMTEXT NULL,
       `answer` MEDIUMTEXT NULL,
       `context_chars` INT NOT NULL DEFAULT 0,
-      `context_hash` CHAR(64) NULL,
       PRIMARY KEY (`id`),
       KEY `idx_board_ai_log_user` (`user_id`, `id`),
       KEY `idx_board_ai_log_time` (`created_at`, `id`),
@@ -223,10 +223,32 @@ def ensure_schema() -> None:
                 )
             # 台账的「答完没有」标记，见 append/finish_ai_call。
             cur.execute("SHOW COLUMNS FROM `board_ai_call_log`")
-            if "finished" not in {row["Field"] for row in cur.fetchall()}:
+            ai_columns = {row["Field"] for row in cur.fetchall()}
+            if "finished" not in ai_columns:
                 cur.execute(
                     "ALTER TABLE `board_ai_call_log` ADD COLUMN `finished` TINYINT(1) NOT NULL DEFAULT 0"
                 )
+            # question 改名成 user_prompt：台账现在按「送给模型的两条消息」记，
+            # 用 CHANGE 而不是先加后删，老行的问题正文跟着搬过去。
+            if "user_prompt" not in ai_columns:
+                if "question" in ai_columns:
+                    cur.execute(
+                        "ALTER TABLE `board_ai_call_log` "
+                        "CHANGE COLUMN `question` `user_prompt` MEDIUMTEXT NULL"
+                    )
+                else:
+                    cur.execute(
+                        "ALTER TABLE `board_ai_call_log` ADD COLUMN `user_prompt` MEDIUMTEXT NULL"
+                    )
+            if "system_prompt" not in ai_columns:
+                cur.execute(
+                    "ALTER TABLE `board_ai_call_log` "
+                    "ADD COLUMN `system_prompt` MEDIUMTEXT NULL AFTER `completion_tokens`"
+                )
+            # context_hash 没人用：上下文正文本来就不入库时它才有意义，现在正文
+            # 记在 system_prompt 里，要比对两次提问是不是同一份数据直接比正文。
+            if "context_hash" in ai_columns:
+                cur.execute("ALTER TABLE `board_ai_call_log` DROP COLUMN `context_hash`")
             # 操作日志记下改动发生在哪个页面：底单名只在导入/导出时出现在详情里，
             # 编辑类操作光看详情看不出是在哪一页动的。老记录留 NULL，前端显示「—」。
             cur.execute("SHOW COLUMNS FROM `board_action_log`")
@@ -394,27 +416,6 @@ def replace_dataset(
                 pass
         conn.close()
     return len(payload_rows)
-
-
-def fetch_all_datasets() -> dict[str, list[dict[str, Any]]]:
-    """一次读回全部底单，按 dataset 分组并保持 row_index 顺序。"""
-    conn = get_conn()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT `dataset`, `row_key`, `payload` FROM `board_dataset_rows` "
-                "WHERE `deleted_at` IS NULL ORDER BY `dataset`, `row_index`, `id`"
-            )
-            records = cur.fetchall()
-    finally:
-        conn.close()
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for record in records:
-        payload = record["payload"]
-        if isinstance(payload, (str, bytes, bytearray)):
-            payload = json.loads(payload)
-        grouped.setdefault(record["dataset"], []).append(payload)
-    return grouped
 
 
 def dataset_counts() -> dict[str, int]:
@@ -1226,9 +1227,9 @@ def start_ai_call(
     page: str | None = None,
     as_of: str | None = None,
     model: str = "",
-    question: str = "",
+    system_prompt: str = "",
+    user_prompt: str = "",
     context_chars: int = 0,
-    context_hash: str | None = None,
 ) -> int:
     """模型调用开始前先落一行（``finished=0``），答完由 ``finish_ai_call`` 回填。
 
@@ -1238,16 +1239,16 @@ def start_ai_call(
     就彻底不留痕了。所以行先写下来，断线的停在 ``finished=0`` 上，至少看得出
     「这次调用发生过、没答完」。
 
-    ``question`` 存全文；对话那条 60KB 看板上下文只留字符数与摘要——它是底单派生的，
-    台账不受可见范围约束，全文入库等于在一张谁都能查的表里复制一份底单。
+    ``system_prompt`` / ``user_prompt`` 就是这次送给模型的两条消息，都存全文——
+    对话那条含 60KB 看板上下文。面板分析没有 system 消息，那一列留空。
     """
     conn = get_conn()
     try:
         with conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO `board_ai_call_log` "
-                "(`kind`, `user_id`, `actor_name`, `page`, `as_of`, `model`, `question`, "
-                "`context_chars`, `context_hash`) "
+                "(`kind`, `user_id`, `actor_name`, `page`, `as_of`, `model`, "
+                "`system_prompt`, `user_prompt`, `context_chars`) "
                 "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (
                     kind[:16],
@@ -1256,9 +1257,9 @@ def start_ai_call(
                     (page or "")[:32] or None,
                     (as_of or "")[:16] or None,
                     (model or "")[:64] or None,
-                    question,
+                    system_prompt or None,
+                    user_prompt,
                     max(0, int(context_chars)),
-                    (context_hash or "")[:64] or None,
                 ),
             )
             call_id = int(cur.lastrowid)

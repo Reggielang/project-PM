@@ -6,7 +6,6 @@
 """
 from __future__ import annotations
 
-import hashlib
 import json
 
 import pytest
@@ -263,7 +262,8 @@ def test_analyze_records_the_call_in_the_ledger(client, monkeypatch, fake_engine
     assert row["model"] == "deepseek-v4.1-flash"
     assert row["ok"] is True
     assert row["finished"] is True
-    assert row["question"] == "分析项目总览"
+    assert row["user_prompt"] == "分析项目总览"
+    assert row["system_prompt"] == "", "面板分析只送一条 user 消息，没有 system"
     assert row["answer"] == "整体状况：进度落后。"
     assert row["prompt_tokens"] == 812
     assert row["completion_tokens"] == 96
@@ -612,7 +612,7 @@ def test_chat_records_the_question_and_the_full_answer(client, monkeypatch, fake
     assert len(fake_engine.ai_calls) == 1
     row = fake_engine.ai_calls[0]
     assert row["kind"] == "chat"
-    assert row["question"] == "现在什么情况"
+    assert row["user_prompt"] == "现在什么情况"
     assert row["answer"] == "整体判断：进度落后。", "答案要拼接后整条存，不是只记字符数"
     assert row["ok"] is True
     assert row["finished"] is True
@@ -633,18 +633,21 @@ def test_chat_keeps_what_was_already_said_when_the_stream_breaks(client, monkeyp
     assert row["answer"] == "说到一半"
 
 
-def test_context_never_lands_in_the_ledger_only_its_hash(client, monkeypatch, fake_engine):
-    """60KB 看板上下文是底单派生的。台账不受可见范围约束，存全文等于复制一份底单。"""
+def test_chat_records_the_system_prompt_it_actually_sent(client, monkeypatch, fake_engine):
+    """system 消息（提示词 + 本次范围 + 看板上下文）原样入库：倒查一次回答时，
+    光有问题看不出模型当时手上是哪份数据。"""
     _login(client, monkeypatch)
     _use_stream(monkeypatch)
-    secret = "WT2206|硫代硫酸钠注射液|预算 1234.5 万元"
+    context = "WT2206|硫代硫酸钠注射液|预算 1234.5 万元"
 
-    client.post("/api/ai/chat", json={"question": "本科室情况", "context": secret})
+    client.post("/api/ai/chat", json={"question": "本科室情况", "context": context, "page": "cost"})
 
     row = fake_engine.ai_calls[0]
-    assert not any(isinstance(v, str) and "硫代硫酸钠" in v for v in row.values()), "上下文正文不能进台账"
-    assert row["context_chars"] == len(secret)
-    assert row["context_hash"] == hashlib.sha256(secret.encode("utf-8")).hexdigest()
+    sent = row["system_prompt"]
+    assert sent.startswith(routes_ai.CHAT_SYSTEM_PROMPT), "前半截是服务端拼的固定提示词"
+    assert context in sent, "看板上下文要能倒查出来"
+    assert "当前登录人：管静" in sent and "他正在看「cost」页" in sent, "本次范围也在同一条消息里"
+    assert row["context_chars"] == len(context)
 
 
 def test_chat_rejects_oversized_input(client, monkeypatch, fake_engine):

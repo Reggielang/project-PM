@@ -704,11 +704,14 @@ SSE 生成器里，客户端半路关掉页面时 Starlette 把生成器直接�
 | `finished` | 1 = 已收尾（成功、失败都算）；0 = 只落了行、没答完（客户端关页面 / 进程重启） |
 | `ok` / `error_type` | 成败与稳定错误码（`unreachable` / `http_500` / `empty_content` / `stream_broken` / `disconnected`），记的不是中文提示 |
 | `prompt_tokens` / `completion_tokens` | 模型返回的真实 usage；拿不到就留 NULL，不拿字符数估算冒充 |
-| `question` / `answer` | 全文。断流时 `answer` 是已经吐出去的那半截 |
-| `context_chars` / `context_hash` | **对话那条上下文只留这两个**，不存正文 |
+| `system_prompt` / `user_prompt` | 这次送给模型的两条消息，都存全文。面板分析没有 system 消息，那一列是 NULL |
+| `answer` | 全文。断流时是已经吐出去的那半截 |
+| `context_chars` | 对话那条看板上下文的字符数（正文在 `system_prompt` 里） |
 
-最后一条是刻意的：那 60KB 看板上下文是底单派生的，而台账不受可见范围约束，全文入库
-等于在一张谁都能查的表里复制一份底单。留字符数加 sha256，够核对两次提问是不是同一份数据。
+`system_prompt` 存全文是刻意的：光有问题看不出模型当时手上是哪份数据，倒查一次回答
+必须连上下文一起看。代价是那 60KB 看板上下文（底单派生、按可见范围裁过）会原样落进
+这张表，而台账本身不受可见范围约束——能查台账就等于能看到别人范围内的底单，**这张表
+的查询权限要按底单本身的密级管**。
 
 写台账失败只记一条 warning，不影响这次调用——模型答得出来才是主路径。
 
@@ -729,7 +732,7 @@ SSE 生成器里，客户端半路关掉页面时 Starlette 把生成器直接�
 | `board_action_log` | 填报操作日志 | `POST /api/log`（只补发新增条目） |
 | `board_files` | 导入 / 导出原文、覆盖前快照 | 导入、导出、`restore_snapshot.py` |
 | `board_shared_state` | 批示、AI 结论缓存这类全体共用的小块状态 | 批示、AI 分析 |
-| `board_ai_call_log` | 每次模型调用的台账：谁、哪页、耗时、token、问答全文 | `/api/ai/analyze`、`/api/ai/chat` |
+| `board_ai_call_log` | 每次模型调用的台账：谁、哪页、耗时、token、两条 prompt 与回答全文 | `/api/ai/analyze`、`/api/ai/chat` |
 | `board_km_*`（14 张） | 关键指标各专项台账，按 `project_code` 索引 | `/api/km/*`；删项目时连带软删 |
 
 ### 各表结构

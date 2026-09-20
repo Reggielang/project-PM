@@ -1272,6 +1272,34 @@ test('流式回答逐块渲染，markdown 拼成 DOM 而不是塞 innerHTML', as
   assert.ok(tags.indexOf('UL') >= 0, '要点要渲染成列表');
 });
 
+test('分块正好切在只有「- 」的那一瞬，页面不会转死', async () => {
+  /* 2026-09-20 线上：回答里「**说明：**」后面接无序列表，抽屉渲染到这儿整页卡死。
+     每来一块 delta 就把累计文本整篇重渲染一次，缓冲区停在「标记到了、正文还没到」
+     的一瞬时，进列表的判断（标记 + 空白）和吃一行的判断（后面还得有正文）对不上，
+     i 不推进，renderMarkdown 原地空转，主线程再也回不来，后面的 delta 也进不去。
+     假 DOM 这里加个 createElement 预算：真空转会一直建 <ul>，撞上预算就抛错，
+     用例是失败而不是把整个测试进程挂住。 */
+  const env = makeEnv(clone(BASE));
+  const made = withChat(env, [
+    sseDelta('**说明：**\n'),
+    sseDelta('- '),
+    sseDelta('数据里只有使用率百分比\n- 超支最多的是 SU083-A\n'),
+    sseDone(),
+  ]);
+  const createElement = env.sandbox.document.createElement;
+  let budget = 20000;
+  env.sandbox.document.createElement = function (tag) {
+    if ((budget -= 1) < 0) throw new Error('renderMarkdown 空转了：建到两万个节点还没画完');
+    return createElement.call(this, tag);
+  };
+
+  await ask(env, '哪些项目立项预算超支了');
+  const answer = lastMsg(made);
+  assert.ok(nodeText(answer).indexOf('数据里只有使用率百分比') >= 0, '卡住的话后面几块根本画不出来');
+  assert.ok(nodeText(answer).indexOf('超支最多的是 SU083-A') >= 0);
+  assert.ok(answer.children.map((c) => c.tagName).indexOf('UL') >= 0, '正文补齐后要是列表');
+});
+
 test('回答里的尖括号当文字渲染，不会变成标签', async () => {
   const env = makeEnv(clone(BASE));
   const made = withChat(env, [sseDelta('问题描述含 <img src=x onerror=alert(1)> 字样'), sseDone()]);

@@ -5,7 +5,7 @@
 - 网络错误指数退避重试；token 失效强制刷新后重试一次
 - 注意：宜搭 PUT 存在 200 静默丢弃，写入方必须回读验证（本模块提供 fetch_inst 配合）
 """
-import json, os, time, urllib.request, urllib.error
+import json, time, urllib.request, urllib.error
 
 SEARCH_URL = "/yida/forms/instances/search"
 INST_URL = "/yida/forms/instances/{inst_id}"

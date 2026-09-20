@@ -161,7 +161,7 @@ WHOAMI_PAGE = """<!doctype html>
 <body>
   <main data-page="board-whoami">
     <h1>驾驶舱权限自检</h1>
-    <p class="sub">本页显示服务端按宜搭「FZ-权限配置表维护」判定出的结果。第 2 期起此处将换成 V6 看板。</p>
+    <p class="sub">本页显示服务端按宜搭「FZ-权限配置表维护」判定出的结果。看板在 <a href="/">首页</a>。</p>
     <div class="card">
       <h2>身份</h2>
       <table id="identity"></table>
