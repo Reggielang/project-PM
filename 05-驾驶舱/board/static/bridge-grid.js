@@ -288,22 +288,40 @@
     var wrong = errors[cid(dataset, rk, col.k)];
     var dirty = held && Object.prototype.hasOwnProperty.call(held.patch, col.k);
     var cls = wrong ? ' gbad' : (dirty ? ' gdirty' : '');
+    var text = show(v, col);
+    // 列窄、值长的时候，光标移过去先看得见全文，不用非得点进去。
+    var tip = wrong || (text.length > 8 ? text : '');
     var at = ' data-gd="' + esc(dataset) + '" data-grk="' + esc(rk) + '" data-gk="' + esc(col.k) + '"' +
       ' class="' + (wrong ? 'gbad' : (dirty ? 'gdirty' : '')) + '"' +
-      (wrong ? ' title="' + esc(wrong) + '"' : '');
-    var body = col.o
-      ? '<select' + at + '>' + optionsFor(col, v) + '</select>'
-      : '<input' + at + (col.ty ? ' type="' + col.ty + '"' : '') +
-        ' value="' + esc(show(v, col)) + '">';
+      (tip ? ' title="' + esc(tip) + '"' : '');
+    var body;
+    if (col.o) {
+      body = '<select' + at + '>' + optionsFor(col, v) + '</select>';
+    } else if (isLong(col)) {
+      /* 这三类值在一行输入框里根本看不全：多选的组合值（「发补阶段、已获批」）、
+         顿号分隔的人员名单、以及 2000 字上限的描述类。换成 textarea——平时一行高，
+         点进去撑开三行并换行显示，全文一眼看到底。 */
+      body = '<textarea rows="1"' + at + '>' + esc(text) + '</textarea>';
+    } else {
+      body = '<input' + at + (col.ty ? ' type="' + col.ty + '"' : '') +
+        ' value="' + esc(text) + '">';
+    }
     return '<td class="ged' + cls + '">' + body +
       (wrong ? '<span class="gwhy">' + esc(wrong) + '</span>' : '') + '</td>';
+  }
+
+  function isLong(col) {
+    if (col.li) return true;                                   // 人员名单
+    if (col.kind === 'enum' && (col.rule || {}).multi) return true;   // 多选组合值
+    return col.kind === 'text' && ((col.rule || {}).max || 0) >= 1000;
   }
 
   /* ---------- 5. 收改动（只攒，不提交） ---------- */
 
   function coerce(col, raw) {
     if (col.li) {
-      return String(raw || '').split(/[、,，;；]/).map(function (x) { return x.trim(); })
+      // textarea 里敲回车是很自然的动作，换行也当成分隔符，别让「张三\n李四」变成一个人。
+      return String(raw || '').split(/[、,，;；\r\n]/).map(function (x) { return x.trim(); })
         .filter(Boolean);
     }
     if (col.ty === 'number') {
@@ -313,7 +331,12 @@
       // 不能退回 null：那样「填了字母」会被当成「清空」静默存下去。
       return isNaN(n) ? text : n;
     }
-    return String(raw == null ? '' : raw).trim();
+    var out = String(raw == null ? '' : raw).trim();
+    /* 多选的组合值是顿号分隔的一行，textarea 里敲进去的换行要收掉，
+       不然「发补阶段、\n已获批」拆出来第二项带个换行，值域怎么都对不上。
+       描述类的长文本相反，换行是内容的一部分，留着。 */
+    if (col.kind === 'enum') out = out.replace(/[\r\n]+/g, '');
+    return out;
   }
 
   function onCellChange(el) {
@@ -1075,18 +1098,44 @@
       '.gtbl th{position:sticky;top:0;z-index:2;background:#eaf3fb;color:#1f5c99;font-weight:600;' +
       'padding:6px 8px;text-align:left;white-space:nowrap;border-bottom:1px solid #cfe2f5}' +
       '.gtbl th.gro{color:#8a99a8;background:#f3f6f9}' +
+      /* 前两列冻结：行号 + 第一个数据列（项目主数据/进度/年度目标/月度支出都是项目代码）。
+         横着拉到第 20 列的时候，不冻住就完全不知道这一行是谁的——截图里就是这样。
+         宽度必须写死，sticky 的 left 偏移得算得出来。 */
+      '.gtbl th:nth-child(1),.gtbl td:nth-child(1){position:sticky;left:0;z-index:3;' +
+      'width:48px;min-width:48px;max-width:48px}' +
+      '.gtbl th:nth-child(2),.gtbl td:nth-child(2){position:sticky;left:48px;z-index:3;' +
+      'width:132px;min-width:132px;max-width:132px;box-shadow:1px 0 0 #dbe7f3}' +
+      '.gtbl th:nth-child(1),.gtbl th:nth-child(2){z-index:5}' +   /* 表头同时横竖都钉住 */
+      /* sticky 是透明的，不给底色就能看见别的列从它底下穿过去。
+         底色要跟着看板自己的斑马纹和悬停色走，否则冻结的两列会跟其余部分脱节。 */
+      '.gtbl tbody td:nth-child(1),.gtbl tbody td:nth-child(2){background:#fff}' +
+      '.gtbl tbody tr:nth-child(even) td:nth-child(1),' +
+      '.gtbl tbody tr:nth-child(even) td:nth-child(2){background:#fafcfe}' +
+      '.gtbl tbody td:nth-child(1).gro,.gtbl tbody td:nth-child(2).gro{background:#fbfcfd}' +
+      '.gtbl tbody tr:hover td:nth-child(1),.gtbl tbody tr:hover td:nth-child(2)' +
+      '{background:var(--xlblue,#eaf3fb)}' +
+      '.gtbl tbody tr.gdirtyrow td:nth-child(1),.gtbl tbody tr.gdirtyrow td:nth-child(2)' +
+      '{background:#fffaf0}' +
+      '.gtbl tbody tr.gbadrow td:nth-child(1),.gtbl tbody tr.gbadrow td:nth-child(2)' +
+      '{background:#fdf3f3}' +
       '.gtbl td{padding:2px 4px;border-bottom:1px solid #f0f5fa;vertical-align:middle}' +
       '.gtbl td.gro{padding:6px 8px;color:#5b6b7a;background:#fbfcfd;white-space:nowrap;' +
       'max-width:280px;overflow:hidden;text-overflow:ellipsis}' +
       '.gtbl td.gidx{padding:6px 8px;color:#9aa8b5;text-align:center;white-space:nowrap}' +
       '.gtbl td.gempty{padding:20px;text-align:center;color:#8a99a8}' +
       '.gtbl td.ged{position:relative}' +
-      '.gtbl td.ged input,.gtbl td.ged select{width:100%;min-width:90px;box-sizing:border-box;' +
-      'border:1px solid transparent;background:transparent;padding:4px 6px;font-size:12px;' +
-      'font-family:inherit;border-radius:3px}' +
-      '.gtbl td.ged input:hover,.gtbl td.ged select:hover{border-color:#cfe2f5;background:#fff}' +
-      '.gtbl td.ged input:focus,.gtbl td.ged select:focus{outline:0;border-color:#4f91c9;' +
-      'background:#fff;box-shadow:0 0 0 2px rgba(79,145,201,.15)}' +
+      '.gtbl td.ged input,.gtbl td.ged select,.gtbl td.ged textarea{width:100%;min-width:90px;' +
+      'box-sizing:border-box;border:1px solid transparent;background:transparent;' +
+      'padding:4px 6px;font-size:12px;font-family:inherit;border-radius:3px}' +
+      '.gtbl td.ged input:hover,.gtbl td.ged select:hover,.gtbl td.ged textarea:hover' +
+      '{border-color:#cfe2f5;background:#fff}' +
+      '.gtbl td.ged input:focus,.gtbl td.ged select:focus,.gtbl td.ged textarea:focus' +
+      '{outline:0;border-color:#4f91c9;background:#fff;box-shadow:0 0 0 2px rgba(79,145,201,.15)}' +
+      /* 长值的格子：平时压成一行（跟 input 一样高），点进去撑开三行并换行显示全文。
+         只变高不变宽——变宽会把右边的列挤走，整张表跟着抖。 */
+      '.gtbl td.ged textarea{resize:none;overflow:hidden;line-height:17px;height:26px;' +
+      'white-space:pre-wrap;word-break:break-all;display:block}' +
+      '.gtbl td.ged textarea:focus{height:76px;overflow:auto;position:relative;z-index:4}' +
       '.gtbl input.gdirty,.gtbl select.gdirty{border-color:#e8a33d!important;background:#fffaf0!important}' +
       '.gtbl input.gbad,.gtbl select.gbad{border-color:#d9534f!important;background:#fdf3f3!important}' +
       '.gtbl td.gbad .gwhy{display:block;font-size:10px;color:#d9534f;padding:1px 6px 2px}' +
