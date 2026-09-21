@@ -3365,6 +3365,57 @@ test('月份是主键的那半边不给输入框', () => {
   assert.strictEqual(html.indexOf('data-gk="ym"'), -1, '月份是主键，改了等于换一行');
 });
 
+test('搜索框在重绘区之外，表格单独包一层', () => {
+  /* 搜索框跟着整块重建的话，中文输入法打到一半的拼音会随旧 input 一起消失——
+     候选还没上屏 DOM 就没了，用户看到的是「这个框打不了中文」。 */
+  const s = withGrid(deptEnv(), { D: { depts: DEPT_ROWS() } });
+  const html = openGrid(s, '科室编制底单');
+  const searchAt = html.indexOf('id="gq"');
+  const bodyAt = html.indexOf('id="gridBody"');
+  assert.ok(searchAt >= 0 && bodyAt >= 0, '两个都得有：' + html.slice(0, 300));
+  assert.ok(searchAt < bodyAt, '搜索框必须排在重绘区之前，否则它会被一起换掉');
+});
+
+test('搜索打中文：组合期间不动 DOM，选完词才筛选', () => {
+  const env = deptEnv();
+  const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
+  openGrid(s, '科室编制底单');
+  const body = { innerHTML: '原来的表格' };
+  const counter = { textContent: '' };
+  s.__elements.gridBody = body;
+  s.__elements.gcount = counter;
+
+  // 敲拼音：IME 组合中，input 会一路抛出来，这期间一下都不能动 DOM
+  const box = { id: 'gq', value: 'huaxue' };
+  s.__fireWith('input', { target: box, isComposing: true });
+  s.__runTimers();
+  assert.strictEqual(body.innerHTML, '原来的表格', '组合期间重绘就会把候选词打断');
+
+  // 选完词上屏
+  box.value = '化学研究一室';
+  s.__fireWith('compositionend', { target: box });
+  assert.ok(body.innerHTML.indexOf('化学研究一室') >= 0, '上屏就该筛出来：' + body.innerHTML);
+  assert.ok(counter.textContent.indexOf('共 1 行') >= 0, '行数要跟着更新：' + counter.textContent);
+  assert.ok(counter.textContent.indexOf('筛选自 3 行') >= 0, counter.textContent);
+});
+
+test('搜索有防抖：一个字一个字敲不会每次都重排 148 行', () => {
+  const env = deptEnv();
+  const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
+  openGrid(s, '科室编制底单');
+  const body = { innerHTML: '原来的表格' };
+  s.__elements.gridBody = body;
+  s.__elements.gcount = { textContent: '' };
+
+  s.__fireWith('input', { target: { id: 'gq', value: '化' } });
+  s.__fireWith('input', { target: { id: 'gq', value: '化学' } });
+  s.__fireWith('input', { target: { id: 'gq', value: '化学研究二室' } });
+  assert.strictEqual(body.innerHTML, '原来的表格', '防抖窗口里还不该重排');
+  s.__runTimers();
+  assert.ok(body.innerHTML.indexOf('化学研究二室') >= 0, '窗口过了按最后一次的值筛');
+  assert.strictEqual(body.innerHTML.indexOf('化学研究一室'), -1, '只剩匹配的那一行');
+});
+
 test('未保存就想切页，先问一句', () => {
   const env = deptEnv();
   const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
@@ -3416,18 +3467,32 @@ const DATA_CENTER_HTML =
   '<div style="x">下载全量</div><div class="hint">只想更新几列？</div></div></div>' +
   '<div class="sec"><h3>数据导出<span class="sp"></span></h3><div class="bd">导出按钮</div></div></div>';
 
-test('数据中心不再有通用的「数据导入」入口', () => {
-  /* 八张底单里七张能在详情页逐行改，剩下月度累计支出那张的整表导入搬进了它自己的
-     详情页。留着这个通用入口的风险是选错底单类型：2026-09-17 出过一次，
-     月度文件导进了项目主数据。有没有权限都不再出现它。 */
+test('数据中心不再有通用的「数据导入 / 数据导出」两节', () => {
+  /* 导入：八张底单里七张能在详情页逐行改，剩下月度累计支出那张搬进了它自己的详情页。
+     留着通用入口的风险是选错底单类型——2026-09-17 出过一次，月度文件导进了项目主数据。
+     导出：八个底单按钮走 toCSV()，表头是内部字段名、回导不了；网格页的导出用中文表头
+     加真 xlsx，还能带搜索筛选。「月度工作报告」和页头右上角是同一个 previewReport()。 */
   [true, false].forEach((importExport) => {
     const s = withGrid(deptEnv({ importExport }), { D: { depts: DEPT_ROWS() }, dataHtml: DATA_CENTER_HTML });
     const html = s.pgData();
     assert.strictEqual(html.indexOf('数据导入'), -1, 'importExport=' + importExport + '：' + html);
     assert.strictEqual(html.indexOf('下载全量'), -1);
-    assert.ok(html.indexOf('数据导出') >= 0 && html.indexOf('导出按钮') >= 0, '导出不能误伤');
+    assert.strictEqual(html.indexOf('数据导出'), -1, html);
+    assert.strictEqual(html.indexOf('导出按钮'), -1);
+    assert.strictEqual(html.indexOf('class="grid2"'), -1, '两栏容器空了也要收掉');
     assert.ok(html.indexOf('底单载入情况') >= 0, '前面的区块不能误伤');
   });
+});
+
+test('页头按钮接过「月度工作报告」的图标、名字和说明', () => {
+  /* 它和被删掉的那个按钮是同一个 previewReport()，功能本来就一样。
+     「导出月报」看不出点下去是先弹预览，所以名字和 📄 一起挪过来。 */
+  const env = deptEnv();
+  const button = { title: '', textContent: '导出月报' };
+  env.sandbox.__elements.btnExp = button;
+  withGrid(env, { D: { depts: DEPT_ROWS() } });
+  assert.strictEqual(button.textContent, '📄 月度工作报告', button.textContent);
+  assert.ok(button.title.indexOf('下月计划') >= 0, '那句说明要完整挪过来：' + button.title);
 });
 
 test('底单列表不再出现「下载模板」那一列', () => {
