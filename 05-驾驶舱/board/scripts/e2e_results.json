@@ -122,7 +122,7 @@
   {
     "case": "3.7 新增问题返回 rowKey",
     "ok": true,
-    "detail": "HTTP 200 rowKey=new-b4a7ebf74d404918"
+    "detail": "HTTP 200 rowKey=new-98e736f01a1a4222"
   },
   {
     "case": "3.8 新增行立即可回读",
@@ -132,7 +132,7 @@
   {
     "case": "3.9 新增行排在末尾（前端用下标当 key，位置必须对得上）",
     "ok": true,
-    "detail": "下标 66 / 共 67"
+    "detail": "下标 50 / 共 51"
   },
   {
     "case": "3.10 编辑刚新增的行",
@@ -142,7 +142,7 @@
   {
     "case": "3.11 删除新增的问题",
     "ok": true,
-    "detail": "HTTP 200 {\"deleted\":\"new-b4a7ebf74d404918\"}"
+    "detail": "HTTP 200 {\"deleted\":\"new-98e736f01a1a4222\"}"
   },
   {
     "case": "3.12 删除后回读不到",
@@ -187,7 +187,7 @@
   {
     "case": "5.4 页面下发的 __BRIDGE__ 含 rowVersions（否则并发保护形同虚设）",
     "ok": true,
-    "detail": "bridge 键：bootstrap,defaultMonth,directives,edits,log,rowKeys,rowVersions,state"
+    "detail": "bridge 键：bootstrap,datasetTokens,defaultMonth,deletableDatasets,directives,editableFields,edits,log,rowKeys,rowVersions,state"
   },
   {
     "case": "6.1 下达批示",
@@ -217,7 +217,7 @@
   {
     "case": "6.6 日志回读",
     "ok": true,
-    "detail": "共 274 条"
+    "detail": "共 311 条"
   },
   {
     "case": "6.7 个人状态回写",
@@ -227,7 +227,7 @@
   {
     "case": "8.1 整表导入 risks",
     "ok": true,
-    "detail": "HTTP 200 {\"dataset\":\"risks\",\"rows\":31,\"fileId\":null,\"spend\":null}"
+    "detail": "HTTP 200 {\"dataset\":\"risks\",\"rows\":31,\"fileId\":null,\"spend\":null,\"token\":\"24c3c31b6be8780d\"}"
   },
   {
     "case": "8.2 导入后行数一致",
@@ -448,5 +448,70 @@
     "case": "9.fda 删除→消失",
     "ok": true,
     "detail": "HTTP 200"
+  },
+  {
+    "case": "10.1 科室编制行可见且带 rowKey",
+    "ok": true,
+    "detail": "row_key=(未分配·所级)"
+  },
+  {
+    "case": "10.2 depts 改 主任 + 总人数",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "case": "10.3 depts 改主键 dept 被拒",
+    "ok": true,
+    "detail": "HTTP 422 {\"detail\":\"底单 depts 不接受这些字段：dept\"}"
+  },
+  {
+    "case": "10.4 people 改 岗位 + 工号",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "case": "10.5 tasks 改 工作内容 + 状态 + 推迟原因",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "case": "10.6 tasks 写非白名单字段被拒",
+    "ok": true,
+    "detail": "HTTP 422 {\"detail\":\"底单 tasks 不接受这些字段：notAField\"}"
+  },
+  {
+    "case": "10.7 achieve 仍然整表不可写（全部现算）",
+    "ok": true,
+    "detail": "HTTP 422 {\"detail\":\"底单 achieve 不支持行编辑。\"}"
+  },
+  {
+    "case": "10.8 monthly 改 本月投入",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "case": "10.9 monthly 改主键 ym 被拒",
+    "ok": true,
+    "detail": "HTTP 422 {\"detail\":\"底单 monthly 不接受这些字段：ym\"}"
+  },
+  {
+    "case": "10.10 改月度投入 → 项目年度支出跟着重算 +100",
+    "ok": true,
+    "detail": "AB300 年度支出 38.74 → 138.74（差 100.0）"
+  },
+  {
+    "case": "10.11 科室主任的 rowKeys.people 是全所的真子集",
+    "ok": true,
+    "detail": "化学研究一室：59 / 全所 148"
+  },
+  {
+    "case": "10.12 科室主任的 rowKeys.depts 是全所的真子集",
+    "ok": true,
+    "detail": "化学研究一室：1 / 全所 6"
+  },
+  {
+    "case": "10.13 裁剪后 rowKeys 与 data 仍然对齐",
+    "ok": true,
+    "detail": "people 59/59　depts 1/1"
   }
 ]

@@ -434,7 +434,46 @@ def test_payload_no_longer_ships_an_edit_layer_to_the_browser(monkeypatch):
 
     result = payload_module.build_board_payload("all", None, None)
     assert result["data"]["projects"][0]["name"] == "改过的名字"
-    assert result["edits"] == {"projects": {}, "goals": {}, "issues": {}, "risks": {}}
+    assert result["edits"] == {name: {} for name in payload_module.EDITABLE_DATASETS}
+    assert set(result["edits"]) == set(payload_module.EDITABLE_DATASETS)
+
+
+def test_row_keys_for_people_and_depts_follow_the_visible_scope(monkeypatch):
+    """rowKeys 决定谁能写哪一行——depts / people 必须跟 data 裁到同一个范围。
+
+    这两张表上没有项目号，按可见项目裁剪够不着它们，收口靠 restrict_org_wide。
+    但它只裁 data；rowKeys 走的是另一条路（filter_dataset_pairs 的结果）。
+    从底单详情页把这两张表开成可编辑起，漏掉这一刀就是越权写：写侧的
+    _check_row_visible 只认 rowKeys，科室主任能直接 POST 改别的科室的编制和名册。
+    """
+    from data import payload as payload_module
+
+    rows = {
+        "projects": [("P1", {"code": "P1", "dept": "化学研究一室", "owner": "杨琳"})],
+        "depts": [
+            ("化学研究一室", {"dept": "化学研究一室", "director": "李彬", "n": 49}),
+            ("化学研究二室", {"dept": "化学研究二室", "director": "张锋", "n": 34}),
+        ],
+        "people": [
+            ("#0", {"name": "杨琳", "dept": "化学研究一室"}),
+            ("#1", {"name": "张锋", "dept": "化学研究二室"}),
+        ],
+        "meta": [("meta", {})],
+    }
+    monkeypatch.setattr(payload_module.engine, "fetch_dataset_rows_with_versions",
+                        lambda datasets=None: {n: [(k, r, 1) for k, r in v] for n, v in rows.items()})
+    monkeypatch.setattr(payload_module.engine, "fetch_row_edits", lambda: {})
+
+    scoped = payload_module.build_board_payload("dept", "化学研究一室", None)
+    assert scoped["rowKeys"]["depts"] == ["化学研究一室"]
+    assert scoped["rowKeys"]["people"] == ["#0"]
+    # rowVersions 与 rowKeys 同序同长，裁剪之后不能错位。
+    assert len(scoped["rowVersions"]["people"]) == len(scoped["rowKeys"]["people"])
+    assert [row["dept"] for row in scoped["data"]["depts"]] == ["化学研究一室"]
+
+    everything = payload_module.build_board_payload("all", None, None)
+    assert everything["rowKeys"]["depts"] == ["化学研究一室", "化学研究二室"]
+    assert everything["rowKeys"]["people"] == ["#0", "#1"]
 
 
 def test_datasets_endpoint_returns_current_values(client, monkeypatch):

@@ -175,7 +175,9 @@ def test_edits_are_written_per_row_with_the_session_actor(client, monkeypatch, f
 def test_edits_reject_unknown_or_non_editable_datasets(client, monkeypatch, fake_engine):
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
     assert client.post("/api/edits", json={"changes": [{"dataset": "nope", "rowKey": "a", "patch": {}}]}).status_code == 422
-    assert client.post("/api/edits", json={"changes": [{"dataset": "people", "rowKey": "a", "patch": {}}]}).status_code == 422
+    # achieve 是达成汇总，全部现算，任何人都不该写它。people 从底单详情页那一版起
+    # 改成可编辑了，换这张表来守「非可编辑表一律 422」这条线。
+    assert client.post("/api/edits", json={"changes": [{"dataset": "achieve", "rowKey": "a", "patch": {}}]}).status_code == 422
     assert fake_engine.edits is None
 
 

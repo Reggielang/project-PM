@@ -19,8 +19,9 @@ from api.deps import (
 from api.pages import render_auth_page, render_denied_page, render_whoami_page
 from auth.permissions import ALL_PERMISSIONS, SCOPE_ALL, SCOPE_DEPT, SCOPE_NONE, BoardGrant
 from auth.session import Principal, auth_enabled
-from api.routes_state import SHARED_DIRECTIVES
+from api.routes_state import DELETABLE_DATASETS, SHARED_DIRECTIVES
 from data.board_html import read_static, render_board
+from data.datasets import EDITABLE_FIELDS
 from data.payload import build_board_payload, build_merged_board_data
 from db import engine
 from db.engine import DatabaseNotConfigured
@@ -180,6 +181,10 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         "rowVersions": payload["rowVersions"],
         # 整表导入的指纹：行版本号只管单行编辑，管不到「后导的整表抹掉先导的」。
         "datasetTokens": payload["datasetTokens"],
+        # 每张底单允许写哪些字段。网格页据此决定哪几列可改——列表由服务端给，
+        # 前端再抄一份的话，两边迟早对不上：用户改了半天才被 422 顶回来。
+        "editableFields": {name: sorted(fields) for name, fields in EDITABLE_FIELDS.items()},
+        "deletableDatasets": list(DELETABLE_DATASETS),
         "edits": payload["edits"],
         "state": user_state,
         "log": action_log,

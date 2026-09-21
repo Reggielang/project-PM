@@ -457,14 +457,20 @@
   /* 启动顺序照搬拆分前那张表，一个字没动——它是承重的：
      fixStaleHints 要早于 addProjectAdmin（后者追加的内容不该再过一遍文案清洗），
      applyPermissions 要早于 km.js 的监听器，render 必须最后。
-     某个文件没加载时对应的名字取不到，跳过即可，不影响其余。 */
+     某个文件没加载时对应的名字取不到，跳过即可，不影响其余。
+
+     后加的两个各有各的位置：tagRowKeys **必须第一个**——它按下标把 row_key 钉到
+     行对象上，而 sortDepts 会原地 sort D.depts，排过之后下标就对不上了；
+     initGrid **必须最后**——它包 tbl 与 pgData，得包在其余包装的外面，
+     网格页才能整页接管，不被 addProjectAdmin 追加的区块和日志清洗挤进来。 */
   var INIT_ORDER = [
+    'tagRowKeys',
     'applyPermissions', 'applyAI', 'buildChat', 'guardModalRepaint',
     'fixGoalCompletion', 'normalizeIssueData', 'syncOwnerFromProjects', 'fixStaleHints', 'addProjectAdmin',
     'fixScopeDeadEnd', 'lockMonthlyFields', 'addDeleteButton', 'guardImport',
     'retypeMonthlyColumns', 'retireCostLedger', 'stopClientSideMonthly', 'pinLatestMonth',
     'multiSelectFilters', 'sortDepts', 'widenIssueDesc', 'lockRoleSelector',
-    'addLogout', 'addLogPage'
+    'addLogout', 'addLogPage', 'initGrid'
   ];
 
   preload();

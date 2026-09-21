@@ -35,6 +35,17 @@ EDITABLE_FIELDS: dict[str, frozenset[str]] = {
         "raiseYm", "targetYm", "prog", "status", "detail",
     }),
     "risks": frozenset({"type", "code", "owner", "level", "prob", "impact", "status", "desc"}),
+    # 下面四张是网格编辑（底单详情页）才开的，字段取 IMPMAP 里那张表的导入列。
+    # tasks 的 code 是「这条计划属于哪个项目」的引用，可改，同样要校验挂靠范围。
+    "tasks": frozenset({
+        "code", "ms", "work", "owner", "plan", "latest", "fin", "ontime", "status", "reason",
+    }),
+    # monthly 的 code + ym 是主键，不在这里——改了这两个等于换一行，要新增就建新行。
+    # amt 是「本月投入」，改它必须跟着重算项目支出，见 routes_state.save_edits。
+    "monthly": frozenset({"amt"}),
+    "people": frozenset({"no", "name", "dept", "pos"}),
+    # depts 的 dept 是主键，同上。
+    "depts": frozenset({"director", "n"}),
 }
 
 
