@@ -2666,144 +2666,178 @@ test('编辑年度目标的提示写明「状态」不进表格', () => {
 });
 
 
-/* ---- 项目主数据：新增与删除 ---- */
+/* ---- 项目主数据：新增与删除（都在底单详情页的网格里） ---- */
 
-/* 项目代码里有斜杠（CR287/CA288、MT002-2/3）。接口把代码放在查询参数上而不是
-   路径段，就是因为 %2F 会在路由之前被还原成分隔符，这两个项目永远命不中。
-   下面几条用例盯的就是这件事，以及「没有权限连入口都不该出现」。 */
+const PROJECT_IMPMAP = {
+  '项目主数据底单': { key: 'projects', id: 'code', m: {
+    '项目代码': 'code', '项目名称': 'name', '项目大类': 'big',
+    '牵头科室': 'dept', '负责人': 'owner', '项目阶段': 'stage' } },
+};
 
-function projectAdminEnv(over) {
+function projectGridEnv(over) {
+  const opts = over || {};
   const data = clone(BASE);
-  data.bootstrap.flags.importExport = true;
-  Object.assign(data.bootstrap, (over && over.bootstrap) || {});
-  const env = makeEnv(data);
-  const regs = [];
-  const modals = [];
-  /* 成功之后桥接层要 location.reload()，沙箱里既没有 location 也没有 setTimeout。
-     只记下「安排了一次刷新」，不真跑那个回调。 */
-  const reloads = [];
-  env.sandbox.setTimeout = (fn, ms) => reloads.push({ fn, ms });
-  env.sandbox.D = {
-    projects: [{ code: 'CR287/CA288', name: '卡替拉韦/利匹韦林',
-                 dept: '化学研究一室', owner: '李二永', stage: '申报阶段' }],
-    depts: [{ dept: '化学研究一室' }, { dept: '化学研究二室' }],
-    people: [{ name: '杨琳' }, { name: '李二永' }],
+  Object.assign(data.bootstrap, opts.bootstrap || {});
+  data.bootstrap.flags.importExport =
+    opts.importExport === undefined ? true : opts.importExport;
+  data.rowKeys = { projects: ['CR287/CA288'] };
+  data.rowVersions = { projects: [1] };
+  data.editableFields = { projects: ['name', 'dept', 'owner', 'stage', 'big'] };
+  /* 新建项目走专用接口，它只认这 6 个字段，多送一个直接 422。 */
+  data.createFields = { projects: ['code', 'name', 'big', 'dept', 'owner', 'stage'] };
+  data.requiredFields = { projects: ['code', 'name', 'dept', 'owner'] };
+  data.cascadeDeleteDatasets = ['projects'];
+  data.deletableDatasets = [];
+  data.fieldRules = {
+    'projects.big': { kind: 'enum', values: ['制剂', '原料药'] },
+    name: { kind: 'text', max: 500 },
   };
-  env.sandbox.esc = (t) => String(t == null ? '' : t);
-  env.sandbox.uniq = (a) => Array.from(new Set(a));
-  env.sandbox.reg = (fn) => { regs.push(fn); return String(regs.length - 1); };
-  env.sandbox.fire = (id) => regs[Number(id)]();
-  env.sandbox.sec = (title, body, hint) => '<section>' + title + body + (hint || '') + '</section>';
-  env.sandbox.tbl = (id, cols, rows) => rows.map(
-    (r) => cols.map((c) => (c.r ? c.r(r) : String(r[c.k] == null ? '' : r[c.k]))).join('')).join('');
-  env.sandbox.modal = (title, html) => { modals.push({ title, html }); };
-  env.sandbox.pgData = () => '<p>原本的数据中心</p>';
 
-  const impact = (over && over.impact) || {
+  const env = makeEnv(data);
+  const modals = [];
+  const reloaded = [];
+  const s = env.sandbox;
+  s.location = { href: '', reload: () => { reloaded.push(1); } };
+
+  const impact = opts.impact || {
     code: 'CR287/CA288', name: '卡替拉韦/利匹韦林', exists: true,
     delete: { goals: 1, nodes: 10 }, km: { km_ref: 20, km_frm: 2 },
     keep: { monthly: 4, cost: 2 },
   };
-  const nativeFetch = env.sandbox.fetch;
-  env.sandbox.fetch = (url, options) => {
+  const nativeFetch = s.fetch;
+  s.fetch = (url, options) => {
     if (String(url).indexOf('/api/projects/impact') === 0) {
       env.calls.push({ url, method: 'GET', body: null });
       return Promise.resolve({ ok: true, json: () => Promise.resolve(impact) });
     }
     return nativeFetch(url, options);
   };
-  withBoard(env);
-  return { env, regs, modals, reloads };
+
+  withGrid(env, {
+    IMPMAP: PROJECT_IMPMAP,
+    D: {
+      projects: [{ code: 'CR287/CA288', name: '卡替拉韦/利匹韦林',
+                   dept: '化学研究一室', owner: '李二永', stage: '申报阶段' }],
+      depts: [{ dept: '化学研究一室' }, { dept: '化学研究二室' }],
+      people: [{ name: '杨琳' }, { name: '李二永' }],
+    },
+  });
+  // 这一组要看弹窗的先后（先新增表单/确认框，再可能是错误框），所以收成数组。
+  s.modal = (title, html) => { modals.push({ title, html }); };
+  s.optsFor = (token) => {
+    if (token === 'DEPT') return ['', '化学研究一室', '化学研究二室'];
+    if (token === 'OWNER') return ['', '杨琳', '李二永'];
+    return null;
+  };
+  return { env, s, modals, reloaded };
 }
 
-function fireButton(ctx, html, label) {
-  const re = /fire\('(\d+)'\)[^>]*>([^<]*)<\/button>/g;
+/* 从一段 HTML 里点某个按钮。reg 的 id 格式两套测试不一样，统一走 s.fire。 */
+function fireButton(s, html, label) {
+  const re = /fire\('([^']+)'\)[^>]*>([^<]*)<\/button>/g;
   let m;
   while ((m = re.exec(html))) {
-    if (m[2].indexOf(label) >= 0) return ctx.regs[Number(m[1])]();
+    if (m[2].indexOf(label) >= 0) return s.fire(m[1]);
   }
-  throw new Error('没找到按钮「' + label + '」：' + html);
+  throw new Error('没找到按钮「' + label + '」：' + html.slice(0, 500));
 }
 
-test('没有「导入 / 导出底单」权限，数据中心不出现项目管理入口', () => {
-  const data = clone(BASE);
-  data.bootstrap.flags.importExport = false;
-  const env = makeEnv(data);
-  env.sandbox.pgData = () => '<p>原本的数据中心</p>';
-  withBoard(env);
-  const html = env.sandbox.pgData();
-  assert.strictEqual(html.indexOf('新增项目'), -1, '看得见按钮就会有人点，而服务端一定会拒');
-  assert.strictEqual(html.indexOf('项目主数据管理'), -1);
+/* 打开项目主数据的网格页，返回这一页的 HTML。 */
+function openProjectGrid(s) {
+  return openGrid(s, '项目主数据底单');
+}
+
+test('项目的新增与删除都在底单详情页里，数据中心不再单挂一节', () => {
+  /* 两个入口写同一张表，谁也说不清该走哪条。统一到网格之后，
+     数据中心那一节连同它的新建表单一起撤了。 */
+  const ctx = projectGridEnv();
+  const center = ctx.s.pgData();
+  assert.strictEqual(center.indexOf('项目主数据管理'), -1, '旧的那一节该没了：' + center);
+  const grid = openProjectGrid(ctx.s);
+  assert.ok(grid.indexOf('+ 新增项目') >= 0, '入口在网格页顶上：' + grid.slice(0, 400));
+  assert.ok(grid.indexOf('>删除</button>') >= 0, '每一行右边有删除');
 });
 
-test('有权限时，项目管理一节挂在数据中心页原有内容之后', () => {
-  const ctx = projectAdminEnv();
-  const html = ctx.env.sandbox.pgData();
-  assert.ok(html.indexOf('原本的数据中心') >= 0, '不能把原来的内容顶掉');
-  assert.ok(html.indexOf('项目主数据管理（1）') >= 0, html);
-  assert.ok(html.indexOf('+ 新增项目') >= 0);
+test('没有「导入 / 导出底单」权限，网格里不出现项目的新增与删除', () => {
+  /* 看得见按钮就会有人点，而服务端一定会拒。 */
+  const ctx = projectGridEnv({ importExport: false });
+  const grid = openProjectGrid(ctx.s);
+  assert.strictEqual(grid.indexOf('+ 新增项目'), -1);
+  assert.strictEqual(grid.indexOf('>删除</button>'), -1);
 });
 
 test('新增项目：按服务端的 payload 形状提交，且值去掉首尾空格', async () => {
-  const ctx = projectAdminEnv();
-  fireButton(ctx, ctx.env.sandbox.pgData(), '+ 新增项目');
-  Object.assign(ctx.env.sandbox.__elements, {
-    pm_code: { value: ' NEW01 ' }, pm_name: { value: '新项目' }, pm_big: { value: '制剂' },
-    pm_dept: { value: '化学研究一室' }, pm_owner: { value: ' 杨琳 ' }, pm_stage: { value: '' },
+  const ctx = projectGridEnv();
+  fireButton(ctx.s, openProjectGrid(ctx.s), '+ 新增项目');
+  Object.assign(ctx.s.__elements, {
+    gn_code: { value: ' NEW01 ' }, gn_name: { value: '新项目' }, gn_big: { value: '制剂' },
+    gn_dept: { value: '化学研究一室' }, gn_owner: { value: ' 杨琳 ' }, gn_stage: { value: '' },
   });
-  fireButton(ctx, ctx.modals[0].html, '保存');
+  fireButton(ctx.s, ctx.modals[0].html, '新增');
   await tick();
   const call = ctx.env.calls.filter((c) => c.url === '/api/projects')[0];
   assert.ok(call, '没发出新增请求：' + JSON.stringify(ctx.env.calls.map((c) => c.url)));
-  assert.strictEqual(call.method, 'POST');
   assert.deepStrictEqual(call.body, {
     payload: { code: 'NEW01', name: '新项目', big: '制剂',
-               dept: '化学研究一室', owner: '杨琳', stage: '' },
-  });
-  assert.strictEqual(ctx.reloads.length, 1, '新项目要整页重载才进得了 window.__DATA__');
+               dept: '化学研究一室', owner: '杨琳' },
+  }, '空着的项目阶段不送，专用接口对未知字段是报错不是忽略');
+  ctx.s.__runTimers();
+  assert.strictEqual(ctx.reloaded.length, 1, '新项目要整页重载才进得了 window.__DATA__');
 });
 
 test('新增项目：必填项没填就不发请求', async () => {
-  const ctx = projectAdminEnv();
-  fireButton(ctx, ctx.env.sandbox.pgData(), '+ 新增项目');
-  Object.assign(ctx.env.sandbox.__elements, {
-    pm_code: { value: 'NEW01' }, pm_name: { value: '' }, pm_big: { value: '' },
-    pm_dept: { value: '化学研究一室' }, pm_owner: { value: '' }, pm_stage: { value: '' },
+  const ctx = projectGridEnv();
+  fireButton(ctx.s, openProjectGrid(ctx.s), '+ 新增项目');
+  Object.assign(ctx.s.__elements, {
+    gn_code: { value: 'NEW01' }, gn_name: { value: '' }, gn_big: { value: '' },
+    gn_dept: { value: '化学研究一室' }, gn_owner: { value: '' }, gn_stage: { value: '' },
   });
-  fireButton(ctx, ctx.modals[0].html, '保存');
+  fireButton(ctx.s, ctx.modals[0].html, '新增');
+  await tick();
+  assert.strictEqual(ctx.env.calls.filter((c) => c.url === '/api/projects').length, 0);
+});
+
+test('新增项目：值域外的项目大类在前端就被挡下，不去撞服务端', async () => {
+  const ctx = projectGridEnv();
+  fireButton(ctx.s, openProjectGrid(ctx.s), '+ 新增项目');
+  Object.assign(ctx.s.__elements, {
+    gn_code: { value: 'NEW01' }, gn_name: { value: '新项目' }, gn_big: { value: '生物药' },
+    gn_dept: { value: '化学研究一室' }, gn_owner: { value: '杨琳' }, gn_stage: { value: '' },
+  });
+  fireButton(ctx.s, ctx.modals[0].html, '新增');
   await tick();
   assert.strictEqual(ctx.env.calls.filter((c) => c.url === '/api/projects').length, 0);
 });
 
 test('科室主任新增时科室被锁死在本科室', () => {
-  const ctx = projectAdminEnv();      // BASE 就是 scope=dept / 化学研究一室
-  fireButton(ctx, ctx.env.sandbox.pgData(), '+ 新增项目');
+  const ctx = projectGridEnv();      // BASE 就是 scope=dept / 化学研究一室
+  fireButton(ctx.s, openProjectGrid(ctx.s), '+ 新增项目');
   const html = ctx.modals[0].html;
-  assert.ok(html.indexOf('id="pm_dept" value="化学研究一室" readonly') >= 0,
+  assert.ok(html.indexOf('id="gn_dept" value="化学研究一室" readonly') >= 0,
     '科室应是只读的，让人填了再被服务端拒是最差的体验：' + html);
 });
 
 test('看得见全部项目的人可以自己选科室', () => {
-  const ctx = projectAdminEnv({ bootstrap: { scope: 'all', dept: null } });
-  fireButton(ctx, ctx.env.sandbox.pgData(), '+ 新增项目');
+  const ctx = projectGridEnv({ bootstrap: { scope: 'all', dept: null } });
+  fireButton(ctx.s, openProjectGrid(ctx.s), '+ 新增项目');
   const html = ctx.modals[0].html;
-  assert.ok(html.indexOf('<select id="pm_dept">') >= 0, html);
-  assert.ok(html.indexOf('化学研究二室') >= 0);
+  assert.strictEqual(html.indexOf('readonly'), -1, '不该锁死');
+  assert.ok(html.indexOf('化学研究二室') >= 0, html);
 });
 
 test('删除项目：先取影响面，代码在查询参数里且做了 URL 编码', async () => {
-  const ctx = projectAdminEnv();
-  fireButton(ctx, ctx.env.sandbox.pgData(), '删除');
+  const ctx = projectGridEnv();
+  fireButton(ctx.s, openProjectGrid(ctx.s), '删除');
   await tick();
   const call = ctx.env.calls.filter((c) => String(c.url).indexOf('/api/projects/impact') === 0)[0];
   assert.ok(call, '没有先预演就要删：' + JSON.stringify(ctx.env.calls.map((c) => c.url)));
   assert.strictEqual(call.url, '/api/projects/impact?code=CR287%2FCA288',
-    '斜杠必须编码，否则这个项目永远命不中');
+    '项目代码里有斜杠，不编码会被路由当成路径');
 });
 
 test('删除项目：确认框把影响面摊开，没有具体数字的确认框等于没有确认框', async () => {
-  const ctx = projectAdminEnv();
-  fireButton(ctx, ctx.env.sandbox.pgData(), '删除');
+  const ctx = projectGridEnv();
+  fireButton(ctx.s, openProjectGrid(ctx.s), '删除');
   await tick();
   const html = ctx.modals[0].html;
   assert.ok(html.indexOf('年度目标 1 条') >= 0, html);
@@ -2820,12 +2854,12 @@ test('删除项目：确认框把影响面摊开，没有具体数字的确认�
 });
 
 test('删除项目：确认之后才发 DELETE，代码同样编码', async () => {
-  const ctx = projectAdminEnv();
-  fireButton(ctx, ctx.env.sandbox.pgData(), '删除');
+  const ctx = projectGridEnv();
+  fireButton(ctx.s, openProjectGrid(ctx.s), '删除');
   await tick();
   assert.strictEqual(ctx.env.calls.filter((c) => c.method === 'DELETE').length, 0,
     '弹出确认框的那一刻还不能删');
-  fireButton(ctx, ctx.modals[0].html, '确认删除');
+  fireButton(ctx.s, ctx.modals[0].html, '确认删除');
   await tick();
   const call = ctx.env.calls.filter((c) => c.method === 'DELETE')[0];
   assert.ok(call, '确认之后没发删除请求');
@@ -2835,24 +2869,24 @@ test('删除项目：确认之后才发 DELETE，代码同样编码', async () =
 test('删除项目：确认按钮按下就禁掉，手快点第二下不会发第二个 DELETE', async () => {
   /* 成功之后还要等 700ms 才 reload，这段时间按钮仍在页面上。软删幂等，重复请求不会
      多删东西，但第二个多半撞 404 弹出「删除失败」——明明删成功了却报错。 */
-  const ctx = projectAdminEnv();
-  fireButton(ctx, ctx.env.sandbox.pgData(), '删除');
+  const ctx = projectGridEnv();
+  fireButton(ctx.s, openProjectGrid(ctx.s), '删除');
   await tick();
   const button = { id: 'pmDelGo', disabled: false, textContent: '', style: {} };
-  ctx.env.sandbox.__elements.pmDelGo = button;
+  ctx.s.__elements.pmDelGo = button;
 
-  fireButton(ctx, ctx.modals[0].html, '确认删除');
+  fireButton(ctx.s, ctx.modals[0].html, '确认删除');
   assert.strictEqual(button.disabled, true, '按下之后就该禁掉');
   assert.strictEqual(button.textContent, '删除中…');
-  fireButton(ctx, ctx.modals[0].html, '确认删除');      // 手快的第二下
+  fireButton(ctx.s, ctx.modals[0].html, '确认删除');      // 手快的第二下
   await tick();
   assert.strictEqual(ctx.env.calls.filter((c) => c.method === 'DELETE').length, 1,
     '只该发一个 DELETE');
 });
 
 test('删除项目：名下没有关联数据时也说得明白', async () => {
-  const ctx = projectAdminEnv({ impact: { code: 'CR287/CA288', delete: {}, km: {}, keep: {} } });
-  fireButton(ctx, ctx.env.sandbox.pgData(), '删除');
+  const ctx = projectGridEnv({ impact: { code: 'CR287/CA288', delete: {}, km: {}, keep: {} } });
+  fireButton(ctx.s, openProjectGrid(ctx.s), '删除');
   await tick();
   assert.ok(ctx.modals[0].html.indexOf('这个项目名下没有关联数据') >= 0, ctx.modals[0].html);
 });
@@ -3070,7 +3104,7 @@ function withGrid(env, opts) {
   const s = env.sandbox;
   /* 这几个用真货：网格要靠它们判断「值有没有真的变」「数字该存成什么」，
      手抄一份桩的话，看板改了口径这里照样绿。 */
-  ['esc', 'num', 'logRaw', 'logVal', 'logField', 'reg', 'fire'].forEach((name) => {
+  ['esc', 'num', 'logRaw', 'logVal', 'logField', 'reg', 'fire', 'fieldInput'].forEach((name) => {
     vm.runInContext(boardFn(name), env.context);
   });
   vm.runInContext('var REG = {}, REGN = 0;', env.context);
@@ -3085,7 +3119,6 @@ function withGrid(env, opts) {
   s.modal = (title, body) => { s.__modal = { title, body }; };
   s.closeModal = () => { s.__modal = null; };
   s.csvForType = (type, rows) => 'CSV:' + type + ':' + rows.length;
-  s.fieldInput = (id, col) => '<input id="' + id + '">';
   s.sec = (title, body) => '<div class="sec"><h3>' + title + '</h3><div class="bd">' + body + '</div></div>';
   /* 反映出列的 r()：用例要看底单名那一列渲染成了什么。 */
   s.tbl = (id, cols, rows) => rows
@@ -3377,21 +3410,34 @@ test('改了几格点一次保存，一行一条 change，同一行的几格并�
   assert.deepStrictEqual(first.patch, { director: '丁', n: 21 });
 });
 
-test('没有导入权限的人，数据中心不摆整表导入的入口', () => {
-  /* 整表导入是「这张表从现在起以这份为准」，点错一次把别人当天的填报全抹了。
-     服务端也拦（replace_dataset 要 PERM_IMPORT_EXPORT），这里是别让人填完一屏才被拒。 */
-  const dataHtml =
-    '<div class="sec"><h3>底单载入情况<span class="sp"></span></h3><div class="bd">保留</div></div>' +
-    '<div class="grid2"><div class="sec"><h3>数据导入<span class="sp"></span></h3><div class="bd">' +
-    '<div style="x">下载全量</div><div class="hint">只想更新几列？</div></div></div>' +
-    '<div class="sec"><h3>数据导出<span class="sp"></span></h3><div class="bd">导出按钮</div></div></div>';
-  const s = withGrid(deptEnv({ importExport: false }), { D: { depts: DEPT_ROWS() }, dataHtml });
-  const html = s.pgData();
-  assert.strictEqual(html.indexOf('下载全量'), -1, '导入区块的内容要换掉：' + html);
-  assert.ok(html.indexOf('PMO / 管理员的通道') >= 0, '要说清楚为什么没有这个入口');
-  assert.ok(html.indexOf('数据导出') >= 0 && html.indexOf('导出按钮') >= 0, '导出不能误伤');
-  assert.ok(html.indexOf('底单载入情况') >= 0, '前面的区块不能误伤');
+const DATA_CENTER_HTML =
+  '<div class="sec"><h3>底单载入情况<span class="sp"></span></h3><div class="bd">保留</div></div>' +
+  '<div class="grid2"><div class="sec"><h3>数据导入<span class="sp"></span></h3><div class="bd">' +
+  '<div style="x">下载全量</div><div class="hint">只想更新几列？</div></div></div>' +
+  '<div class="sec"><h3>数据导出<span class="sp"></span></h3><div class="bd">导出按钮</div></div></div>';
 
-  const withPerm = withGrid(deptEnv({ importExport: true }), { D: { depts: DEPT_ROWS() }, dataHtml });
-  assert.ok(withPerm.pgData().indexOf('下载全量') >= 0, '有权限的人照旧看得到导入');
+test('数据中心不再有通用的「数据导入」入口', () => {
+  /* 八张底单里七张能在详情页逐行改，剩下月度累计支出那张的整表导入搬进了它自己的
+     详情页。留着这个通用入口的风险是选错底单类型：2026-09-17 出过一次，
+     月度文件导进了项目主数据。有没有权限都不再出现它。 */
+  [true, false].forEach((importExport) => {
+    const s = withGrid(deptEnv({ importExport }), { D: { depts: DEPT_ROWS() }, dataHtml: DATA_CENTER_HTML });
+    const html = s.pgData();
+    assert.strictEqual(html.indexOf('数据导入'), -1, 'importExport=' + importExport + '：' + html);
+    assert.strictEqual(html.indexOf('下载全量'), -1);
+    assert.ok(html.indexOf('数据导出') >= 0 && html.indexOf('导出按钮') >= 0, '导出不能误伤');
+    assert.ok(html.indexOf('底单载入情况') >= 0, '前面的区块不能误伤');
+  });
+});
+
+test('底单列表不再出现「下载模板」那一列', () => {
+  /* 模板是给整表导入用的，导入已经收进各底单的详情页了。
+     留着它只会把人往「下载 → 改 → 回导」那条老路上引。 */
+  const s = withGrid(deptEnv(), { D: { depts: DEPT_ROWS() } });
+  const listed = s.tbl('ds', [
+    { k: 'n', t: '底单' }, { k: 'c', t: '行数' },
+    { k: 'a', t: '操作', r: () => '<button>下载模板</button>' },
+  ], [{ n: '科室编制底单', c: 3 }]);
+  assert.strictEqual(listed.indexOf('下载模板'), -1, '这一列该整列去掉：' + listed);
+  assert.ok(listed.indexOf('glink') >= 0, '底单名还是可点的');
 });

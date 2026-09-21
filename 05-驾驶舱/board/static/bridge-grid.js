@@ -20,16 +20,16 @@
   if (!PMB) return;
 
   var B = PMB.B || {};
+  var BOOT = PMB.BOOT || {};
   var FLAGS = PMB.FLAGS || {};
   var ROW_KEYS = PMB.ROW_KEYS || {};
   var ROW_VERSIONS = PMB.ROW_VERSIONS || {};
   var EDITABLE = B.editableFields || {};
   var DELETABLE = B.deletableDatasets || [];
+  var CASCADE_DELETE = B.cascadeDeleteDatasets || [];
+  var CREATE_FIELDS = B.createFields || {};
+  var REQUIRED_FIELDS = B.requiredFields || {};
   var RULES = B.fieldRules || {};
-
-  /* projects 有自己的新建/删除流程（bridge-projects.js 的「新建项目」），
-     网格里再开一个入口，两条路写同一张表，谁也说不清该走哪条。 */
-  var NO_CREATE = { projects: 1 };
 
   var PAGE_SIZE = 50;
   var G = { sheet: '', page: 1, q: '' };
@@ -540,8 +540,13 @@
       (G.q ? '（筛选自 ' + ((window.D || {})[dataset] || []).length + ' 行）' : '') +
       '　可改 ' + writable + ' 列</span>' +
       '<span class="gsp"></span>' +
-      (canWrite() && !NO_CREATE[dataset]
-        ? '<button class="btn gh" onclick="fire(\'' + window.reg(function () { addRow(dataset); }) + '\')">+ 新增一行</button> '
+      (canCreate(dataset)
+        ? '<button class="btn gh" onclick="fire(\'' + window.reg(function () { addRow(dataset); }) +
+          '\')">+ 新增' + (dataset === 'projects' ? '项目' : '一行') + '</button> '
+        : '') +
+      (canImport(dataset)
+        ? '<button class="btn gh" onclick="fire(\'' + window.reg(function () { importSheet(dataset); }) +
+          '\')">⬆ 导入 CSV</button> '
         : '') +
       '<button class="btn gh" onclick="fire(\'' + window.reg(function () { exportSheet(dataset); }) + '\')">⬇ 导出 Excel</button>' +
       '</div>';
@@ -554,7 +559,7 @@
         return '<th class="' + (c.ro ? 'gro' : '') + '" title="' +
           esc(c.ro ? '只读列' : hintOf(c)) + '">' + esc(c.t) + (c.ro ? '' : ' ✎') + '</th>';
       }).join('') +
-      (canDelete(dataset) ? '<th class="gidx"></th>' : '') +
+      (canDelete(dataset) ? '<th class="gidx">操作</th>' : '') +
       '</tr></thead><tbody>';
 
     if (!shown.length) {
@@ -569,8 +574,8 @@
         cols.map(function (c) { return cellHtml(dataset, row, c); }).join('') +
         (canDelete(dataset)
           ? '<td class="gidx">' + (row.__rk
-            ? '<button class="btn gh gdel" onclick="fire(\'' +
-              window.reg(function () { removeRow(dataset, row.__rk); }) + '\')">删</button>'
+            ? '<button class="btn gdel" onclick="fire(\'' +
+              window.reg(function () { removeRow(dataset, row.__rk); }) + '\')">删除</button>'
             : '') + '</td>'
           : '') +
         '</tr>';
@@ -613,7 +618,32 @@
   }
 
   function canDelete(dataset) {
-    return canWrite() && DELETABLE.indexOf(dataset) >= 0;
+    /* 两条路：普通底单走 /api/rows（软删一行），projects 走 /api/projects（级联软删，
+       连带它名下的进度、目标、节点、问题、风险一起）。后者另外要 importExport 权限，
+       和它原来在「项目主数据管理」区块里时的判定一致，不放大任何人的能力。 */
+    if (!canWrite()) return false;
+    if (CASCADE_DELETE.indexOf(dataset) >= 0) return !!FLAGS.importExport;
+    return DELETABLE.indexOf(dataset) >= 0;
+  }
+
+  function canCreate(dataset) {
+    if (!canWrite()) return false;
+    if (dataset === 'projects') return !!FLAGS.importExport;
+    return true;
+  }
+
+  function createCols(dataset) {
+    /* 新增表单出哪几列：projects 的专用接口只认 6 个字段，多送一个直接 422，
+       所以不能照搬网格那 22 列。其余底单没这层限制，用网格自己的列。 */
+    var only = CREATE_FIELDS[dataset];
+    var cols = colsOf(dataset);
+    if (!only) return cols;
+    return only.map(function (k) {
+      for (var i = 0; i < cols.length; i++) {
+        if (cols[i].k === k) return cols[i];
+      }
+      return { k: k, t: k, kind: 'text', rule: {} };
+    });
   }
 
   function repaint() {
@@ -632,24 +662,43 @@
   }
 
   function addRow(dataset) {
-    var cols = colsOf(dataset);
+    var cols = createCols(dataset);
+    var required = REQUIRED_FIELDS[dataset] || [];
     var writable = EDITABLE[dataset] || [];
     // 建行时主键可写（服务端 _check_fields 的 creating 分支），之后就锁死了。
-    var keys = cols.filter(function (c) { return c.ro && writable.indexOf(c.k) < 0; });
-    var body = '<div class="efm">' + cols.map(function (c) {
-      return '<label class="f"' + (c.li ? ' style="grid-column:span 2"' : '') + '>' + esc(c.t) +
+    var keys = colsOf(dataset).filter(function (c) { return c.ro && writable.indexOf(c.k) < 0; });
+    var lockedDept = (dataset === 'projects' && BOOT.scope === 'dept') ? (BOOT.dept || '') : '';
+
+    var body = '';
+    if (dataset === 'projects') {
+      body += '<div class="sumbar">新建的项目会立刻出现在所有人的看板上。' +
+        '<br><span class="sm">代码一旦建好就不能改——它是这个项目在所有底单里的主键。</span></div>';
+    }
+    body += '<div class="efm">' + cols.map(function (c) {
+      var need = required.indexOf(c.k) >= 0 ? ' <span class="todo">必填</span>' : '';
+      /* 科室主任只能建本科室的项目（服务端也这么判），锁死比让他填错再被拒要好。 */
+      if (lockedDept && c.k === 'dept') {
+        return '<label class="f">' + esc(c.t) + need +
+          '<input id="gn_dept" value="' + esc(lockedDept) + '" readonly ' +
+          'style="background:#eef2f6;color:#6b7c8f" title="你的权限只能建本科室的项目"></label>';
+      }
+      return '<label class="f"' + (c.li ? ' style="grid-column:span 2"' : '') + '>' + esc(c.t) + need +
         (window.fieldInput ? window.fieldInput('gn_' + c.k, c, null) : '') + '</label>';
-    }).join('') + '</div>' +
-      '<div class="hint">主键列（' + (keys.map(function (c) { return c.t; }).join('、') || '无') +
-      '）只有新增这一次能填，建好之后不可改。新增会立即写入数据库。</div>' +
-      '<button class="btn" onclick="fire(\'' + window.reg(function () { submitRow(dataset); }) + '\')">新增</button>';
-    window.modal('新增一行 · ' + typeOf(dataset), body, true);
+    }).join('') + '</div>';
+    body += '<div class="hint">' + (dataset === 'projects'
+      ? '先填这 6 项即可。预算、人员、规格等其余列，建好之后在这张网格里直接补。'
+      : '主键列（' + (keys.map(function (c) { return c.t; }).join('、') || '无') +
+        '）只有新增这一次能填，建好之后不可改。') +
+      '新增会立即写入数据库。</div>' +
+      '<button class="btn" id="gNewGo" onclick="fire(\'' +
+      window.reg(function () { submitRow(dataset); }) + '\')">新增</button>';
+    window.modal('新增 · ' + typeOf(dataset), body, true);
   }
 
   function submitRow(dataset) {
     var payload = {};
     var wrong = [];
-    colsOf(dataset).forEach(function (c) {
+    createCols(dataset).forEach(function (c) {
       var el = document.getElementById('gn_' + c.k);
       if (!el) return;
       var v = coerce(c, el.value);
@@ -658,7 +707,21 @@
       if (why) wrong.push(c.t + ' ' + why); else payload[c.k] = v;
     });
     if (wrong.length) { note('填得不对：' + wrong.join('；'), true); return; }
+    var missing = (REQUIRED_FIELDS[dataset] || []).filter(function (k) {
+      return payload[k] === undefined;
+    });
+    if (missing.length) {
+      var cols = createCols(dataset);
+      note('还差：' + missing.map(function (k) {
+        for (var i = 0; i < cols.length; i++) { if (cols[i].k === k) return cols[i].t; }
+        return k;
+      }).join('、'), true);
+      return;
+    }
     if (!Object.keys(payload).length) { note('一个字段都没填。'); return; }
+
+    if (dataset === 'projects') { submitNewProject(payload); return; }
+
     PMB.post('/api/rows', { dataset: dataset, payload: payload }).then(function (result) {
       var rowKey = result && result.rowKey;
       if (!rowKey) return;
@@ -676,8 +739,76 @@
     });
   }
 
+  function submitNewProject(payload) {
+    /* 项目走专用接口：它会校验代码格式、判重（409）、确认新项目落在自己的可见范围内，
+       还会把月度底单里原本挂不上的孤儿行接上去并重算支出。通用的 /api/rows 这些都不做。 */
+    var button = document.getElementById('gNewGo');
+    if (button) {
+      if (button.disabled) return;
+      button.disabled = true;
+      button.textContent = '新增中…';
+    }
+    PMB.post('/api/projects', { payload: payload }).then(function (result) {
+      if (window.closeModal) window.closeModal();
+      if (window.log) window.log('新增项目', result.code + '：' + (payload.name || ''));
+      note('已新增项目 ' + result.code + '，正在刷新…');
+      // 新项目会牵动支出归集与全所汇总，整页重载最省事也最不容易漏。
+      setTimeout(function () { window.location.reload(); }, 700);
+    }).catch(function () {
+      var again = document.getElementById('gNewGo');
+      if (again) { again.disabled = false; again.textContent = '新增'; }
+    });
+  }
+
   function removeRow(dataset, rowKey) {
-    if (!window.confirm('删除这一行？删除后不再出现在任何页面与导出里。')) return;
+    if (CASCADE_DELETE.indexOf(dataset) >= 0) { removeProject(rowKey); return; }
+    /* 删除不可逆，光问一句「确定吗」没用——人点的是第 23 行的按钮，脑子里想的是
+       第 22 行那条。把这一行的内容原样摆出来，让他看着删的是什么再按。 */
+    var row = rowOf(dataset, rowKey);
+    if (!row) { note('这一行已经不在了，刷新一下页面。', true); return; }
+    var filled = colsOf(dataset).filter(function (c) {
+      return show(row[c.k], c) !== '';
+    });
+    var h = '<div class="sumbar">将从「' + esc(typeOf(dataset)) + '」删除这一行</div>';
+    h += '<div class="gdelbox">' + (filled.length
+      ? filled.map(function (c) {
+        return '<div class="gdelrow"><span>' + esc(c.t) + '</span><b>' +
+          esc(show(row[c.k], c)) + '</b></div>';
+      }).join('')
+      : '<div class="gdelrow"><span>这一行没有填任何内容</span></div>') + '</div>';
+    h += '<div class="hint" style="border-left:3px solid #d9534f;margin-top:10px">' +
+      '删除后它不再出现在任何页面和导出里，<b>页面上恢复不了</b>。</div>';
+    h += '<div style="margin-top:12px">' +
+      '<button class="btn" id="gDelGo" style="background:#d9534f;border-color:#d9534f" onclick="fire(\'' +
+      window.reg(function () { doRemoveRow(dataset, rowKey); }) + '\')">确认删除</button> ' +
+      '<button class="btn gh" onclick="fire(\'' +
+      window.reg(function () { if (window.closeModal) window.closeModal(); }) + '\')">取消</button>' +
+      '</div>';
+    window.modal('删除确认 · ' + typeOf(dataset), h, true);
+  }
+
+  function removeProject(code) {
+    /* 项目删除是级联的：连带它名下的进度、目标、节点、问题、风险与关键指标台账。
+       确认框里得先摊开这些数字——没有具体数字的确认框等于没有确认框。那套流程
+       在 bridge-projects.js 里，这里只借过来用，不再抄一份。 */
+    if (!PMB.deleteProjectFlow) {
+      note('项目删除没加载出来，刷新一下页面再试。', true);
+      return;
+    }
+    var row = rowOf('projects', code);
+    PMB.deleteProjectFlow(code, row && row.name);
+  }
+
+  function doRemoveRow(dataset, rowKey) {
+    /* 按下就禁掉：请求回来之前按钮还在页面上，手快点第二下就是第二个 DELETE。
+       软删幂等，不会多删东西，但第二个多半撞 404，弹一个「删除失败」出来——
+       明明删成功了却报错，最没必要。 */
+    var button = document.getElementById('gDelGo');
+    if (button) {
+      if (button.disabled) return;
+      button.disabled = true;
+      button.textContent = '删除中…';
+    }
     var version = versionOf(dataset, rowKey);
     var url = '/api/rows/' + encodeURIComponent(dataset) + '/' + encodeURIComponent(rowKey) +
       (version == null ? '' : '?version=' + version);
@@ -693,9 +824,69 @@
       }
       delete pending[qid(dataset, rowKey)];
       if (window.log) window.log('底单删除行', typeOf(dataset) + ' · ' + rowKey);
+      if (window.closeModal) window.closeModal();
       note('已删除。');
       repaint();
+    }).catch(function () {
+      // 没删成得让人能再按一次，不然弹窗就卡在「删除中…」上。
+      var again = document.getElementById('gDelGo');
+      if (again) { again.disabled = false; again.textContent = '确认删除'; }
     });
+  }
+
+  /* 还需要整表导入的只剩月度累计支出：它一个月来一次、几百行，是财务系统导出的，
+     手敲不现实。其余七张都能在这张网格里逐行改，不再留整表覆盖的入口——那是
+     「这张表从现在起以这份为准」，点错一次就把别人当天的填报全抹了。 */
+  var IMPORTABLE = { monthly: 1 };
+
+  function canImport(dataset) {
+    return !!(IMPORTABLE[dataset] && FLAGS.importExport && canWrite());
+  }
+
+  function importSheet(dataset) {
+    var type = typeOf(dataset);
+    var current = ((window.D || {})[dataset] || []).length;
+    /* 复用看板自己的 doImport()：表头匹配、加密文件识别、老格式（累计数当月投入）
+       拦截都在那条路上，另写一份等于把那些教训再踩一遍。它认 #impType / #impText /
+       #impFile 三个元素，这里把它们摆进弹窗即可。 */
+    var h = '<div class="sumbar">整表导入「' + esc(type) + '」' +
+      '<br><span class="sm">这份文件会<b>替换掉现有的全部 ' + current + ' 行</b>，' +
+      '不是追加。覆盖前系统自动留一份快照，可回退。</span></div>';
+    h += '<div class="hint" style="border-left:3px solid #d9534f">' +
+      '别的人这会儿可能正在这张表上改。你打开页面之后如果有人动过它，这次导入会被拒绝，' +
+      '刷新看过最新内容再导一次。</div>';
+    h += '<input type="hidden" id="impType" value="' + esc(type) + '">';
+    h += '<div style="margin:10px 0"><button class="btn gh" onclick="fire(\'' +
+      window.reg(function () { window.csvTemplate(type); }) +
+      '\')">⬇ 先下载当前全量 CSV</button> ' +
+      '<span class="sm muted">用 Excel 改好、另存为 CSV(UTF-8)，再选回来</span></div>';
+    h += '<input type="file" id="impFile" accept=".csv,text/csv" style="font-size:12px;margin-bottom:8px">';
+    h += '<textarea id="impText" rows="4" placeholder="或直接粘贴 CSV 内容（首行为表头）"></textarea>';
+    h += '<div style="margin-top:12px">' +
+      '<button class="btn" style="background:#d9534f;border-color:#d9534f" onclick="fire(\'' +
+      window.reg(function () { runImport(); }) + '\')">覆盖导入</button> ' +
+      '<button class="btn gh" onclick="fire(\'' +
+      window.reg(function () { if (window.closeModal) window.closeModal(); }) + '\')">取消</button>' +
+      '</div>';
+    window.modal('导入 · ' + type, h, true);
+  }
+
+  function runImport() {
+    var box = document.getElementById('impText');
+    var file = document.getElementById('impFile');
+    if (box && !String(box.value || '').trim() && file && file.files && file.files[0]) {
+      var reader = new FileReader();
+      reader.onload = function () { box.value = reader.result; runImport(); };
+      reader.readAsText(file.files[0], 'utf-8');
+      return;
+    }
+    if (!window.doImport) { note('导入功能没加载出来，刷新一下页面。', true); return; }
+    window.doImport();
+    /* doImport 失败时会用「表头不匹配」之类的弹窗替换掉当前这个——那种情况下
+       #impText 已经不在 DOM 里了，不能关，否则把刚弹出来的原因也一起关掉。 */
+    setTimeout(function () {
+      if (document.getElementById('impText') && window.closeModal) window.closeModal();
+    }, 0);
   }
 
   function exportSheet(dataset) {
@@ -752,7 +943,9 @@
     if (nativeTbl) {
       window.tbl = function (id, cols, rows, options) {
         if (id === 'ds') {
-          cols = cols.map(function (col) {
+          /* 「下载模板」整列去掉：模板是给整表导入用的，而导入已经收进各底单的
+             详情页了。留着它只会把人往「下载 → 改 → 回导」那条老路上引。 */
+          cols = cols.filter(function (col) { return col.k !== 'a'; }).map(function (col) {
             if (col.k !== 'n') return col;
             return {
               k: col.k, t: col.t, cls: col.cls,
@@ -805,18 +998,13 @@
   }
 
   function hideImport(html) {
-    /* 导入改成 PMO / 管理员专用：底单现在在页面上直接改，普通人不该再碰整表覆盖——
-       那是「这张表从现在起以这份为准」，一次点错就把别人当天的填报全抹了。
-       权限位判定服务端也有（replace_dataset 要 PERM_IMPORT_EXPORT），这里只是别把
-       按钮摆在没权限的人面前，让他填完一屏才被拒。 */
-    if (FLAGS.importExport) return html;
+    /* 「数据导入」整块撤掉。八张底单里七张已经能在详情页逐行改，剩下月度累计支出
+       那一张的整表导入搬进了它自己的详情页——那里才看得见要覆盖的是哪张表、多少行。
+       留着这个通用入口的风险是选错底单类型：2026-09-17 出过一次，月度文件导进了
+       项目主数据。服务端的 PUT /api/datasets 照旧在，脚本和回退流程不受影响。 */
     var range = sectionRange(html, '数据导入');
     if (!range) return html;
-    return html.slice(0, range[0]) +
-      '<div class="sec"><h3>数据导入<span class="sp"></span></h3><div class="bd">' +
-      '<p class="sm muted">整表导入是 PMO / 管理员的通道。要改数据，点上面「底单载入情况」里的底单名，' +
-      '进去直接改——改一格存一格，不会碰到别人的行。</p></div></div>' +
-      html.slice(range[1]);
+    return html.slice(0, range[0]) + html.slice(range[1]);
   }
 
   function installStyles() {
@@ -852,7 +1040,13 @@
       '.gtbl td.gbad .gwhy{display:block;font-size:10px;color:#d9534f;padding:1px 6px 2px}' +
       '.gtbl tr.gdirtyrow td.gidx{color:#e8a33d;font-weight:700}' +
       '.gtbl tr.gbadrow td{background:#fdf3f3}' +
-      '.gtbl .gdel{padding:1px 7px;font-size:11px}' +
+      '.gtbl .gdel{padding:2px 10px;font-size:11px;background:#d9534f;border-color:#d9534f;color:#fff}' +
+      '.gtbl .gdel:hover{background:#c9302c;border-color:#c9302c}' +
+      '.gdelbox{border:1px solid #eef4fa;border-radius:4px;overflow:hidden;margin-top:10px}' +
+      '.gdelrow{display:flex;gap:10px;padding:5px 10px;font-size:12px;border-bottom:1px solid #f4f8fc}' +
+      '.gdelrow:last-child{border-bottom:0}' +
+      '.gdelrow span{flex:0 0 130px;color:#8a99a8}' +
+      '.gdelrow b{flex:1;color:#333;font-weight:600;word-break:break-all}' +
       '.gpage{display:flex;gap:6px;align-items:center;padding:8px 2px;font-size:12px;color:#666}' +
       '.glink{color:#1f5c99;cursor:pointer;text-decoration:underline}' +
       '.glink:hover{color:#d9534f}';
