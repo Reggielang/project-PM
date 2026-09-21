@@ -523,22 +523,22 @@
     return h + '</div>';
   }
 
+  function countText(dataset) {
+    var all = ((window.D || {})[dataset] || []).length;
+    var shown = visibleRows(dataset).length;
+    return '共 ' + shown + ' 行' + (G.q ? '（筛选自 ' + all + ' 行）' : '') +
+      '　可改 ' + (EDITABLE[dataset] || []).length + ' 列';
+  }
+
   function gridHtml(dataset) {
     var cols = colsOf(dataset);
     if (!cols.length) return '<div class="empty">这张底单还没有列定义，无法在页面上编辑。</div>';
-    var rows = visibleRows(dataset);
-    var pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-    if (G.page > pages) G.page = pages;
-    var shown = rows.slice((G.page - 1) * PAGE_SIZE, G.page * PAGE_SIZE);
-    var writable = (EDITABLE[dataset] || []).length;
 
     var h = '<div id="gridBox">';
     h += '<div class="gbar">' +
       '<button class="btn gh" onclick="fire(\'' + window.reg(closeSheet) + '\')">← 底单列表</button>' +
       '<input id="gq" placeholder="搜索本表…" value="' + esc(G.q) + '">' +
-      '<span class="sm muted">共 ' + rows.length + ' 行' +
-      (G.q ? '（筛选自 ' + ((window.D || {})[dataset] || []).length + ' 行）' : '') +
-      '　可改 ' + writable + ' 列</span>' +
+      '<span class="sm muted" id="gcount">' + countText(dataset) + '</span>' +
       '<span class="gsp"></span>' +
       (canCreate(dataset)
         ? '<button class="btn gh" onclick="fire(\'' + window.reg(function () { addRow(dataset); }) +
@@ -554,7 +554,24 @@
     if (canWrite()) h += saveBarHtml();
     else h += '<div class="hint">当前角色只读。编辑需要「填报任务 / 问题」权限。</div>';
 
-    h += '<div class="gwrap"><table class="gtbl"><thead><tr><th class="gidx">#</th>' +
+    /* 表格单独包一层：搜索、翻页只换这里面的内容，上面那条工具栏（搜索框自己就在
+       里面）原地不动。整块重建的话，中文输入法打到一半的拼音会跟着旧的 input 一起
+       消失——候选还没上屏，DOM 就没了，表现是「这个框打不了中文」。 */
+    h += '<div id="gridBody">' + bodyHtml(dataset) + '</div>';
+    h += '<div class="hint">灰底列不可改：主键、系统算出来的（使用率、团队人数、完成度），' +
+      '以及由别的底单顶掉的（项目支出来自月度投入）。' +
+      '保存会写入数据库，并把用到这份数据的其它页面一起刷新。</div>';
+    return h + '</div>';
+  }
+
+  function bodyHtml(dataset) {
+    var cols = colsOf(dataset);
+    var rows = visibleRows(dataset);
+    var pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+    if (G.page > pages) G.page = pages;
+    var shown = rows.slice((G.page - 1) * PAGE_SIZE, G.page * PAGE_SIZE);
+
+    var h = '<div class="gwrap"><table class="gtbl"><thead><tr><th class="gidx">#</th>' +
       cols.map(function (c) {
         return '<th class="' + (c.ro ? 'gro' : '') + '" title="' +
           esc(c.ro ? '只读列' : hintOf(c)) + '">' + esc(c.t) + (c.ro ? '' : ' ✎') + '</th>';
@@ -589,10 +606,7 @@
         pageBtn('下一页 ›', G.page + 1, pages) + pageBtn('末页 »', pages, pages) +
         '</div>';
     }
-    h += '<div class="hint">灰底列不可改：主键、系统算出来的（使用率、团队人数、完成度），' +
-      '以及由别的底单顶掉的（项目支出来自月度投入）。' +
-      '保存会写入数据库，并把用到这份数据的其它页面一起刷新。</div>';
-    return h + '</div>';
+    return h;
   }
 
   function hintOf(col) {
@@ -613,7 +627,7 @@
   function pageBtn(label, to, pages) {
     var on = to >= 1 && to <= pages && to !== G.page;
     return '<button class="btn gh"' + (on
-      ? ' onclick="fire(\'' + window.reg(function () { G.page = to; repaint(); }) + '\')"'
+      ? ' onclick="fire(\'' + window.reg(function () { G.page = to; repaintBody(); }) + '\')"'
       : ' disabled') + '>' + label + '</button>';
   }
 
@@ -652,6 +666,16 @@
     var box = document.getElementById('gridBox');
     if (!box) { if (window.render) window.render(); return; }
     box.outerHTML = gridHtml(G.sheet);
+  }
+
+  function repaintBody() {
+    /* 搜索和翻页只换表格，工具栏不动——搜索框必须原地留着，不然中文输入法打到
+       一半的拼音会跟着旧 input 一起没掉，表现就是「这个框输不了中文」。 */
+    var box = document.getElementById('gridBody');
+    if (!box) { repaint(); return; }
+    box.innerHTML = bodyHtml(G.sheet);
+    var counter = document.getElementById('gcount');
+    if (counter) counter.textContent = countText(G.sheet);
   }
 
   /* ---------- 8. 增删与导出 ---------- */
@@ -970,7 +994,7 @@
       window.pgData = function () {
         if (G.sheet) return gridHtml(G.sheet);
         var html = nativePgData.apply(this, arguments);
-        return hideImport(html);
+        return trimDataCenter(html);
       };
     }
   }
@@ -997,14 +1021,39 @@
     return null;
   }
 
-  function hideImport(html) {
-    /* 「数据导入」整块撤掉。八张底单里七张已经能在详情页逐行改，剩下月度累计支出
+  function dropSection(html, title) {
+    var range = sectionRange(html, title);
+    return range ? html.slice(0, range[0]) + html.slice(range[1]) : html;
+  }
+
+  function trimDataCenter(html) {
+    /* 「数据导入」整块撤掉：八张底单里七张已经能在详情页逐行改，剩下月度累计支出
        那一张的整表导入搬进了它自己的详情页——那里才看得见要覆盖的是哪张表、多少行。
        留着这个通用入口的风险是选错底单类型：2026-09-17 出过一次，月度文件导进了
-       项目主数据。服务端的 PUT /api/datasets 照旧在，脚本和回退流程不受影响。 */
-    var range = sectionRange(html, '数据导入');
-    if (!range) return html;
-    return html.slice(0, range[0]) + html.slice(range[1]);
+       项目主数据。服务端的 PUT /api/datasets 照旧在，脚本和回退流程不受影响。
+
+       「数据导出」也撤掉，它那三样东西都有更好的去处：
+       - 八个底单按钮走的是 toCSV()，表头是 code / name 这种内部字段名，**导出来回导不了**；
+         网格页的导出用中文表头加真 xlsx，还能带搜索筛选，严格更好。
+       - 「导出当前视图」在数据中心页导的就是项目主数据的可见行，和网格页重合。
+       - 「月度工作报告」和页头右上角那个按钮是**同一个函数** previewReport()，纯重复。 */
+    var out = dropSection(html, '数据导入');
+    out = dropSection(out, '数据导出');
+    // 两个都没了，装它们的两栏容器只剩个空壳，跟着收掉。
+    return out.replace(/<div class="grid2">\s*<\/div>/g, '');
+  }
+
+  function markMonthlyReport() {
+    /* 页头这个按钮点开的就是原来「数据导出」那一节里的「📄 月度工作报告
+       （预览 / 导出Word）」——同一个 previewReport()。那一节撤了，名字、图标和
+       下面那句说明都挪到这里：「导出月报」看不出点下去是先弹预览再决定导不导。 */
+    var button = document.getElementById('btnExp');
+    if (!button) return;
+    button.textContent = '📄 月度工作报告';
+    if (!button.title) {
+      button.title = '预览 / 导出 Word：含上月应完成与实际完成、本月完成、' +
+        '遗留未完成、下月计划、问题、风险、批示落实';
+    }
   }
 
   function installStyles() {
@@ -1060,15 +1109,33 @@
       var el = e && e.target;
       if (el && el.dataset && el.dataset.gk) onCellChange(el);
     });
+    /* 中文输入法在候选阶段也会一路抛 input 事件（e.isComposing = true）。
+       那时候去过滤没有意义——用户还没选词，框里是拼音字母；真正要紧的是别在这中间
+       动 DOM。搜索框现在不在重绘范围里了，这里再挡一道，同时给 180ms 防抖：
+       148 行的表格每敲一下都重排，手感是顿的。 */
+    var searchTimer = null;
     document.addEventListener('input', function (e) {
       var el = e && e.target;
-      if (el && el.id === 'gq') {
-        G.q = el.value;
+      if (!el || el.id !== 'gq') return;
+      if (e.isComposing) return;
+      var text = el.value;
+      if (searchTimer) clearTimeout(searchTimer);
+      searchTimer = setTimeout(function () {
+        searchTimer = null;
+        G.q = text;
         G.page = 1;
-        repaint();
-        var box = document.getElementById('gq');
-        if (box) { box.focus(); if (box.setSelectionRange) box.setSelectionRange(box.value.length, box.value.length); }
-      }
+        repaintBody();
+      }, 180);
+    });
+    /* 选完词上屏那一下，Chrome 的 compositionend 晚于 input，上面那次被 isComposing
+       挡掉了，这里补上——不然打完中文要再敲一个键才会筛选。 */
+    document.addEventListener('compositionend', function (e) {
+      var el = e && e.target;
+      if (!el || el.id !== 'gq') return;
+      if (searchTimer) clearTimeout(searchTimer);
+      G.q = el.value;
+      G.page = 1;
+      repaintBody();
     });
     /* 左侧导航点「数据中心」该回到底单列表，而不是停在上次那张网格。
        捕获阶段：boot() 给 .nv 绑的是 onclick，晚于这里。 */
@@ -1099,6 +1166,7 @@
     installStyles();
     installEvents();
     patchDataCenter();
+    markMonthlyReport();
   }
 
   PMB.init.tagRowKeys = tagRowKeys;

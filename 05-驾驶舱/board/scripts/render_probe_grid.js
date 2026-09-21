@@ -178,8 +178,13 @@ line('渲染成链接的底单', links.join('、') || '（一个都没有）');
 line('标了「只读」的底单', (center.match(/([^>]+)<\/a> <span class="sm muted">（只读）/g) || []).length + ' 张');
 line('还有「下载模板」列吗', center.indexOf('下载模板') >= 0 ? '有（不该）' : '没有 ✔');
 line('还有「数据导入」区块吗', center.indexOf('数据导入') >= 0 ? '有（不该）' : '没有 ✔');
-line('「数据导出」区块还在吗', center.indexOf('数据导出') >= 0 ? '在 ✔' : '被误伤了');
+line('还有「数据导出」区块吗', center.indexOf('数据导出') >= 0 ? '有（不该）' : '没有 ✔');
+line('空的两栏容器收掉了吗', center.indexOf('class="grid2"') >= 0 ? '没收（不该）' : '收了 ✔');
 line('还有旧的「项目主数据管理」吗', center.indexOf('项目主数据管理') >= 0 ? '有（不该）' : '没有 ✔');
+line('数据中心还剩什么', (center.match(/<h3>([^<]+)/g) || []).map((s) => s.slice(4)).join('、'));
+const expBtn = box.document.getElementById('btnExp');
+line('页头月报按钮', String(expBtn.textContent || '（没改）'));
+line('悬停说明', String(expBtn.title || '（没挂上）').slice(0, 40) + '…');
 
 console.log('\n=== 1b. 项目主数据网格：新增与删除的入口 ===');
 box.fire(/fire\('(r\d+)'\)/.exec(
