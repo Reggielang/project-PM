@@ -3062,6 +3062,8 @@ test('数据中心不再出现系统操作日志那一节', () => {
 const GRID_IMPMAP = {
   '科室编制底单': { key: 'depts', m: { '科室': 'dept', '主任': 'director', '总人数': 'n' } },
   '月度累计支出底单': { key: 'monthly', m: { '项目代码': 'code', '月份(YYYY-MM)': 'ym', '本月投入(万元)': 'amt' } },
+  '问题闭环底单': { key: 'issues', m: { '问题描述': 'desc', '提出月(YYYY-MM)': 'raiseYm',
+                                  '目标闭环月(YYYY-MM)': 'targetYm', '完成进度%': 'prog' } },
 };
 
 function withGrid(env, opts) {
@@ -3120,6 +3122,11 @@ function deptEnv(extra) {
   data.rowKeys = { depts: ['d-三室', 'd-一室', 'd-二室'] };
   data.rowVersions = { depts: [7, 8, 9] };
   data.editableFields = { depts: ['director', 'n'] };
+  /* 与服务端 FIELD_RULES 同一份表，随 __BRIDGE__ 下发。 */
+  data.fieldRules = {
+    n: { kind: 'int', min: 0, max: 100000 },
+    director: { kind: 'text', max: 500 },
+  };
   data.deletableDatasets = [];
   Object.assign(data.bootstrap.flags, extra || {});
   return makeEnv(data);
@@ -3135,23 +3142,101 @@ test('行的身份钉在行对象上，排过序也认得出自己是库里的�
     '排序只换位置，row_key 跟着行对象走');
 });
 
-test('改一格提交的是这一行自己的 row_key 和版本号，不是它现在排第几', () => {
+test('改一格不会立刻写库，改动先攒着', () => {
+  /* 自动保存等于没有「我还没想好」这个状态：删掉一个字就落库，也没有反悔的地方。 */
+  const env = deptEnv();
+  const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
+  openGrid(s, '科室编制底单');
+  onGridChange(s, cell('depts', 'd-一室', 'n', '25'));
+  s.__runTimers();          // 就算有定时器也不该提交
+  assert.strictEqual(env.calls.filter((c) => c.url === '/api/edits').length, 0, '不该提交');
+  const row = s.D.depts.filter((r) => r.__rk === 'd-一室')[0];
+  assert.strictEqual(row.n, 20, '也不该先改内存——没保存的东西不能影响别的页面');
+  assert.ok(s.pgData().indexOf('1 处改动未保存') >= 0, '状态条要说清楚还有几处没存');
+});
+
+test('点保存才提交，带的是这一行自己的 row_key 和版本号，不是它现在排第几', () => {
   const env = deptEnv();
   const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
   openGrid(s, '科室编制底单');
   // 排序后第一行是「一室」，它在库里的 key 是 d-一室、版本号 8（不是下标 0 对应的 7）。
   onGridChange(s, cell('depts', 'd-一室', 'n', '25'));
-  s.__runTimers();
+  saveNow(s);
   const posted = env.calls.filter((c) => c.url === '/api/edits');
-  assert.strictEqual(posted.length, 1, '防抖窗口过了应该提交一次：' + JSON.stringify(env.calls));
+  assert.strictEqual(posted.length, 1, '点了保存才发一次：' + JSON.stringify(env.calls));
   assert.deepStrictEqual(posted[0].body.changes, [
     { dataset: 'depts', rowKey: 'd-一室', patch: { n: 25 }, version: 8 },
   ]);
+  assert.strictEqual(posted[0].body.withPayload, true, '要请服务端把重算后的整份数据带回来');
+});
+
+test('值填得不对当场标红，并且按不下保存', () => {
+  const env = deptEnv();
+  const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
+  openGrid(s, '科室编制底单');
+  onGridChange(s, cell('depts', 'd-一室', 'n', '一百个人'));
+  const html = s.pgData();
+  assert.ok(html.indexOf('要填数字') >= 0, '格子上要写明哪里不对：' + html.slice(0, 300));
+  assert.ok(html.indexOf('1 处填得不对') >= 0, '状态条要拦住');
+  assert.strictEqual(/fire\('(r\d+)'\)">保存/.exec(html), null, '保存按钮必须是禁用的');
+  assert.strictEqual(env.calls.filter((c) => c.url === '/api/edits').length, 0);
+});
+
+test('改回原值等于没改：撤下待保存，也不记一条「20 → 20」', () => {
+  const env = deptEnv();
+  const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
+  openGrid(s, '科室编制底单');
+  onGridChange(s, cell('depts', 'd-一室', 'n', '25'));
+  assert.ok(s.pgData().indexOf('1 处改动未保存') >= 0);
+  onGridChange(s, cell('depts', 'd-一室', 'n', '20'));
+  assert.ok(s.pgData().indexOf('改动会先攒着') >= 0, '回到「没有改动」的状态');
+});
+
+test('保存成功后，用服务端重算过的那份数据把全站刷一遍', () => {
+  /* 改一笔月度投入会连带项目年度支出、成本页 KPI。只把改过的格子写回内存的话，
+     别的页面停在改动之前——这正是「保存了但别处没变」的来源。 */
+  const env = deptEnv();
+  const s = withGrid(env, { D: { depts: DEPT_ROWS(), projects: [{ code: 'AA-1', yrS: 10 }] } });
+  openGrid(s, '科室编制底单');
+  env.sandbox.fetch = (url, options) => {
+    env.calls.push({ url, body: options && options.body ? JSON.parse(options.body) : null });
+    return Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({
+        saved: 1,
+        payload: {
+          data: {
+            depts: [{ dept: '化学研究一室', director: '甲', n: 25 }],
+            projects: [{ code: 'AA-1', yrS: 110 }],
+          },
+          rowKeys: { depts: ['d-一室'], projects: ['AA-1'] },
+          rowVersions: { depts: [9], projects: [2] },
+        },
+      }),
+    });
+  };
+  onGridChange(s, cell('depts', 'd-一室', 'n', '25'));
+  saveNow(s);
+  return tick().then(() => {
+    assert.strictEqual(s.D.projects[0].yrS, 110, '别的表也要跟着换成重算后的值');
+    assert.deepStrictEqual(s.D.depts.map((r) => r.n), [25]);
+    assert.strictEqual(s.D.depts[0].__rk, 'd-一室', '换完还要重新钉 row_key');
+    assert.deepStrictEqual(s.__PMB__.ROW_VERSIONS.depts, [9], '版本号也要跟着服务端走');
+    assert.ok(s.pgData().indexOf('改动会先攒着') >= 0, '存完就没有待保存的东西了');
+  });
 });
 
 /* change 事件在假 DOM 里没有真正的派发，直接调那个委托监听器。 */
 function onGridChange(s, el) {
   s.__fireWith('change', { target: el });
+}
+
+/* 点一下「保存」。按钮是每次渲染现挂的，所以先取一次最新 HTML 再取它的 reg id。 */
+function saveNow(s) {
+  const html = s.pgData();
+  const hit = /fire\('(r\d+)'\)">保存/.exec(html);
+  assert.ok(hit, '保存按钮应该是可点的：' + html.slice(0, 400));
+  s.fire(hit[1]);
 }
 
 test('不在服务端白名单里的列渲染成只读，不给输入框', () => {
@@ -3165,7 +3250,8 @@ test('不在服务端白名单里的列渲染成只读，不给输入框', () =>
   assert.ok(html.indexOf('可改 2 列') >= 0, '表头上要说清能改几列：' + html.slice(0, 400));
 });
 
-test('保存失败要把屏幕上的值退回去，不能库里旧值、页面新值', async () => {
+test('保存失败时改动要留着，不能连人刚填的一屏一起清掉', async () => {
+  /* 整批是一个事务，一行冲突等于一行都没写。清空待保存等于让他重填一遍。 */
   const env = deptEnv();
   const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
   openGrid(s, '科室编制底单');
@@ -3173,53 +3259,120 @@ test('保存失败要把屏幕上的值退回去，不能库里旧值、页面�
     ok: false, status: 409,
     json: () => Promise.resolve({ detail: '这一行在你打开之后已被其他人修改，请刷新页面后重新填写。' }),
   });
-  const row = s.D.depts.filter((r) => r.__rk === 'd-一室')[0];
   onGridChange(s, cell('depts', 'd-一室', 'n', '25'));
-  assert.strictEqual(row.n, 25, '先乐观更新：别的页面读的是同一份 D');
-  s.__runTimers();
+  onGridChange(s, cell('depts', 'd-二室', 'director', '新主任'));
+  saveNow(s);
   await tick();
-  assert.strictEqual(row.n, 20, '提交失败就得退回库里的值');
+  const html = s.pgData();
+  assert.ok(html.indexOf('2 处改动未保存') >= 0, '改动还在，可以改完再存一次：' + html.slice(0, 300));
+  assert.strictEqual(s.D.depts.filter((r) => r.__rk === 'd-一室')[0].n, 20,
+    '库里没写成功，内存也不能留下新值');
+  assert.ok(html.indexOf('gbadrow') >= 0, '被拒的行要标红');
 });
 
-test('等服务端回话的工夫里又改了同一格：失败回滚不能把新值盖掉', async () => {
-  /* 窗口很小但是真的：提交发出去了，人接着又改了这一格，然后第一批回 409。
-     无脑回滚的话，库里最后是第二次的新值、屏幕上是第一次之前的老值——
-     两边都不对，而且没有任何提示。 */
+test('保存进行中，保存按钮按不动，不会发出第二份', async () => {
   const env = deptEnv();
   const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
   openGrid(s, '科室编制底单');
-  let reject = null;
-  env.sandbox.fetch = () => new Promise((resolve) => { reject = resolve; });
-  const row = s.D.depts.filter((r) => r.__rk === 'd-一室')[0];
+  let finish = null;
+  env.sandbox.fetch = (url, options) => {
+    env.calls.push({ url, body: options && options.body ? JSON.parse(options.body) : null });
+    return new Promise((resolve) => { finish = resolve; });
+  };
   onGridChange(s, cell('depts', 'd-一室', 'n', '25'));
-  s.__runTimers();                                   // 第一批发出去了，还没回
-  onGridChange(s, cell('depts', 'd-一室', 'n', '30'));  // 人又改了一次
-  assert.strictEqual(row.n, 30);
-  reject({ ok: false, status: 409, json: () => Promise.resolve({ detail: '已被其他人修改' }) });
+  saveNow(s);
+  const html = s.pgData();
+  assert.ok(html.indexOf('正在保存') >= 0, '状态条要显示进行中：' + html.slice(0, 260));
+  assert.strictEqual(/fire\('(r\d+)'\)">保存/.exec(html), null, '这期间按钮必须是禁用的');
+  finish({ ok: true, json: () => Promise.resolve({ saved: 1 }) });
   await tick();
-  assert.strictEqual(row.n, 30, '第二次的新值还排在队里，不能被第一批的回滚盖掉');
+  assert.strictEqual(env.calls.filter((c) => c.url === '/api/edits').length, 1, '只发一份');
 });
 
-test('值没真变就不提交，也不记一条「甲 → 甲」的日志', () => {
+test('可写的月份列给的是下拉，不是让人随手敲的文本框', () => {
+  /* 格式错一个字符，这条问题就挂不到任何月份上，月报窗口里看不见它。 */
+  const data = clone(BASE);
+  data.rowKeys = { issues: ['#0', '#1'] };
+  data.rowVersions = { issues: [1, 1] };
+  data.editableFields = { issues: ['desc', 'raiseYm', 'targetYm', 'prog'] };
+  data.fieldRules = {
+    raiseYm: { kind: 'month' }, targetYm: { kind: 'month' },
+    prog: { kind: 'num', min: 0, max: 100 }, desc: { kind: 'text', max: 2000 },
+  };
+  data.deletableDatasets = [];
+  const env = makeEnv(data);
+  const s = withGrid(env, {
+    D: {
+      issues: [{ desc: '甲', raiseYm: '2026-07', targetYm: '2026-09', prog: 50 },
+               { desc: '乙', raiseYm: '2026-08', targetYm: '', prog: 0 }],
+    },
+  });
+  const html = openGrid(s, '问题闭环底单');
+  const cellAt = /data-gk="targetYm"[\s\S]*?<\/select>/.exec(html);
+  assert.ok(cellAt, '目标闭环月应该渲染成 select：' + html.slice(0, 400));
+  const opts = cellAt[0];
+  assert.ok(opts.indexOf('2026-09') >= 0 && opts.indexOf('2026-07') >= 0, '数据里已有的月份要在');
+  assert.ok(opts.indexOf('2026-01') >= 0 && opts.indexOf('2026-12') >= 0,
+    '本年度 12 个月都要给，新一年的第一条问题也得有地方填');
+  assert.ok(html.indexOf('选月份（YYYY-MM）') >= 0, '列头要写明格式');
+});
+
+test('月份是主键的那半边不给输入框', () => {
+  const data = clone(BASE);
+  data.rowKeys = { monthly: ['AA-1|2026-07', 'AA-1|2026-08'] };
+  data.rowVersions = { monthly: [1, 1] };
+  data.editableFields = { monthly: ['amt'] };
+  data.fieldRules = { amt: { kind: 'num', min: -1000000, max: 1000000 }, ym: { kind: 'month' } };
+  data.deletableDatasets = [];
+  const s = withGrid(makeEnv(data), {
+    D: { monthly: [{ code: 'AA-1', ym: '2026-07', amt: 1 }, { code: 'AA-1', ym: '2026-08', amt: 2 }] },
+  });
+  const html = openGrid(s, '月度累计支出底单');
+  assert.ok(html.indexOf('data-gk="amt"') >= 0, '本月投入可改');
+  assert.strictEqual(html.indexOf('data-gk="ym"'), -1, '月份是主键，改了等于换一行');
+});
+
+test('未保存就想切页，先问一句', () => {
   const env = deptEnv();
   const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
   openGrid(s, '科室编制底单');
-  onGridChange(s, cell('depts', 'd-一室', 'director', '乙'));
-  s.__runTimers();
-  assert.strictEqual(env.calls.filter((c) => c.url === '/api/edits').length, 0);
+  onGridChange(s, cell('depts', 'd-一室', 'n', '25'));
+  let asked = '';
+  s.confirm = (text) => { asked = text; return false; };
+  s.__fireWith('click', {
+    target: { closest: (sel) => (sel === '#nav .nv' ? { tagName: 'DIV' } : null) },
+    stopPropagation() {}, preventDefault() {},
+  });
+  assert.ok(asked.indexOf('1 处改动没保存') >= 0, '要说清楚会丢什么：' + asked);
+  assert.ok(s.pgData().indexOf('1 处改动未保存') >= 0, '答「否」就留在原地，改动还在');
 });
 
-test('连着改几格合成一次请求，一行一条 change', () => {
+test('放弃修改会把攒着的改动全扔掉', () => {
+  const env = deptEnv();
+  const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
+  openGrid(s, '科室编制底单');
+  onGridChange(s, cell('depts', 'd-一室', 'n', '25'));
+  onGridChange(s, cell('depts', 'd-二室', 'director', '新主任'));
+  s.confirm = () => true;
+  const hit = /fire\('(r\d+)'\)">放弃修改/.exec(s.pgData());
+  assert.ok(hit, '有改动时「放弃修改」应该可点');
+  s.fire(hit[1]);
+  assert.ok(s.pgData().indexOf('改动会先攒着') >= 0, '回到没有改动的状态');
+  assert.strictEqual(env.calls.filter((c) => c.url === '/api/edits').length, 0, '放弃不该发请求');
+});
+
+test('改了几格点一次保存，一行一条 change，同一行的几格并成一个 patch', () => {
   const env = deptEnv();
   const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
   openGrid(s, '科室编制底单');
   onGridChange(s, cell('depts', 'd-一室', 'director', '丁'));
   onGridChange(s, cell('depts', 'd-一室', 'n', '21'));
   onGridChange(s, cell('depts', 'd-二室', 'n', '31'));
-  s.__runTimers();
+  assert.ok(s.pgData().indexOf('3 处改动未保存（2 行）') >= 0, '按格数和行数分别报');
+  saveNow(s);
   const posted = env.calls.filter((c) => c.url === '/api/edits');
-  assert.strictEqual(posted.length, 1, '防抖：三格一次请求');
-  assert.strictEqual(posted[0].body.changes.length, 2, '两行，同一行的两格并成一个 patch');
+  assert.strictEqual(posted.length, 1, '一次请求');
+  assert.strictEqual(posted[0].body.changes.length, 2, '两行');
   const first = posted[0].body.changes.filter((c) => c.rowKey === 'd-一室')[0];
   assert.deepStrictEqual(first.patch, { director: '丁', n: 21 });
 });

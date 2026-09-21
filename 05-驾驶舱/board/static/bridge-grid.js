@@ -1,15 +1,19 @@
 /* 驾驶舱桥接层 · 底单详情页（类 Excel 网格）
  *
  * 数据中心那张「底单载入情况」表，每一行的底单名点进去就是这张底单的全量网格：
- * 可写的格子直接改，离开格子就提交，不再走「下载模板 → Excel 改 → 回导」那一圈。
+ * 可写的格子直接改，改完点「保存」一次性写库。
  *
- * 三条边界，都是故意的：
- * 1. **哪些列能改由服务端说了算**（__BRIDGE__.editableFields，就是后端的 EDITABLE_FIELDS）。
- *    前端再抄一份的话两边迟早对不上——用户改了半天，提交时才被 422 顶回来。
- * 2. **行的身份靠 __rk，不靠下标**。sortDepts 会原地 sort D.depts，多选筛选会换掉行集合，
- *    按下标去 ROW_KEYS 里取，改的就是另一行了。
- * 3. **不走 EDITS / localStorage**，直接 POST /api/edits。EDITS 那条路是为 V6 单机版的
- *    覆盖层模型留的，网格没有这个历史包袱，多绕一层只会多一处能对不上的地方。
+ * 五条边界，都是故意的：
+ * 1. **改了不自动存**。逐格自动提交等于没有「我还没想好」这个状态——删掉一个字
+ *    就立刻落库，也没有反悔的地方。改动先攒着，标黄，点保存才写。
+ * 2. **哪些列能改由服务端说了算**（__BRIDGE__.editableFields，就是后端的 EDITABLE_FIELDS）。
+ * 3. **值的格式也由服务端说了算**（__BRIDGE__.fieldRules，就是后端的 FIELD_RULES）。
+ *    前端照着同一份表当场标错，不另写一套——两套规则迟早对不上，那时候页面说
+ *    「可以」、保存说「不行」，人只能一个个格子试。
+ * 4. **行的身份靠 __rk，不靠下标**。sortDepts 会原地 sort D.depts，多选筛选会换掉
+ *    行集合，按下标去 ROW_KEYS 里取，改的就是另一行了。
+ * 5. **保存后整份数据重新拉一遍**。改一笔月度投入会连带项目年度支出、成本页 KPI、
+ *    年度目标达成汇总；只更新改过的那一格，别的页面就停在改动之前。
  */
 (function (PMB) {
   'use strict';
@@ -21,6 +25,7 @@
   var ROW_VERSIONS = PMB.ROW_VERSIONS || {};
   var EDITABLE = B.editableFields || {};
   var DELETABLE = B.deletableDatasets || [];
+  var RULES = B.fieldRules || {};
 
   /* projects 有自己的新建/删除流程（bridge-projects.js 的「新建项目」），
      网格里再开一个入口，两条路写同一张表，谁也说不清该走哪条。 */
@@ -29,13 +34,18 @@
   var PAGE_SIZE = 50;
   var G = { sheet: '', page: 1, q: '' };
 
-  var queue = {};        // 待提交：'dataset\u0000rowKey' → { dataset, rowKey, patch }
-  var timer = null;
-  var badRows = {};      // 提交失败的行，画红边：'dataset\u0000rowKey' → 原因
+  /* 攒着还没保存的改动：'dataset\u0000rowKey' → { dataset, rowKey, patch, before, cols } */
+  var pending = {};
+  /* 填得不对的格子：'dataset\u0000rowKey\u0000field' → 理由 */
+  var errors = {};
+  /* 上一次保存被服务端拒掉的行，画红边 */
+  var badRows = {};
+  var saving = false;
 
-  function $(sel) { return document.querySelector(sel); }
   function esc(v) { return window.esc ? window.esc(v) : String(v == null ? '' : v); }
   function qid(dataset, rowKey) { return dataset + '\u0000' + rowKey; }
+  function cid(dataset, rowKey, field) { return dataset + '\u0000' + rowKey + '\u0000' + field; }
+  function count(obj) { return Object.keys(obj).length; }
 
   /* ---------- 1. 行身份 ---------- */
 
@@ -70,14 +80,84 @@
     return (i >= 0 && i < list.length) ? list[i] : null;
   }
 
-  function bumpVersion(dataset, rowKey) {
-    /* 自己刚写成功的那一版要记下来，否则同一格连改两下，第二下撞上自己造成的 409。 */
-    var i = (ROW_KEYS[dataset] || []).indexOf(rowKey);
-    var list = ROW_VERSIONS[dataset];
-    if (i >= 0 && list && i < list.length) list[i] += 1;
+  function rowOf(dataset, rowKey) {
+    var rows = (window.D || {})[dataset] || [];
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i] && rows[i].__rk === rowKey) return rows[i];
+    }
+    return null;
   }
 
-  /* ---------- 2. 列定义 ---------- */
+  /* ---------- 2. 值的校验：与服务端 datasets.field_error 同构 ---------- */
+
+  var DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  var MONTH_RE = /^\d{4}-\d{2}$/;
+  var MULTI_SEP = '、';
+
+  /* '数据集.字段' 优先，再退回 '字段'——同名字段在不同底单里值域不一样：
+     status 在年度目标是「已完成/滞后…」，在问题闭环是「进行中/已闭环」。 */
+  function ruleFor(dataset, field) {
+    return RULES[dataset + '.' + field] || RULES[field] || { kind: 'text', max: 500 };
+  }
+
+  function realDate(text, withDay) {
+    var y = +text.slice(0, 4), m = +text.slice(5, 7), d = withDay ? +text.slice(8, 10) : 1;
+    if (m < 1 || m > 12 || d < 1) return false;
+    var probe = new Date(y, m - 1, d);
+    return probe.getFullYear() === y && probe.getMonth() === m - 1 && probe.getDate() === d;
+  }
+
+  function valueError(dataset, field, value) {
+    var rule = ruleFor(dataset, field);
+    var kind = rule.kind;
+    // 空值一律放行：清空一个格子是正常操作（撤销完成日、删掉备注）。
+    if (value == null || value === '') return '';
+
+    if (kind === 'enum') {
+      if (typeof value !== 'string') return '要从给定的选项里选';
+      var allowed = rule.values || [];
+      var parts = rule.multi ? value.split(MULTI_SEP) : [value];
+      var outside = [];
+      for (var p = 0; p < parts.length; p++) {
+        var one = parts[p].replace(/^\s+|\s+$/g, '');
+        if (one && allowed.indexOf(one) < 0) outside.push(one);
+      }
+      return outside.length
+        ? '「' + outside.join(MULTI_SEP) + '」不在可选范围内（' + allowed.join(MULTI_SEP) + '）'
+        : '';
+    }
+
+    if (kind === 'num' || kind === 'int') {
+      if (typeof value !== 'number' || isNaN(value)) return '要填数字';
+      if (kind === 'int' && Math.floor(value) !== value) return '要填整数';
+      if ('min' in rule && value < rule.min) return '不能小于 ' + rule.min;
+      if ('max' in rule && value > rule.max) return '不能大于 ' + rule.max;
+      return '';
+    }
+    if (kind === 'date' || kind === 'month') {
+      if (typeof value !== 'string') return '日期要填文本';
+      var withDay = kind === 'date';
+      if (!(withDay ? DATE_RE : MONTH_RE).test(value)) {
+        return '格式要写成 ' + (withDay ? 'YYYY-MM-DD' : 'YYYY-MM');
+      }
+      // 格式对不代表日子存在：2026-13-45 匹配得上正则。
+      return realDate(value, withDay) ? '' : '不是一个真实存在的日期';
+    }
+    if (kind === 'list') {
+      if (!Array.isArray(value)) return '要填一组人名';
+      var total = 0;
+      for (var i = 0; i < value.length; i++) {
+        if (typeof value[i] !== 'string') return '人名要是文本';
+        total += value[i].length;
+      }
+      return total > 500 ? '整体不能超过 500 字' : '';
+    }
+    if (typeof value !== 'string') return '要填文本';
+    var max = rule.max || 500;
+    return value.length > max ? '不能超过 ' + max + ' 字' : '';
+  }
+
+  /* ---------- 3. 列定义 ---------- */
 
   /* 列名、列序、字段名全部取自 IMPMAP——它同时也是导出表头，
      这样「网格里看到的」「导出的」「能回导的」三者永远是同一套列。 */
@@ -95,26 +175,15 @@
     return cfg ? cfg.key : '';
   }
 
-  /* 显式类型：能确定的就写死，写不准的留给下面的采样。
-     键是 '数据集.字段'，取不到再退回 '字段'。 */
+  /* 引用类字段的下拉：选项是活的（项目号、科室、人名随底单变），
+     由看板的 optsFor() 现算。值域固定的那些不在这儿——它们走 ENUM_RULES。 */
   var SPEC = {
-    'projects.start': { ty: 'date' },
-    'goals.planFirst': { ty: 'date' },
-    'goals.planLast': { ty: 'date' },
-    'goals.fin': { ty: 'date' },
-    /* tasks 的这三列历史上填过「已完成」「延至三季度」这类文字，不是纯日期，
-       用 date 控件会把存量值显示成空白，看起来像数据丢了。 */
-    'tasks.plan': {}, 'tasks.latest': {}, 'tasks.fin': {},
-    'projects.big': { o: ['', '制剂', '原料药'] },
-    'projects.sub': { o: ['SUB'] },
-    'projects.stage': { o: ['STAGE'] },
-    'projects.tech': { li: 1 }, 'projects.qa': { li: 1 }, 'projects.pharm': { li: 1 },
     code: { o: ['CODE'] },
     dept: { o: ['DEPT'] }, respDept: { o: ['DEPT'] },
     owner: { o: ['OWNER'] }, resp: { o: ['OWNER'] }, director: { o: ['OWNER'] }
   };
 
-  /* 低基数字段：选项直接从当前数据里采，比写死一份枚举更不容易过时。 */
+  /* 还没锁值域的低基数字段：选项从数据里采。锁了的走值域，见 colsOf。 */
   var SAMPLED = { status: 1, ontime: 1, cat: 1, prio: 1, level: 1, type: 1,
                   inKpi: 1, group: 1, pos: 1, ms: 1, mkt: 1, yrBelong: 1 };
 
@@ -131,6 +200,22 @@
     return out.length ? [''].concat(out.sort()) : null;
   }
 
+  function monthOpts(dataset, field) {
+    /* 月份不是随手写的文本：格式错一个字符，这笔钱就挂不到任何月份上，
+       成本页和月报都看不见它。给下拉——数据里已有的月份，加上本年度 12 个月
+       （新一年的第一笔投入总得有地方填）。 */
+    var rows = (window.D || {})[dataset] || [];
+    var seen = {};
+    rows.forEach(function (row) {
+      var v = String((row && row[field]) || '').trim();
+      if (MONTH_RE.test(v)) seen[v] = 1;
+    });
+    var year = String((window.S && window.S.asOf) || '').slice(0, 4) ||
+      String(new Date().getFullYear());
+    for (var m = 1; m <= 12; m++) seen[year + '-' + (m < 10 ? '0' : '') + m] = 1;
+    return [''].concat(Object.keys(seen).sort());
+  }
+
   function colsOf(dataset) {
     var cfg = (window.IMPMAP || {})[typeOf(dataset)];
     if (!cfg) return [];
@@ -138,12 +223,20 @@
     return Object.keys(cfg.m).map(function (label) {
       var k = cfg.m[label];
       var spec = SPEC[dataset + '.' + k] || SPEC[k] || {};
-      var col = { k: k, t: label, ro: writable.indexOf(k) < 0 };
+      var rule = ruleFor(dataset, k);
+      var col = { k: k, t: label, ro: writable.indexOf(k) < 0, kind: rule.kind, rule: rule };
       if (spec.o) col.o = spec.o;
-      if (spec.ty) col.ty = spec.ty;
-      if (spec.li) col.li = 1;
-      if (!col.o && (window.NUMF || {})[k]) col.ty = 'number';
-      if (!col.o && !col.ty && !col.li && SAMPLED[k]) {
+      if (rule.kind === 'enum') {
+        /* 值域锁住了，就照值域给下拉，不再从数据里采样——采样只能给出「已经有人填过的」，
+           新值域项（比如风险等级三个值库里全是空的）永远选不到。
+           多选的那几列（项目阶段、申报市场、项目来源）存的是顿号分隔的组合，
+           下拉给不了任意组合，留文本框，靠校验拆开逐项挡。 */
+        if (!rule.multi) col.o = ['' ].concat(rule.values || []);
+      } else if (rule.kind === 'list') col.li = 1;
+      else if (rule.kind === 'date') col.ty = 'date';
+      else if (rule.kind === 'month' && !col.o) col.o = monthOpts(dataset, k);
+      else if (rule.kind === 'num' || rule.kind === 'int') col.ty = 'number';
+      if (!col.o && !col.ty && !col.li && rule.kind !== 'enum' && SAMPLED[k]) {
         var opts = sampleOpts(dataset, k);
         if (opts) col.o = opts;
       }
@@ -151,7 +244,15 @@
     });
   }
 
-  /* ---------- 3. 单元格 ---------- */
+  function colOf(dataset, field) {
+    var list = colsOf(dataset);
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].k === field) return list[i];
+    }
+    return null;
+  }
+
+  /* ---------- 4. 单元格 ---------- */
 
   function show(v, col) {
     if (col.li) return (v || []).join('、');
@@ -169,115 +270,207 @@
     }).join('');
   }
 
-  function cellHtml(dataset, row, col) {
-    var v = row[col.k];
-    if (col.ro || !row.__rk || !canWrite()) {
-      return '<td class="gro" title="' + esc(col.ro ? '这一列不可改' : '这一行不可改') + '">' +
-        esc(show(v, col)) + '</td>';
-    }
-    var at = ' data-gd="' + esc(dataset) + '" data-grk="' + esc(row.__rk) + '" data-gk="' + esc(col.k) + '"';
-    if (col.o) {
-      return '<td class="ged"><select' + at + '>' + optionsFor(col, v) + '</select></td>';
-    }
-    return '<td class="ged"><input' + at + (col.ty ? ' type="' + col.ty + '"' : '') +
-      ' value="' + esc(show(v, col)) + '"></td>';
-  }
-
   function canWrite() {
     return !!(window.canEdit && window.canEdit());
   }
 
-  /* ---------- 4. 改动入队与提交 ---------- */
+  function cellHtml(dataset, row, col) {
+    var rk = row.__rk;
+    var held = rk ? pending[qid(dataset, rk)] : null;
+    // 攒着的改动要画出来：重画（翻页、搜索、改完再回来）之后还得看得见自己改了什么。
+    var v = (held && Object.prototype.hasOwnProperty.call(held.patch, col.k))
+      ? held.patch[col.k] : row[col.k];
+
+    if (col.ro || !rk || !canWrite()) {
+      return '<td class="gro" title="' + esc(col.ro ? '这一列不可改' : '这一行不可改') + '">' +
+        esc(show(v, col)) + '</td>';
+    }
+    var wrong = errors[cid(dataset, rk, col.k)];
+    var dirty = held && Object.prototype.hasOwnProperty.call(held.patch, col.k);
+    var cls = wrong ? ' gbad' : (dirty ? ' gdirty' : '');
+    var at = ' data-gd="' + esc(dataset) + '" data-grk="' + esc(rk) + '" data-gk="' + esc(col.k) + '"' +
+      ' class="' + (wrong ? 'gbad' : (dirty ? 'gdirty' : '')) + '"' +
+      (wrong ? ' title="' + esc(wrong) + '"' : '');
+    var body = col.o
+      ? '<select' + at + '>' + optionsFor(col, v) + '</select>'
+      : '<input' + at + (col.ty ? ' type="' + col.ty + '"' : '') +
+        ' value="' + esc(show(v, col)) + '">';
+    return '<td class="ged' + cls + '">' + body +
+      (wrong ? '<span class="gwhy">' + esc(wrong) + '</span>' : '') + '</td>';
+  }
+
+  /* ---------- 5. 收改动（只攒，不提交） ---------- */
 
   function coerce(col, raw) {
     if (col.li) {
       return String(raw || '').split(/[、,，;；]/).map(function (x) { return x.trim(); })
         .filter(Boolean);
     }
-    if (col.ty === 'number') return raw === '' ? null : window.num(raw);
-    return String(raw == null ? '' : raw).trim();
-  }
-
-  function rowOf(dataset, rowKey) {
-    var rows = (window.D || {})[dataset] || [];
-    for (var i = 0; i < rows.length; i++) {
-      if (rows[i] && rows[i].__rk === rowKey) return rows[i];
+    if (col.ty === 'number') {
+      var text = String(raw == null ? '' : raw).trim();
+      if (text === '') return null;
+      var n = Number(text);
+      // 不能退回 null：那样「填了字母」会被当成「清空」静默存下去。
+      return isNaN(n) ? text : n;
     }
-    return null;
+    return String(raw == null ? '' : raw).trim();
   }
 
   function onCellChange(el) {
     var dataset = el.dataset.gd, rowKey = el.dataset.grk, field = el.dataset.gk;
-    var col = colsOf(dataset).filter(function (c) { return c.k === field; })[0];
+    var col = colOf(dataset, field);
     var row = rowOf(dataset, rowKey);
     if (!col || !row) return;
 
     var next = coerce(col, el.value);
-    var before = row[field];
-    if (window.logRaw && window.logRaw(before, col.li) === window.logRaw(next, col.li)) {
-      el.classList.remove('gdirty');
-      return;      // 点进去又点出来，没真改，不提交也不记日志
+    var id = qid(dataset, rowKey);
+    var errId = cid(dataset, rowKey, field);
+    var held = pending[id];
+    var origin = (held && Object.prototype.hasOwnProperty.call(held.before, field))
+      ? held.before[field] : row[field];
+
+    var same = window.logRaw
+      ? window.logRaw(origin, col.li) === window.logRaw(next, col.li)
+      : String(origin) === String(next);
+
+    if (same) {
+      // 改回原样等于没改：把这一格从待保存里撤下来，别留一条「甲 → 甲」。
+      delete errors[errId];
+      if (held) {
+        delete held.patch[field];
+        delete held.before[field];
+        delete held.cols[field];
+        if (!count(held.patch)) delete pending[id];
+      }
+      paintCell(el, '');
+      refreshBar();
+      return;
     }
 
-    /* 先写进内存再提交：别的页面（成本、进度）读的是同一个 D，
-       等服务端回来再改的话，中间切页看到的还是旧值。提交失败会在下面回滚。 */
-    row[field] = next;
-    el.classList.add('gdirty');
+    var wrong = valueError(dataset, field, next);
+    if (wrong) errors[errId] = wrong; else delete errors[errId];
 
-    var id = qid(dataset, rowKey);
-    var item = queue[id] || (queue[id] = { dataset: dataset, rowKey: rowKey, patch: {}, before: {}, cols: {} });
-    if (!(field in item.before)) item.before[field] = before;
-    item.patch[field] = next;
-    item.cols[field] = col;
+    held = pending[id] || (pending[id] = { dataset: dataset, rowKey: rowKey,
+                                           patch: {}, before: {}, cols: {} });
+    if (!Object.prototype.hasOwnProperty.call(held.before, field)) held.before[field] = row[field];
+    held.patch[field] = next;
+    held.cols[field] = col;
 
-    delete badRows[id];
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(flush, 400);      // 连着改几格合成一次请求
+    paintCell(el, wrong);
+    refreshBar();
   }
 
-  function flush() {
-    timer = null;
-    var ids = Object.keys(queue);
-    if (!ids.length) return;
-    var sent = queue;
-    queue = {};
+  function paintCell(el, wrong) {
+    if (!el.classList) return;
+    el.classList.remove('gok');
+    el.classList.toggle('gbad', !!wrong);
+    el.classList.toggle('gdirty', !wrong);
+    if (el.title !== undefined) el.title = wrong || '';
+  }
+
+  function commitFocused() {
+    /* 光标还停在格子里的那一下改动，change 事件还没来。保存或重画之前先收掉，
+       不然它随着 DOM 一起没了，用户以为改了。 */
+    var el = document.activeElement;
+    if (el && el.dataset && el.dataset.gk) onCellChange(el);
+  }
+
+  function dirtyRows() { return count(pending); }
+  function dirtyCells() {
+    return Object.keys(pending).reduce(function (sum, id) {
+      return sum + count(pending[id].patch);
+    }, 0);
+  }
+
+  function refreshBar() {
+    /* 只换按钮条，不重画整张表——重画会让正在编辑的那一格失去焦点。 */
+    var bar = document.getElementById('gsave');
+    if (bar) bar.outerHTML = saveBarHtml();
+  }
+
+  /* ---------- 6. 保存 / 放弃 ---------- */
+
+  function saveAll() {
+    commitFocused();
+    if (saving) return;
+    if (count(errors)) {
+      note('还有 ' + count(errors) + ' 处填得不对（红框），改好才能保存。', true);
+      repaint();
+      return;
+    }
+    var ids = Object.keys(pending);
+    if (!ids.length) { note('没有要保存的改动。'); return; }
 
     var changes = ids.map(function (id) {
-      var item = sent[id];
+      var item = pending[id];
       return { dataset: item.dataset, rowKey: item.rowKey, patch: item.patch,
                version: versionOf(item.dataset, item.rowKey) };
     });
+    var sent = pending;
+    saving = true;
+    refreshBar();
 
-    PMB.post('/api/edits', { changes: changes }).then(function () {
-      ids.forEach(function (id) {
-        var item = sent[id];
-        bumpVersion(item.dataset, item.rowKey);
-        logChange(item);
-      });
-      mark(ids, 'ok');
-      if (changes.some(function (c) { return c.dataset === 'monthly'; })) {
-        // 月度投入改了，服务端跟着重算了项目支出；本地这份还是旧的。
-        note('已保存。项目支出已在服务端重算，刷新页面后成本页才会更新。');
-      }
+    PMB.post('/api/edits', { changes: changes, withPayload: true }).then(function (result) {
+      ids.forEach(function (id) { logChange(sent[id]); });
+      pending = {};
+      errors = {};
+      badRows = {};
+      saving = false;
+      var cells = changes.reduce(function (sum, c) { return sum + count(c.patch); }, 0);
+      /* 整份数据重新拉一遍再画：改一笔月度投入会连带项目年度支出、成本页 KPI、
+         年度目标达成汇总。只把改过的格子写回内存的话，别的页面停在改动之前。 */
+      if (result && result.payload) applyPayload(result.payload);
+      else if (window.render) window.render();
+      note('已保存 ' + cells + ' 处改动，' + changes.length + ' 行已写入数据库。');
     }).catch(function (error) {
-      /* 整批是一个事务，一行冲突等于一行都没写。把内存里的乐观更新退回去，
-         否则屏幕上是新值、库里是旧值，人会以为存上了。 */
-      ids.forEach(function (id) {
-        var item = sent[id];
-        var row = rowOf(item.dataset, item.rowKey);
-        var pending = queue[id];
-        if (row) Object.keys(item.before).forEach(function (f) {
-          /* 这一格在等服务端回话的工夫里又被改了一次，新值已经排在下一批里。
-             照样回滚的话，库里最后是新值、屏幕上是老值——比不回滚还糟。 */
-          if (pending && Object.prototype.hasOwnProperty.call(pending.patch, f)) return;
-          row[f] = item.before[f];
-        });
-        badRows[id] = String((error && error.message) || '保存失败');
-      });
-      mark(ids, 'bad');
-      note(String((error && error.message) || '保存失败') + ' 标红的行已还原成库里的值。', true);
+      /* 整批是一个事务，一行出错等于一行都没写。改动原样留在待保存里，
+         人可以改完再存一次——清掉的话他刚填的一屏就没了。 */
+      saving = false;
+      ids.forEach(function (id) { badRows[id] = String((error && error.message) || '保存失败'); });
+      note(String((error && error.message) || '保存失败') + ' 改动还留着，可以改完再存。', true);
       repaint();
     });
+  }
+
+  function discardAll() {
+    commitFocused();
+    if (!dirtyRows()) { note('没有未保存的改动。'); return; }
+    if (!window.confirm('放弃这 ' + dirtyCells() + ' 处未保存的改动？')) return;
+    pending = {};
+    errors = {};
+    badRows = {};
+    repaint();
+    note('已放弃未保存的改动。');
+  }
+
+  function applyPayload(payload) {
+    /* 原地换内容，不换对象本身：window.D、PMB.ROW_KEYS 这些引用散在
+       bridge-core / bridge-projects / km.js 里，换掉对象它们就还指着旧的那份。 */
+    var D = window.D || {};
+    var data = payload.data || {};
+    Object.keys(data).forEach(function (name) {
+      if (Array.isArray(D[name]) && Array.isArray(data[name])) {
+        D[name].length = 0;
+        Array.prototype.push.apply(D[name], data[name]);
+      } else {
+        D[name] = data[name];
+      }
+    });
+    replaceInPlace(ROW_KEYS, payload.rowKeys);
+    replaceInPlace(ROW_VERSIONS, payload.rowVersions);
+    tagRowKeys();
+    /* 载入时做过的那几道归一化得重做一遍：新数据是库里的原样，
+       负责人还没从项目主数据同步过来，问题分类还没归一，科室还没排序。 */
+    ['normalizeIssueData', 'syncOwnerFromProjects', 'sortDepts'].forEach(function (name) {
+      var fn = PMB.init[name];
+      if (fn) { try { fn(); } catch (e) { if (window.console) console.warn('[grid] ' + name, e); } }
+    });
+    if (window.render) window.render();
+  }
+
+  function replaceInPlace(target, source) {
+    Object.keys(target).forEach(function (k) { delete target[k]; });
+    Object.keys(source || {}).forEach(function (k) { target[k] = source[k]; });
   }
 
   function logChange(item) {
@@ -291,31 +484,12 @@
     window.log('底单网格编辑', typeOf(item.dataset) + ' · ' + item.rowKey + '：' + parts.join('；'));
   }
 
-  function mark(ids, kind) {
-    ids.forEach(function (id) {
-      var parts = id.split('\u0000');
-      var sel = '[data-gd="' + cssEsc(parts[0]) + '"][data-grk="' + cssEsc(parts[1]) + '"]';
-      Array.prototype.forEach.call(document.querySelectorAll(sel), function (el) {
-        el.classList.remove('gdirty');
-        el.classList.toggle('gbad', kind === 'bad');
-        if (kind === 'ok') {
-          el.classList.add('gok');
-          setTimeout(function () { el.classList.remove('gok'); }, 1200);
-        }
-      });
-    });
-  }
-
-  function cssEsc(text) {
-    return String(text).replace(/["\\]/g, function (c) { return '\\' + c; });
-  }
-
   function note(message, isError) {
     if (window.toast) window.toast(message);
     if (isError && window.console) console.warn('[grid] ' + message);
   }
 
-  /* ---------- 5. 网格页 ---------- */
+  /* ---------- 7. 网格页 ---------- */
 
   function visibleRows(dataset) {
     var rows = (window.D || {})[dataset] || [];
@@ -327,6 +501,26 @@
         return show(row[c.k], c).toLowerCase().indexOf(q) >= 0;
       });
     });
+  }
+
+  function saveBarHtml() {
+    var cells = dirtyCells(), rows = dirtyRows(), wrong = count(errors);
+    var h = '<div id="gsave" class="gsave' + (cells ? ' on' : '') + '">';
+    if (saving) {
+      h += '<span class="gstat">正在保存…</span>';
+    } else if (wrong) {
+      h += '<span class="gstat gerr">✗ ' + wrong + ' 处填得不对，改好才能保存</span>';
+    } else if (cells) {
+      h += '<span class="gstat">● ' + cells + ' 处改动未保存（' + rows + ' 行）</span>';
+    } else {
+      h += '<span class="gstat gmuted">改动会先攒着，点保存才写入数据库</span>';
+    }
+    h += '<span class="gsp"></span>';
+    h += '<button class="btn gh"' + (cells && !saving ? ' onclick="fire(\'' +
+      window.reg(discardAll) + '\')"' : ' disabled') + '>放弃修改</button> ';
+    h += '<button class="btn"' + (cells && !saving && !wrong ? ' onclick="fire(\'' +
+      window.reg(saveAll) + '\')"' : ' disabled') + '>保存' + (cells ? '（' + cells + '）' : '') + '</button>';
+    return h + '</div>';
   }
 
   function gridHtml(dataset) {
@@ -349,17 +543,16 @@
       (canWrite() && !NO_CREATE[dataset]
         ? '<button class="btn gh" onclick="fire(\'' + window.reg(function () { addRow(dataset); }) + '\')">+ 新增一行</button> '
         : '') +
-      '<button class="btn" onclick="fire(\'' + window.reg(function () { exportSheet(dataset); }) + '\')">⬇ 导出 Excel</button>' +
+      '<button class="btn gh" onclick="fire(\'' + window.reg(function () { exportSheet(dataset); }) + '\')">⬇ 导出 Excel</button>' +
       '</div>';
 
-    if (!canWrite()) {
-      h += '<div class="hint">当前角色只读。编辑需要「填报任务 / 问题」权限。</div>';
-    }
+    if (canWrite()) h += saveBarHtml();
+    else h += '<div class="hint">当前角色只读。编辑需要「填报任务 / 问题」权限。</div>';
 
     h += '<div class="gwrap"><table class="gtbl"><thead><tr><th class="gidx">#</th>' +
       cols.map(function (c) {
         return '<th class="' + (c.ro ? 'gro' : '') + '" title="' +
-          esc(c.ro ? '只读列' : '可编辑') + '">' + esc(c.t) + (c.ro ? '' : ' ✎') + '</th>';
+          esc(c.ro ? '只读列' : hintOf(c)) + '">' + esc(c.t) + (c.ro ? '' : ' ✎') + '</th>';
       }).join('') +
       (canDelete(dataset) ? '<th class="gidx"></th>' : '') +
       '</tr></thead><tbody>';
@@ -368,8 +561,10 @@
       h += '<tr><td class="gempty" colspan="' + (cols.length + 2) + '">没有匹配的行</td></tr>';
     }
     shown.forEach(function (row, i) {
-      var bad = badRows[qid(dataset, row.__rk)];
-      h += '<tr' + (bad ? ' class="gbadrow" title="' + esc(bad) + '"' : '') + '>' +
+      var id = qid(dataset, row.__rk);
+      var bad = badRows[id];
+      var cls = bad ? ' class="gbadrow"' : (pending[id] ? ' class="gdirtyrow"' : '');
+      h += '<tr' + cls + (bad ? ' title="' + esc(bad) + '"' : '') + '>' +
         '<td class="gidx">' + ((G.page - 1) * PAGE_SIZE + i + 1) + '</td>' +
         cols.map(function (c) { return cellHtml(dataset, row, c); }).join('') +
         (canDelete(dataset)
@@ -389,9 +584,25 @@
         pageBtn('下一页 ›', G.page + 1, pages) + pageBtn('末页 »', pages, pages) +
         '</div>';
     }
-    h += '<div class="hint">改完点一下别处即保存，绿框代表已写入库。灰底列不可改：主键、' +
-      '系统算出来的（使用率、团队人数、完成度），以及由别的底单顶掉的（项目支出来自月度投入）。</div>';
+    h += '<div class="hint">灰底列不可改：主键、系统算出来的（使用率、团队人数、完成度），' +
+      '以及由别的底单顶掉的（项目支出来自月度投入）。' +
+      '保存会写入数据库，并把用到这份数据的其它页面一起刷新。</div>';
     return h + '</div>';
+  }
+
+  function hintOf(col) {
+    var rule = col.rule || {};
+    if (col.kind === 'enum') {
+      return (rule.multi ? '多选，顿号分隔。可选：' : '可选：') + (rule.values || []).join(MULTI_SEP);
+    }
+    if (col.kind === 'date') return '填 YYYY-MM-DD';
+    if (col.kind === 'month') return '选月份（YYYY-MM）';
+    if (col.kind === 'num' || col.kind === 'int') {
+      var range = ('min' in rule ? rule.min : '') + '~' + ('max' in rule ? rule.max : '');
+      return '填数字 ' + (range === '~' ? '' : range);
+    }
+    if (col.kind === 'list') return '多个人名用顿号分隔';
+    return '可编辑';
   }
 
   function pageBtn(label, to, pages) {
@@ -405,13 +616,6 @@
     return canWrite() && DELETABLE.indexOf(dataset) >= 0;
   }
 
-  function commitFocused() {
-    /* 光标还停在格子里的那一下改动，change 事件还没来。重画或离开页面之前先收掉，
-       不然它随着 DOM 一起没了，用户以为改了。 */
-    var el = document.activeElement;
-    if (el && el.dataset && el.dataset.gk) onCellChange(el);
-  }
-
   function repaint() {
     /* 只重画网格，不走全局 render()：整页重建会丢掉滚动位置和搜索框焦点。 */
     commitFocused();
@@ -420,7 +624,12 @@
     box.outerHTML = gridHtml(G.sheet);
   }
 
-  /* ---------- 6. 增删与导出 ---------- */
+  /* ---------- 8. 增删与导出 ---------- */
+
+  function guardDirty(what) {
+    if (!dirtyRows()) return true;
+    return window.confirm('还有 ' + dirtyCells() + ' 处改动没保存，' + what + '会丢掉它们。继续？');
+  }
 
   function addRow(dataset) {
     var cols = colsOf(dataset);
@@ -432,19 +641,23 @@
         (window.fieldInput ? window.fieldInput('gn_' + c.k, c, null) : '') + '</label>';
     }).join('') + '</div>' +
       '<div class="hint">主键列（' + (keys.map(function (c) { return c.t; }).join('、') || '无') +
-      '）只有新增这一次能填，建好之后不可改。</div>' +
+      '）只有新增这一次能填，建好之后不可改。新增会立即写入数据库。</div>' +
       '<button class="btn" onclick="fire(\'' + window.reg(function () { submitRow(dataset); }) + '\')">新增</button>';
     window.modal('新增一行 · ' + typeOf(dataset), body, true);
   }
 
   function submitRow(dataset) {
     var payload = {};
+    var wrong = [];
     colsOf(dataset).forEach(function (c) {
       var el = document.getElementById('gn_' + c.k);
       if (!el) return;
       var v = coerce(c, el.value);
-      if (c.li ? v.length : (v !== '' && v != null)) payload[c.k] = v;
+      if (c.li ? !v.length : (v === '' || v == null)) return;
+      var why = valueError(dataset, c.k, v);
+      if (why) wrong.push(c.t + ' ' + why); else payload[c.k] = v;
     });
+    if (wrong.length) { note('填得不对：' + wrong.join('；'), true); return; }
     if (!Object.keys(payload).length) { note('一个字段都没填。'); return; }
     PMB.post('/api/rows', { dataset: dataset, payload: payload }).then(function (result) {
       var rowKey = result && result.rowKey;
@@ -478,6 +691,7 @@
         ROW_KEYS[dataset].splice(ki, 1);
         if (ROW_VERSIONS[dataset]) ROW_VERSIONS[dataset].splice(ki, 1);
       }
+      delete pending[qid(dataset, rowKey)];
       if (window.log) window.log('底单删除行', typeOf(dataset) + ' · ' + rowKey);
       note('已删除。');
       repaint();
@@ -488,6 +702,9 @@
     if (!FLAGS.importExport) {
       note('导出底单需要「导入 / 导出底单」权限，请找管理员在权限表里勾上。');
       return;
+    }
+    if (dirtyRows()) {
+      note('有 ' + dirtyCells() + ' 处改动还没保存，导出的是保存前的数据。', true);
     }
     var type = typeOf(dataset);
     var rows = visibleRows(dataset);          // 搜索过就导筛选后的，所见即所得
@@ -505,19 +722,25 @@
       });
   }
 
-  /* ---------- 7. 接进数据中心 ---------- */
+  /* ---------- 9. 接进数据中心 ---------- */
 
   function openSheet(dataset) {
+    if (!guardDirty('切换底单')) return;
     G.sheet = dataset;
     G.page = 1;
     G.q = '';
+    pending = {};
+    errors = {};
     badRows = {};
     if (window.render) window.render();
     window.scrollTo(0, 0);
   }
 
   function closeSheet() {
-    if (timer) { clearTimeout(timer); flush(); }
+    if (!guardDirty('返回列表')) return;
+    pending = {};
+    errors = {};
+    badRows = {};
     G.sheet = '';
     if (window.render) window.render();
   }
@@ -598,10 +821,16 @@
 
   function installStyles() {
     var css =
-      '.gbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}' +
-      '.gbar .gsp{flex:1}' +
+      '.gbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}' +
+      '.gbar .gsp,.gsave .gsp{flex:1}' +
       '.gbar #gq{padding:4px 8px;font-size:12px;border:1px solid #cfe2f5;border-radius:4px;min-width:180px}' +
-      '.gwrap{overflow:auto;max-height:70vh;border:1px solid #e3eef8;border-radius:4px}' +
+      '.gsave{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;' +
+      'padding:7px 10px;border:1px solid #eef4fa;border-radius:4px;background:#fbfcfd}' +
+      '.gsave.on{border-color:#e8a33d;background:#fffaf0}' +
+      '.gsave .gstat{font-size:12px;color:#8a5a00;font-weight:600}' +
+      '.gsave .gstat.gmuted{color:#8a99a8;font-weight:400}' +
+      '.gsave .gstat.gerr{color:#d9534f}' +
+      '.gwrap{overflow:auto;max-height:66vh;border:1px solid #e3eef8;border-radius:4px}' +
       '.gtbl{border-collapse:separate;border-spacing:0;font-size:12px;width:100%}' +
       '.gtbl th{position:sticky;top:0;z-index:2;background:#eaf3fb;color:#1f5c99;font-weight:600;' +
       'padding:6px 8px;text-align:left;white-space:nowrap;border-bottom:1px solid #cfe2f5}' +
@@ -611,15 +840,17 @@
       'max-width:280px;overflow:hidden;text-overflow:ellipsis}' +
       '.gtbl td.gidx{padding:6px 8px;color:#9aa8b5;text-align:center;white-space:nowrap}' +
       '.gtbl td.gempty{padding:20px;text-align:center;color:#8a99a8}' +
+      '.gtbl td.ged{position:relative}' +
       '.gtbl td.ged input,.gtbl td.ged select{width:100%;min-width:90px;box-sizing:border-box;' +
       'border:1px solid transparent;background:transparent;padding:4px 6px;font-size:12px;' +
       'font-family:inherit;border-radius:3px}' +
       '.gtbl td.ged input:hover,.gtbl td.ged select:hover{border-color:#cfe2f5;background:#fff}' +
       '.gtbl td.ged input:focus,.gtbl td.ged select:focus{outline:0;border-color:#4f91c9;' +
       'background:#fff;box-shadow:0 0 0 2px rgba(79,145,201,.15)}' +
-      '.gtbl .gdirty{border-color:#e8a33d!important;background:#fffaf0!important}' +
-      '.gtbl .gok{border-color:#5cb85c!important;background:#f4fbf4!important}' +
-      '.gtbl .gbad{border-color:#d9534f!important;background:#fdf3f3!important}' +
+      '.gtbl input.gdirty,.gtbl select.gdirty{border-color:#e8a33d!important;background:#fffaf0!important}' +
+      '.gtbl input.gbad,.gtbl select.gbad{border-color:#d9534f!important;background:#fdf3f3!important}' +
+      '.gtbl td.gbad .gwhy{display:block;font-size:10px;color:#d9534f;padding:1px 6px 2px}' +
+      '.gtbl tr.gdirtyrow td.gidx{color:#e8a33d;font-weight:700}' +
       '.gtbl tr.gbadrow td{background:#fdf3f3}' +
       '.gtbl .gdel{padding:1px 7px;font-size:11px}' +
       '.gpage{display:flex;gap:6px;align-items:center;padding:8px 2px;font-size:12px;color:#666}' +
@@ -632,17 +863,17 @@
 
   function installEvents() {
     document.addEventListener('change', function (e) {
-      var el = e.target;
+      var el = e && e.target;
       if (el && el.dataset && el.dataset.gk) onCellChange(el);
     });
     document.addEventListener('input', function (e) {
-      var el = e.target;
+      var el = e && e.target;
       if (el && el.id === 'gq') {
         G.q = el.value;
         G.page = 1;
         repaint();
         var box = document.getElementById('gq');
-        if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+        if (box) { box.focus(); if (box.setSelectionRange) box.setSelectionRange(box.value.length, box.value.length); }
       }
     });
     /* 左侧导航点「数据中心」该回到底单列表，而不是停在上次那张网格。
@@ -650,14 +881,21 @@
     document.addEventListener('click', function (e) {
       var target = e && e.target;
       var nav = target && target.closest ? target.closest('#nav .nv') : null;
-      if (nav) G.sheet = '';
+      if (!nav) return;
+      if (dirtyRows() && !guardDirty('离开这一页')) {
+        if (e.stopPropagation) e.stopPropagation();
+        if (e.preventDefault) e.preventDefault();
+        return;
+      }
+      pending = {};
+      errors = {};
+      G.sheet = '';
     }, true);
-    /* 还有改动没提交就离开页面，浏览器会拦一下。400ms 的防抖窗口不长，但刚改完
-       最后一格就按刷新是很常见的动作，不拦就是静默丢一格。 */
+    /* 关页面 / 刷新前拦一下。显式保存之后这个更要紧：改了一屏没点保存就关掉，
+       不拦就是白改。 */
     window.addEventListener('beforeunload', function (e) {
       commitFocused();
-      if (!Object.keys(queue).length) return;
-      flush();
+      if (!dirtyRows()) return;
       e.preventDefault();
       e.returnValue = '';
     });

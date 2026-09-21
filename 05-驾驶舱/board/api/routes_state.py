@@ -22,7 +22,14 @@ from auth.permissions import (
     PERM_IMPORT_EXPORT,
     PERM_REPORT,
 )
-from data.datasets import DATASET_NAMES, DATASETS_BY_NAME, EDITABLE_FIELDS, META_DATASET, row_key_for
+from data.datasets import (
+    DATASET_NAMES,
+    DATASETS_BY_NAME,
+    EDITABLE_FIELDS,
+    META_DATASET,
+    patch_errors,
+    row_key_for,
+)
 from data import projects as project_rules
 from data import spreadsheet
 from data.payload import EDITABLE_DATASETS, build_board_payload
@@ -47,7 +54,13 @@ class RowEdit(BaseModel):
 
 
 class RowEditBatch(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     changes: list[RowEdit] = Field(default_factory=list, max_length=500)
+    # 网格页点「保存」之后，全站都得跟着变：改一笔月度投入会连带项目的年度支出、
+    # 成本页顶上的 KPI、年度目标的达成汇总。带上它就在同一个响应里把重算后的
+    # 整份 payload 返回，前端整体换掉内存里那份，省一次往返也不会漏掉哪一项。
+    with_payload: bool = Field(default=False, alias="withPayload")
 
 
 class NewRow(BaseModel):
@@ -133,6 +146,12 @@ def _check_fields(dataset: str, patch: dict | None, creating: bool = False) -> N
             status_code=422,
             detail=f"底单 {dataset} 不接受这些字段：{'、'.join(unknown)}",
         )
+    # 字段名对了还要看值。白名单管不到值：实测能把本月投入写成 "abc"、
+    # 完成进度写成 9999、实际完成日写成「随便填」，全部静默落库。
+    bad = patch_errors(dataset, patch)
+    if bad:
+        detail = "；".join(f"{field} {reason}" for field, reason in sorted(bad.items()))
+        raise HTTPException(status_code=422, detail=f"这些值填得不对：{detail}")
 
 
 def _check_row_visible(dataset: str, row_key: str, scope: dict) -> None:
@@ -188,7 +207,13 @@ def save_edits(request: Request, body: RowEditBatch):
     # 改了月度投入就得跟着重算项目支出——整表导入那条路是这么做的，网格逐行改
     # 也必须做，否则成本页的年度支出停在改动之前，和月度明细对不上。
     spend_result = _refresh_spend_if_needed({item["dataset"] for item in changes}, principal.user_id)
-    return {"saved": len(changes), "spend": spend_result}
+    result: dict = {"saved": len(changes), "spend": spend_result}
+    if body.with_payload:
+        # 必须重算一次，不能复用开头那份 scope 快照——那是写入**之前**的数据。
+        identity = board_identity(principal, grant)
+        result["payload"] = build_board_payload(
+            identity.scope, identity.department, identity.person)
+    return result
 
 
 def _refresh_spend_if_needed(datasets: set[str], actor: str) -> dict | None:

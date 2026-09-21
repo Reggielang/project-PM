@@ -181,6 +181,150 @@ def test_edits_reject_unknown_or_non_editable_datasets(client, monkeypatch, fake
     assert fake_engine.edits is None
 
 
+# 字段名过了白名单，值还得是那个字段该有的样子。2026-09-21 实测：没有这一层时
+# 可以把本月投入写成 "abc"、完成进度写成 9999、实际完成日写成「随便填」、
+# 科室人数写成一个字典——14 种非法值一条都没被拦下，全部落库。
+@pytest.mark.parametrize("patch,hint", [
+    ({"totB": "很多钱"}, "要填数字"),
+    ({"totB": True}, "要填数字"),           # bool 是 int 的子类，不挡会当成 1 存进去
+    ({"pw": 99999}, "不能大于"),
+    ({"dur": -5}, "不能小于"),
+    ({"start": "随便填"}, "YYYY-MM-DD"),
+    ({"start": "2026-13-45"}, "真实存在"),
+    ({"name": "x" * 600}, "不能超过"),
+    ({"tech": "张三"}, "要填一组人名"),      # 人名列表必须是数组
+    ({"tech": [1, 2]}, "人名要是文本"),
+])
+def test_edits_reject_values_that_do_not_fit_the_field(client, monkeypatch, fake_engine, patch, hint):
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    response = client.post("/api/edits", json={
+        "changes": [{"dataset": "projects", "rowKey": "P1", "patch": patch}]})
+    assert response.status_code == 422, response.text
+    assert hint in response.json()["detail"], response.text
+    assert fake_engine.edits is None, "一条都不能落库"
+
+
+@pytest.mark.parametrize("dataset,row_key,patch,ok", [
+    # 同名字段在不同底单里值域不一样，不能只按字段名判。
+    ("goals", "P1|获批", {"status": "滞后完成"}, True),
+    ("goals", "P1|获批", {"status": "已闭环"}, False),      # 那是问题闭环的状态
+    ("issues", "#3", {"status": "进行中"}, True),
+    ("issues", "#3", {"status": "已完成"}, False),          # 那是年度目标的状态
+    ("issues", "#3", {"status": "持续跟进"}, False),        # 清洗掉的旧值，锁上之后不再收
+    ("risks", "#0", {"level": "高"}, True),
+    ("risks", "#0", {"level": "超高"}, False),
+    ("issues", "#3", {"prio": "中"}, True),
+    ("issues", "#3", {"prio": "特急"}, False),
+])
+def test_enum_values_are_checked_per_dataset(client, monkeypatch, fake_engine, dataset, row_key, patch, ok):
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    response = client.post("/api/edits", json={
+        "changes": [{"dataset": dataset, "rowKey": row_key, "patch": patch}]})
+    if ok:
+        assert response.status_code == 200, response.text
+    else:
+        assert response.status_code == 422, response.text
+        assert "不在可选范围内" in response.json()["detail"]
+        assert fake_engine.edits is None
+
+
+@pytest.mark.parametrize("value,ok", [
+    ("发补阶段", True),
+    ("发补阶段、已获批", True),               # 多选组合，逐项校
+    ("已备案、待获批、申报资料撰写及稳定性考察", True),
+    ("发补阶段、随便一个阶段", False),         # 组合里混进一个值域外的
+    ("随便一个阶段", False),
+])
+def test_multi_select_enums_are_checked_per_part(client, monkeypatch, fake_engine, value, ok):
+    """项目阶段存的是顿号分隔的多选，整串比对会把合法组合全判成非法。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    response = client.post("/api/edits", json={
+        "changes": [{"dataset": "projects", "rowKey": "P1", "patch": {"stage": value}}]})
+    assert (response.status_code == 200) is ok, response.text
+
+
+def test_enum_values_cover_what_the_form_dropdowns_offer():
+    """值域不能比页面上点得到的窄。
+
+    只按「库里已经出现过的值」定值域，会漏掉下拉里有、但还没人用过的选项。
+    2026-09-21 实测漏了 9 个问题类别——其中「批示事项」是批示转问题**程序自动写**的，
+    锁窄了那个功能会直接 422 挂掉，而且现场看不出跟枚举有关。
+
+    这两份清单在 meta 里（issueCats / subtypes），页面的下拉直接读它。改了那边就要
+    改 ENUM_RULES，这个用例是那道闸。
+    """
+    from data.datasets import ENUM_RULES
+
+    # 与库里 meta 一致（2026-09-21 读取）。meta 加了新选项，这里要跟着加。
+    issue_cats = {"项目相关", "AI相关", "知识萃取", "立项评估", "质量管理", "设备管理",
+                  "人员招聘", "人效测算", "欧洲GMP检查", "采购", "设备及车间建设",
+                  "注册", "专利", "IT", "土建", "工程", "批示事项"}
+    subtypes = {"固体制剂", "普通制剂", "复杂制剂", "改良新药", "辅料", "原料药"}
+
+    missing_cats = issue_cats - set(ENUM_RULES["issues.cat"]["values"])
+    assert not missing_cats, f"下拉里有、值域里没有：{sorted(missing_cats)}"
+    missing_subs = subtypes - set(ENUM_RULES["projects.sub"]["values"])
+    assert not missing_subs, f"下拉里有、值域里没有：{sorted(missing_subs)}"
+    assert "批示事项" in ENUM_RULES["issues.cat"]["values"], \
+        "批示转问题是程序写的，漏了它那个功能直接挂"
+
+
+def test_enum_values_cover_every_value_currently_in_the_database():
+    """值域必须罩住全部存量取值，否则那几行的这一列会被锁死、再也存不回去。
+
+    库里的实际取值见 scripts/normalize_enums.py 的扫描结果（2026-09-21：1159 个格子里
+    只有 issues.status 的「持续跟进」1 处在值域外，已清洗）。这里守的是「以后有人
+    收窄值域时必须先想清楚存量怎么办」。
+    """
+    from data.datasets import ENUM_RULES
+
+    # 抽查几个关键值域，值来自当天的全库扫描。
+    assert "固体制剂" in ENUM_RULES["projects.sub"]["values"], "2 行在用，收窄会锁死它们"
+    assert "欧美客户" in ENUM_RULES["projects.src"]["values"], "4 行在用"
+    assert "客户" in ENUM_RULES["projects.src"]["values"], "MDSY-1240 在用"
+    assert "持续跟进" not in ENUM_RULES["issues.status"]["values"], "已洗成「进行中」"
+    assert ENUM_RULES["projects.stage"].get("multi"), "项目阶段是多选，不标 multi 会误判"
+    assert ENUM_RULES["projects.mkt"].get("multi"), "申报市场是多选"
+    assert ENUM_RULES["projects.src"].get("multi"), "项目来源是多选"
+
+
+def test_edits_accept_blank_values_so_a_cell_can_be_cleared(client, monkeypatch, fake_engine):
+    """清空一个格子是正常操作：撤销完成日、删掉备注。空值不能被格式校验挡住。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "goals", "rowKey": "P1|获批", "patch": {"fin": None, "planLast": ""}}]})
+    assert response.status_code == 200, response.text
+    assert fake_engine.edits is not None
+
+
+def test_edits_can_return_the_recomputed_payload(client, monkeypatch, fake_engine, visible_rows):
+    """网格页保存后要把全站刷一遍：改一笔月度投入会连带项目年度支出、成本页 KPI。
+
+    只更新改过的那一格，别的页面就停在改动之前——用户看到的是「存了但别处没变」。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    body = {"changes": [{"dataset": "projects", "rowKey": "P1", "patch": {"name": "新名"}}]}
+
+    plain = client.post("/api/edits", json=body)
+    assert plain.status_code == 200
+    assert "payload" not in plain.json(), "不要的时候就别算，那是一整份数据"
+
+    withp = client.post("/api/edits", json={**body, "withPayload": True})
+    assert withp.status_code == 200
+    assert withp.json()["payload"]["rowKeys"] == visible_rows["rowKeys"]
+
+
+def test_edits_reject_bad_month_format(client, monkeypatch, fake_engine):
+    """月份写歪一个字符，这条记录就挂不到任何月份上，月报窗口里看不见它。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    bad = client.post("/api/edits", json={"changes": [
+        {"dataset": "issues", "rowKey": "#3", "patch": {"targetYm": "2026年9月"}}]})
+    assert bad.status_code == 422 and "YYYY-MM" in bad.json()["detail"]
+    ok = client.post("/api/edits", json={"changes": [
+        {"dataset": "issues", "rowKey": "#3", "patch": {"targetYm": "2026-09"}}]})
+    assert ok.status_code == 200, ok.text
+
+
 def test_new_row_gets_a_generated_key(client, monkeypatch, fake_engine):
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
     response = client.post("/api/rows", json={"dataset": "issues", "payload": {"desc": "新问题"}})

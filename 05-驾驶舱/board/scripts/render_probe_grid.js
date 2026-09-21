@@ -10,6 +10,13 @@ process.env.TZ = 'Asia/Shanghai';
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { execSync } = require('child_process');
+
+/* 字段规则从服务端那份表里取，不在这儿抄一份——抄的那份不会跟着改，
+   探针就会一直报「通过」。顺带也验了两边的字段名对得上。 */
+const FIELD_RULES = JSON.parse(execSync(
+  'python -c "import sys,json;sys.path.insert(0,\'.\');from data.datasets import FIELD_RULES;print(json.dumps(FIELD_RULES))"',
+  { cwd: path.join(__dirname, '..'), encoding: 'utf8' }));
 
 const DIR = path.join(__dirname, '..', 'static') + path.sep;
 const HTML = fs.readFileSync(DIR + 'board.html', 'utf8');
@@ -120,7 +127,11 @@ const data = {
     { dept: '化学研究二室', director: '乙', n: 20, inEff: true },
   ],
   people: [{ no: '1', name: '张', dept: '化学研究一室', pos: '研究员' }],
-  issues: [], risks: [], nodes: [], directives: [],
+  issues: [
+    { cat: '项目相关', prio: '高', code: 'AA-1', desc: '甲问题', respDept: '化学研究一室',
+      resp: '张', raiseYm: '2026-08', targetYm: '2026-09', prog: 30, status: '进行中', detail: '' },
+  ],
+  risks: [], nodes: [], directives: [],
   monthly: [{ code: 'AA-1', ym: '2026-08', amt: 3.5 }, { code: 'BB-2', ym: '2026-08', amt: 1.25 }],
 };
 
@@ -128,22 +139,25 @@ const BRIDGE_DATA = {
   bootstrap: { role: '项目管理员(PMO)', displayName: '罗洪浪', scope: 'all', dept: '', person: '',
                flags: { viewAll: true, edit: true, direct: true, importExport: true, report: true } },
   rowKeys: {
-    projects: ['AA-1', 'BB-2'], goals: [], issues: [], risks: [], tasks: [],
+    projects: ['AA-1', 'BB-2'], goals: [], issues: ['#0'], risks: [], tasks: [],
     monthly: ['AA-1|2026-08', 'BB-2|2026-08'],
     people: ['#0'],
     depts: ['d-三室', 'd-一室', 'd-二室'],
   },
   rowVersions: {
-    projects: [1, 1], goals: [], issues: [], risks: [], tasks: [],
+    projects: [1, 1], goals: [], issues: [1], risks: [], tasks: [],
     monthly: [4, 5], people: [1], depts: [7, 8, 9],
   },
   editableFields: {
     depts: ['director', 'n'],
     monthly: ['amt'],
     people: ['dept', 'name', 'no', 'pos'],
-    projects: ['name', 'dept', 'owner', 'totB'],
+    projects: ['name', 'dept', 'owner', 'totB', 'stage', 'big', 'src', 'mkt'],
+    issues: ['cat', 'prio', 'code', 'desc', 'respDept', 'resp', 'raiseYm', 'targetYm',
+             'prog', 'status', 'detail'],
   },
   deletableDatasets: ['issues', 'risks'],
+  fieldRules: FIELD_RULES,
   edits: {}, state: {}, log: [], directives: [], defaultMonth: '2026-08',
   datasetTokens: {},
 };
@@ -174,19 +188,36 @@ line('可编辑的格子', (grid.match(/data-gk="(\w+)"/g) || [])
 line('只读列（灰底）', (grid.match(/<td class="gro"[^>]*>([^<]*)</g) || []).length + ' 格');
 line('行数', (grid.match(/data-grk="/g) || []).length / 2 + ' 行 × 2 个可改列');
 
-console.log('\n=== 4. 改一格，看真的发出去什么 ===');
+console.log('\n=== 4. 改一格：先攒着，不写库 ===');
 posted.length = 0;
-box.__fire('change', { target: {
-  dataset: { gd: 'depts', grk: 'd-一室', gk: 'n' }, value: '11',
+const changeCell = (target, field, value) => box.__fire('change', { target: {
+  dataset: { gd: 'depts', grk: target, gk: field }, value: value,
   classList: { add() {}, remove() {}, toggle() {} },
 } });
+changeCell('d-一室', 'n', '11');
+line('改完立刻发请求了吗', posted.filter((c) => c.url === '/api/edits').length + ' 个（应为 0）');
+line('内存里这一行动了吗', JSON.stringify(box.D.depts.filter((r) => r.__rk === 'd-一室')[0]));
+const dirtyHtml = box.pgData();
+line('状态条', (/<span class="gstat[^"]*">([^<]+)</.exec(dirtyHtml) || [])[1]);
+line('保存按钮可点吗', /fire\('(r\d+)'\)">保存/.test(dirtyHtml) ? '可点 ✔' : '禁用');
+
+console.log('\n=== 5. 填个非法值：当场标错、按不下保存 ===');
+changeCell('d-二室', 'n', '一百个人');
+const badHtml = box.pgData();
+line('状态条', (/<span class="gstat[^"]*">([^<]+)</.exec(badHtml) || [])[1]);
+line('格子上的提示', (/<span class="gwhy">([^<]+)</.exec(badHtml) || [])[1]);
+line('保存按钮可点吗', /fire\('(r\d+)'\)">保存/.test(badHtml) ? '可点（不该）' : '禁用 ✔');
+changeCell('d-二室', 'n', '20');          // 改回合法值
+
+console.log('\n=== 6. 点保存，看真的发出去什么 ===');
+posted.length = 0;
+box.fire(/fire\('(r\d+)'\)">保存/.exec(box.pgData())[1]);
 setTimeout(() => {
   const edits = posted.filter((c) => c.url === '/api/edits');
   line('请求数', edits.length);
   line('请求体', JSON.stringify(edits[0] && edits[0].body));
-  line('内存里这一行的新值', JSON.stringify(box.D.depts.filter((r) => r.__rk === 'd-一室')[0]));
 
-  console.log('\n=== 5. 月度累计支出底单（428 行那张的形状）===');
+  console.log('\n=== 7. 月度累计支出底单（428 行那张的形状）===');
   box.fire(/fire\('(r\d+)'\)/.exec(
     box.tbl('ds', [{ k: 'n', t: '底单' }], [{ n: '月度累计支出底单' }]))[1]);
   const monthly = box.pgData();
@@ -194,7 +225,7 @@ setTimeout(() => {
   line('可编辑的格子', (monthly.match(/data-gk="(\w+)"/g) || [])
     .filter((v, i, a) => a.indexOf(v) === i).join(' ') + '（code / ym 是主键，只读）');
 
-  console.log('\n=== 6. 导出走的是哪条路 ===');
+  console.log('\n=== 8. 导出走的是哪条路 ===');
   posted.length = 0;
   const exp = /fire\('(r\d+)'\)\">⬇ 导出 Excel/.exec(monthly);
   box.fire(exp[1]);
@@ -202,9 +233,33 @@ setTimeout(() => {
     line('留档请求', JSON.stringify(posted.map((c) => ({ url: c.url, file: c.body && c.body.filename }))));
     line('随后跳转下载', box.location.href);
 
+    console.log('\n=== 10. 枚举列在页面上长什么样 ===');
+    box.fire(/fire\('(r\d+)'\)/.exec(
+      box.tbl('ds', [{ k: 'n', t: '底单' }], [{ n: '问题闭环底单' }]))[1]);
+    const issues = box.pgData();
+    const catCell = /data-gk="cat"[\s\S]*?<\/select>/.exec(issues);
+    line('问题类别渲染成', catCell ? '下拉' : '文本框（不该）');
+    line('类别选项个数', catCell ? (catCell[0].match(/<option/g) || []).length + ' 个（含空）' : '-');
+    line('含「批示事项」吗', catCell && catCell[0].indexOf('批示事项') >= 0 ? '含 ✔（批示转问题靠它）' : '不含');
+    const stCell = /data-gk="status"[\s\S]*?<\/select>/.exec(issues);
+    line('状态选项', stCell ? (stCell[0].match(/>([^<]+)<\/option>/g) || []).join(' ') : '-');
+
+    box.fire(/fire\('(r\d+)'\)/.exec(
+      box.tbl('ds', [{ k: 'n', t: '底单' }], [{ n: '项目主数据底单' }]))[1]);
+    const projects = box.pgData();
+    const bigCell = /data-gk="big"[\s\S]*?<\/select>/.exec(projects);
+    line('项目大类（单选）', bigCell ? '下拉：' + (bigCell[0].match(/>([^<]+)<\/option>/g) || []).join(' ') : '文本框');
+    /* 看标签名本身，别用 `data-gk="stage"[\s\S]*?</select>`——那个非贪婪会一路跨到
+       后面某一列的 </select>，把文本框也判成下拉。 */
+    const stageTag = (/<(input|select)[^>]*data-gk="stage"/.exec(projects) || [])[1];
+    line('项目阶段（多选）', stageTag === 'select'
+      ? '下拉（给不了任意组合，不该）' : '文本框 ✔（组合值靠校验拆开逐项挡）');
+    const stageHint = /<th[^>]*title="([^"]*顿号[^"]*)"/.exec(projects);
+    line('阶段列头提示', stageHint ? stageHint[1].slice(0, 60) + '…' : '（没有）');
+
     /* 藏导入入口是在 pgData() 吐出来的真 HTML 上做裁剪的，结构一变就会裁歪。
        单元测试喂的是手写的 HTML 片段，这一节必须用看板自己的输出验。 */
-    console.log('\n=== 7. 没有「导入 / 导出底单」权限时的数据中心 ===');
+    console.log('\n=== 9. 没有「导入 / 导出底单」权限时的数据中心 ===');
     const noImport = JSON.parse(JSON.stringify(BRIDGE_DATA));
     noImport.bootstrap.flags.importExport = false;
     const box2 = build(JSON.parse(JSON.stringify(data)), noImport);
