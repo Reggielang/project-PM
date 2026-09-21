@@ -1,0 +1,220 @@
+/* 底单详情页探针：整页装配（真 board.html + 全部 bridge 文件），打开一张底单的网格，
+ * 看它真的渲染成什么、改一格真的往服务端发什么。
+ *
+ * 和 tests/bridge.test.js 的区别：那边的 IMPMAP / tbl / pgData 是桩，这里是看板自己的。
+ * 抓的就是桩抓不到的那类问题——列名对不上、数据中心的 HTML 结构变了导致接不进去。
+ *
+ * 运行：node scripts/render_probe_grid.js（在 board 目录下）
+ */
+process.env.TZ = 'Asia/Shanghai';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const DIR = path.join(__dirname, '..', 'static') + path.sep;
+const HTML = fs.readFileSync(DIR + 'board.html', 'utf8');
+const BRIDGE_FILES = ['bridge-core.js', 'bridge-ai.js', 'bridge-import.js',
+                      'bridge-projects.js', 'bridge-ui.js', 'bridge-log.js', 'bridge-grid.js'];
+const BRIDGE = BRIDGE_FILES.map((name) => fs.readFileSync(DIR + name, 'utf8')).join('\n');
+
+function boardScript() {
+  const first = HTML.indexOf('<script>');
+  const firstEnd = HTML.indexOf('</script>', first);
+  const second = HTML.indexOf('<script>', firstEnd);
+  const secondEnd = HTML.indexOf('</script>', second);
+  return HTML.slice(second + '<script>'.length, secondEnd).replace(/\nboot\(\);\s*$/, '\n');
+}
+
+function makeNode(tag, reg) {
+  const node = {
+    tagName: String(tag || 'div').toUpperCase(), style: { cssText: '' }, dataset: {},
+    children: [], className: '', value: '', title: '', nodeType: 1, innerHTML: '',
+    get childNodes() { return this.children; },
+    get firstChild() { return this.children[0] || null; },
+    get parentNode() { return this._parent || null; },
+    set parentNode(p) { this._parent = p; },
+    get textContent() { return this._text != null ? this._text : ''; },
+    set textContent(v) { this._text = String(v); this.children = []; },
+    get outerHTML() { return this.innerHTML || ''; },
+    set outerHTML(html) { this.innerHTML = String(html); },
+    closest() { return null; },
+    appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
+    insertBefore(c) { c.parentNode = this; this.children.unshift(c); return c; },
+    replaceChild(n, o) { n.parentNode = this; this.children = this.children.map((x) => (x === o ? n : x)); return o; },
+    removeChild(c) { this.children = this.children.filter((x) => x !== c); return c; },
+    remove() {}, focus() {}, setSelectionRange() {}, setAttribute() {}, addEventListener() {},
+    querySelector() { return null; }, querySelectorAll() { return []; },
+    classList: { add() {}, remove() {}, contains() { return false; }, toggle() {} },
+  };
+  Object.defineProperty(node, 'id', {
+    get() { return this._id || ''; },
+    set(v) { this._id = v; if (reg) reg[v] = this; },
+  });
+  return node;
+}
+
+const posted = [];
+
+function build(data, bridgeData) {
+  const reg = {};
+  const listeners = {};
+  const mem = {};
+  const head = makeNode('head', reg);
+  const body = makeNode('body', reg);
+  const auto = (id) => { const n = makeNode('div', reg); n.id = id; return body.appendChild(n); };
+  const sandbox = {
+    console, setTimeout, clearTimeout, Intl, Promise,
+    fetch: (url, options) => {
+      posted.push({ url, method: (options && options.method) || 'GET',
+                    body: options && options.body ? JSON.parse(options.body) : null });
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ fileId: 1, rowKey: 'new-x' }) });
+    },
+    localStorage: {
+      getItem: (k) => (k in mem ? mem[k] : null),
+      setItem: (k, v) => { mem[k] = String(v); },
+      removeItem: (k) => { delete mem[k]; },
+      get length() { return Object.keys(mem).length; },
+      key: (i) => Object.keys(mem)[i] ?? null,
+    },
+    document: {
+      getElementById: (id) => reg[id] || auto(id),
+      querySelector: (s) => (/^#[\w-]+$/.test(String(s)) ? (reg[s.slice(1)] || auto(s.slice(1))) : null),
+      querySelectorAll: () => [],
+      createElement: (t) => makeNode(t, reg),
+      createTextNode: (t) => { const n = makeNode('#text', null); n.textContent = t; return n; },
+      addEventListener(e, fn) { (listeners[e] = listeners[e] || []).push(fn); },
+      head, body,
+    },
+    addEventListener() {},
+    scrollTo() {},
+    location: { href: '' },
+    __fire(e, ev) { (listeners[e] || []).forEach((fn) => fn(ev || {})); },
+  };
+  sandbox.window = sandbox;
+  sandbox.window.__BRIDGE__ = bridgeData;
+  vm.createContext(sandbox);
+  vm.runInContext(BRIDGE, sandbox, { filename: 'bridge-*.js' });
+  sandbox.window.__DATA__ = data;
+  vm.runInContext(boardScript(), sandbox, { filename: 'board.html' });
+  sandbox.S.asOf = '2026-08';
+  sandbox.S.role = '项目管理员(PMO)';
+  sandbox.render = () => {};
+  sandbox.__fire('DOMContentLoaded');
+  return sandbox;
+}
+
+const META = { asOf: '2026-08', generated: '', issueCats: [], subtypes: { 制剂: [], 原料药: [] },
+               directors: {}, yearBudget: 100, namedBudget: 60, otherBudget: 40,
+               spendAll: 10, spendProj: 10, nonProj: 0 };
+
+const data = {
+  meta: META,
+  projects: [
+    { code: 'AA-1', name: '甲项目', dept: '化学研究一室', owner: '张', big: '原料药', team: ['张'], teamN: 1 },
+    { code: 'BB-2', name: '乙项目', dept: '化学研究二室', owner: '李', big: '制剂', team: ['李'], teamN: 1 },
+  ],
+  goals: [], achieve: [], tasks: [], cost: [],
+  depts: [
+    { dept: '化学研究三室', director: '丙', n: 30, inEff: true },
+    { dept: '化学研究一室', director: '甲', n: 10, inEff: true },
+    { dept: '化学研究二室', director: '乙', n: 20, inEff: true },
+  ],
+  people: [{ no: '1', name: '张', dept: '化学研究一室', pos: '研究员' }],
+  issues: [], risks: [], nodes: [], directives: [],
+  monthly: [{ code: 'AA-1', ym: '2026-08', amt: 3.5 }, { code: 'BB-2', ym: '2026-08', amt: 1.25 }],
+};
+
+const BRIDGE_DATA = {
+  bootstrap: { role: '项目管理员(PMO)', displayName: '罗洪浪', scope: 'all', dept: '', person: '',
+               flags: { viewAll: true, edit: true, direct: true, importExport: true, report: true } },
+  rowKeys: {
+    projects: ['AA-1', 'BB-2'], goals: [], issues: [], risks: [], tasks: [],
+    monthly: ['AA-1|2026-08', 'BB-2|2026-08'],
+    people: ['#0'],
+    depts: ['d-三室', 'd-一室', 'd-二室'],
+  },
+  rowVersions: {
+    projects: [1, 1], goals: [], issues: [], risks: [], tasks: [],
+    monthly: [4, 5], people: [1], depts: [7, 8, 9],
+  },
+  editableFields: {
+    depts: ['director', 'n'],
+    monthly: ['amt'],
+    people: ['dept', 'name', 'no', 'pos'],
+    projects: ['name', 'dept', 'owner', 'totB'],
+  },
+  deletableDatasets: ['issues', 'risks'],
+  edits: {}, state: {}, log: [], directives: [], defaultMonth: '2026-08',
+  datasetTokens: {},
+};
+
+const box = build(data, JSON.parse(JSON.stringify(BRIDGE_DATA)));
+
+function line(label, value) { console.log(label.padEnd(30, ' ') + value); }
+
+console.log('=== 1. 数据中心：底单名是不是可点 ===');
+const center = box.pgData();
+const links = (center.match(/class="glink"[^>]*>([^<]+)</g) || [])
+  .map((s) => /">([^<]+)</.exec(s)[1]);
+line('渲染成链接的底单', links.join('、') || '（一个都没有）');
+line('标了「只读」的底单', (center.match(/([^>]+)<\/a> <span class="sm muted">（只读）/g) || []).length + ' 张');
+
+console.log('\n=== 2. 排序之后行的身份 ===');
+line('D.depts 的顺序', box.D.depts.map((r) => r.dept).join(' → '));
+line('各行带着的 row_key', box.D.depts.map((r) => r.__rk).join(' → '));
+
+console.log('\n=== 3. 打开「科室编制底单」网格 ===');
+const hit = /fire\('(r\d+)'\)/.exec(
+  box.tbl('ds', [{ k: 'n', t: '底单' }], [{ n: '科室编制底单' }]));
+box.fire(hit[1]);
+const grid = box.pgData();
+line('表头列', (grid.match(/<th[^>]*>([^<]+)</g) || []).map((s) => /">?([^<>]+)</.exec(s)[1]).join(' | '));
+line('可编辑的格子', (grid.match(/data-gk="(\w+)"/g) || [])
+  .filter((v, i, a) => a.indexOf(v) === i).join(' '));
+line('只读列（灰底）', (grid.match(/<td class="gro"[^>]*>([^<]*)</g) || []).length + ' 格');
+line('行数', (grid.match(/data-grk="/g) || []).length / 2 + ' 行 × 2 个可改列');
+
+console.log('\n=== 4. 改一格，看真的发出去什么 ===');
+posted.length = 0;
+box.__fire('change', { target: {
+  dataset: { gd: 'depts', grk: 'd-一室', gk: 'n' }, value: '11',
+  classList: { add() {}, remove() {}, toggle() {} },
+} });
+setTimeout(() => {
+  const edits = posted.filter((c) => c.url === '/api/edits');
+  line('请求数', edits.length);
+  line('请求体', JSON.stringify(edits[0] && edits[0].body));
+  line('内存里这一行的新值', JSON.stringify(box.D.depts.filter((r) => r.__rk === 'd-一室')[0]));
+
+  console.log('\n=== 5. 月度累计支出底单（428 行那张的形状）===');
+  box.fire(/fire\('(r\d+)'\)/.exec(
+    box.tbl('ds', [{ k: 'n', t: '底单' }], [{ n: '月度累计支出底单' }]))[1]);
+  const monthly = box.pgData();
+  line('表头列', (monthly.match(/<th[^>]*>([^<]+)</g) || []).map((s) => /">?([^<>]+)</.exec(s)[1]).join(' | '));
+  line('可编辑的格子', (monthly.match(/data-gk="(\w+)"/g) || [])
+    .filter((v, i, a) => a.indexOf(v) === i).join(' ') + '（code / ym 是主键，只读）');
+
+  console.log('\n=== 6. 导出走的是哪条路 ===');
+  posted.length = 0;
+  const exp = /fire\('(r\d+)'\)\">⬇ 导出 Excel/.exec(monthly);
+  box.fire(exp[1]);
+  setTimeout(() => {
+    line('留档请求', JSON.stringify(posted.map((c) => ({ url: c.url, file: c.body && c.body.filename }))));
+    line('随后跳转下载', box.location.href);
+
+    /* 藏导入入口是在 pgData() 吐出来的真 HTML 上做裁剪的，结构一变就会裁歪。
+       单元测试喂的是手写的 HTML 片段，这一节必须用看板自己的输出验。 */
+    console.log('\n=== 7. 没有「导入 / 导出底单」权限时的数据中心 ===');
+    const noImport = JSON.parse(JSON.stringify(BRIDGE_DATA));
+    noImport.bootstrap.flags.importExport = false;
+    const box2 = build(JSON.parse(JSON.stringify(data)), noImport);
+    box2.S.asOf = '2026-08';
+    const page2 = box2.pgData();
+    line('还看得到「下载全量数据」吗', page2.indexOf('下载全量数据') >= 0 ? '看得到（不该）' : '看不到 ✔');
+    line('还看得到导入的文件选择框吗', page2.indexOf('id="impFile"') >= 0 ? '看得到（不该）' : '看不到 ✔');
+    line('换成了什么提示', /PMO[^<]*/.exec(page2) ? /（?PMO[^<]{0,40}/.exec(page2)[0] : '（没换上）');
+    line('数据导出区块还在吗', page2.indexOf('导出当前视图') >= 0 ? '在 ✔' : '被误伤了');
+    line('底单载入情况还在吗', page2.indexOf('底单载入情况') >= 0 ? '在 ✔' : '被误伤了');
+    line('底单名仍然可点吗', (page2.match(/class="glink"/g) || []).length + ' 个链接');
+  }, 0);
+}, 500);

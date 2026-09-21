@@ -387,6 +387,87 @@ def main() -> None:
         gone = all(x.get("rowKey") != rk for x in got.get("rows", []))
         check(f"9.{module.key} 删除→消失", r.status_code == 200 and gone, f"HTTP {r.status_code}")
 
+    # ---- 10. 底单详情页新开的四张表 ----
+    section("10. 底单详情页：tasks / monthly / people / depts")
+    pl = payload_all()
+
+    DK = (pl["rowKeys"].get("depts") or [None])[0]
+    d0 = snapshot("depts", DK) if DK else {}
+    check("10.1 科室编制行可见且带 rowKey", bool(d0), f"row_key={DK}")
+    if DK:
+        roundtrip("10.2 depts 改 主任 + 总人数", "depts", DK, {"director": "E2E主任", "n": 99})
+        r = post_edit("depts", DK, {"dept": "E2E改主键"})
+        check("10.3 depts 改主键 dept 被拒", r.status_code == 422, f"HTTP {r.status_code} {r.text[:90]}")
+        restore("depts", DK, d0, ("director", "n"))
+
+    PPK = (pl["rowKeys"].get("people") or [None])[0]
+    pp0 = snapshot("people", PPK) if PPK else {}
+    if PPK:
+        roundtrip("10.4 people 改 岗位 + 工号", "people", PPK, {"pos": "E2E岗位", "no": "E2E9999"})
+        restore("people", PPK, pp0, ("pos", "no"))
+
+    TK = (pl["rowKeys"].get("tasks") or [None])[0]
+    t0 = snapshot("tasks", TK) if TK else {}
+    if TK:
+        roundtrip("10.5 tasks 改 工作内容 + 状态 + 推迟原因", "tasks", TK,
+                  {"work": "E2E工作内容", "status": "进行中", "reason": "E2E原因"})
+        r = post_edit("tasks", TK, {"ms": 3, "notAField": 1})
+        check("10.6 tasks 写非白名单字段被拒", r.status_code == 422, f"HTTP {r.status_code} {r.text[:90]}")
+        restore("tasks", TK, t0, ("work", "status", "reason"))
+
+    r = post_edit("achieve", "#0", {"planN": 1})
+    check("10.7 achieve 仍然整表不可写（全部现算）", r.status_code == 422,
+          f"HTTP {r.status_code} {r.text[:90]}")
+
+    # 月度投入是钱：改一格必须带着项目的年度支出一起动，否则成本页和月度明细对不上。
+    MK = (pl["rowKeys"].get("monthly") or [None])[0]
+    m0 = snapshot("monthly", MK) if MK else {}
+    if MK:
+        code = str(m0.get("code") or "")
+        before_amt = float(m0.get("amt") or 0)
+        proj_before = next((p for p in pl["data"]["projects"] if p.get("code") == code), None)
+        yr_before = None if proj_before is None else proj_before.get("yrS")
+
+        roundtrip("10.8 monthly 改 本月投入", "monthly", MK, {"amt": round(before_amt + 100, 2)})
+        r = post_edit("monthly", MK, {"ym": "2099-01"})
+        check("10.9 monthly 改主键 ym 被拒", r.status_code == 422, f"HTTP {r.status_code} {r.text[:90]}")
+
+        pl2 = payload_all()
+        proj_after = next((p for p in pl2["data"]["projects"] if p.get("code") == code), None)
+        yr_after = None if proj_after is None else proj_after.get("yrS")
+        if yr_before is None or yr_after is None:
+            check("10.10 改月度投入 → 项目年度支出跟着重算", False,
+                  f"项目 {code} 不在可见集合里，比不了")
+        else:
+            moved = round(float(yr_after) - float(yr_before), 2)
+            check("10.10 改月度投入 → 项目年度支出跟着重算 +100", abs(moved - 100) < 0.05,
+                  f"{code} 年度支出 {yr_before} → {yr_after}（差 {moved}）")
+        restore("monthly", MK, m0, ("amt",))
+
+    # 写侧的可见范围：rowKeys 是 _check_row_visible 唯一的依据，
+    # depts / people 上没有项目号，漏裁一刀就是「看不见却改得动」。
+    scoped_dept = next((str(p.get("dept") or "").split("、")[0]
+                        for p in pl["data"]["projects"] if p.get("dept")), "")
+    if scoped_dept:
+        narrow = build_board_payload("dept", scoped_dept, None)
+        all_people = set(pl["rowKeys"].get("people") or [])
+        my_people = set(narrow["rowKeys"].get("people") or [])
+        all_depts = set(pl["rowKeys"].get("depts") or [])
+        my_depts = set(narrow["rowKeys"].get("depts") or [])
+        check("10.11 科室主任的 rowKeys.people 是全所的真子集",
+              my_people < all_people,
+              f"{scoped_dept}：{len(my_people)} / 全所 {len(all_people)}")
+        check("10.12 科室主任的 rowKeys.depts 是全所的真子集",
+              my_depts < all_depts,
+              f"{scoped_dept}：{len(my_depts)} / 全所 {len(all_depts)}")
+        # rowKeys 与 data 必须同序同长，否则回读时行和主键会错位。
+        check("10.13 裁剪后 rowKeys 与 data 仍然对齐",
+              len(narrow["rowKeys"]["people"]) == len(narrow["data"]["people"])
+              and len(narrow["rowKeys"]["depts"]) == len(narrow["data"]["depts"])
+              and len(narrow["rowVersions"]["people"]) == len(narrow["rowKeys"]["people"]),
+              f"people {len(narrow['rowKeys']['people'])}/{len(narrow['data']['people'])}　"
+              f"depts {len(narrow['rowKeys']['depts'])}/{len(narrow['data']['depts'])}")
+
     # ---- 汇总 ----
     section("汇总")
     ok = sum(1 for x in RESULTS if x["ok"])

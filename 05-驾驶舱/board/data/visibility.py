@@ -192,6 +192,52 @@ def derive_totals(data: dict[str, Any]) -> None:
     data["meta"] = fresh
 
 
+def org_wide_predicates(
+    projects: list[Row], scope: str, department: str | None
+) -> tuple[Callable[[Row], bool], Callable[[Row], bool], Callable[[Any], bool]] | None:
+    """depts / people 两张表「这一行归不归我」的判定，scope 为全部时返回 None。
+
+    抽出来是因为它有两个调用方：:func:`restrict_org_wide` 裁 ``data``，
+    payload 裁 ``rowKeys``。两边必须同源——写侧校验只认 rowKeys，
+    光裁 data 的话，页面上看不见的科室/人员行照样改得动。
+    """
+    if scope == SCOPE_ALL:
+        return None
+    if scope == SCOPE_DEPT and department:
+        visible_depts = {department}
+    else:
+        # 项目负责人：以他可见项目所属的科室为准。
+        visible_depts = _dept_names(projects)
+    teammates = _people_on(projects)
+
+    def in_scope(name: Any) -> bool:
+        text = str(name or "")
+        return any(dept and dept in text for dept in visible_depts)
+
+    def dept_row(row: Row) -> bool:
+        return in_scope(row.get("dept"))
+
+    def people_row(row: Row) -> bool:
+        return in_scope(row.get("dept")) or str(row.get("name") or "") in teammates
+
+    return dept_row, people_row, in_scope
+
+
+def restrict_org_wide_pairs(
+    pairs: dict[str, list[tuple[str, Row]]], scope: str, department: str | None
+) -> dict[str, list[tuple[str, Row]]]:
+    """同上，但作用在 ``(row_key, row)`` 对上，返回新字典。"""
+    projects = [row for _key, row in pairs.get("projects", [])]
+    preds = org_wide_predicates(projects, scope, department)
+    if preds is None:
+        return pairs
+    dept_row, people_row, _name = preds
+    output = dict(pairs)
+    output["depts"] = [item for item in pairs.get("depts", []) if dept_row(item[1])]
+    output["people"] = [item for item in pairs.get("people", []) if people_row(item[1])]
+    return output
+
+
 def restrict_org_wide(data: dict[str, Any], scope: str, department: str | None) -> None:
     """把 depts / people / achieve / meta 收口到可见范围，**原地改**。
 
@@ -201,23 +247,13 @@ def restrict_org_wide(data: dict[str, Any], scope: str, department: str | None) 
         return
 
     projects = data.get("projects") or []
-    if scope == SCOPE_DEPT and department:
-        visible_depts = {department}
-    else:
-        # 项目负责人：以他可见项目所属的科室为准。
-        visible_depts = _dept_names(projects)
+    preds = org_wide_predicates(projects, scope, department)
+    if preds is None:
+        return
+    dept_row, people_row, in_scope = preds
 
-    def in_scope(name: Any) -> bool:
-        text = str(name or "")
-        return any(dept and dept in text for dept in visible_depts)
-
-    data["depts"] = [row for row in (data.get("depts") or []) if in_scope(row.get("dept"))]
-
-    teammates = _people_on(projects)
-    data["people"] = [
-        row for row in (data.get("people") or [])
-        if in_scope(row.get("dept")) or str(row.get("name") or "") in teammates
-    ]
+    data["depts"] = [row for row in (data.get("depts") or []) if dept_row(row)]
+    data["people"] = [row for row in (data.get("people") or []) if people_row(row)]
 
     meta = data.get("meta")
     if not isinstance(meta, dict):

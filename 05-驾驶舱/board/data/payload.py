@@ -5,12 +5,20 @@ from __future__ import annotations
 from typing import Any
 
 from data.datasets import DATASET_NAMES, META_DATASET
-from data.visibility import derive_totals, filter_dataset_pairs, restrict_org_wide
+from data.visibility import (
+    derive_totals,
+    filter_dataset_pairs,
+    restrict_org_wide,
+    restrict_org_wide_pairs,
+)
 from db import engine
 
 
-# V6 只对这四张表做行编辑（EDITS 的四个分组）。
-EDITABLE_DATASETS = ("projects", "goals", "issues", "risks")
+# 前四张是 V6 的行编辑（EDITS 的四个分组）；后四张是底单详情页的网格编辑。
+# 这个元组同时决定 rowKeys / rowVersions 下发哪几张表，以及写侧允许改哪几张——
+# routes_state 的 _check_dataset(editable_only=True) 认的就是它。
+EDITABLE_DATASETS = ("projects", "goals", "issues", "risks",
+                     "tasks", "monthly", "people", "depts")
 
 
 def build_board_payload(scope: str, department: str | None, person: str | None) -> dict[str, Any]:
@@ -26,6 +34,10 @@ def build_board_payload(scope: str, department: str | None, person: str | None) 
     versions = {name: {key: v for key, _row, v in rows} for name, rows in versioned.items()}
     pairs = {name: grouped.get(name, []) for name in DATASET_NAMES}
     visible = filter_dataset_pairs(pairs, scope, department, person)
+    # depts / people 上没有项目号，filter_dataset_pairs 够不着它们。这一刀必须落在
+    # pairs 上而不是只落在 data 上：rowKeys 由 pairs 生成，而写侧校验只认 rowKeys，
+    # 光裁 data 的话科室主任照样能改别的科室的编制和名册。
+    visible = restrict_org_wide_pairs(visible, scope, department)
 
     data: dict[str, Any] = {name: [row for _key, row in visible.get(name, [])] for name in DATASET_NAMES}
     meta_pairs = grouped.get(META_DATASET) or []

@@ -185,7 +185,28 @@ def save_edits(request: Request, body: RowEditBatch):
     except Exception as exc:
         LOGGER.error("board_edit_save_failed error_type=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="编辑保存失败，请稍后重试。") from exc
-    return {"saved": len(changes)}
+    # 改了月度投入就得跟着重算项目支出——整表导入那条路是这么做的，网格逐行改
+    # 也必须做，否则成本页的年度支出停在改动之前，和月度明细对不上。
+    spend_result = _refresh_spend_if_needed({item["dataset"] for item in changes}, principal.user_id)
+    return {"saved": len(changes), "spend": spend_result}
+
+
+def _refresh_spend_if_needed(datasets: set[str], actor: str) -> dict | None:
+    """改过月度投入就重算一次项目支出。失败只记日志，不回滚已写入的行。
+
+    **只认 monthly**，不像整表导入那样连 projects 一起。导入 projects 要重算是因为
+    项目集合换了一批，新项目得把月度底单里的钱挂上；而单行编辑改不动支出归属——
+    code 不可写，recompute 只按它认项目。跟着重算的话，表单里手填的
+    totS / yrS 会被月度口径当场顶掉（e2e 用例 2.1 实测），而且每改一个字段
+    就要把 76 个项目 × 428 行月度全加一遍。
+    """
+    if "monthly" not in datasets:
+        return None
+    try:
+        return refresh_project_spend(actor)
+    except Exception as exc:  # noqa: BLE001 - 重算失败不该让已保存的编辑看起来失败
+        LOGGER.error("board_spend_refresh_after_edit_failed error_type=%s", type(exc).__name__)
+        return {"error": "项目支出重算失败，成本页的数字可能暂时偏旧。"}
 
 
 @router.post("/api/rows")
@@ -206,7 +227,8 @@ def create_row(request: Request, body: NewRow):
     except Exception as exc:
         LOGGER.error("board_row_create_failed error_type=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="新增失败，请稍后重试。") from exc
-    return {"rowKey": row_key}
+    spend_result = _refresh_spend_if_needed({body.dataset}, principal.user_id)
+    return {"rowKey": row_key, "spend": spend_result}
 
 
 # 只有「能新增的」才谈得上删除：问题与风险是人在页面上建出来的，

@@ -12,7 +12,7 @@ const assert = require('assert');
    data/board_html.py 的 BRIDGE_SCRIPTS 一致——有用例盯着这两处别漂。 */
 const BRIDGE_FILES = ['bridge-core.js', 'bridge-ai.js', 'bridge-import.js',
                       'bridge-projects.js', 'bridge-ui.js',
-                      'bridge-log.js'];
+                      'bridge-log.js', 'bridge-grid.js'];
 const BRIDGE = BRIDGE_FILES
   .map((name) => fs.readFileSync(path.join(__dirname, '..', 'static', name), 'utf8'))
   .join(String.fromCharCode(10));
@@ -126,6 +126,10 @@ function makeEnv(bridgeData, presetStorage, ai) {
   })();
   const listeners = {};
   const elements = {};
+  /* 假定时器：记下来但不自己跑，用例调 __runTimers() 才推进。
+     用真 setTimeout 的话，防抖窗口里的提交要靠 sleep 去等，用例会变得又慢又飘。 */
+  const timers = new Map();
+  let timerSeq = 0;
   const sandbox = {
     console,
     JSON,
@@ -135,6 +139,18 @@ function makeEnv(bridgeData, presetStorage, ai) {
     __calls: calls,
     __elements: elements,
     __fire(event) { (listeners[event] || []).forEach((fn) => fn()); },
+    /* 带事件对象的派发：委托监听器要从 e.target 上取 dataset 才知道改的是哪一格。 */
+    __fireWith(event, payload) { (listeners[event] || []).forEach((fn) => fn(payload)); },
+    /* window 级监听（beforeunload）。document 的那份在下面，共用 listeners，
+       靠事件名区分，__fire 两边都能触发。 */
+    addEventListener(event, fn) { (listeners[event] = listeners[event] || []).push(fn); },
+    setTimeout(fn) { timers.set((timerSeq += 1), fn); return timerSeq; },
+    clearTimeout(id) { timers.delete(id); },
+    __runTimers() {
+      const pending = Array.from(timers.values());
+      timers.clear();
+      pending.forEach((fn) => fn());
+    },
     fetch(url, options) {
       const body = options && options.body ? JSON.parse(options.body) : null;
       /* credentials 也记下来：写接口不带 cookie，服务端认不出是谁，退登录尤其明显。 */
@@ -3038,4 +3054,191 @@ test('数据中心不再出现系统操作日志那一节', () => {
   const html = box.pgData();
   assert.strictEqual(html.indexOf('系统操作日志'), -1, '这一节该摘掉：' + html);
   assert.ok(html.indexOf('底单载入情况') >= 0, '别的节不能误伤');
+});
+
+
+/* ---- 底单详情页（类 Excel 网格） ---- */
+
+const GRID_IMPMAP = {
+  '科室编制底单': { key: 'depts', m: { '科室': 'dept', '主任': 'director', '总人数': 'n' } },
+  '月度累计支出底单': { key: 'monthly', m: { '项目代码': 'code', '月份(YYYY-MM)': 'ym', '本月投入(万元)': 'amt' } },
+};
+
+function withGrid(env, opts) {
+  const s = env.sandbox;
+  /* 这几个用真货：网格要靠它们判断「值有没有真的变」「数字该存成什么」，
+     手抄一份桩的话，看板改了口径这里照样绿。 */
+  ['esc', 'num', 'logRaw', 'logVal', 'logField', 'reg', 'fire'].forEach((name) => {
+    vm.runInContext(boardFn(name), env.context);
+  });
+  vm.runInContext('var REG = {}, REGN = 0;', env.context);
+  s.D = opts.D;
+  s.IMPMAP = JSON.parse(JSON.stringify(opts.IMPMAP || GRID_IMPMAP));
+  s.NUMF = { n: 1, amt: 1, prog: 1 };
+  s.S = { page: 'data', asOf: '2026-08', f: {} };
+  s.canEdit = () => opts.canEdit !== false;
+  s.optsFor = () => null;
+  s.scrollTo = () => {};
+  s.confirm = () => true;
+  s.modal = (title, body) => { s.__modal = { title, body }; };
+  s.closeModal = () => { s.__modal = null; };
+  s.csvForType = (type, rows) => 'CSV:' + type + ':' + rows.length;
+  s.fieldInput = (id, col) => '<input id="' + id + '">';
+  s.sec = (title, body) => '<div class="sec"><h3>' + title + '</h3><div class="bd">' + body + '</div></div>';
+  /* 反映出列的 r()：用例要看底单名那一列渲染成了什么。 */
+  s.tbl = (id, cols, rows) => rows
+    .map((row) => cols.map((c) => (c.r ? c.r(row) : String(row[c.k]))).join('|'))
+    .join('\n');
+  s.pgData = () => opts.dataHtml || '<div class="sec"><h3>底单载入情况</h3><div class="bd">列表</div></div>';
+  withBoard(env);
+  return s;
+}
+
+/* 点开一张底单的网格页，返回这一页的 HTML。 */
+function openGrid(s, sheetName) {
+  const listed = s.tbl('ds', [{ k: 'n', t: '底单' }], [{ n: sheetName }]);
+  const hit = /fire\('(r\d+)'\)/.exec(listed);
+  assert.ok(hit, '底单名应该渲染成可点的链接：' + listed);
+  s.fire(hit[1]);
+  return s.pgData();
+}
+
+/* 取某一格的 input/select，用假 DOM 的 dataset 形状，够 onCellChange 用。 */
+function cell(dataset, rowKey, field, value) {
+  return { dataset: { gd: dataset, grk: rowKey, gk: field }, value: value,
+           classList: { add() {}, remove() {}, toggle() {} } };
+}
+
+const DEPT_ROWS = () => [
+  { dept: '化学研究三室', director: '甲', n: 10 },
+  { dept: '化学研究一室', director: '乙', n: 20 },
+  { dept: '化学研究二室', director: '丙', n: 30 },
+];
+
+function deptEnv(extra) {
+  const data = clone(BASE);
+  data.rowKeys = { depts: ['d-三室', 'd-一室', 'd-二室'] };
+  data.rowVersions = { depts: [7, 8, 9] };
+  data.editableFields = { depts: ['director', 'n'] };
+  data.deletableDatasets = [];
+  Object.assign(data.bootstrap.flags, extra || {});
+  return makeEnv(data);
+}
+
+test('行的身份钉在行对象上，排过序也认得出自己是库里的哪一行', () => {
+  /* sortDepts 会原地 sort D.depts。按下标去 ROW_KEYS 里取 row_key 的话，
+     排完序改第一行，写进库的是「三室」那一行——静默改错行，最难查的一类。 */
+  const s = withGrid(deptEnv(), { D: { depts: DEPT_ROWS() } });
+  assert.deepStrictEqual(s.D.depts.map((r) => r.dept),
+    ['化学研究一室', '化学研究二室', '化学研究三室'], '前提：sortDepts 确实排过序了');
+  assert.deepStrictEqual(s.D.depts.map((r) => r.__rk), ['d-一室', 'd-二室', 'd-三室'],
+    '排序只换位置，row_key 跟着行对象走');
+});
+
+test('改一格提交的是这一行自己的 row_key 和版本号，不是它现在排第几', () => {
+  const env = deptEnv();
+  const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
+  openGrid(s, '科室编制底单');
+  // 排序后第一行是「一室」，它在库里的 key 是 d-一室、版本号 8（不是下标 0 对应的 7）。
+  onGridChange(s, cell('depts', 'd-一室', 'n', '25'));
+  s.__runTimers();
+  const posted = env.calls.filter((c) => c.url === '/api/edits');
+  assert.strictEqual(posted.length, 1, '防抖窗口过了应该提交一次：' + JSON.stringify(env.calls));
+  assert.deepStrictEqual(posted[0].body.changes, [
+    { dataset: 'depts', rowKey: 'd-一室', patch: { n: 25 }, version: 8 },
+  ]);
+});
+
+/* change 事件在假 DOM 里没有真正的派发，直接调那个委托监听器。 */
+function onGridChange(s, el) {
+  s.__fireWith('change', { target: el });
+}
+
+test('不在服务端白名单里的列渲染成只读，不给输入框', () => {
+  /* 白名单只有 director / n。dept 是主键，改了这一行就换了身份——
+     前端自己再判一遍的话，两边迟早对不上，用户改完才被 422 顶回来。 */
+  const s = withGrid(deptEnv(), { D: { depts: DEPT_ROWS() } });
+  const html = openGrid(s, '科室编制底单');
+  assert.ok(html.indexOf('data-gk="director"') >= 0, '主任列可改');
+  assert.ok(html.indexOf('data-gk="n"') >= 0, '总人数列可改');
+  assert.strictEqual(html.indexOf('data-gk="dept"'), -1, '科室是主键，不该给输入框');
+  assert.ok(html.indexOf('可改 2 列') >= 0, '表头上要说清能改几列：' + html.slice(0, 400));
+});
+
+test('保存失败要把屏幕上的值退回去，不能库里旧值、页面新值', async () => {
+  const env = deptEnv();
+  const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
+  openGrid(s, '科室编制底单');
+  env.sandbox.fetch = () => Promise.resolve({
+    ok: false, status: 409,
+    json: () => Promise.resolve({ detail: '这一行在你打开之后已被其他人修改，请刷新页面后重新填写。' }),
+  });
+  const row = s.D.depts.filter((r) => r.__rk === 'd-一室')[0];
+  onGridChange(s, cell('depts', 'd-一室', 'n', '25'));
+  assert.strictEqual(row.n, 25, '先乐观更新：别的页面读的是同一份 D');
+  s.__runTimers();
+  await tick();
+  assert.strictEqual(row.n, 20, '提交失败就得退回库里的值');
+});
+
+test('等服务端回话的工夫里又改了同一格：失败回滚不能把新值盖掉', async () => {
+  /* 窗口很小但是真的：提交发出去了，人接着又改了这一格，然后第一批回 409。
+     无脑回滚的话，库里最后是第二次的新值、屏幕上是第一次之前的老值——
+     两边都不对，而且没有任何提示。 */
+  const env = deptEnv();
+  const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
+  openGrid(s, '科室编制底单');
+  let reject = null;
+  env.sandbox.fetch = () => new Promise((resolve) => { reject = resolve; });
+  const row = s.D.depts.filter((r) => r.__rk === 'd-一室')[0];
+  onGridChange(s, cell('depts', 'd-一室', 'n', '25'));
+  s.__runTimers();                                   // 第一批发出去了，还没回
+  onGridChange(s, cell('depts', 'd-一室', 'n', '30'));  // 人又改了一次
+  assert.strictEqual(row.n, 30);
+  reject({ ok: false, status: 409, json: () => Promise.resolve({ detail: '已被其他人修改' }) });
+  await tick();
+  assert.strictEqual(row.n, 30, '第二次的新值还排在队里，不能被第一批的回滚盖掉');
+});
+
+test('值没真变就不提交，也不记一条「甲 → 甲」的日志', () => {
+  const env = deptEnv();
+  const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
+  openGrid(s, '科室编制底单');
+  onGridChange(s, cell('depts', 'd-一室', 'director', '乙'));
+  s.__runTimers();
+  assert.strictEqual(env.calls.filter((c) => c.url === '/api/edits').length, 0);
+});
+
+test('连着改几格合成一次请求，一行一条 change', () => {
+  const env = deptEnv();
+  const s = withGrid(env, { D: { depts: DEPT_ROWS() } });
+  openGrid(s, '科室编制底单');
+  onGridChange(s, cell('depts', 'd-一室', 'director', '丁'));
+  onGridChange(s, cell('depts', 'd-一室', 'n', '21'));
+  onGridChange(s, cell('depts', 'd-二室', 'n', '31'));
+  s.__runTimers();
+  const posted = env.calls.filter((c) => c.url === '/api/edits');
+  assert.strictEqual(posted.length, 1, '防抖：三格一次请求');
+  assert.strictEqual(posted[0].body.changes.length, 2, '两行，同一行的两格并成一个 patch');
+  const first = posted[0].body.changes.filter((c) => c.rowKey === 'd-一室')[0];
+  assert.deepStrictEqual(first.patch, { director: '丁', n: 21 });
+});
+
+test('没有导入权限的人，数据中心不摆整表导入的入口', () => {
+  /* 整表导入是「这张表从现在起以这份为准」，点错一次把别人当天的填报全抹了。
+     服务端也拦（replace_dataset 要 PERM_IMPORT_EXPORT），这里是别让人填完一屏才被拒。 */
+  const dataHtml =
+    '<div class="sec"><h3>底单载入情况<span class="sp"></span></h3><div class="bd">保留</div></div>' +
+    '<div class="grid2"><div class="sec"><h3>数据导入<span class="sp"></span></h3><div class="bd">' +
+    '<div style="x">下载全量</div><div class="hint">只想更新几列？</div></div></div>' +
+    '<div class="sec"><h3>数据导出<span class="sp"></span></h3><div class="bd">导出按钮</div></div></div>';
+  const s = withGrid(deptEnv({ importExport: false }), { D: { depts: DEPT_ROWS() }, dataHtml });
+  const html = s.pgData();
+  assert.strictEqual(html.indexOf('下载全量'), -1, '导入区块的内容要换掉：' + html);
+  assert.ok(html.indexOf('PMO / 管理员的通道') >= 0, '要说清楚为什么没有这个入口');
+  assert.ok(html.indexOf('数据导出') >= 0 && html.indexOf('导出按钮') >= 0, '导出不能误伤');
+  assert.ok(html.indexOf('底单载入情况') >= 0, '前面的区块不能误伤');
+
+  const withPerm = withGrid(deptEnv({ importExport: true }), { D: { depts: DEPT_ROWS() }, dataHtml });
+  assert.ok(withPerm.pgData().indexOf('下载全量') >= 0, '有权限的人照旧看得到导入');
 });
