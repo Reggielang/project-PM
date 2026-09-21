@@ -10,7 +10,7 @@ from api.main import app
 from auth.identity import DepartmentResolver
 from auth.permissions import (
     PERM_EXPORT_MONTHLY,
-    PERM_REPORT,
+    PERM_EDIT_EXPORT,
     PERM_VIEW_ALL,
     PERM_VIEW_DEPT,
     PERM_VIEW_OWN,
@@ -43,7 +43,7 @@ class FakeDirectory:
         return None
 
 
-def _grant(role="PMO", board_role="项目管理员(PMO)", permissions=(PERM_VIEW_ALL, PERM_REPORT)):
+def _grant(role="PMO", board_role="项目管理员(PMO)", permissions=(PERM_VIEW_ALL, PERM_EDIT_EXPORT)):
     return BoardGrant(
         user_id="uid-1",
         display_name="管静",
@@ -118,13 +118,13 @@ def test_bootstrap_returns_role_and_permission_flags(client, monkeypatch):
     assert payload["flags"]["edit"] is True
     assert payload["flags"]["direct"] is False
     assert "configAi" not in payload["flags"], "AI 配置已改由后端 env 下发"
-    assert len(payload["allPermissions"]) == 7
+    assert len(payload["allPermissions"]) == 6, "填报与导入导出两位已合并成「编辑/导出」"
 
 
 def test_view_only_own_scope_carries_the_person_name(client, monkeypatch):
     _use_directory(
         monkeypatch,
-        FakeDirectory({"uid-1": _grant("项目负责人", "项目负责人", (PERM_VIEW_OWN, PERM_REPORT))}),
+        FakeDirectory({"uid-1": _grant("项目负责人", "项目负责人", (PERM_VIEW_OWN, PERM_EDIT_EXPORT))}),
     )
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
     payload = client.get("/api/bootstrap").json()

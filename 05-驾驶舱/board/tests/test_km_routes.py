@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from api import deps, routes_km
 from api.main import app
 from auth.permissions import (
-    PERM_REPORT,
+    PERM_EDIT_EXPORT,
     PERM_VIEW_ALL,
     PERM_VIEW_DEPT,
     PERM_VIEW_OWN,
@@ -183,7 +183,7 @@ def test_every_module_declares_fields(client, monkeypatch, engine):
 
 def test_a_module_without_a_date_anchor_still_accepts_filling(client, monkeypatch, engine):
     """稳定性在旧系统里没有计划日列，不产生到期预警，但照样能填。"""
-    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
     response = client.post("/api/km/stb", json={"code": "AB300", "values": {
         "type": "加速", "spec": "1g", "temp": "40℃", "rh": "75%",
     }})
@@ -264,7 +264,7 @@ def test_create_needs_the_report_permission(client, monkeypatch, engine):
 
 
 def test_create_writes_the_row(client, monkeypatch, engine):
-    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
     response = client.post("/api/km/ref", json=_new_ref())
     assert response.status_code == 200
     dataset, row_key, payload, actor, actor_name = engine.saved[0]
@@ -275,20 +275,20 @@ def test_create_writes_the_row(client, monkeypatch, engine):
 
 
 def test_create_rejects_a_project_outside_the_scope(client, monkeypatch, engine):
-    _login(client, monkeypatch, (PERM_VIEW_OWN, PERM_REPORT))   # 管静 → 只有 SE322
+    _login(client, monkeypatch, (PERM_VIEW_OWN, PERM_EDIT_EXPORT))   # 管静 → 只有 SE322
     assert client.post("/api/km/ref", json=_new_ref()).status_code == 404
     assert engine.saved == []
 
 
 def test_unknown_fields_are_rejected(client, monkeypatch, engine):
-    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
     response = client.post("/api/km/ref", json=_new_ref(sneaky="x"))
     assert response.status_code == 422
     assert "sneaky" in response.json()["detail"]
 
 
 def test_required_fields_are_enforced(client, monkeypatch, engine):
-    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
     response = client.post("/api/km/ref", json={"code": "AB300", "values": {"spec": "10mg"}})
     assert response.status_code == 422
     assert "批号" in response.json()["detail"] and "有效期至" in response.json()["detail"]
@@ -296,7 +296,7 @@ def test_required_fields_are_enforced(client, monkeypatch, engine):
 
 def test_bad_date_format_is_rejected(client, monkeypatch, engine):
     """锚点字段格式不统一，预警就会静默失效，所以在写入口就挡住。"""
-    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
     response = client.post("/api/km/ref", json=_new_ref(exp_date="2027/06/30"))
     assert response.status_code == 422
     assert "YYYY-MM-DD" in response.json()["detail"]
@@ -304,7 +304,7 @@ def test_bad_date_format_is_rejected(client, monkeypatch, engine):
 
 def test_the_bottleneck_deadline_is_a_date_not_a_month(client, monkeypatch, engine):
     """真实 schema 的目标解决日是 date 列，不是月份。"""
-    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
     body = {"code": "AB300", "values": {"title": "方法转移逾期", "owner": "颜易凤",
                                         "status": "未解决", "deadline": "2026-12"}}
     assert client.post("/api/km/bn", json=body).status_code == 422
@@ -313,7 +313,7 @@ def test_the_bottleneck_deadline_is_a_date_not_a_month(client, monkeypatch, engi
 
 
 def test_enum_values_are_checked(client, monkeypatch, engine):
-    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
     response = client.post("/api/km/ref", json=_new_ref(import_permit="在办"))
     assert response.status_code == 422
     # 真实选项是四个（已办理/办理中/未办理/不需要），不是我原先拟的两个
@@ -323,7 +323,7 @@ def test_enum_values_are_checked(client, monkeypatch, engine):
 
 def test_chain_stores_a_completion_date_per_step(client, monkeypatch, engine):
     """每一步各存自己的完成日期，定长十格，空串表示未完成。"""
-    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
     sent = [""] * 10
     sent[0] = "2026-03-01"
     sent[1] = "2026-03-20"
@@ -332,7 +332,7 @@ def test_chain_stores_a_completion_date_per_step(client, monkeypatch, engine):
 
 
 def test_chain_step_dates_are_validated(client, monkeypatch, engine):
-    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
     bad = [""] * 10
     bad[2] = "2026/03/01"
     response = client.post("/api/km/ref", json=_new_ref(steps=bad))
@@ -342,14 +342,14 @@ def test_chain_step_dates_are_validated(client, monkeypatch, engine):
 
 def test_an_old_integer_chain_is_upgraded_in_place(client, monkeypatch, engine):
     """改版前存的是"完成到第 N 步"的计数，读到时就地升级成十格数组。"""
-    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
     client.post("/api/km/ref", json=_new_ref(steps=4))
     assert engine.saved[-1][2]["steps"] == [""] * 10
 
 
 def test_the_gate_step_date_fills_the_import_permit_field(client, monkeypatch, engine):
     """第 5 步「进口批件下发」的完成日期就是进口批件下发时间，不用填两遍。"""
-    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
     sent = [""] * 10
     sent[4] = "2026-07-01"
     client.post("/api/km/ref", json=_new_ref(steps=sent))
@@ -359,7 +359,7 @@ def test_the_gate_step_date_fills_the_import_permit_field(client, monkeypatch, e
 def test_clearing_the_gate_step_clears_the_permit_field(client, monkeypatch, engine):
     engine.km["km_ref"] = [("km-1", {"code": "AB300", "batch_no": "第1批", "exp_date": "2027-06-30",
                                      "permit_eta": "2026-07-01", "steps": [""] * 10})]
-    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
     client.patch("/api/km/ref/km-1", json={"code": "AB300", "values": {"steps": [""] * 10}})
     assert engine.saved[-1][2]["permit_eta"] == ""
 
@@ -375,7 +375,7 @@ def test_no_module_declares_an_attachment_column():
 
 
 def test_required_fields_are_enforced_on_every_module(client, monkeypatch, engine):
-    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
     response = client.post("/api/km/fda", json={"code": "AB300", "values": {}})
     assert response.status_code == 422
     assert "迎检风险点" in response.json()["detail"]
@@ -388,7 +388,7 @@ def test_required_fields_are_enforced_on_every_module(client, monkeypatch, engin
 def test_update_merges_onto_the_stored_row(client, monkeypatch, engine):
     engine.km["km_ref"] = [("km-1", {"code": "AB300", "batch_no": "第1批",
                                      "exp_date": "2027-06-30", "mfr": "原研"})]
-    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
     sent = [""] * 10
     sent[0] = "2026-03-01"
     response = client.patch("/api/km/ref/km-1",
@@ -401,7 +401,7 @@ def test_update_merges_onto_the_stored_row(client, monkeypatch, engine):
 
 def test_update_cannot_move_a_row_to_an_invisible_project(client, monkeypatch, engine):
     engine.km["km_ref"] = [("km-1", {"code": "SE322", "batch_no": "第1批", "exp_date": "2027-06-30"})]
-    _login(client, monkeypatch, (PERM_VIEW_OWN, PERM_REPORT))   # 管静 → 只有 SE322
+    _login(client, monkeypatch, (PERM_VIEW_OWN, PERM_EDIT_EXPORT))   # 管静 → 只有 SE322
     response = client.patch("/api/km/ref/km-1",
                             json={"code": "AB300", "values": {"batch_no": "第1批"}})
     assert response.status_code == 404
@@ -417,14 +417,14 @@ def test_delete_needs_the_report_permission(client, monkeypatch, engine):
 
 def test_delete_removes_a_visible_row(client, monkeypatch, engine):
     engine.km["km_ref"] = [("km-1", {"code": "AB300", "batch_no": "第1批", "exp_date": "2027-06-30"})]
-    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
     assert client.delete("/api/km/ref/km-1").status_code == 200
     assert engine.deleted[0][:2] == ("km_ref", "km-1")
 
 
 def test_delete_refuses_a_row_outside_the_scope(client, monkeypatch, engine):
     engine.km["km_ref"] = [("km-1", {"code": "AB300", "batch_no": "第1批", "exp_date": "2027-06-30"})]
-    _login(client, monkeypatch, (PERM_VIEW_OWN, PERM_REPORT))
+    _login(client, monkeypatch, (PERM_VIEW_OWN, PERM_EDIT_EXPORT))
     assert client.delete("/api/km/ref/km-1").status_code == 404
     assert engine.deleted == []
 

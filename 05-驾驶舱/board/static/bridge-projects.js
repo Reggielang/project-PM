@@ -39,7 +39,7 @@
   }
 
   function injectDelete(dataset, row, label) {
-    if (!FLAGS.edit) return;                       // 没有填报权限就没有删除权限
+    if (!FLAGS.edit) return;                       // 没有编辑权限就没有删除权限
     var box = document.querySelector('#modal .bd');
     var rowKey = rowKeyOf(dataset, row);
     if (!box || !rowKey) return;
@@ -90,7 +90,7 @@
   }
 
   function deleteProjectFlow(code, name) {
-    if (!FLAGS.importExport) { notify('没有「导入 / 导出底单」权限，不能删除项目。'); return; }
+    if (!FLAGS.projectAdmin) { notify('删除项目会连同它的进度、目标、问题与风险一起移除，只有管理员和 PMO 能做。'); return; }
     fetch('/api/projects/impact?code=' + encodeURIComponent(code), { credentials: 'same-origin' })
       .then(function (response) {
         if (!response.ok) {

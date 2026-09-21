@@ -17,7 +17,14 @@ from api.deps import (
     require_grant,
 )
 from api.pages import render_auth_page, render_denied_page, render_whoami_page
-from auth.permissions import ALL_PERMISSIONS, SCOPE_ALL, SCOPE_DEPT, SCOPE_NONE, BoardGrant
+from auth.permissions import (
+    ALL_PERMISSIONS,
+    PERM_EXPORT_MONTHLY,
+    SCOPE_ALL,
+    SCOPE_DEPT,
+    SCOPE_NONE,
+    BoardGrant,
+)
 from auth.session import Principal, auth_enabled
 from api.routes_state import DELETABLE_DATASETS, SHARED_DIRECTIVES
 from data.board_html import read_static, render_board
@@ -60,10 +67,12 @@ def build_bootstrap(principal: Principal, grant: BoardGrant) -> dict:
             "viewAll": grant.can_view_all,
             "viewDept": grant.can_view_dept,
             "viewOwn": grant.can_view_own,
+            # 改底单、新增行、导入、导出，现在都看同一位「编辑/导出」。
             "edit": grant.can_edit,
             "direct": grant.can_direct,
-            "exportMonthly": grant.has("导出月度报告"),
-            "importExport": grant.has("导入 / 导出底单"),
+            "exportMonthly": grant.has(PERM_EXPORT_MONTHLY),
+            # 删项目按角色，不按权限位：级联删整条线，不能让 28 个项目负责人都能做。
+            "projectAdmin": grant.can_admin_projects,
             # 系统日志页：里面有全所的登录时间、IP 和改动明细，只给管理员和 PMO。
             "viewLog": grant.can_view_log,
         },

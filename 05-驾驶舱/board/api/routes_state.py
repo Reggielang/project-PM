@@ -19,8 +19,7 @@ from api.deps import board_identity, require_grant, require_permission
 from auth.permissions import (
     PERM_DIRECT,
     PERM_EXPORT_MONTHLY,
-    PERM_IMPORT_EXPORT,
-    PERM_REPORT,
+    PERM_EDIT_EXPORT,
 )
 from data.datasets import (
     DATASET_NAMES,
@@ -180,7 +179,7 @@ def _check_code_visible(dataset: str, code, scope: dict) -> None:
 @router.post("/api/edits")
 def save_edits(request: Request, body: RowEditBatch):
     """提交行编辑；patch 为空表示撤销该行的修改。"""
-    principal, grant = require_permission(request, PERM_REPORT)
+    principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     scope = _writable(principal, grant)
     for change in body.changes:
         _check_dataset(change.dataset, editable_only=True)
@@ -237,7 +236,7 @@ def _refresh_spend_if_needed(datasets: set[str], actor: str) -> dict | None:
 @router.post("/api/rows")
 def create_row(request: Request, body: NewRow):
     """新增一行底单（V6 的新增问题、批示转问题）。"""
-    principal, grant = require_permission(request, PERM_REPORT)
+    principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _check_dataset(body.dataset, editable_only=True)
     _check_fields(body.dataset, body.payload, creating=True)
     # 新增行还没有 row_key 可校验，能卡的是它挂在哪个项目上。
@@ -264,7 +263,7 @@ DELETABLE_DATASETS = ("issues", "risks")
 @router.delete("/api/rows/{dataset}/{row_key}")
 def delete_row(request: Request, dataset: str, row_key: str, version: int | None = None):
     """标记删除一行。误增的一条问题原本永远去不掉，只能靠改描述遮盖。"""
-    principal, grant = require_permission(request, PERM_REPORT)
+    principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _check_dataset(dataset, editable_only=True)
     if dataset not in DELETABLE_DATASETS:
         raise HTTPException(
@@ -369,7 +368,7 @@ def refresh_project_spend(actor: str) -> dict:
 @router.put("/api/datasets/{name}")
 def replace_dataset(request: Request, name: str, body: DatasetRows):
     """整表导入：调用方明确要求替换整张底单，覆盖是预期行为。"""
-    principal, grant = require_permission(request, PERM_IMPORT_EXPORT)
+    principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _check_dataset(name)
     dataset = DATASETS_BY_NAME[name]
     prepared: list[tuple[str, dict]] = []
@@ -483,7 +482,7 @@ def _archive(*, kind, category, dataset, filename, content, row_count, principal
 @router.post("/api/files")
 def archive_export(request: Request, body: FileArchive):
     """导出留档：内容由浏览器送来，服务端存原文并另存 xlsx。"""
-    permission = PERM_EXPORT_MONTHLY if body.category == "report" else PERM_IMPORT_EXPORT
+    permission = PERM_EXPORT_MONTHLY if body.category == "report" else PERM_EDIT_EXPORT
     principal, grant = require_permission(request, permission)
     try:
         file_id = _archive(
@@ -507,7 +506,7 @@ def archive_export(request: Request, body: FileArchive):
 @router.get("/api/files")
 def list_archived_files(request: Request, limit: int = 100):
     """留档列表。没有「查看全部项目」权限的人只能看到自己的留档。"""
-    principal, grant = require_permission(request, PERM_IMPORT_EXPORT)
+    principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     owner = None if grant.can_view_all else principal.user_id
     rows = engine.list_files(limit=max(1, min(int(limit), 500)), owner=owner)
     return {
@@ -530,7 +529,7 @@ def list_archived_files(request: Request, limit: int = 100):
 @router.get("/api/files/{file_id}")
 def download_archived_file(request: Request, file_id: int, fmt: str = "xlsx"):
     """下载一份留档。留档可能是全量底单，因此非全量可见的人只能取回自己的。"""
-    principal, grant = require_permission(request, PERM_IMPORT_EXPORT)
+    principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     owner = None if grant.can_view_all else principal.user_id
     record = engine.fetch_file(file_id, owner=owner)
     if record is None:

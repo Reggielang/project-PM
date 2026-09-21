@@ -23,22 +23,23 @@ PERMISSION_FIELD_ID = "checkboxField_mu296clj"
 ROLE_FIELD_ID = "radioField_mu296clk"
 
 # 权限位：必须与宜搭 CheckboxField 的选项值逐字一致，改一个字即静默失效。
+# （斜杠两边有没有空格都算「一个字」——「编辑/导出」和「编辑 / 导出」不是同一个值。）
 PERM_VIEW_ALL = "查看全部项目"
 PERM_VIEW_DEPT = "查看本科室项目"
 PERM_VIEW_OWN = "查看本人项目"
-PERM_REPORT = "填报任务 / 问题"
+# 原来分成「填报任务 / 问题」和「导入 / 导出底单」两位。实测 44 人里 41 人两位都有、
+# 另外 3 人两位都无，从来没有人只拿其中一位——两位事实上是绑定的，合成一位。
+PERM_EDIT_EXPORT = "编辑/导出"
 PERM_DIRECT = "下达批示"
 PERM_EXPORT_MONTHLY = "导出月度报告"
-PERM_IMPORT_EXPORT = "导入 / 导出底单"
 
 ALL_PERMISSIONS = (
     PERM_VIEW_ALL,
     PERM_VIEW_DEPT,
     PERM_VIEW_OWN,
-    PERM_REPORT,
+    PERM_EDIT_EXPORT,
     PERM_DIRECT,
     PERM_EXPORT_MONTHLY,
-    PERM_IMPORT_EXPORT,
 )
 
 # 宜搭角色 → V6 看板角色。除 PMO 外同名；Admin 是本次新增的看板角色。
@@ -58,6 +59,13 @@ ROLE_PRIORITY = ("Admin", "董事长", "所长", "PMO", "科室主任", "项目�
 # 宜搭里叫 PMO，看板里叫「项目管理员(PMO)」，这里必须用后者。
 # 日志里有全所每个人的登录时间、IP 和改过什么，不是业务数据，只给管理员和 PMO。
 LOG_VIEWER_ROLES = frozenset({"Admin", "项目管理员(PMO)"})
+
+# 能删项目的角色。删项目是级联软删——连带这个项目的进度计划、年度目标、关键节点、
+# 问题、风险和 14 张关键指标台账一起消失，是本系统影响面最大的单个动作。
+# 它不跟「编辑/导出」这个权限位走：那一位现在 41 个人都有，其中 28 个是项目负责人，
+# 谁手一滑都能把自己名下整条线删掉。锁到角色上，跟系统日志同一个口径。
+# 存的是**看板角色名**（ROLE_TO_BOARD_ROLE 的值），宜搭里叫 PMO、看板里叫「项目管理员(PMO)」。
+PROJECT_ADMIN_ROLES = frozenset({"Admin", "项目管理员(PMO)"})
 
 SCOPE_ALL = "all"
 SCOPE_DEPT = "dept"
@@ -99,8 +107,13 @@ class BoardGrant:
 
     @property
     def can_edit(self) -> bool:
-        """对应 V6 的 canEdit()：填报任务 / 问题。"""
-        return self.has(PERM_REPORT)
+        """改底单、新增行、导入导出，都看这一位。"""
+        return self.has(PERM_EDIT_EXPORT)
+
+    @property
+    def can_admin_projects(self) -> bool:
+        """能不能删项目。级联软删，按**角色**判，见 PROJECT_ADMIN_ROLES。"""
+        return self.board_role in PROJECT_ADMIN_ROLES
 
     @property
     def can_direct(self) -> bool:

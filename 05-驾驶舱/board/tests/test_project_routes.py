@@ -17,8 +17,8 @@ from api import deps, routes_projects
 from api.main import app
 from auth.identity import DepartmentResolver
 from auth.permissions import (
-    PERM_IMPORT_EXPORT,
-    PERM_REPORT,
+    ROLE_TO_BOARD_ROLE,
+    PERM_EDIT_EXPORT,
     PERM_VIEW_ALL,
     PERM_VIEW_DEPT,
     BoardGrant,
@@ -88,8 +88,11 @@ def engine(monkeypatch):
 
 
 def _login(client, monkeypatch, permissions, *, dept=None, name="管静", role="PMO"):
+    # board_role 必须走映射：宜搭里叫 PMO，看板里叫「项目管理员(PMO)」，
+    # 而删项目的角色判定认的是后者。直接把宜搭名当 board_role 会让用例测不到真实行为。
     grant = BoardGrant(user_id="uid-1", display_name=name, role=role,
-                       board_role=role, permissions=frozenset(permissions))
+                       board_role=ROLE_TO_BOARD_ROLE.get(role, role),
+                       permissions=frozenset(permissions))
     monkeypatch.setattr(deps, "PERMISSIONS", FakeDirectory({"uid-1": grant}))
     monkeypatch.setattr(deps, "DEPARTMENTS", DepartmentResolver(resolver=lambda ids: [
         {"user_id": next(iter(ids)), "department_name": dept, "lookup_status": "OK"}
@@ -110,17 +113,46 @@ def _new(**over):
 # ---------------------------------------------------------------------------
 # 权限
 # ---------------------------------------------------------------------------
-def test_creating_a_project_needs_the_import_export_permission(client, monkeypatch, engine):
-    """「填报任务 / 问题」给到了科室主任与项目负责人，不能用它建项目。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+def test_creating_a_project_needs_the_edit_permission(client, monkeypatch, engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL])        # 只能看，没有「编辑/导出」
     assert client.post("/api/projects", json=_new()).status_code == 403
     assert engine.created == []
 
 
-def test_deleting_a_project_needs_the_import_export_permission(client, monkeypatch, engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+def test_deleting_a_project_needs_the_edit_permission(client, monkeypatch, engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL])
     assert client.request("DELETE", "/api/projects", params={"code": "LU172"}).status_code == 403
     assert engine.deleted == []
+
+
+@pytest.mark.parametrize("role,allowed", [
+    ("Admin", True),
+    ("PMO", True),
+    ("科室主任", False),
+    ("项目负责人", False),
+])
+def test_deleting_a_project_is_locked_to_admin_and_pmo(client, monkeypatch, engine, role, allowed):
+    """删项目是级联软删，连带这个项目的进度、目标、节点、问题、风险一起没。
+
+    它不跟「编辑/导出」走：那一位 41 个人都有，其中 28 个是项目负责人，
+    谁手一滑就能把自己名下整条线删掉。锁到角色上，和系统日志同一个口径。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], role=role)
+    response = client.request("DELETE", "/api/projects", params={"code": "LU172"})
+    if allowed:
+        assert response.status_code == 200, response.text
+        assert engine.deleted, "该删的没删"
+    else:
+        assert response.status_code == 403, response.text
+        assert "只有管理员和 PMO" in response.json()["detail"]
+        assert engine.deleted == [], "被拒了就一行都不能动"
+
+
+def test_creating_a_project_is_not_locked_to_admin(client, monkeypatch, engine):
+    """建项目只要「编辑/导出」——建错了改掉就行，和级联删不是一个量级。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], role="项目负责人")
+    assert client.post("/api/projects", json=_new()).status_code == 200
+    assert engine.created
 
 
 def test_project_endpoints_require_login(client, monkeypatch, engine):
@@ -136,7 +168,7 @@ def test_project_endpoints_require_login(client, monkeypatch, engine):
 # 新增
 # ---------------------------------------------------------------------------
 def test_a_project_is_created_with_the_session_actor(client, monkeypatch, engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.post("/api/projects", json=_new())
     assert response.status_code == 200, response.json()
     dataset, row_key, payload, actor, actor_name = engine.created[0]
@@ -147,14 +179,14 @@ def test_a_project_is_created_with_the_session_actor(client, monkeypatch, engine
 def test_a_duplicate_code_is_reported_as_such_not_as_try_again_later(client, monkeypatch, engine):
     """撞唯一键原本会被兜成 503「新增失败，请稍后重试」——重试多少次都一样。"""
     engine.duplicate = True
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.post("/api/projects", json=_new())
     assert response.status_code == 409
     assert "已存在" in response.json()["detail"]
 
 
 def test_bad_input_is_a_422_with_the_reason(client, monkeypatch, engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     assert client.post("/api/projects", json=_new(owner="")).status_code == 422
     assert client.post("/api/projects", json=_new(code="项目一")).status_code == 422
     assert engine.created == []
@@ -163,7 +195,7 @@ def test_bad_input_is_a_422_with_the_reason(client, monkeypatch, engine):
 def test_a_department_head_cannot_create_a_project_for_another_department(
         client, monkeypatch, engine):
     """科室主任限本科室：否则可以建一条 dept 写别的科室的项目——建完他自己反而看不见。"""
-    _login(client, monkeypatch, [PERM_VIEW_DEPT, PERM_IMPORT_EXPORT],
+    _login(client, monkeypatch, [PERM_VIEW_DEPT, PERM_EDIT_EXPORT],
            dept="化学研究一室", role="科室主任")
     response = client.post("/api/projects", json=_new(dept="化学研究二室"))
     assert response.status_code == 422
@@ -172,7 +204,7 @@ def test_a_department_head_cannot_create_a_project_for_another_department(
 
 
 def test_a_department_head_can_create_within_their_own_department(client, monkeypatch, engine):
-    _login(client, monkeypatch, [PERM_VIEW_DEPT, PERM_IMPORT_EXPORT],
+    _login(client, monkeypatch, [PERM_VIEW_DEPT, PERM_EDIT_EXPORT],
            dept="化学研究一室", role="科室主任")
     assert client.post("/api/projects", json=_new(dept="化学研究一室")).status_code == 200
     assert engine.created[0][1] == "NEW01"
@@ -180,7 +212,7 @@ def test_a_department_head_can_create_within_their_own_department(client, monkey
 
 def test_creating_a_project_recomputes_spend(client, monkeypatch, engine):
     """新代码可能正好接上月度底单里原本挂不上的孤儿行，全所口径要跟着挪。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     client.post("/api/projects", json=_new())
     assert engine.spend_calls == ["uid-1"]
 
@@ -189,7 +221,7 @@ def test_creating_a_project_recomputes_spend(client, monkeypatch, engine):
 # 删除预演与删除
 # ---------------------------------------------------------------------------
 def test_impact_lists_what_goes_and_what_stays(client, monkeypatch, engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     body = client.get("/api/projects/impact", params={"code": "LU172"}).json()
     assert body["delete"] == {"goals": 1, "nodes": 10}
     assert body["keep"] == {"monthly": 4, "cost": 2}, "财务底单只报数，不跟着删"
@@ -197,13 +229,13 @@ def test_impact_lists_what_goes_and_what_stays(client, monkeypatch, engine):
 
 
 def test_impact_does_not_touch_anything(client, monkeypatch, engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     client.get("/api/projects/impact", params={"code": "LU172"})
     assert engine.deleted == [] and engine.spend_calls == []
 
 
 def test_a_split_project_deletes_its_sub_codes(client, monkeypatch, engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     client.request("DELETE", "/api/projects", params={"code": "CR287/CA288"})
     _code, codes, _actor, _name = engine.deleted[0]
     assert codes == ["CA288", "CR287", "CR287/CA288"]
@@ -211,7 +243,7 @@ def test_a_split_project_deletes_its_sub_codes(client, monkeypatch, engine):
 
 def test_deleting_mt002_pair_does_not_claim_the_standalone_project(client, monkeypatch, engine):
     """MT002-2/3 与 MT002-3 并存。认领子代码会把后者的底单一起删掉。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     client.request("DELETE", "/api/projects", params={"code": "MT002-2/3"})
     _code, codes, _actor, _name = engine.deleted[0]
     assert "MT002-3" not in codes
@@ -220,8 +252,9 @@ def test_deleting_mt002_pair_does_not_claim_the_standalone_project(client, monke
 
 def test_you_cannot_delete_a_project_you_cannot_see(client, monkeypatch, engine):
     """不存在与看不见回同一个 404，否则这个接口成了探测全所项目清单的工具。"""
-    _login(client, monkeypatch, [PERM_VIEW_DEPT, PERM_IMPORT_EXPORT],
-           dept="化学研究一室", role="科室主任")
+    # 角色取 PMO（删项目要它），可见范围仍是本科室——两者是独立的两个维度。
+    _login(client, monkeypatch, [PERM_VIEW_DEPT, PERM_EDIT_EXPORT],
+           dept="化学研究一室", role="PMO")
     assert client.request("DELETE", "/api/projects",
                           params={"code": "AB300"}).status_code == 404
     assert client.request("DELETE", "/api/projects",
@@ -230,21 +263,21 @@ def test_you_cannot_delete_a_project_you_cannot_see(client, monkeypatch, engine)
 
 
 def test_impact_is_scope_checked_too(client, monkeypatch, engine):
-    _login(client, monkeypatch, [PERM_VIEW_DEPT, PERM_IMPORT_EXPORT],
+    _login(client, monkeypatch, [PERM_VIEW_DEPT, PERM_EDIT_EXPORT],
            dept="化学研究一室", role="科室主任")
     assert client.get("/api/projects/impact",
                       params={"code": "AB300"}).status_code == 404
 
 
 def test_a_missing_code_is_rejected(client, monkeypatch, engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     assert client.request("DELETE", "/api/projects", params={"code": " "}).status_code == 422
     assert client.get("/api/projects/impact").status_code == 422
 
 
 def test_deleting_recomputes_spend(client, monkeypatch, engine):
     """项目的月度行变成孤儿，spendProj / nonProj 要跟着挪。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     client.request("DELETE", "/api/projects", params={"code": "LU172"})
     assert engine.spend_calls == ["uid-1"]
 
@@ -259,8 +292,8 @@ def test_the_visible_scope_is_computed_from_all_projects_not_just_visible_ones(
         {"code": "CR287/CA288", "name": "拆分项目", "dept": "化学研究一室", "owner": "李二永"},
         {"code": "CA288", "name": "另一个科室在管", "dept": "化学研究二室", "owner": "韩超"},
     ]
-    _login(client, monkeypatch, [PERM_VIEW_DEPT, PERM_IMPORT_EXPORT],
-           dept="化学研究一室", role="科室主任")
+    _login(client, monkeypatch, [PERM_VIEW_DEPT, PERM_EDIT_EXPORT],
+           dept="化学研究一室", role="PMO")
     client.request("DELETE", "/api/projects", params={"code": "CR287/CA288"})
     _code, codes, _actor, _name = engine.deleted[0]
     assert "CA288" not in codes, "CA288 是别人科室的在管项目，看不见也不能删"

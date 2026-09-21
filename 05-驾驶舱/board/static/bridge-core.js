@@ -326,7 +326,7 @@
     for (var i = 0; i < EXPORT_RULES.length; i++) {
       if (String(filename).indexOf(EXPORT_RULES[i].prefix) === 0) return EXPORT_RULES[i];
     }
-    return { category: 'dataset', flag: 'importExport' };
+    return { category: 'dataset', flag: 'edit' };
   }
 
   function importFilename() {
@@ -370,7 +370,7 @@
 
     var nativeDoImport = window.doImport;
     window.doImport = function () {
-      if (!FLAGS.importExport) { notify('没有「导入 / 导出底单」权限，无法导入。'); return; }
+      if (!FLAGS.edit) { notify('没有「编辑/导出」权限，无法导入。'); return; }
       return nativeDoImport.apply(this, arguments);
     };
 

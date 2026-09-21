@@ -138,7 +138,7 @@ const data = {
 
 const BRIDGE_DATA = {
   bootstrap: { role: '项目管理员(PMO)', displayName: '罗洪浪', scope: 'all', dept: '', person: '',
-               flags: { viewAll: true, edit: true, direct: true, importExport: true, report: true } },
+               flags: { viewAll: true, edit: true, direct: true, projectAdmin: true } },
   rowKeys: {
     projects: ['AA-1', 'BB-2'], goals: [], issues: ['#0'], risks: [], tasks: [],
     monthly: ['AA-1|2026-08', 'BB-2|2026-08'],
@@ -294,17 +294,23 @@ setTimeout(() => {
 
     /* 藏导入入口是在 pgData() 吐出来的真 HTML 上做裁剪的，结构一变就会裁歪。
        单元测试喂的是手写的 HTML 片段，这一节必须用看板自己的输出验。 */
-    console.log('\n=== 9. 没有「导入 / 导出底单」权限时的数据中心 ===');
+    console.log('\n=== 9. 没有「编辑/导出」权限时的数据中心 ===');
     const noImport = JSON.parse(JSON.stringify(BRIDGE_DATA));
-    noImport.bootstrap.flags.importExport = false;
+    noImport.bootstrap.flags.edit = false;
     const box2 = build(JSON.parse(JSON.stringify(data)), noImport);
     box2.S.asOf = '2026-08';
     const page2 = box2.pgData();
-    line('还看得到「下载全量数据」吗', page2.indexOf('下载全量数据') >= 0 ? '看得到（不该）' : '看不到 ✔');
-    line('还看得到导入的文件选择框吗', page2.indexOf('id="impFile"') >= 0 ? '看得到（不该）' : '看不到 ✔');
-    line('换成了什么提示', /PMO[^<]*/.exec(page2) ? /（?PMO[^<]{0,40}/.exec(page2)[0] : '（没换上）');
-    line('数据导出区块还在吗', page2.indexOf('导出当前视图') >= 0 ? '在 ✔' : '被误伤了');
+    /* 「数据导入 / 数据导出」两节现在对谁都不出现（有没有权限都一样），
+       所以这里验的是「没权限的人剩下什么」：能看、能点进底单，但网格里是只读的。 */
     line('底单载入情况还在吗', page2.indexOf('底单载入情况') >= 0 ? '在 ✔' : '被误伤了');
     line('底单名仍然可点吗', (page2.match(/class="glink"/g) || []).length + ' 个链接');
+    box2.fire(/fire\('(r\d+)'\)/.exec(
+      box2.tbl('ds', [{ k: 'n', t: '底单' }], [{ n: '科室编制底单' }]))[1]);
+    const grid2 = box2.pgData();
+    line('网格是只读的吗', grid2.indexOf('当前角色只读') >= 0 ? '只读 ✔' : '还能改（不该）');
+    line('还有可编辑的格子吗', (grid2.match(/data-gk="/g) || []).length + ' 个（应为 0）');
+    line('还有保存条吗', grid2.indexOf('id="gsave"') >= 0 ? '有（不该）' : '没有 ✔');
+    line('还有导入/导出按钮吗', (grid2.indexOf('⬆ 导入 CSV') >= 0 || grid2.indexOf('⬇ 导出 Excel') >= 0)
+      ? '有（导出按钮在，点了会提示没权限）' : '没有');
   }, 0);
 }, 500);
