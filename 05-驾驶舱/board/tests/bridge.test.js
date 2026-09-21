@@ -3378,6 +3378,77 @@ test('月份是主键的那半边不给输入框', () => {
   assert.strictEqual(html.indexOf('data-gk="ym"'), -1, '月份是主键，改了等于换一行');
 });
 
+/* 长值列（多选组合、人员名单、长描述）与冻结列。 */
+function longValueEnv() {
+  const data = clone(BASE);
+  data.rowKeys = { issues: ['#0'] };
+  data.rowVersions = { issues: [1] };
+  data.editableFields = { issues: ['cat', 'desc', 'tech', 'prog'] };
+  data.fieldRules = {
+    'issues.cat': { kind: 'enum', multi: true, values: ['甲类', '乙类', '丙类'] },
+    desc: { kind: 'text', max: 2000 },      // 长描述
+    tech: { kind: 'list' },                 // 顿号分隔的人名（真实规则里 tech/qa/pharm 就是这类）
+    prog: { kind: 'num', min: 0, max: 100 },
+  };
+  data.deletableDatasets = [];
+  const env = makeEnv(data);
+  const s = withGrid(env, {
+    IMPMAP: { '问题闭环底单': { key: 'issues', m: {
+      '问题类别': 'cat', '问题描述': 'desc', '工艺人员': 'tech', '完成进度%': 'prog' } } },
+    D: { issues: [{ cat: '甲类、乙类', desc: '很长的一段描述'.repeat(8), tech: ['张三', '李四'], prog: 30 }] },
+  });
+  return { env, s };
+}
+
+test('值长的列给 textarea，短的还是单行输入框', () => {
+  /* 「甲类、乙类」这种多选组合和一长串人名，在一行输入框里被截掉一半，
+     既看不全也不好改——截图里项目阶段那一列就是这样。 */
+  const { s } = longValueEnv();
+  const html = openGrid(s, '问题闭环底单');
+  const tagOf = (field) =>
+    (new RegExp('<(input|select|textarea)[^>]*data-gk="' + field + '"').exec(html) || [])[1];
+  assert.strictEqual(tagOf('cat'), 'textarea', '多选的组合值');
+  assert.strictEqual(tagOf('tech'), 'textarea', '顿号分隔的人名');
+  assert.strictEqual(tagOf('desc'), 'textarea', '2000 字上限的描述');
+  assert.strictEqual(tagOf('prog'), 'input', '进度是数字，一行足够');
+  assert.ok(/data-gk="cat"[^>]*>甲类、乙类</.test(html), 'textarea 的值放在标签中间，不是 value=');
+});
+
+test('值长的格子挂上完整值的悬停提示', () => {
+  const { s } = longValueEnv();
+  const html = openGrid(s, '问题闭环底单');
+  assert.ok(/title="[^"]*很长的一段描述很长的一段描述/.test(html), '光标移上去要能看见全文');
+  assert.strictEqual(/<input[^>]*data-gk="prog"[^>]*title=/.test(html), false,
+    '短值不必挂，挂了反而挡着');
+});
+
+test('textarea 里敲的回车：人名当分隔符，多选值直接去掉', () => {
+  /* 换行在 textarea 里是很自然的输入。人名列当分隔符处理；
+     多选的组合值是顿号分隔的一行，混进换行会让值域怎么都对不上。 */
+  const { env, s } = longValueEnv();
+  openGrid(s, '问题闭环底单');
+  onGridChange(s, cell('issues', '#0', 'tech', '张三\n王五\n赵六'));
+  onGridChange(s, cell('issues', '#0', 'cat', '甲类、\n丙类'));
+  saveNow(s);
+  const patch = env.calls.filter((c) => c.url === '/api/edits')[0].body.changes[0].patch;
+  assert.deepStrictEqual(patch.tech, ['张三', '王五', '赵六'], '换行也是分隔符');
+  assert.strictEqual(patch.cat, '甲类、丙类', '组合值里的换行要收掉');
+});
+
+test('前两列冻结：横着拉到最右边也知道这一行是谁的', () => {
+  /* 26 列的项目主数据横着拉过去，不冻住就只剩一排数字，完全对不上人。 */
+  const s = withGrid(deptEnv(), { D: { depts: DEPT_ROWS() } });
+  openGrid(s, '科室编制底单');
+  const css = s.document.head.children
+    .filter((n) => n.tagName === 'STYLE').map((n) => String(n.textContent || '')).join('\n');
+  assert.ok(/th:nth-child\(1\),[^{]*td:nth-child\(1\)\{position:sticky;left:0/.test(css), css.slice(0, 200));
+  assert.ok(/th:nth-child\(2\),[^{]*td:nth-child\(2\)\{position:sticky;left:48px/.test(css),
+    '第二列的偏移必须等于第一列的宽度');
+  assert.ok(/tbody td:nth-child\(1\),[^{]*\{background:#fff/.test(css),
+    'sticky 是透明的，不给底色别的列会从底下穿过去');
+  assert.ok(/tr:hover td:nth-child\(1\)/.test(css), '悬停色也要跟上，否则冻结的两列会脱节');
+});
+
 test('搜索框在重绘区之外，表格单独包一层', () => {
   /* 搜索框跟着整块重建的话，中文输入法打到一半的拼音会随旧 input 一起消失——
      候选还没上屏 DOM 就没了，用户看到的是「这个框打不了中文」。 */

@@ -156,7 +156,7 @@ const BRIDGE_DATA = {
     depts: ['director', 'n'],
     monthly: ['amt'],
     people: ['dept', 'name', 'no', 'pos'],
-    projects: ['name', 'dept', 'owner', 'totB', 'stage', 'big', 'src', 'mkt'],
+    projects: ['name', 'dept', 'owner', 'totB', 'stage', 'big', 'src', 'mkt', 'tech'],
     issues: ['cat', 'prio', 'code', 'desc', 'respDept', 'resp', 'raiseYm', 'targetYm',
              'prog', 'status', 'detail'],
   },
@@ -195,6 +195,22 @@ line('删除按钮', (projGrid.match(/>删除<\/button>/g) || []).length + ' 个
 line('删除按钮是红底吗', /class="btn gdel"/.test(projGrid) ? '是 ✔' : '不是');
 line('操作列表头', /<th class="gidx">操作<\/th>/.test(projGrid) ? '有 ✔' : '（空的）');
 line('项目主数据有导入吗', projGrid.indexOf('⬆ 导入 CSV') >= 0 ? '有（不该）' : '没有 ✔');
+
+console.log('\n=== 1c. 长值列与冻结列 ===');
+const tag = (field) => (/<(input|select|textarea)[^>]*data-gk="([^"]+)"/g,
+  (new RegExp('<(input|select|textarea)[^>]*data-gk="' + field + '"').exec(projGrid) || [])[1] || '（没有这一列）');
+line('项目阶段（多选组合值）', tag('stage'));
+line('工艺人员（顿号分隔名单）', tag('tech'));
+line('项目名称（普通文本）', tag('name'));
+line('牵头科室（下拉）', tag('dept'));
+const css = box.document.head.children
+  .filter((n) => n.tagName === 'STYLE').map((n) => String(n.textContent || '')).join('\n');
+line('前两列冻结了吗', /th:nth-child\(1\)[^{]*\{position:sticky;left:0/.test(css)
+  && /th:nth-child\(2\)[^{]*\{position:sticky;left:48px/.test(css) ? '冻了 ✔（行号 + 第一个数据列）' : '没冻');
+line('冻结列有底色吗', /tbody td:nth-child\(1\)[^{]*\{background:#fff/.test(css)
+  ? '有 ✔（否则别的列会从底下穿过去）' : '没有');
+line('长值框聚焦会撑开吗', /textarea:focus\{height:76px/.test(css) ? '撑到三行 ✔' : '不撑开');
+line('第一行第一个数据列是什么', (/<td class="gro"[^>]*>([^<]*)</.exec(projGrid) || [])[1] || '(空)');
 
 console.log('\n=== 2. 排序之后行的身份 ===');
 line('D.depts 的顺序', box.D.depts.map((r) => r.dept).join(' → '));
