@@ -10,8 +10,7 @@ from api.main import app
 from auth.permissions import (
     PERM_DIRECT,
     PERM_EXPORT_MONTHLY,
-    PERM_IMPORT_EXPORT,
-    PERM_REPORT,
+    PERM_EDIT_EXPORT,
     PERM_VIEW_ALL,
     PERM_VIEW_OWN,
     BoardGrant,
@@ -158,7 +157,7 @@ def test_edits_need_the_report_permission(client, monkeypatch, fake_engine):
 
 
 def test_edits_are_written_per_row_with_the_session_actor(client, monkeypatch, fake_engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.post("/api/edits", json={"changes": [
         {"dataset": "projects", "rowKey": "P1", "patch": {"name": "新名"}},
         {"dataset": "issues", "rowKey": "#3", "patch": None},
@@ -173,7 +172,7 @@ def test_edits_are_written_per_row_with_the_session_actor(client, monkeypatch, f
 
 
 def test_edits_reject_unknown_or_non_editable_datasets(client, monkeypatch, fake_engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     assert client.post("/api/edits", json={"changes": [{"dataset": "nope", "rowKey": "a", "patch": {}}]}).status_code == 422
     # achieve 是达成汇总，全部现算，任何人都不该写它。people 从底单详情页那一版起
     # 改成可编辑了，换这张表来守「非可编辑表一律 422」这条线。
@@ -196,7 +195,7 @@ def test_edits_reject_unknown_or_non_editable_datasets(client, monkeypatch, fake
     ({"tech": [1, 2]}, "人名要是文本"),
 ])
 def test_edits_reject_values_that_do_not_fit_the_field(client, monkeypatch, fake_engine, patch, hint):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.post("/api/edits", json={
         "changes": [{"dataset": "projects", "rowKey": "P1", "patch": patch}]})
     assert response.status_code == 422, response.text
@@ -217,7 +216,7 @@ def test_edits_reject_values_that_do_not_fit_the_field(client, monkeypatch, fake
     ("issues", "#3", {"prio": "特急"}, False),
 ])
 def test_enum_values_are_checked_per_dataset(client, monkeypatch, fake_engine, dataset, row_key, patch, ok):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.post("/api/edits", json={
         "changes": [{"dataset": dataset, "rowKey": row_key, "patch": patch}]})
     if ok:
@@ -237,7 +236,7 @@ def test_enum_values_are_checked_per_dataset(client, monkeypatch, fake_engine, d
 ])
 def test_multi_select_enums_are_checked_per_part(client, monkeypatch, fake_engine, value, ok):
     """项目阶段存的是顿号分隔的多选，整串比对会把合法组合全判成非法。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.post("/api/edits", json={
         "changes": [{"dataset": "projects", "rowKey": "P1", "patch": {"stage": value}}]})
     assert (response.status_code == 200) is ok, response.text
@@ -290,7 +289,7 @@ def test_enum_values_cover_every_value_currently_in_the_database():
 
 def test_edits_accept_blank_values_so_a_cell_can_be_cleared(client, monkeypatch, fake_engine):
     """清空一个格子是正常操作：撤销完成日、删掉备注。空值不能被格式校验挡住。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.post("/api/edits", json={"changes": [
         {"dataset": "goals", "rowKey": "P1|获批", "patch": {"fin": None, "planLast": ""}}]})
     assert response.status_code == 200, response.text
@@ -302,7 +301,7 @@ def test_edits_can_return_the_recomputed_payload(client, monkeypatch, fake_engin
 
     只更新改过的那一格，别的页面就停在改动之前——用户看到的是「存了但别处没变」。
     """
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     body = {"changes": [{"dataset": "projects", "rowKey": "P1", "patch": {"name": "新名"}}]}
 
     plain = client.post("/api/edits", json=body)
@@ -316,7 +315,7 @@ def test_edits_can_return_the_recomputed_payload(client, monkeypatch, fake_engin
 
 def test_edits_reject_bad_month_format(client, monkeypatch, fake_engine):
     """月份写歪一个字符，这条记录就挂不到任何月份上，月报窗口里看不见它。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     bad = client.post("/api/edits", json={"changes": [
         {"dataset": "issues", "rowKey": "#3", "patch": {"targetYm": "2026年9月"}}]})
     assert bad.status_code == 422 and "YYYY-MM" in bad.json()["detail"]
@@ -326,7 +325,7 @@ def test_edits_reject_bad_month_format(client, monkeypatch, fake_engine):
 
 
 def test_new_row_gets_a_generated_key(client, monkeypatch, fake_engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.post("/api/rows", json={"dataset": "issues", "payload": {"desc": "新问题"}})
     assert response.status_code == 200
     row_key = response.json()["rowKey"]
@@ -335,7 +334,7 @@ def test_new_row_gets_a_generated_key(client, monkeypatch, fake_engine):
 
 
 def test_new_project_row_uses_its_natural_key(client, monkeypatch, fake_engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.post("/api/rows", json={"dataset": "projects", "payload": {"code": "NEW01"}})
     assert response.json()["rowKey"] == "NEW01"
 
@@ -364,21 +363,21 @@ def test_directives_need_the_direct_permission(client, monkeypatch, fake_engine)
 
 def test_ai_config_is_no_longer_writable_from_the_board(client, monkeypatch, fake_engine):
     """AI 配置改由后端 env 下发，前端不再有写入入口。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     assert client.put("/api/shared/ai", json={"payload": {"url": "x"}}).status_code == 404
 
 
-def test_dataset_import_needs_the_import_permission(client, monkeypatch, fake_engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+def test_dataset_import_needs_the_edit_permission(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL])       # 只能看，没有「编辑/导出」
     assert client.put("/api/datasets/projects", json={"rows": []}).status_code == 403
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.put("/api/datasets/projects", json={"rows": [{"code": "P1"}, {"code": "P2"}]})
     assert response.status_code == 200
     assert [key for key, _row in fake_engine.datasets["projects"]] == ["P1", "P2"]
 
 
 def test_dataset_import_dedupes_repeated_keys(client, monkeypatch, fake_engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     client.put("/api/datasets/projects", json={"rows": [{"code": "P1"}, {"code": "P1"}]})
     assert [key for key, _row in fake_engine.datasets["projects"]] == ["P1", "P1#1"]
 
@@ -390,7 +389,7 @@ def test_import_passes_the_caller_token_down_to_the_engine(client, monkeypatch, 
 
     路由层自己比对没有意义：「比完」和「写入」之间照样能插进来另一次导入。
     """
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     client.put("/api/datasets/projects", json={"rows": [{"code": "P1"}], "baseToken": "tok-abc"})
     assert fake_engine.expect_tokens == [("projects", "tok-abc")]
 
@@ -399,14 +398,14 @@ def test_import_returns_the_new_token_so_a_second_import_does_not_self_conflict(
     client, monkeypatch, fake_engine
 ):
     """不回传新指纹的话，同一个页面连导两次，第二次会撞上自己刚造成的变化。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.put("/api/datasets/projects", json={"rows": [{"code": "P1"}]})
     assert response.json()["token"] == "tok-projects"
 
 
 def test_import_without_a_token_still_goes_through(client, monkeypatch, fake_engine):
     """老页面没有指纹可带。挡掉它只会让人一脸茫然，交给 engine 按无条件覆盖处理。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.put("/api/datasets/projects", json={"rows": [{"code": "P1"}]})
     assert response.status_code == 200
     assert fake_engine.expect_tokens == [("projects", None)]
@@ -423,7 +422,7 @@ def test_import_conflict_is_409_and_says_what_to_do(client, monkeypatch, fake_en
     # 路由里写的是 `except engine.DatasetChanged`，而 engine 这会儿是这个假对象，
     # 取不到这个名字的话 except 子句本身就抛 AttributeError（和 RowVersionConflict 同坑）。
     monkeypatch.setattr(fake_engine, "DatasetChanged", DatasetChanged, raising=False)
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.put("/api/datasets/projects", json={"rows": [{"code": "P1"}], "baseToken": "old"})
 
     assert response.status_code == 409
@@ -449,7 +448,7 @@ def test_write_endpoints_require_login(client, monkeypatch, fake_engine):
 
 def test_a_person_without_any_view_permission_cannot_write_either(client, monkeypatch, fake_engine):
     """没有任何查看权限的人连驾驶舱都进不去，写接口自然也应拒绝。"""
-    _login(client, monkeypatch, [PERM_REPORT, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_EDIT_EXPORT])
     assert client.post("/api/edits", json={"changes": []}).status_code == 403
     assert client.put("/api/datasets/projects", json={"rows": []}).status_code == 403
 
@@ -460,13 +459,13 @@ def test_export_archive_needs_the_import_export_permission(client, monkeypatch, 
     _login(client, monkeypatch, [PERM_VIEW_ALL])
     body = {"category": "dataset", "filename": "底单全量_x.csv", "content": "a,b"}
     assert client.post("/api/files", json=body).status_code == 403
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     assert client.post("/api/files", json=body).status_code == 200
     assert fake_engine.files[0]["kind"] == "export"
 
 
 def test_report_archive_uses_the_monthly_report_permission(client, monkeypatch, fake_engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     body = {"category": "report", "filename": "月度工作报告_2026-08.doc", "content": "<html></html>"}
     assert client.post("/api/files", json=body).status_code == 403
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EXPORT_MONTHLY])
@@ -474,7 +473,7 @@ def test_report_archive_uses_the_monthly_report_permission(client, monkeypatch, 
 
 
 def test_csv_archive_also_stores_an_xlsx_copy(client, monkeypatch, fake_engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     client.post("/api/files", json={
         "category": "dataset", "dataset": "projects",
         "filename": "底单全量_项目主数据底单_2026-08.csv", "content": "code,name\nP1,甲",
@@ -493,7 +492,7 @@ def test_non_csv_export_keeps_the_text_only(client, monkeypatch, fake_engine):
 
 
 def test_import_archives_the_original_csv(client, monkeypatch, fake_engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.put("/api/datasets/projects", json={
         "rows": [{"code": "P1"}],
         "sourceText": "项目代码\nP1",
@@ -508,7 +507,7 @@ def test_import_archives_the_original_csv(client, monkeypatch, fake_engine):
 
 
 def test_import_without_source_text_still_succeeds(client, monkeypatch, fake_engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.put("/api/datasets/projects", json={"rows": [{"code": "P1"}]})
     assert response.status_code == 200
     assert response.json()["fileId"] is None
@@ -522,10 +521,10 @@ def test_file_list_is_scoped_to_the_owner_without_view_all(client, monkeypatch, 
         "content_text": "a", "content_xlsx": None, "dataset": None, "row_count": None,
         "created_by_name": "别人",
     })
-    _login(client, monkeypatch, [PERM_VIEW_OWN, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_OWN, PERM_EDIT_EXPORT])
     assert client.get("/api/files").json()["files"] == []
     assert client.get("/api/files/1").status_code == 404
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     assert len(client.get("/api/files").json()["files"]) == 1
     assert client.get("/api/files/1").status_code == 200
 
@@ -536,7 +535,7 @@ def test_download_returns_xlsx_by_default_and_csv_on_request(client, monkeypatch
         "content_text": "a,b", "content_xlsx": b"PKfake", "dataset": None, "row_count": None,
         "created_by_name": "管静",
     })
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     xlsx = client.get("/api/files/1")
     assert xlsx.content == b"PKfake"
     assert "spreadsheetml" in xlsx.headers["content-type"]
@@ -547,7 +546,7 @@ def test_download_returns_xlsx_by_default_and_csv_on_request(client, monkeypatch
 def test_import_snapshots_the_previous_rows_first(client, monkeypatch, fake_engine):
     """整表导入不可逆，覆盖前必须留一份快照，否则误导入无法回退。"""
     fake_engine.existing = {"projects": [("P1", {"code": "P1"}), ("P2", {"code": "P2"})]}
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     client.put("/api/datasets/projects", json={"rows": [{"code": "NEW"}]})
     snapshots = [f for f in fake_engine.files if f["kind"] == "snapshot"]
     assert len(snapshots) == 1
@@ -562,7 +561,7 @@ def test_import_is_cancelled_when_the_snapshot_cannot_be_saved(client, monkeypat
         raise RuntimeError("disk full")
 
     monkeypatch.setattr(fake_engine, "save_file", explode)
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.put("/api/datasets/projects", json={"rows": [{"code": "NEW"}]})
     assert response.status_code == 503
     assert "projects" not in fake_engine.datasets, "快照失败时不应已经覆盖数据"
@@ -571,7 +570,7 @@ def test_import_is_cancelled_when_the_snapshot_cannot_be_saved(client, monkeypat
 def test_repeated_import_of_the_same_data_stores_one_snapshot(client, monkeypatch, fake_engine):
     """反复导入同一份底单是常态，内容没变就不该反复存快照。"""
     fake_engine.existing = {"projects": [("P1", {"code": "P1"})]}
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     client.put("/api/datasets/projects", json={"rows": [{"code": "A"}]})
     client.put("/api/datasets/projects", json={"rows": [{"code": "B"}]})
     snapshots = [f for f in fake_engine.files if f["kind"] == "snapshot"]
@@ -581,7 +580,7 @@ def test_repeated_import_of_the_same_data_stores_one_snapshot(client, monkeypatc
 
 def test_snapshot_is_stored_again_once_the_data_changes(client, monkeypatch, fake_engine):
     fake_engine.existing = {"projects": [("P1", {"code": "P1"})]}
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     client.put("/api/datasets/projects", json={"rows": [{"code": "A"}]})
     fake_engine.existing = {"projects": [("P9", {"code": "P9"})]}
     client.put("/api/datasets/projects", json={"rows": [{"code": "B"}]})
@@ -598,7 +597,7 @@ def test_cannot_edit_a_row_outside_your_scope(client, monkeypatch, fake_engine, 
     实测过：以「科室主任·化学研究一室」身份 POST 改写化学研究二室的项目，
     服务端回 200 {"saved":1} 并真的落库。
     """
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.post("/api/edits", json={"changes": [
         {"dataset": "projects", "rowKey": "别人科室的项目", "patch": {"name": "被越权改写"}},
     ]})
@@ -609,7 +608,7 @@ def test_cannot_edit_a_row_outside_your_scope(client, monkeypatch, fake_engine, 
 
 def test_a_batch_is_rejected_as_a_whole_if_any_row_is_out_of_scope(client, monkeypatch, fake_engine):
     """校验要在写之前全部做完，不能改了一半才发现越权。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.post("/api/edits", json={"changes": [
         {"dataset": "projects", "rowKey": "P1", "patch": {"name": "合法的"}},
         {"dataset": "projects", "rowKey": "越权的", "patch": {"name": "非法的"}},
@@ -620,7 +619,7 @@ def test_a_batch_is_rejected_as_a_whole_if_any_row_is_out_of_scope(client, monke
 
 def test_unknown_fields_are_rejected(client, monkeypatch, fake_engine):
     """没有白名单就是开放任意写：实测能塞进不存在的字段名、把 totB 写成字符串。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.post("/api/edits", json={"changes": [
         {"dataset": "projects", "rowKey": "P1", "patch": {"完全不存在的字段": "任意值"}},
     ]})
@@ -632,7 +631,7 @@ def test_unknown_fields_are_rejected(client, monkeypatch, fake_engine):
 def test_the_natural_key_cannot_be_edited(client, monkeypatch, fake_engine):
     """code 是 row_key 的来源。改了它，覆盖层就和底单行对不上，
     这条编辑下次加载凭空消失——比报错更难查。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     for dataset, row_key, patch in (
         ("projects", "P1", {"code": "改成别的"}),
         ("goals", "P1|获批", {"code": "改成别的"}),
@@ -645,7 +644,7 @@ def test_the_natural_key_cannot_be_edited(client, monkeypatch, fake_engine):
 
 def test_the_forms_own_fields_still_go_through(client, monkeypatch, fake_engine):
     """白名单收窄了就会把正常保存打挂，所以按各个表单真的会写的字段过一遍。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.post("/api/edits", json={"changes": [
         # saveProject()：PROJ_FIELDS 加上它自己重算的 team / teamN / totR / yrBelong
         {"dataset": "projects", "rowKey": "P1", "patch": {
@@ -673,7 +672,7 @@ def test_the_forms_own_fields_still_go_through(client, monkeypatch, fake_engine)
 
 def test_an_issue_cannot_be_pinned_to_an_invisible_project(client, monkeypatch, fake_engine):
     """issues / risks 的 code 是引用字段，表单里能改——但不能指向看不见的项目。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     assert client.post("/api/edits", json={"changes": [
         {"dataset": "issues", "rowKey": "#3", "patch": {"code": "别人科室的项目"}}]}).status_code == 403
     # 留空是全所级事项，与 V6 的 fCode() 语义一致，要放行
@@ -682,7 +681,7 @@ def test_an_issue_cannot_be_pinned_to_an_invisible_project(client, monkeypatch, 
 
 
 def test_new_rows_are_checked_too(client, monkeypatch, fake_engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     assert client.post("/api/rows", json={"dataset": "issues", "payload": {
         "code": "别人科室的项目", "desc": "越权新增"}}).status_code == 403
     assert client.post("/api/rows", json={"dataset": "issues", "payload": {
@@ -693,7 +692,7 @@ def test_new_rows_are_checked_too(client, monkeypatch, fake_engine):
 
 def test_scope_failure_blocks_the_write_instead_of_letting_it_through(client, monkeypatch, fake_engine):
     """算不出可见范围时必须拒绝。放行等于「数据库抖一下，隔离就没了」。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
 
     def explode(scope, dept, person):
         raise RuntimeError("mysql down")
@@ -746,7 +745,7 @@ def test_monthly_import_writes_the_recomputed_spend_into_projects(client, monkey
         "projects": [("LU172", {"code": "LU172", "pre": 240.28, "yrS": 783.14, "totS": 1023.41})],
         "monthly": [("LU172|2026-08", {"code": "LU172", "ym": "2026-08", "amt": 812.11})],
     }
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.put("/api/datasets/monthly", json={
         "rows": [{"code": "LU172", "ym": "2026-08", "amt": 812.11}],
     })
@@ -758,7 +757,7 @@ def test_monthly_import_writes_the_recomputed_spend_into_projects(client, monkey
 
 
 def test_importing_another_ledger_does_not_touch_project_spend(client, monkeypatch, fake_engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.put("/api/datasets/goals", json={"rows": [{"code": "P1", "srcGoal": "甲"}]})
     assert response.status_code == 200
     assert response.json()["spend"] is None
@@ -780,7 +779,7 @@ def test_full_import_clears_the_edit_overlay_for_that_dataset(client, monkeypatc
     monkeypatch.setattr(fake_engine, "replace_dataset", replace_dataset, raising=False)
     monkeypatch.setattr(fake_engine, "fetch_dataset_rows_with_keys", lambda datasets=None: {}, raising=False)
     monkeypatch.setattr(fake_engine, "latest_snapshot_hash", lambda name: None, raising=False)
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
 
     response = client.put("/api/datasets/projects", json={"rows": [{"code": "P1", "name": "新名"}]})
     assert response.status_code == 200
@@ -807,14 +806,14 @@ def test_delete_needs_the_report_permission(client, monkeypatch, fake_engine):
 
 def test_only_hand_created_datasets_can_be_deleted(client, monkeypatch, fake_engine):
     """项目与年度目标来自整表导入，要去掉就重导底单，不该开一个删行入口。"""
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.delete("/api/rows/projects/P1")
     assert response.status_code == 422
     assert "重新导入底单" in response.json()["detail"]
 
 
 def test_delete_is_scope_checked(client, monkeypatch, fake_engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     assert client.delete("/api/rows/issues/别人科室的问题").status_code == 403
 
 
@@ -826,7 +825,7 @@ def test_delete_marks_the_row_and_keeps_it(client, monkeypatch, fake_engine):
         called.update(dataset=dataset, row_key=row_key, actor=actor, version=version)
 
     monkeypatch.setattr(fake_engine, "soft_delete_row", soft_delete_row, raising=False)
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.delete("/api/rows/issues/%233?version=5")
     assert response.status_code == 200
     assert response.json() == {"deleted": "#3"}
@@ -841,7 +840,7 @@ def test_delete_reports_a_version_conflict(client, monkeypatch, fake_engine):
 
     monkeypatch.setattr(fake_engine, "soft_delete_row", soft_delete_row, raising=False)
     monkeypatch.setattr(fake_engine, "RowVersionConflict", RowVersionConflict, raising=False)
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_REPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     assert client.delete("/api/rows/issues/%233").status_code == 409
 
 
@@ -851,7 +850,7 @@ def test_importing_projects_recomputes_the_team_and_headcount(client, monkeypatc
     不在这里补，team 与 teamN 会一直停在上一轮的值：实测 76 个项目里 3 个对不上，
     HY-1024-F 的负责人根本不在团队里、teamN 是 null。
     """
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.put("/api/datasets/projects", json={"rows": [
         {"code": "P1", "owner": "杨琳", "tech": ["刘云龙"], "qa": ["刘丹"], "pharm": [],
          "team": ["上一轮留下的"], "teamN": 1},
@@ -863,7 +862,7 @@ def test_importing_projects_recomputes_the_team_and_headcount(client, monkeypatc
 
 
 def test_importing_another_ledger_is_not_touched_by_the_team_rule(client, monkeypatch, fake_engine):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_IMPORT_EXPORT])
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     client.put("/api/datasets/people", json={"rows": [{"no": "5379", "name": "杨琳"}]})
     _key, row = fake_engine.datasets["people"][0]
     assert "team" not in row and "teamN" not in row

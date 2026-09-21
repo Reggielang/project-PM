@@ -548,7 +548,10 @@
         ? '<button class="btn gh" onclick="fire(\'' + window.reg(function () { importSheet(dataset); }) +
           '\')">⬆ 导入 CSV</button> '
         : '') +
-      '<button class="btn gh" onclick="fire(\'' + window.reg(function () { exportSheet(dataset); }) + '\')">⬇ 导出 Excel</button>' +
+      (FLAGS.edit
+        ? '<button class="btn gh" onclick="fire(\'' + window.reg(function () { exportSheet(dataset); }) +
+          '\')">⬇ 导出 Excel</button>'
+        : '') +
       '</div>';
 
     if (canWrite()) h += saveBarHtml();
@@ -633,16 +636,16 @@
 
   function canDelete(dataset) {
     /* 两条路：普通底单走 /api/rows（软删一行），projects 走 /api/projects（级联软删，
-       连带它名下的进度、目标、节点、问题、风险一起）。后者另外要 importExport 权限，
-       和它原来在「项目主数据管理」区块里时的判定一致，不放大任何人的能力。 */
+       连带它名下的进度、目标、节点、问题、风险一起）。后者只给管理员和 PMO——
+       「编辑/导出」这一位 41 个人都有，其中 28 个是项目负责人，级联删不能挂在上面。 */
     if (!canWrite()) return false;
-    if (CASCADE_DELETE.indexOf(dataset) >= 0) return !!FLAGS.importExport;
+    if (CASCADE_DELETE.indexOf(dataset) >= 0) return !!FLAGS.projectAdmin;
     return DELETABLE.indexOf(dataset) >= 0;
   }
 
   function canCreate(dataset) {
     if (!canWrite()) return false;
-    if (dataset === 'projects') return !!FLAGS.importExport;
+    if (dataset === 'projects') return !!FLAGS.edit;
     return true;
   }
 
@@ -864,7 +867,7 @@
   var IMPORTABLE = { monthly: 1 };
 
   function canImport(dataset) {
-    return !!(IMPORTABLE[dataset] && FLAGS.importExport && canWrite());
+    return !!(IMPORTABLE[dataset] && FLAGS.edit && canWrite());
   }
 
   function importSheet(dataset) {
@@ -914,8 +917,8 @@
   }
 
   function exportSheet(dataset) {
-    if (!FLAGS.importExport) {
-      note('导出底单需要「导入 / 导出底单」权限，请找管理员在权限表里勾上。');
+    if (!FLAGS.edit) {
+      note('导出底单需要「编辑/导出」权限，请找管理员在权限表里勾上。');
       return;
     }
     if (dirtyRows()) {

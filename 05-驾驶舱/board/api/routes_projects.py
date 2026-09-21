@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 
 from api.deps import board_identity, require_permission
 from api.routes_state import refresh_project_spend
-from auth.permissions import PERM_IMPORT_EXPORT
+from auth.permissions import PERM_EDIT_EXPORT
 from data import projects as project_rules
 from data.visibility import project_predicate
 from db import engine
@@ -46,7 +46,7 @@ def _context(request: Request):
     必须看到全部项目，只看自己可见的那些会把别人科室的项目当成不存在，
     进而把它的底单一起删掉。可见范围另外单独判。
     """
-    principal, grant = require_permission(request, PERM_IMPORT_EXPORT)
+    principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     identity = board_identity(principal, grant)
     try:
         rows = [row for _key, row in
@@ -153,6 +153,14 @@ def delete_project(request: Request, code: str = Query(default="")):
     """
     code = _code_param(code)
     principal, grant, identity, rows = _context(request)
+    if not grant.can_admin_projects:
+        # 「编辑/导出」这一位 41 个人都有，其中 28 个是项目负责人。级联删整条线
+        # 不能挂在它上面——锁到角色，和系统日志同一个口径。
+        raise HTTPException(
+            status_code=403,
+            detail="删除项目会连同它的进度计划、年度目标、关键节点、问题与风险一起移除，"
+                   "只有管理员和 PMO 能做。要去掉这个项目，请找他们。",
+        )
     row = _find_visible(code, rows, identity)
     codes = project_rules.related_codes(code, [r.get("code") for r in rows])
     try:

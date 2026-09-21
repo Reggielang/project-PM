@@ -674,7 +674,7 @@ function withBoardFunctions(env) {
 
 test('导出走留档接口，并保留浏览器本地下载', () => {
   const env = makeEnv(clone(BASE));
-  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = true;
+  env.sandbox.__BRIDGE__.bootstrap.flags.edit = true;
   const downloaded = withBoardFunctions(env);
   env.sandbox.dl('底单全量_项目主数据底单_2026-08.csv', 'a,b\n1,2');
   assert.strictEqual(downloaded.length, 1, '本地下载仍应发生');
@@ -686,7 +686,7 @@ test('导出走留档接口，并保留浏览器本地下载', () => {
 
 test('没有导出权限时不下载也不留档', () => {
   const env = makeEnv(clone(BASE));
-  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = false;
+  env.sandbox.__BRIDGE__.bootstrap.flags.edit = false;
   const downloaded = withBoardFunctions(env);
   env.sandbox.dl('底单全量_项目主数据底单_2026-08.csv', 'a,b');
   assert.strictEqual(downloaded.length, 0, '无权限不应下载');
@@ -695,7 +695,7 @@ test('没有导出权限时不下载也不留档', () => {
 
 test('月报导出按「导出月度报告」权限判定，而不是导入导出权限', () => {
   const env = makeEnv(clone(BASE));
-  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = true;
+  env.sandbox.__BRIDGE__.bootstrap.flags.edit = true;
   env.sandbox.__BRIDGE__.bootstrap.flags.exportMonthly = false;
   const downloaded = withBoardFunctions(env);
   env.sandbox.dl('月度工作报告_2026-08.doc', '<html></html>', 'application/msword');
@@ -708,7 +708,7 @@ test('月报导出按「导出月度报告」权限判定，而不是导入导�
 
 test('导出自己的操作日志不需要额外权限，也不重复留档', () => {
   const env = makeEnv(clone(BASE));
-  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = false;
+  env.sandbox.__BRIDGE__.bootstrap.flags.edit = false;
   const downloaded = withBoardFunctions(env);
   env.sandbox.dl('系统操作日志_2026-08.csv', 't,who');
   assert.strictEqual(downloaded.length, 1);
@@ -798,7 +798,7 @@ test('排序在全量上做，不是只排当前这一页', () => {
 
 test('导入的原始 CSV 随整表一起送去留档', () => {
   const env = makeEnv(clone(BASE));
-  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = true;
+  env.sandbox.__BRIDGE__.bootstrap.flags.edit = true;
   env.sandbox.__elements.impFile = { files: [{ name: '我的底单.csv' }] };
   withBoardFunctions(env);
   env.sandbox.parseCSV('项目代码,项目名称\nP1,甲');
@@ -810,7 +810,7 @@ test('导入的原始 CSV 随整表一起送去留档', () => {
 
 test('没有导入权限时 doImport 被拦下', () => {
   const env = makeEnv(clone(BASE));
-  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = false;
+  env.sandbox.__BRIDGE__.bootstrap.flags.edit = false;
   const downloaded = withBoardFunctions(env);
   env.sandbox.doImport();
   assert.strictEqual(downloaded.filter((d) => d.name === '__doImport__').length, 0);
@@ -2062,7 +2062,7 @@ const IMPMAP_REAL = {
 
 function withImport(env, type, csv) {
   /* 没有这个权限位的话，桥接层的权限包装会先把导入挡掉，测不到类型校验。 */
-  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = true;
+  env.sandbox.__BRIDGE__.bootstrap.flags.edit = true;
   const shown = [];
   const asked = [];
   const state = { native: 0 };
@@ -2245,7 +2245,7 @@ const IMPMAP_ISSUES = {
 /* 把看板那条路整个搭出来：doImport 赋 D[key] 再 persist，persist 走 localStorage，
    桥接层从 localStorage 上拦下来推服务端。 */
 function withIssueImport(env, csv, existing, mutate) {
-  env.sandbox.__BRIDGE__.bootstrap.flags.importExport = true;
+  env.sandbox.__BRIDGE__.bootstrap.flags.edit = true;
   const notes = [];
   env.sandbox.IMPMAP = JSON.parse(JSON.stringify(IMPMAP_ISSUES));
   vm.runInContext(boardFn('normHdr'), env.context);
@@ -2678,8 +2678,10 @@ function projectGridEnv(over) {
   const opts = over || {};
   const data = clone(BASE);
   Object.assign(data.bootstrap, opts.bootstrap || {});
-  data.bootstrap.flags.importExport =
-    opts.importExport === undefined ? true : opts.importExport;
+  /* 新增项目看「编辑/导出」这一位；删项目看角色（Admin / PMO），是两个开关。 */
+  data.bootstrap.flags.edit = opts.edit === undefined ? true : opts.edit;
+  data.bootstrap.flags.projectAdmin =
+    opts.projectAdmin === undefined ? true : opts.projectAdmin;
   data.rowKeys = { projects: ['CR287/CA288'] };
   data.rowVersions = { projects: [1] };
   data.editableFields = { projects: ['name', 'dept', 'owner', 'stage', 'big'] };
@@ -2758,12 +2760,23 @@ test('项目的新增与删除都在底单详情页里，数据中心不再单�
   assert.ok(grid.indexOf('>删除</button>') >= 0, '每一行右边有删除');
 });
 
-test('没有「导入 / 导出底单」权限，网格里不出现项目的新增与删除', () => {
+test('没有「编辑/导出」权限，网格里不出现项目的新增与删除', () => {
   /* 看得见按钮就会有人点，而服务端一定会拒。 */
-  const ctx = projectGridEnv({ importExport: false });
+  const ctx = projectGridEnv({ edit: false, projectAdmin: false });
   const grid = openProjectGrid(ctx.s);
   assert.strictEqual(grid.indexOf('+ 新增项目'), -1);
   assert.strictEqual(grid.indexOf('>删除</button>'), -1);
+});
+
+test('有编辑权但不是 Admin / PMO：能新增项目，不能删', () => {
+  /* 删项目是级联软删，连带这个项目的进度、目标、节点、问题、风险一起没。
+     「编辑/导出」这一位 41 个人都有，其中 28 个是项目负责人——删不能挂在它上面。
+     建项目则相反：建错了改掉就行，不是一个量级。 */
+  const ctx = projectGridEnv({ edit: true, projectAdmin: false });
+  const grid = openProjectGrid(ctx.s);
+  assert.ok(grid.indexOf('+ 新增项目') >= 0, '新增只要「编辑/导出」：' + grid.slice(0, 300));
+  assert.strictEqual(grid.indexOf('>删除</button>'), -1, '删除要 Admin / PMO 角色');
+  assert.strictEqual(grid.indexOf('<th class="gidx">操作</th>'), -1, '整列都不该出现');
 });
 
 test('新增项目：按服务端的 payload 形状提交，且值去掉首尾空格', async () => {
@@ -3472,10 +3485,10 @@ test('数据中心不再有通用的「数据导入 / 数据导出」两节', ()
      留着通用入口的风险是选错底单类型——2026-09-17 出过一次，月度文件导进了项目主数据。
      导出：八个底单按钮走 toCSV()，表头是内部字段名、回导不了；网格页的导出用中文表头
      加真 xlsx，还能带搜索筛选。「月度工作报告」和页头右上角是同一个 previewReport()。 */
-  [true, false].forEach((importExport) => {
-    const s = withGrid(deptEnv({ importExport }), { D: { depts: DEPT_ROWS() }, dataHtml: DATA_CENTER_HTML });
+  [true, false].forEach((edit) => {
+    const s = withGrid(deptEnv({ edit }), { D: { depts: DEPT_ROWS() }, dataHtml: DATA_CENTER_HTML });
     const html = s.pgData();
-    assert.strictEqual(html.indexOf('数据导入'), -1, 'importExport=' + importExport + '：' + html);
+    assert.strictEqual(html.indexOf('数据导入'), -1, 'edit=' + edit + '：' + html);
     assert.strictEqual(html.indexOf('下载全量'), -1);
     assert.strictEqual(html.indexOf('数据导出'), -1, html);
     assert.strictEqual(html.indexOf('导出按钮'), -1);

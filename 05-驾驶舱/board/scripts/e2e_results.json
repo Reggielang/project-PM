@@ -122,7 +122,7 @@
   {
     "case": "3.7 新增问题返回 rowKey",
     "ok": true,
-    "detail": "HTTP 200 rowKey=new-40c5209c6ff7482a"
+    "detail": "HTTP 200 rowKey=new-71d904a0a6d94666"
   },
   {
     "case": "3.8 新增行立即可回读",
@@ -142,7 +142,7 @@
   {
     "case": "3.11 删除新增的问题",
     "ok": true,
-    "detail": "HTTP 200 {\"deleted\":\"new-40c5209c6ff7482a\"}"
+    "detail": "HTTP 200 {\"deleted\":\"new-71d904a0a6d94666\"}"
   },
   {
     "case": "3.12 删除后回读不到",
@@ -227,7 +227,7 @@
   {
     "case": "8.1 整表导入 risks",
     "ok": true,
-    "detail": "HTTP 200 {\"dataset\":\"risks\",\"rows\":31,\"fileId\":null,\"spend\":null,\"token\":\"d51f3b97c4a6220a\"}"
+    "detail": "HTTP 200 {\"dataset\":\"risks\",\"rows\":31,\"fileId\":null,\"spend\":null,\"token\":\"501e07c39c3f76fc\"}"
   },
   {
     "case": "8.2 导入后行数一致",

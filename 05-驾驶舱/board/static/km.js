@@ -372,7 +372,7 @@
       (FLAGS.edit ? '<button class="btn" id="kmSave">保存</button>' : '') +
       (FLAGS.edit && !isNew ? '<button class="btn gh" id="kmDel">删除本行</button>' : '') +
       '<span class="sp" style="flex:1"></span>' +
-      '<span class="sm muted">' + (FLAGS.edit ? '保存即写入服务器并留痕' : '只读：缺少「填报任务 / 问题」权限') +
+      '<span class="sm muted">' + (FLAGS.edit ? '保存即写入服务器并留痕' : '只读：缺少「编辑/导出」权限') +
       '</span></div>';
 
     window.modal((isNew ? '新增 · ' : '') + m.icon + ' ' + m.title + ' · ' + ST.proj, body, true);

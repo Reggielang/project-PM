@@ -6,7 +6,7 @@ import pytest
 
 from auth.permissions import (
     PERM_DIRECT,
-    PERM_REPORT,
+    PERM_EDIT_EXPORT,
     PERM_VIEW_ALL,
     PERM_VIEW_DEPT,
     PERM_VIEW_OWN,
@@ -48,7 +48,7 @@ class FakeClient:
 
 def test_reads_the_permission_form_and_splits_each_row_into_people():
     client = FakeClient([
-        _row("PMO", ["u1", "u2"], [PERM_VIEW_ALL, PERM_REPORT], {"u1": "管静", "u2": "张飘飘"}),
+        _row("PMO", ["u1", "u2"], [PERM_VIEW_ALL, PERM_EDIT_EXPORT], {"u1": "管静", "u2": "张飘飘"}),
     ])
     grants = load_grants(client)
     assert client.requested == [PERMISSION_FORM_UUID]
@@ -56,7 +56,7 @@ def test_reads_the_permission_form_and_splits_each_row_into_people():
     assert grants["u1"].display_name == "管静"
     assert grants["u1"].role == "PMO"
     assert grants["u1"].board_role == "项目管理员(PMO)"
-    assert grants["u1"].permissions == frozenset({PERM_VIEW_ALL, PERM_REPORT})
+    assert grants["u1"].permissions == frozenset({PERM_VIEW_ALL, PERM_EDIT_EXPORT})
 
 
 def test_admin_keeps_its_own_board_role():
@@ -66,12 +66,12 @@ def test_admin_keeps_its_own_board_role():
 
 def test_one_person_in_two_rows_merges_permissions_and_takes_the_higher_role():
     client = FakeClient([
-        _row("项目负责人", ["u1"], [PERM_VIEW_OWN, PERM_REPORT]),
+        _row("项目负责人", ["u1"], [PERM_VIEW_OWN, PERM_EDIT_EXPORT]),
         _row("科室主任", ["u1"], [PERM_VIEW_DEPT]),
     ])
     grant = load_grants(client)["u1"]
     assert grant.role == "科室主任"
-    assert grant.permissions == frozenset({PERM_VIEW_OWN, PERM_REPORT, PERM_VIEW_DEPT})
+    assert grant.permissions == frozenset({PERM_VIEW_OWN, PERM_EDIT_EXPORT, PERM_VIEW_DEPT})
 
 
 def test_unknown_role_is_skipped_rather_than_granted():
@@ -85,7 +85,7 @@ def test_unknown_role_is_skipped_rather_than_granted():
         ([PERM_VIEW_ALL, PERM_VIEW_DEPT, PERM_VIEW_OWN], SCOPE_ALL),
         ([PERM_VIEW_DEPT, PERM_VIEW_OWN], SCOPE_DEPT),
         ([PERM_VIEW_OWN], SCOPE_OWN),
-        ([PERM_REPORT], SCOPE_NONE),
+        ([PERM_EDIT_EXPORT], SCOPE_NONE),
     ],
 )
 def test_scope_follows_the_widest_view_permission(permissions, expected):

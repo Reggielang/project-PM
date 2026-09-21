@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.deps import board_identity, require_grant, require_permission
-from auth.permissions import PERM_REPORT
+from auth.permissions import PERM_EDIT_EXPORT
 from data import alerts as alert_rules
 from data import km
 from data.visibility import filter_km_pairs, km_code_allowed, visible_km_codes
@@ -170,7 +170,7 @@ def km_meta(request: Request):
         "projects": entries,
         "counts": {m.key: counts.get(m.dataset, 0) for m in km.MODULES},
         "scope": identity.scope,
-        "canEdit": grant.has(PERM_REPORT),
+        "canEdit": grant.has(PERM_EDIT_EXPORT),
     }
 
 
@@ -211,7 +211,7 @@ def api_alerts(request: Request):
 def km_create(request: Request, module_key: str, body: KmRowBody):
     module = _module_or_422(module_key)
     _require_enabled(module)
-    principal, grant = require_permission(request, PERM_REPORT)
+    principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _p, _g, _identity, allowed, _projects = _scope_for(request)
     code = body.code.strip()
     _require_code_visible(code, allowed)
@@ -236,7 +236,7 @@ def km_update(request: Request, module_key: str, row_key: str, body: KmRowBody):
     """整行覆盖式更新：前端把改过的整行送回来，服务端按字段定义清洗后落库。"""
     module = _module_or_422(module_key)
     _require_enabled(module)
-    principal, grant = require_permission(request, PERM_REPORT)
+    principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _p, _g, _identity, allowed, _projects = _scope_for(request)
 
     existing = engine.fetch_km_row(module.dataset, row_key)
@@ -266,7 +266,7 @@ def km_update(request: Request, module_key: str, row_key: str, body: KmRowBody):
 def km_delete(request: Request, module_key: str, row_key: str):
     module = _module_or_422(module_key)
     _require_enabled(module)
-    principal, grant = require_permission(request, PERM_REPORT)
+    principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _p, _g, _identity, allowed, _projects = _scope_for(request)
 
     existing = engine.fetch_km_row(module.dataset, row_key)
