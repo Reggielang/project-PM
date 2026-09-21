@@ -89,104 +89,6 @@
     return Object.keys(map || {}).reduce(function (n, k) { return n + map[k]; }, 0);
   }
 
-  function pmValue(id) {
-    var el = document.getElementById(id);
-    return el ? String(el.value || '').trim() : '';
-  }
-
-  function pmDatalist(id, values) {
-    return '<datalist id="' + id + '">' + values.filter(Boolean).map(function (v) {
-      return '<option value="' + window.esc(v) + '"></option>';
-    }).join('') + '</datalist>';
-  }
-
-  function projectAdminSection() {
-    var rows = ((window.D || {}).projects || []).slice().sort(function (a, b) {
-      return String(a.code || '') < String(b.code || '') ? -1 : 1;
-    });
-    var head = '<div style="margin-bottom:10px">' +
-      '<button class="btn" onclick="fire(\'' + window.reg(function () { newProjectModal(); }) +
-      '\')">+ 新增项目</button>' +
-      '<span class="sm muted" style="margin-left:8px">' +
-      '只填代码、名称、科室、负责人等 6 项；预算、人员、规格在「项目总览」里双击补。' +
-      '</span></div>';
-    var table = window.tbl('pmadmin', [
-      { k: 'code', t: '项目代码' },
-      { k: 'name', t: '项目名称', r: function (r) { return '<span class="el">' + window.esc(r.name) + '</span>'; } },
-      { k: 'dept', t: '牵头科室' },
-      { k: 'owner', t: '负责人', cls: 'ctr' },
-      { k: 'stage', t: '项目阶段', cls: 'ctr' },
-      { k: 'act', t: '操作', cls: 'ctr', r: function (r) {
-        return '<button class="btn gh" style="padding:2px 8px;font-size:11px;' +
-          'border-color:#d9534f;color:#d9534f" onclick="fire(\'' +
-          window.reg(function () { deleteProjectFlow(r.code, r.name); }) + '\')">删除</button>';
-      } }
-    ], rows, { sort: 'code', desc: false });
-    return window.sec('项目主数据管理（' + rows.length + '）', head + table,
-      '删除会连同该项目的进度计划、年度目标、关键节点、问题、风险与关键指标台账一并移除；' +
-      '月度累计支出等财务底单保留不动。');
-  }
-
-  function newProjectModal() {
-    if (!FLAGS.importExport) { notify('没有「导入 / 导出底单」权限，不能新增项目。'); return; }
-    var depts = ((window.D || {}).depts || []).map(function (d) { return d.dept; });
-    var owners = window.uniq(((window.D || {}).people || [])
-      .map(function (p) { return p.name; }).filter(Boolean)).sort();
-    var stages = window.uniq(((window.D || {}).projects || [])
-      .map(function (p) { return p.stage; }).filter(Boolean)).sort();
-    /* 科室主任只能建本科室的项目（服务端也这么判），把科室锁死比让他填错再被拒要好。 */
-    var locked = BOOT.scope === 'dept' ? (BOOT.dept || '') : '';
-
-    var h = '<div class="sumbar">新建的项目会立刻出现在所有人的看板上。' +
-      '<br><span class="sm">代码一旦建好就不能改——它是这个项目在所有底单里的主键。</span></div>';
-    h += '<div class="efm">' +
-      '<label class="f">项目代码 <span class="todo">必填</span>' +
-      '<input id="pm_code" placeholder="如 LU172、CR287/CA288"></label>' +
-      '<label class="f w2">项目名称 <span class="todo">必填</span>' +
-      '<input id="pm_name" placeholder="如 碘克沙醇注射液"></label>' +
-      '<label class="f">项目大类<select id="pm_big">' +
-      ['', '制剂', '原料药'].map(function (o) {
-        return '<option>' + window.esc(o) + '</option>';
-      }).join('') + '</select></label>' +
-      '<label class="f">牵头科室 <span class="todo">必填</span>' +
-      (locked
-        ? '<input id="pm_dept" value="' + window.esc(locked) + '" readonly ' +
-          'style="background:#eef2f6;color:#6b7c8f" title="你的权限只能建本科室的项目">'
-        : '<select id="pm_dept">' + [''].concat(depts).map(function (o) {
-            return '<option>' + window.esc(o) + '</option>';
-          }).join('') + '</select>') +
-      '</label>' +
-      '<label class="f">负责人 <span class="todo">必填</span>' +
-      '<input id="pm_owner" list="pm_owners" placeholder="名册里没有的人可直接填">' +
-      pmDatalist('pm_owners', owners) + '</label>' +
-      '<label class="f">项目阶段<input id="pm_stage" list="pm_stages" placeholder="可留空，之后再填">' +
-      pmDatalist('pm_stages', stages) + '</label>' +
-      '</div>';
-    h += '<div class="hint">保存后这个项目的预算为空、团队只有负责人一人，' +
-      '成本与人员效率页会按「机动预算、1 人」计入。到「项目总览」双击这一行补齐即可。</div>' +
-      '<button class="btn" onclick="fire(\'' +
-      window.reg(function () { saveNewProject(); }) + '\')">保存</button>';
-    window.modal('新增项目', h, true);
-  }
-
-  function saveNewProject() {
-    var payload = {
-      code: pmValue('pm_code'), name: pmValue('pm_name'), big: pmValue('pm_big'),
-      dept: pmValue('pm_dept'), owner: pmValue('pm_owner'), stage: pmValue('pm_stage')
-    };
-    var missing = [['code', '项目代码'], ['name', '项目名称'], ['dept', '牵头科室'],
-                   ['owner', '负责人']].filter(function (f) { return !payload[f[0]]; });
-    if (missing.length) {
-      notify('还差：' + missing.map(function (f) { return f[1]; }).join('、'));
-      return;
-    }
-    post('/api/projects', { payload: payload }).then(function (result) {
-      if (window.closeModal) window.closeModal();
-      notify('已新增项目 ' + result.code + '，正在刷新…');
-      setTimeout(function () { location.reload(); }, 700);
-    });
-  }
-
   function deleteProjectFlow(code, name) {
     if (!FLAGS.importExport) { notify('没有「导入 / 导出底单」权限，不能删除项目。'); return; }
     fetch('/api/projects/impact?code=' + encodeURIComponent(code), { credentials: 'same-origin' })
@@ -263,17 +165,7 @@
       });
   }
 
-  function addProjectAdmin() {
-    /* 必须排在 fixStaleHints 之后：那个包装会把页面输出过一遍文案清洗，
-       本节的文案是新写的，不需要也不应该被那些替换规则改动。 */
-    if (!FLAGS.importExport) return;
-    var native = window.pgData;
-    if (!native) return;
-    window.pgData = function () {
-      return native.apply(this, arguments) + projectAdminSection();
-    };
-  }
-
   PMB.init.addDeleteButton = addDeleteButton;
-  PMB.init.addProjectAdmin = addProjectAdmin;
+  /* 网格页的项目删除按钮借这条流程用：影响面要先摊开再确认，抄第二份迟早漂。 */
+  PMB.deleteProjectFlow = deleteProjectFlow;
 })(window.__PMB__);

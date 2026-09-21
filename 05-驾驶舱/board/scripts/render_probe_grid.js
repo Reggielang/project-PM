@@ -103,6 +103,7 @@ function build(data, bridgeData) {
   vm.runInContext(BRIDGE, sandbox, { filename: 'bridge-*.js' });
   sandbox.window.__DATA__ = data;
   vm.runInContext(boardScript(), sandbox, { filename: 'board.html' });
+  sandbox.modal = (title, html) => { sandbox.__lastModal = html; };
   sandbox.S.asOf = '2026-08';
   sandbox.S.role = '项目管理员(PMO)';
   sandbox.render = () => {};
@@ -148,6 +149,9 @@ const BRIDGE_DATA = {
     projects: [1, 1], goals: [], issues: [1], risks: [], tasks: [],
     monthly: [4, 5], people: [1], depts: [7, 8, 9],
   },
+  createFields: { projects: ['code', 'name', 'big', 'dept', 'owner', 'stage'] },
+  requiredFields: { projects: ['code', 'name', 'dept', 'owner'] },
+  cascadeDeleteDatasets: ['projects'],
   editableFields: {
     depts: ['director', 'n'],
     monthly: ['amt'],
@@ -172,6 +176,20 @@ const links = (center.match(/class="glink"[^>]*>([^<]+)</g) || [])
   .map((s) => /">([^<]+)</.exec(s)[1]);
 line('渲染成链接的底单', links.join('、') || '（一个都没有）');
 line('标了「只读」的底单', (center.match(/([^>]+)<\/a> <span class="sm muted">（只读）/g) || []).length + ' 张');
+line('还有「下载模板」列吗', center.indexOf('下载模板') >= 0 ? '有（不该）' : '没有 ✔');
+line('还有「数据导入」区块吗', center.indexOf('数据导入') >= 0 ? '有（不该）' : '没有 ✔');
+line('「数据导出」区块还在吗', center.indexOf('数据导出') >= 0 ? '在 ✔' : '被误伤了');
+line('还有旧的「项目主数据管理」吗', center.indexOf('项目主数据管理') >= 0 ? '有（不该）' : '没有 ✔');
+
+console.log('\n=== 1b. 项目主数据网格：新增与删除的入口 ===');
+box.fire(/fire\('(r\d+)'\)/.exec(
+  box.tbl('ds', [{ k: 'n', t: '底单' }], [{ n: '项目主数据底单' }]))[1]);
+const projGrid = box.pgData();
+line('新增入口', projGrid.indexOf('+ 新增项目') >= 0 ? '+ 新增项目 ✔' : '（没有）');
+line('删除按钮', (projGrid.match(/>删除<\/button>/g) || []).length + ' 个（每行一个）');
+line('删除按钮是红底吗', /class="btn gdel"/.test(projGrid) ? '是 ✔' : '不是');
+line('操作列表头', /<th class="gidx">操作<\/th>/.test(projGrid) ? '有 ✔' : '（空的）');
+line('项目主数据有导入吗', projGrid.indexOf('⬆ 导入 CSV') >= 0 ? '有（不该）' : '没有 ✔');
 
 console.log('\n=== 2. 排序之后行的身份 ===');
 line('D.depts 的顺序', box.D.depts.map((r) => r.dept).join(' → '));
@@ -217,13 +235,25 @@ setTimeout(() => {
   line('请求数', edits.length);
   line('请求体', JSON.stringify(edits[0] && edits[0].body));
 
-  console.log('\n=== 7. 月度累计支出底单（428 行那张的形状）===');
+  console.log('\n=== 6b. 月度累计支出：导入搬进了它自己的详情页 ===');
   box.fire(/fire\('(r\d+)'\)/.exec(
     box.tbl('ds', [{ k: 'n', t: '底单' }], [{ n: '月度累计支出底单' }]))[1]);
   const monthly = box.pgData();
   line('表头列', (monthly.match(/<th[^>]*>([^<]+)</g) || []).map((s) => /">?([^<>]+)</.exec(s)[1]).join(' | '));
   line('可编辑的格子', (monthly.match(/data-gk="(\w+)"/g) || [])
     .filter((v, i, a) => a.indexOf(v) === i).join(' ') + '（code / ym 是主键，只读）');
+  line('导入入口', monthly.indexOf('⬆ 导入 CSV') >= 0 ? '⬆ 导入 CSV ✔' : '（没有）');
+  const impBtn = /fire\('(r\d+)'\)">⬆ 导入 CSV/.exec(monthly);
+  if (impBtn) {
+    box.fire(impBtn[1]);
+    const dlg = box.__lastModal || '';
+    line('说清要覆盖几行了吗', /替换掉现有的全部 \d+ 行/.test(dlg) ? '说了 ✔' : '没说');
+    line('给了下载当前全量吗', dlg.indexOf('先下载当前全量 CSV') >= 0 ? '给了 ✔' : '没给');
+    line('底单类型写死了吗', /id="impType" value="月度累计支出底单"/.test(dlg)
+      ? '写死 ✔（选不错底单）' : '可选（有选错风险）');
+    line('选文件与粘贴两条路', (dlg.indexOf('id="impFile"') >= 0 && dlg.indexOf('id="impText"') >= 0)
+      ? '都有 ✔' : '缺一个');
+  }
 
   console.log('\n=== 8. 导出走的是哪条路 ===');
   posted.length = 0;

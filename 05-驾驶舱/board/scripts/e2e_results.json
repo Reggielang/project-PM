@@ -122,7 +122,7 @@
   {
     "case": "3.7 新增问题返回 rowKey",
     "ok": true,
-    "detail": "HTTP 200 rowKey=new-480eed53d7434799"
+    "detail": "HTTP 200 rowKey=new-2bd2f499a6d5459c"
   },
   {
     "case": "3.8 新增行立即可回读",
@@ -142,7 +142,7 @@
   {
     "case": "3.11 删除新增的问题",
     "ok": true,
-    "detail": "HTTP 200 {\"deleted\":\"new-480eed53d7434799\"}"
+    "detail": "HTTP 200 {\"deleted\":\"new-2bd2f499a6d5459c\"}"
   },
   {
     "case": "3.12 删除后回读不到",
@@ -187,7 +187,7 @@
   {
     "case": "5.4 页面下发的 __BRIDGE__ 含 rowVersions（否则并发保护形同虚设）",
     "ok": true,
-    "detail": "bridge 键：bootstrap,datasetTokens,defaultMonth,deletableDatasets,directives,editableFields,edits,fieldRules,log,rowKeys,rowVersions,state"
+    "detail": "bridge 键：bootstrap,cascadeDeleteDatasets,createFields,datasetTokens,defaultMonth,deletableDatasets,directives,editableFields,edits,fieldRules,log,requiredFields,rowKeys,rowVersions,state"
   },
   {
     "case": "6.1 下达批示",
@@ -217,7 +217,7 @@
   {
     "case": "6.6 日志回读",
     "ok": true,
-    "detail": "共 315 条"
+    "detail": "共 316 条"
   },
   {
     "case": "6.7 个人状态回写",
@@ -227,7 +227,7 @@
   {
     "case": "8.1 整表导入 risks",
     "ok": true,
-    "detail": "HTTP 200 {\"dataset\":\"risks\",\"rows\":31,\"fileId\":null,\"spend\":null,\"token\":\"09a6303d958e89a1\"}"
+    "detail": "HTTP 200 {\"dataset\":\"risks\",\"rows\":31,\"fileId\":null,\"spend\":null,\"token\":\"07ac18c55f97e885\"}"
   },
   {
     "case": "8.2 导入后行数一致",
@@ -586,8 +586,8 @@
   },
   {
     "case": "13.1 1159 个枚举格子全部落在值域内（锁上之后存量都还能存回去）",
-    "ok": false,
-    "detail": "1 处在值域外，先跑 scripts/normalize_enums.py --commit：issues.status[#9]='持续跟进'"
+    "ok": true,
+    "detail": ""
   },
   {
     "case": "13.2 goals.status 原样回写放行（'已完成'）",

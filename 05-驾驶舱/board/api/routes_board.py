@@ -22,6 +22,7 @@ from auth.session import Principal, auth_enabled
 from api.routes_state import DELETABLE_DATASETS, SHARED_DIRECTIVES
 from data.board_html import read_static, render_board
 from data.datasets import EDITABLE_FIELDS, FIELD_RULES
+from data import projects as project_rules
 from data.payload import build_board_payload, build_merged_board_data
 from db import engine
 from db.engine import DatabaseNotConfigured
@@ -185,6 +186,14 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         # 前端再抄一份的话，两边迟早对不上：用户改了半天才被 422 顶回来。
         "editableFields": {name: sorted(fields) for name, fields in EDITABLE_FIELDS.items()},
         "deletableDatasets": list(DELETABLE_DATASETS),
+        # 新增一行时表单该出哪几个字段。projects 走的是专用接口 /api/projects，
+        # 它只认 CREATE_FIELDS 六项（多送一个字段直接 422，不静默丢弃），
+        # 所以新增表单不能照搬网格那 22 列。其余底单没有这层限制，留空表示「用可编辑列」。
+        "createFields": {"projects": list(project_rules.CREATE_FIELDS)},
+        "requiredFields": {"projects": list(project_rules.REQUIRED_FIELDS)},
+        # projects 的删除不在 DELETABLE_DATASETS 里：它是级联软删，走 /api/projects，
+        # 按下之前还要先拉一次影响面。前端据此决定删除按钮走哪条路。
+        "cascadeDeleteDatasets": ["projects"],
         # 值的格式约束，和服务端用的是同一份表。前端照着它在格子上当场标错，
         # 不另写一套——两套规则迟早对不上，那时候页面说「可以」、保存说「不行」。
         "fieldRules": FIELD_RULES,
