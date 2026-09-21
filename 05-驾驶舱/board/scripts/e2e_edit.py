@@ -153,7 +153,7 @@ def main() -> None:
     # 混合批次：一条合法 + 一条非法 → 整批必须都不落库
     before = snapshot("goals", GK)
     r = CLIENT.post("/api/edits", json={"changes": [
-        {"dataset": "goals", "rowKey": GK, "patch": {"status": "本批次应当整体失败"}},
+        {"dataset": "goals", "rowKey": GK, "patch": {"status": "滞后完成"}},   # 这条本身合法
         {"dataset": "goals", "rowKey": GK, "patch": {"srcGoal": "非法字段"}},
     ]})
     after = snapshot("goals", GK)
@@ -173,10 +173,11 @@ def main() -> None:
     # saveProject() 会一次性提交 PROJ_FIELDS 22 项 + 4 个重算字段
     proj_patch = {
         "name": p0.get("name"), "big": "原料药", "sub": "原料药", "dept": p0.get("dept"),
-        "owner": p0.get("owner"), "stage": "小试阶段", "mkt": "中国、欧洲", "spec": "10mg",
+        # 枚举列锁了值域，用例得用真的选项——编一个「小试阶段」出来，测的就不是写入链路了。
+        "owner": p0.get("owner"), "stage": "实验室研究", "mkt": "中国、欧洲", "spec": "10mg",
         "batch": "100kg", "shop": "301车间", "start": "2026-03-01", "dur": 18,
         "totB": 1234.5, "totS": 567.8, "yrB": 88.8, "yrS": 22.2, "pw": 1.25,
-        "cat": "抗肿瘤及肿瘤相关", "src": "自研",
+        "cat": "抗肿瘤及肿瘤相关", "src": "汇宇",
         "tech": ["甲", "乙"], "qa": ["丙"], "pharm": [],
         "team": ["甲", "乙", "丙"], "teamN": 3, "totR": 46.0, "yrBelong": "项目年度预算",
     }
@@ -248,11 +249,11 @@ def main() -> None:
     pl = payload_all()
     gi = pl["rowKeys"]["goals"].index(GK)
     ver = pl["rowVersions"]["goals"][gi]
-    r = post_edit("goals", GK, {"status": "版本正确"}, version=ver)
+    r = post_edit("goals", GK, {"status": "进行中"}, version=ver)
     check("5.1 带正确 version 可写", r.status_code == 200, f"HTTP {r.status_code}")
-    r = post_edit("goals", GK, {"status": "版本过期"}, version=ver)
+    r = post_edit("goals", GK, {"status": "滞后"}, version=ver)
     check("5.2 带过期 version 被 409 挡下", r.status_code == 409, f"HTTP {r.status_code}")
-    r = post_edit("goals", GK, {"status": "不带版本"})
+    r = post_edit("goals", GK, {"status": "已完成"})
     check("5.3 不带 version 直接覆盖（后写者赢）", r.status_code == 200, f"HTTP {r.status_code}")
     restore("goals", GK, g0, ("planLast", "fin", "status", "ontime"))
 
@@ -467,6 +468,120 @@ def main() -> None:
               and len(narrow["rowVersions"]["people"]) == len(narrow["rowKeys"]["people"]),
               f"people {len(narrow['rowKeys']['people'])}/{len(narrow['data']['people'])}　"
               f"depts {len(narrow['rowKeys']['depts'])}/{len(narrow['data']['depts'])}")
+
+    # ---- 11. 字段级校验（值的格式） ----
+    section("11. 字段级校验：白名单管字段名，这里管值")
+    pl = payload_all()
+    DK2 = (pl["rowKeys"].get("depts") or [None])[0]
+    IK2 = (pl["rowKeys"].get("issues") or [None])[0]
+    GK2 = (pl["rowKeys"].get("goals") or [None])[0]
+    MK2 = (pl["rowKeys"].get("monthly") or [None])[0]
+
+    bad_cases = [
+        ("11.1 本月投入写成一句话", "monthly", MK2, {"amt": "abc"}, "要填数字"),
+        ("11.2 本月投入写成布尔", "monthly", MK2, {"amt": True}, "要填数字"),
+        ("11.3 完成进度 9999", "issues", IK2, {"prog": 9999}, "不能大于"),
+        ("11.4 完成进度 -50", "issues", IK2, {"prog": -50}, "不能小于"),
+        ("11.5 科室人数写成字典", "depts", DK2, {"n": {"a": 1}}, "要填数字"),
+        ("11.6 科室人数写成小数", "depts", DK2, {"n": 3.5}, "要填整数"),
+        ("11.7 实际完成日写成中文", "goals", GK2, {"fin": "随便填"}, "YYYY-MM-DD"),
+        ("11.8 实际完成日 2026-13-45", "goals", GK2, {"fin": "2026-13-45"}, "真实存在"),
+        ("11.9 目标闭环月写成 2026年9月", "issues", IK2, {"targetYm": "2026年9月"}, "YYYY-MM"),
+        ("11.10 问题描述超长", "issues", IK2, {"desc": "x" * 5000}, "不能超过"),
+    ]
+    for case, dataset, key, patch, hint in bad_cases:
+        if not key:
+            continue
+        before = snapshot(dataset, key)
+        r = post_edit(dataset, key, patch)
+        after = snapshot(dataset, key)
+        field = next(iter(patch))
+        untouched = before.get(field) == after.get(field)
+        detail = r.json().get("detail", "") if r.status_code != 200 else ""
+        check(case, r.status_code == 422 and hint in detail and untouched,
+              f"HTTP {r.status_code} {detail[:70]}")
+
+    # 空值必须放行：清空一个格子（撤销完成日、删掉备注）是正常操作。
+    if GK2:
+        g_before = snapshot("goals", GK2)
+        r = post_edit("goals", GK2, {"fin": None})
+        check("11.11 清空实际完成日仍然放行", r.status_code == 200, f"HTTP {r.status_code}")
+        restore("goals", GK2, g_before, ("fin",))
+
+    # ---- 12. 保存后整份数据一起刷新 ----
+    section("12. withPayload：保存后其它页面跟着变")
+    if MK2:
+        m_before = snapshot("monthly", MK2)
+        code = str(m_before.get("code") or "")
+        pl_before = payload_all()
+        proj_before = next((p for p in pl_before["data"]["projects"] if p.get("code") == code), None)
+        yr_before = None if proj_before is None else proj_before.get("yrS")
+
+        r = CLIENT.post("/api/edits", json={
+            "changes": [{"dataset": "monthly", "rowKey": MK2,
+                         "patch": {"amt": round(float(m_before.get("amt") or 0) + 50, 2)}}],
+            "withPayload": True,
+        })
+        body = r.json() if r.status_code == 200 else {}
+        returned = body.get("payload") or {}
+        proj_after = next((p for p in (returned.get("data", {}).get("projects") or [])
+                           if p.get("code") == code), None)
+        yr_after = None if proj_after is None else proj_after.get("yrS")
+        check("12.1 保存的响应里直接带回整份重算后的数据",
+              bool(returned.get("data") and returned.get("rowKeys") and returned.get("rowVersions")),
+              f"HTTP {r.status_code} keys={sorted(returned)}")
+        if yr_before is None or yr_after is None:
+            check("12.2 响应里的项目年度支出已经是重算后的值", False,
+                  f"项目 {code} 不在返回的数据里")
+        else:
+            moved = round(float(yr_after) - float(yr_before), 2)
+            check("12.2 响应里的项目年度支出已经是重算后的值 +50", abs(moved - 50) < 0.05,
+                  f"{code} {yr_before} → {yr_after}（差 {moved}）；页面拿这份直接换掉内存即可")
+        check("12.3 不要 payload 时就不算，响应里也不带",
+              "payload" not in (post_edit("monthly", MK2, {"amt": m_before.get("amt")}).json()))
+        restore("monthly", MK2, m_before, ("amt",))
+
+    # ---- 13. 枚举值域：锁上之后存量还得改得动 ----
+    section("13. 枚举值域 vs 库里的存量取值")
+    from data.datasets import ENUM_RULES, field_error          # noqa: PLC0415
+
+    raw = engine.fetch_dataset_rows_with_keys(
+        tuple({key.split(".")[0] for key in ENUM_RULES}))
+    offenders = []
+    cells = 0
+    for key in sorted(ENUM_RULES):
+        dataset, field = key.split(".", 1)
+        for row_key, row in raw.get(dataset, []):
+            cells += 1
+            why = field_error(dataset, field, row.get(field))
+            if why:
+                offenders.append((dataset, field, row_key, row.get(field)))
+    # 值域必须罩住全部存量：罩不住的那几行，这一列会被锁死——人去改同一行别的字段
+    # 不受影响（patch 只带改动的字段），但这一列自己再也存不回去。
+    check(f"13.1 {cells} 个枚举格子全部落在值域内（锁上之后存量都还能存回去）",
+          not offenders,
+          "" if not offenders else
+          f"{len(offenders)} 处在值域外，先跑 scripts/normalize_enums.py --commit："
+          + "；".join(f"{d}.{f}[{k}]={v!r}" for d, f, k, v in offenders[:5]))
+
+    # 存量值原样提交必须放行（挑几行真的走一遍 HTTP，证明不是只有纯函数对）
+    sample = []
+    for key in ("goals.status", "issues.prio", "projects.big", "projects.stage"):
+        dataset, field = key.split(".", 1)
+        keys_in_scope = set(pl["rowKeys"].get(dataset) or [])
+        for row_key, row in raw.get(dataset, []):
+            if row_key in keys_in_scope and row.get(field):
+                sample.append((dataset, field, row_key, row.get(field)))
+                break
+    for dataset, field, row_key, value in sample:
+        r = post_edit(dataset, field and row_key, {field: value})
+        check(f"13.2 {dataset}.{field} 原样回写放行（{value!r}）",
+              r.status_code == 200, f"HTTP {r.status_code} {r.text[:80]}")
+
+    r = post_edit("projects", pl["rowKeys"]["projects"][0], {"stage": "发补阶段、随便一个阶段"})
+    check("13.3 多选里混进值域外的一项 → 整格拒绝",
+          r.status_code == 422 and "不在可选范围内" in r.text,
+          f"HTTP {r.status_code} {r.json().get('detail','')[:80]}")
 
     # ---- 汇总 ----
     section("汇总")

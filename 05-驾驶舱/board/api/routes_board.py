@@ -21,7 +21,7 @@ from auth.permissions import ALL_PERMISSIONS, SCOPE_ALL, SCOPE_DEPT, SCOPE_NONE,
 from auth.session import Principal, auth_enabled
 from api.routes_state import DELETABLE_DATASETS, SHARED_DIRECTIVES
 from data.board_html import read_static, render_board
-from data.datasets import EDITABLE_FIELDS
+from data.datasets import EDITABLE_FIELDS, FIELD_RULES
 from data.payload import build_board_payload, build_merged_board_data
 from db import engine
 from db.engine import DatabaseNotConfigured
@@ -185,6 +185,9 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         # 前端再抄一份的话，两边迟早对不上：用户改了半天才被 422 顶回来。
         "editableFields": {name: sorted(fields) for name, fields in EDITABLE_FIELDS.items()},
         "deletableDatasets": list(DELETABLE_DATASETS),
+        # 值的格式约束，和服务端用的是同一份表。前端照着它在格子上当场标错，
+        # 不另写一套——两套规则迟早对不上，那时候页面说「可以」、保存说「不行」。
+        "fieldRules": FIELD_RULES,
         "edits": payload["edits"],
         "state": user_state,
         "log": action_log,
