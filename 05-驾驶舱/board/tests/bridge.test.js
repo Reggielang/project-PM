@@ -1669,7 +1669,7 @@ function boardVar(name) {
 
 /* 页面函数要用到的 board.html 小件：优先度的筛选排序、纠偏取数、问题的年月筛选。
    页面测试要的是真实现，不是替身——打了桩，看板改了口径这几页照样绿。 */
-const PAGE_FNS = ['projOf', 'devOf', 'prioSort', 'prioOfCode', 'gantSort', 'prioCell',
+const PAGE_FNS = ['projOf', 'devOf', 'prioSort', 'prioOfCode', 'gantSort', 'prioCell', 'prioRow',
                   'prioHit', 'withCtx', 'yearOf', 'monthOf', 'issueYears'];
 const PAGE_VARS = ['PRIO_CATS', 'MKTS', 'PRIO_COL', 'DEV_COLS', 'ISSUE_MONTHS'];
 
@@ -1722,6 +1722,11 @@ function withPages(env, extra) {
     visIssues: () => env.sandbox.D.issues || [],
     visRisks: () => [],
   }, extra || {});
+  /* 项目进度和成本分析都要读 D.meta.subtypes 画「子类」下拉。用例大多只关心自己那几行
+     数据，没给 meta 的补一个默认——否则每加一个用到它的筛选，所有夹具都得跟着改一遍。 */
+  const bag = env.sandbox.D || (env.sandbox.D = {});
+  bag.meta = Object.assign({ subtypes: { 制剂: ['普通制剂', '复杂制剂'], 原料药: ['原料药'] } },
+    bag.meta || {});
   /* 优先度的筛选与列用 board.html 的真实现：桥接层的 multiCost / multiProgress 直接调它们，
      这里打桩的话，看板改了口径这两页照样绿。放在 Object.assign 之后——projOf 要读 D。 */
   PAGE_FNS.forEach((name) => vm.runInContext(boardFn(name), env.context));
@@ -1817,7 +1822,8 @@ test('项目进度的科室和年度目标都是多选，KPI 小字写明等几�
   const html = env.sandbox.pgProgress();
   assert.ok(html.indexOf('当前筛选出 <b>2</b> 项年度目标') >= 0, '三室那条不该进结果');
   assert.ok(html.indexOf('化学研究一室 等2个科室 · G1 等2项') >= 0, 'KPI 小字要点出选了几个');
-  assert.ok(html.indexOf("mselClear('pdept','pgoal','gcat','gmkt')") >= 0, '清除筛选要一次清四个键');
+  assert.ok(html.indexOf("mselClear('pdept','pgoal','gcat','gmkt','gbig','gsub')") >= 0,
+    '清除筛选要一次清六个键：漏掉哪个，那个筛选就清不掉，而按钮说它清了');
   assert.ok(html.indexOf("setF('gran'") >= 0, '月度/季度/年度是视图切换，不能跟着变多选');
 });
 
@@ -2414,8 +2420,16 @@ test('载入时把月份统一成 YYYY-MM，认不出的原样留着', () => {
    只写 projects 一张表，这三张表还留着旧名字：2026-09-20 实测 PA280-A 改成刘慕华之后，
    项目详情弹窗是刘慕华，滞后清单还是刘劲菲。人员效率页按 goals.owner 归属，所以这些
    目标还一直算在前一个负责人头上。 */
-function withOwners(extra) {
-  const env = makeEnv(clone(BASE));
+function withOwners(extra, derived) {
+  const data = clone(BASE);
+  /* 哪几张表的哪几个字段跟着项目主数据走，由服务端下发（data/projects.py 的
+     DERIVED_FROM_PROJECT）。夹具照抄那份，前端不该再有第二份清单。 */
+  data.derivedFromProject = derived || {
+    goals: ['owner', 'name', 'big', 'sub'],
+    tasks: ['owner', 'big', 'sub'],
+    risks: ['owner'],
+  };
+  const env = makeEnv(data);
   env.sandbox.num = boardNum;
   env.sandbox.D = Object.assign({
     projects: [
@@ -3812,8 +3826,8 @@ function prioEnv(filters) {
       goals: [], achieve: [],
     },
     S: { f: filters || {}, page: 'cost', asOf: '2026-08', role: '所领导' },
-    /* 反映出成本明细那张表的列定义和进来的行，好断言排序值。 */
-    tbl: (id, cols, rows) => { seen.push({ id, cols, rows }); return ''; },
+    /* 反映出成本明细那张表的列定义、进来的行和排序选项。 */
+    tbl: (id, cols, rows, o) => { seen.push({ id, cols, rows, o: o || {} }); return ''; },
   });
   return { env, seen };
 }
@@ -3961,10 +3975,16 @@ const DEV_ROW = {
   actDue: '2026-09-30', actDueRaw: '', actProg: '知识萃取还在进行中', actPct: 10,
 };
 
-function devBox(rows) {
+function devBox(rows, opts) {
+  const options = opts || {};
   const box = vm.createContext({ Math, console });
   vm.runInContext('var D = ' + JSON.stringify({ deviation: rows }) + ';', box);
-  ['esc', 'devOf', 'devDue', 'bar', 'pc', 'num', 'clamp', 'devBlock'].forEach(
+  vm.runInContext('var REG = {}, REGN = 0;', box);
+  box.canEdit = () => options.canEdit !== false;
+  /* addHere 是桥接层装上去的钩子；单机版返回空串。这里给个可辨认的替身，
+     用来断言「没记录时给的是新增入口」而不关心它长什么样。 */
+  box.addHere = (dataset, code) => (box.canEdit() ? ' [ADD:' + dataset + ':' + code + ']' : '');
+  ['esc', 'reg', 'fire', 'devOf', 'devDue', 'bar', 'pc', 'num', 'clamp', 'devBlock'].forEach(
     (name) => vm.runInContext(boardFn(name), box));
   return box;
 }
@@ -3978,11 +3998,28 @@ test('有纠偏记录的项目，详情里多一块「偏离分析与纠偏措�
   });
 });
 
-test('没有纠偏记录的项目，整块不出', () => {
-  /* 库里 76 个项目只有 21 个有纠偏记录。空着一个「暂无」区块，
-     只会让另外 55 个项目的详情都长一截。 */
+test('没有纠偏记录的项目只留一行入口，不铺整块', () => {
+  /* 库里 76 个项目只有 21 个有纠偏记录。铺一个空的「暂无」区块，会让另外 55 个
+     项目的详情都长一截；但入口必须留——不留的话这些项目只能去数据中心的底单里补，
+     而那正是「在页面上改不了」的由来。 */
   const box = devBox([DEV_ROW]);
+  const html = vm.runInContext('devBlock("LA114")', box);
+  assert.ok(html.indexOf('[ADD:deviation:LA114]') >= 0, html);
+  assert.strictEqual(html.indexOf('延迟情况'), -1, '不铺那张 kv 表：' + html);
+});
+
+test('只读角色：没记录时整块不出，有记录时不给编辑入口', () => {
+  const box = devBox([DEV_ROW], { canEdit: false });
   assert.strictEqual(vm.runInContext('devBlock("LA114")', box), '');
+  const filled = vm.runInContext('devBlock("GO086-1")', box);
+  assert.ok(filled.indexOf('工艺难度') >= 0, '内容照样看得见');
+  assert.strictEqual(filled.indexOf('✎ 编辑'), -1, '但不给编辑入口：' + filled);
+});
+
+test('有纠偏记录时，区块标题上带「✎ 编辑」', () => {
+  const box = devBox([DEV_ROW]);
+  const html = vm.runInContext('devBlock("GO086-1")', box);
+  assert.ok(html.indexOf('✎ 编辑') >= 0, html.slice(0, 300));
 });
 
 test('源表里写 / 的段落不显示成一栏空措施', () => {
@@ -4261,4 +4298,388 @@ test('画不下的项数说出来，而不是让人以为筛出来就这些', ()
   const { env } = gantEnv({ gsort: 'prio' });
   const html = env.sandbox.pgProgress();
   assert.ok(html.indexOf('当前筛选出 100 项') >= 0, html.slice(html.indexOf('最多 80 项') - 80, 400));
+});
+
+/* ---- 项目详情弹窗：新增入口得挨着它作用的那张表 ---- */
+
+function modalEnv(nodes) {
+  const data = clone(BASE);
+  data.rowKeys = { nodes: (nodes || []).map((n) => n.code + '|' + n.seq), goals: [], issues: [] };
+  data.rowVersions = { nodes: (nodes || []).map(() => 1), goals: [], issues: [] };
+  data.editableFields = { nodes: ['node'], goals: ['planLast'], issues: ['desc'] };
+  data.deletableDatasets = [];
+  data.fieldRules = {};
+  const env = makeEnv(data);
+  const shown = [];
+  const s = withGrid(env, {
+    IMPMAP: {
+      '关键节点底单': { key: 'nodes', m: { '项目代码': 'code', '节点序号': 'seq', '关键节点': 'node' } },
+      '年度目标明细底单': { key: 'goals', m: { '项目代码': 'code', '源表目标值': 'srcGoal' } },
+      '问题闭环底单': { key: 'issues', m: { '项目代码': 'code', '问题描述': 'desc' } },
+    },
+    D: {
+      projects: [{ code: 'IF145', name: '异环磷酰胺', big: '制剂', dept: '化学研究一室',
+                   owner: '张瑜', stage: '发补阶段', tech: [], qa: [], pharm: [] }],
+      nodes: nodes || [], goals: [], issues: [], risks: [], deviation: [],
+    },
+  });
+  /* 弹窗里的图表和汇总不是这条用例要看的，给安静的替身；取数和排版用真货。 */
+  Object.assign(s, {
+    chTimeline: () => ((s.D.nodes || []).length ? '<svg id="tl"></svg>' : ''),
+    projStat: () => ({ cr: null, done: 0, total: 0 }),
+    projScore: () => null,
+    todoSpan: () => '<span class="todo">待补</span>',
+    stTag: (x) => x, lvTag: (x) => x,
+    done: () => false, dueBy: () => false,
+    bar: () => '', pc: () => '—', fmt: (v) => String(v == null ? '' : v),
+    tbl: (id, cols, rows) => '<table id="' + id + '" data-rows="' + rows.length + '"></table>',
+    modal: (title, html) => { shown.push({ title, html }); },
+  });
+  ['projOf', 'nodesOf', 'devOf', 'devBlock', 'prioCell', 'projModal', 'nodeTable']
+    .forEach((name) => vm.runInContext(boardFn(name), env.context));
+  vm.runInContext(boardVar('NODE_COL'), env.context);
+  return { s, shown };
+}
+
+function nodeSection(html) {
+  /* 关键节点那一块：从它的标题到下一个 .ph2 为止。 */
+  const at = html.indexOf('关键节点（');
+  assert.ok(at >= 0, '该有「关键节点（N）」这个标题：' + html.slice(0, 600));
+  const next = html.indexOf('<div class="ph2">', at);
+  return html.slice(at, next < 0 ? html.length : next);
+}
+
+test('关键节点的新增入口就在那张表的标题上，不在甘特图上方', () => {
+  /* 原来它挂在「项目总进度时间轴」的标题上，中间隔着整张甘特图——人滚到节点表
+     这里，看到的是一张没有任何入口的表。用例只断言 addHere() 会吐链接的话，
+     这种「位置不对」一个都拦不住。 */
+  const { s, shown } = modalEnv([{ code: 'IF145', seq: 1, node: '处方工艺开发', status: '已完成' }]);
+  s.projModal('IF145');
+  const section = nodeSection(shown[0].html);
+  assert.ok(section.indexOf('+ 新增关键节点') >= 0, '入口要在这一块里：' + section);
+  assert.ok(section.indexOf('<table id="nd') >= 0, '而且这一块里就是那张节点表：' + section);
+});
+
+test('时间轴和节点表是分开的两块，各自带标题', () => {
+  const { s, shown } = modalEnv([{ code: 'IF145', seq: 1, node: '处方工艺开发' }]);
+  const html = shown.length ? shown[0].html : (s.projModal('IF145'), shown[0].html);
+  assert.ok(html.indexOf('<div class="ph2">项目总进度时间轴</div>') >= 0, html.slice(0, 800));
+  assert.ok(html.indexOf('关键节点（1）') >= 0, '节点表的标题带条数');
+  assert.ok(html.indexOf('项目总进度时间轴') < html.indexOf('关键节点（'), '时间轴在前');
+});
+
+test('一个节点都没有的项目，照样有标题和新增入口', () => {
+  /* 76 个项目里 38 个没有关键节点——这里恰恰最需要补录。原来这个分支只有一句
+     「暂无数据」，等于把没数据的项目锁死在没数据。 */
+  const { s, shown } = modalEnv([]);
+  s.projModal('IF145');
+  const section = nodeSection(shown[0].html);
+  assert.ok(section.indexOf('关键节点（0）') >= 0, section);
+  assert.ok(section.indexOf('+ 新增关键节点') >= 0, '没数据时更要有入口：' + section);
+  assert.ok(section.indexOf('暂无关键节点数据') >= 0, section);
+  assert.strictEqual(shown[0].html.indexOf('项目总进度时间轴'), -1, '没有节点就不画时间轴');
+});
+
+test('年度目标和相关问题的入口也各自挨着自己的表', () => {
+  const { s, shown } = modalEnv([]);
+  s.projModal('IF145');
+  const html = shown[0].html;
+  /* 去掉标签、把连续空白压成一个，只看「标题 + 入口」是不是挨着。 */
+  const flat = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  ['年度目标（0） + 新增年度目标', '相关问题（0） + 新增问题'].forEach((piece) => {
+    assert.ok(flat.indexOf(piece) >= 0, '该有「' + piece + '」：' + flat.slice(0, 900));
+  });
+});
+
+/* ---- 纠偏措施：在项目详情页里直接改 ---- */
+
+function editDevEnv() {
+  const data = clone(BASE);
+  data.rowKeys = { deviation: ['GO086-1'] };
+  data.rowVersions = { deviation: [7] };
+  data.editableFields = { deviation: ['actPct', 'actProg', 'actDue', 'actOwner'] };
+  data.deletableDatasets = [];
+  data.fieldRules = {};
+  data.edits = {};
+  const env = makeEnv(data);
+  const shown = [];
+  const s = env.sandbox;
+  Object.assign(s, {
+    D: { deviation: [JSON.parse(JSON.stringify(DEV_ROW))],
+         projects: [{ code: 'GO086-1', name: '戈舍瑞林' }] },
+    canEdit: () => true,
+    toast: () => {}, log: () => {}, render: () => {}, closeModal: () => {},
+    modal: (title, html) => { shown.push({ title, html }); },
+    optsFor: () => [''],
+    addHere: () => '',
+    num: (v) => (v === '' || v == null ? null : +v),
+    /* 假 DOM 按 id 存元素；看板的 $ 走 querySelector('#id')，这里给个等价的替身。 */
+    $: (sel) => s.__elements[String(sel).replace(/^#/, '')] || null,
+  });
+  vm.runInContext('var REG = {}, REGN = 0;', env.context);
+  ['esc', 'reg', 'fire', 'fieldInput', 'logRaw', 'logVal', 'logField', 'diffLog',
+   'projOf', 'devOf', 'devDue', 'devBlock', 'bar', 'pc', 'clamp',
+   'editDev', 'saveDev'].forEach((name) => vm.runInContext(boardFn(name), env.context));
+  vm.runInContext(boardVar('DEV_FIELDS'), env.context);
+  withBoard(env);
+  s.EDITS = { goals: {}, issues: {}, projects: {}, risks: {}, deviation: {} };
+  s.saveEdits = () => { s.localStorage.setItem('pmc_edits_v4', JSON.stringify(s.EDITS)); };
+  return { env, s, shown };
+}
+
+test('项目详情里能直接改纠偏措施，12 个字段都在', () => {
+  const { s, shown } = editDevEnv();
+  s.editDev('GO086-1');
+  const html = shown[0].html;
+  ['延迟时间', '原因大类', '优化责任部门', '责任人', '预计完成时间', '完成进度%',
+   '延迟原因', '研发措施', '内江基地措施', '可沉淀 / 推广事项', '落实进度详情'].forEach((label) => {
+    assert.ok(html.indexOf(label) >= 0, '该有「' + label + '」：' + html.slice(0, 400));
+  });
+  assert.ok(html.indexOf('value="10"') >= 0 || html.indexOf('>10<') >= 0, '当前值要填进去');
+});
+
+test('日期和文字两个「预计完成时间」分开填', () => {
+  /* 源表一列里混着日期和「已完成」「持续进行」。日期框只收真日期——
+     往里填文字存不进去，而页面上看着像存了。 */
+  const { s, shown } = editDevEnv();
+  s.editDev('GO086-1');
+  assert.ok(/<input id="ev_actDue" type="date"/.test(shown[0].html), shown[0].html.slice(0, 600));
+  assert.ok(shown[0].html.indexOf('ev_actDueRaw') >= 0, '文字那格也在');
+});
+
+test('保存后推成 /api/edits，带上行版本号', async () => {
+  /* 不落到覆盖层的话，页面上改完看着存上了，刷新就没了，一声不吭。 */
+  const { env, s } = editDevEnv();
+  s.editDev('GO086-1');
+  Object.assign(s.__elements, {
+    ev_delay: { value: '推后4个月' }, ev_cause: { value: '工艺难度' },
+    ev_actDept: { value: '一室' }, ev_actOwner: { value: '刘云龙' },
+    ev_actDue: { value: '2026-10-31' }, ev_actDueRaw: { value: '' },
+    ev_actPct: { value: '60' }, ev_reason: { value: '研发遇到难点' },
+    ev_rdAct: { value: '措施甲' }, ev_njAct: { value: '' },
+    ev_promote: { value: '' }, ev_actProg: { value: '已完成知识萃取' },
+  });
+  s.saveDev('GO086-1');
+  await tick();
+  const call = env.calls.filter((c) => c.url === '/api/edits')[0];
+  assert.ok(call, '没推出去：' + JSON.stringify(env.calls.map((c) => c.url)));
+  const change = call.body.changes[0];
+  assert.strictEqual(change.dataset, 'deviation');
+  assert.strictEqual(change.rowKey, 'GO086-1', '主键就是项目代码');
+  assert.strictEqual(change.version, 7, '带上版本号，两个人同时改才拦得住');
+  assert.strictEqual(change.patch.actPct, 60, '进度按数字送，不是字符串');
+  assert.strictEqual(change.patch.actDue, '2026-10-31');
+  assert.strictEqual(s.D.deviation[0].actPct, 60, '内存里的那行也要跟着变');
+});
+
+test('没有纠偏记录时不让走编辑那条路', () => {
+  /* 覆盖层只会把改动当成「改某一行」推上去，而这一行还不存在，
+     服务端按「不在你的可见范围内」403——建一条得走 /api/rows。 */
+  const { env, s } = editDevEnv();
+  s.saveDev('还没有记录的项目');
+  assert.strictEqual(env.calls.filter((c) => c.url === '/api/edits').length, 0);
+});
+
+/* ---- 项目进度：按项目类型（大类 / 子类）筛 ---- */
+
+function typeEnv(filters) {
+  const env = makeEnv(clone(BASE));
+  const seen = [];
+  withPages(env, {
+    D: {
+      achieve: [],
+      meta: { subtypes: { 制剂: ['普通制剂', '复杂制剂'], 原料药: ['原料药'] } },
+      projects: [
+        { code: 'LA114', big: '制剂', sub: '普通制剂' },
+        { code: 'GO086', big: '制剂', sub: '复杂制剂' },
+        { code: 'LA114-A', big: '原料药', sub: '原料药' },
+        /* 子类没填的项目（库里真有，比如 WT2206）：不筛时要在，筛子类时不该混进来。 */
+        { code: 'WT2206', big: '制剂', sub: '' },
+      ],
+      /* 都标成逾期，好让它们进滞后清单——用例要按行核对筛出来的是哪几个项目。 */
+      goals: [
+        { code: 'LA114', name: '兰瑞肽', dept: '化学研究一室', goal: 'G1', inKpi: '是', ontime: '逾期',
+          big: '原料药', sub: '原料药' },   /* ← 行上是过期快照，故意和项目主数据不一致 */
+        { code: 'GO086', name: '戈舍瑞林', dept: '化学研究一室', goal: 'G1', inKpi: '是', ontime: '逾期' },
+        { code: 'LA114-A', name: '兰瑞肽原料', dept: '化学研究一室', goal: 'G1', inKpi: '是', ontime: '逾期' },
+        { code: 'WT2206', name: '硫代硫酸钠', dept: '化学研究一室', goal: 'G1', inKpi: '是', ontime: '逾期' },
+      ],
+      depts: JSON.parse(JSON.stringify(MS_DEPTS)), deviation: [],
+    },
+    S: { f: filters || {}, page: 'progress', asOf: '2026-08', role: '所领导' },
+    tbl: (id, cols, rows) => { seen.push({ id, rows }); return ''; },
+  });
+  const html = env.sandbox.pgProgress();
+  return { env, html, seen };
+}
+const lagOf = (seen) => (seen.filter((t) => t.id === 'lag')[0] || { rows: [] }).rows;
+
+test('项目进度多出「大类」「子类」两个筛选，选项和成本分析一致', () => {
+  const { html } = typeEnv();
+  assert.ok(html.indexOf('大类') >= 0 && html.indexOf('子类') >= 0, html.slice(0, 600));
+  ['制剂', '原料药', '普通制剂', '复杂制剂'].forEach((x) => {
+    assert.ok(html.indexOf(x) >= 0, '该有选项「' + x + '」');
+  });
+});
+
+test('按大类筛：只看原料药', () => {
+  const { html } = typeEnv({ gbig: ['原料药'] });
+  assert.ok(html.indexOf('当前筛选出 <b>1</b> 项年度目标') >= 0, html.slice(0, 500));
+});
+
+test('按子类筛：子类没填的项目不混进来', () => {
+  const { html } = typeEnv({ gsub: ['普通制剂'] });
+  assert.ok(html.indexOf('当前筛选出 <b>1</b> 项年度目标') >= 0, html.slice(0, 500));
+});
+
+test('大类子类取的是项目主数据，不是年度目标行上的旧快照', () => {
+  /* 年度目标行自带 big / sub，是装载时抄过去的。项目改了子类它不跟着变——
+     拿它筛，同一个项目在「项目进度」和「成本分析」两页会给出不一样的结果。
+     夹具里 LA114 这条目标行上写着「原料药」，项目主数据是「制剂」。 */
+  const asProject = typeEnv({ gbig: ['制剂'] });
+  assert.ok(lagOf(asProject.seen).some((r) => r.code === 'LA114'),
+    'LA114 的项目主数据是制剂，筛制剂时该在：' + JSON.stringify(lagOf(asProject.seen).map((r) => r.code)));
+  const asStale = typeEnv({ gbig: ['原料药'] });
+  assert.ok(!lagOf(asStale.seen).some((r) => r.code === 'LA114'),
+    '不该因为目标行上写着「原料药」就被筛出来');
+});
+
+test('大类和子类跟别的筛选叠加，清除筛选一次清六个键', () => {
+  const { html } = typeEnv({ gbig: ['制剂'], gsub: ['复杂制剂'], pdept: ['化学研究一室'] });
+  assert.ok(html.indexOf('当前筛选出 <b>1</b> 项年度目标') >= 0, html.slice(0, 500));
+  assert.ok(html.indexOf("mselClear('pdept','pgoal','gcat','gmkt','gbig','gsub')") >= 0,
+    '漏掉哪个键，那个筛选就清不掉，而按钮说它清了');
+});
+
+/* ---- 派生列不止负责人：项目名、大类、子类同样跟着项目主数据走 ---- */
+
+test('项目名跟着项目主数据走：一个项目不能在两个页面上叫两个名字', () => {
+  /* 2026-09-22 实测 AV319：年度目标里是「AV319-AVACINCAPTAD PEGOL SODIUM玻璃体内注射液」、
+     项目详情里是「VACINCAPTAD…」。下钻列表读 goals.name、详情弹窗读 projects.name，
+     两边各存一份就会这样。 */
+  const D = withOwners({
+    projects: [{ code: 'AV319', owner: '张瑜1', name: '培阿普特玻璃体内注射液' }],
+    goals: [{ code: 'AV319', owner: '张瑜1', name: 'AV319-AVACINCAPTAD PEGOL SODIUM玻璃体内注射液' }],
+  });
+  assert.strictEqual(D.goals[0].name, '培阿普特玻璃体内注射液');
+});
+
+test('大类 / 子类跟着走：项目建好之后补的子类，派生表里不能还停在空值', () => {
+  /* 实测 24 行是这种：项目主数据有子类，年度目标 / 进度计划里是空的。
+     结果是按子类筛选时这些项目一个都筛不出来，而页面上看不出为什么。 */
+  const D = withOwners({
+    projects: [{ code: 'WT2206', owner: '杨琳', big: '制剂', sub: '普通制剂' }],
+    goals: [{ code: 'WT2206', owner: '杨琳', big: '制剂', sub: '' }],
+    tasks: [{ code: 'WT2206', owner: '杨琳', big: '', sub: '' }],
+  });
+  assert.strictEqual(D.goals[0].sub, '普通制剂');
+  assert.strictEqual(D.tasks[0].big, '制剂');
+  assert.strictEqual(D.tasks[0].sub, '普通制剂');
+});
+
+test('主数据自己是空的就不覆盖：拿空值去盖派生表里已有的内容是净损失', () => {
+  const D = withOwners({
+    projects: [{ code: 'X1', owner: '', name: '', big: '', sub: '' }],
+    goals: [{ code: 'X1', owner: '张三', name: '某项目', big: '制剂', sub: '普通制剂' }],
+  });
+  assert.deepStrictEqual(
+    [D.goals[0].owner, D.goals[0].name, D.goals[0].big, D.goals[0].sub],
+    ['张三', '某项目', '制剂', '普通制剂']);
+});
+
+test('风险表只跟负责人，不跟项目名', () => {
+  /* 风险描述里的「项目名」是风险自己的事，跟着改会把人写的话改掉。
+     DERIVED_FROM_PROJECT 里 risks 只列了 owner，这条守着别人顺手加字段。 */
+  const D = withOwners({
+    projects: [{ code: 'R1', owner: '李四', name: '正式名称' }],
+    risks: [{ code: 'R1', owner: '张三', name: '风险自己的标题' }],
+  });
+  assert.strictEqual(D.risks[0].owner, '李四');
+  assert.strictEqual(D.risks[0].name, '风险自己的标题');
+});
+
+test('规则整个由服务端下发，前端没有第二份清单', () => {
+  /* 前端自己抄一份的话，后端加了字段前端还是旧的那几个——而且页面上看不出来。
+     下发空表就该一个字段都不同步，这是这条依赖真实存在的证据。 */
+  const D = withOwners({
+    projects: [{ code: 'Z1', owner: '新负责人' }],
+    goals: [{ code: 'Z1', owner: '旧负责人' }],
+  }, {});
+  assert.strictEqual(D.goals[0].owner, '旧负责人');
+});
+
+/* ---- 明细表默认按优先度升序 ---- */
+
+test('成本明细默认按优先度升序，第 1 名在最前', () => {
+  /* 原来默认按立项使用率降序。点表头照样能换回去，但打开这一页先看到的
+     应该是「最该关注的项目」，不是「超支最多的项目」。 */
+  const { env, seen } = prioEnv();
+  env.sandbox.pgCost();
+  const table = costTable(seen);
+  assert.strictEqual(table.o.sort, 'prio');
+  assert.strictEqual(table.o.desc, false, '升序——1 是最高优先级');
+});
+
+test('滞后清单默认也按优先度升序', () => {
+  const env = makeEnv(clone(BASE));
+  const seen = [];
+  withPages(env, {
+    D: {
+      achieve: [], deviation: [],
+      projects: [{ code: 'A', prio: 9 }, { code: 'B', prio: 1 }],
+      goals: [{ code: 'A', dept: '化学研究一室', goal: 'G1', inKpi: '是', ontime: '逾期' },
+              { code: 'B', dept: '化学研究一室', goal: 'G1', inKpi: '是', ontime: '逾期' }],
+      depts: JSON.parse(JSON.stringify(MS_DEPTS)),
+    },
+    S: { f: {}, page: 'progress', asOf: '2026-08', role: '所领导' },
+    tbl: (id, cols, rows, o) => { seen.push({ id, cols, rows, o }); return ''; },
+  });
+  env.sandbox.pgProgress();
+  const lag = seen.filter((t) => t.id === 'lag')[0];
+  assert.strictEqual(lag.o.sort, 'prio');
+  assert.strictEqual(lag.o.desc, false);
+});
+
+/* ---- 下钻列表：优先度列 + desc 转发 ---- */
+
+function drillBox() {
+  const box = vm.createContext({ Math, console });
+  vm.runInContext('var D = ' + JSON.stringify({
+    projects: [{ code: 'A', prio: 9, name: '低优先' }, { code: 'B', prio: 1, name: '高优先' }],
+  }) + ';var REG={},REGN=0;var SORT={},PAGE={},TBLREG={};', box);
+  box.canEdit = () => false;
+  box.stTag = (x) => x;
+  box.done = () => false;
+  box.dueBy = () => false;
+  box.modal = (title, html) => { box.__modal = { title, html }; };
+  ['esc', 'num', 'clamp', 'uniq', 'reg', 'fire', 'projOf', 'prioSort', 'prioCell', 'prioRow',
+   'pager', 'tbl', 'drill', 'goalCols', 'drillGoals'].forEach(
+    (name) => vm.runInContext(boardFn(name), box));
+  vm.runInContext(boardVar('PRIO_COL'), box);
+  return box;
+}
+
+test('下钻列表也带优先度列，且高优先的排最前', () => {
+  /* 下钻弹窗（「M1 工艺路线 阶段的年度目标」那种）的行是年度目标，身上没有优先度——
+     PRIO_COL 按 code 回项目主数据取，所以这一列不用先把字段抄到行上。 */
+  const box = drillBox();
+  vm.runInContext(`drillGoals('某阶段的年度目标', [
+    { code: 'A', name: '低优先', goal: 'G1' },
+    { code: 'B', name: '高优先', goal: 'G1' }
+  ])`, box);
+  const html = box.__modal.html;
+  assert.ok(html.indexOf('优先度') >= 0, '该有这一列：' + html.slice(0, 400));
+  assert.ok(html.indexOf('高优先') < html.indexOf('低优先'),
+    '第 1 名要排在第 9 名前面：' + html.slice(html.indexOf('<tbody>'), html.indexOf('</tbody>')));
+});
+
+test('drill() 必须把 desc 转发给 tbl，否则升序一律变降序', () => {
+  /* tbl 判的是 `o.desc !== false`。drill 不转发的话，调用方写的 desc:false
+     到 tbl 手里是 undefined，undefined !== false 成立 → 降序。
+     drillGoals 一直传着 desc:false 想把未完成排在最前，实际出来的是按期在最前。 */
+  const box = drillBox();
+  const seen = [];
+  box.tbl = (id, cols, rows, o) => { seen.push(o); return ''; };
+  vm.runInContext("drill('t', [], [], { sort: 'prio', desc: false })", box);
+  assert.strictEqual(seen[0].desc, false, 'desc 没转发：' + JSON.stringify(seen[0]));
 });
