@@ -444,10 +444,15 @@
   function multiProgress() {
     var fd = msVal(S.f.pdept), fg = msVal(S.f.pgoal), gran = S.f.gran || 'month';
     var gcat = msVal(S.f.gcat), gmkt = msVal(S.f.gmkt);
+    var gbig = msVal(S.f.gbig), gsub = msVal(S.f.gsub);
     var allG = visGoals().filter(function (g) { return g.inKpi === '是'; });
-    /* 年度目标身上没有优先度，按它挂靠的项目筛（prioHit 在 board.html 里）。 */
+    /* 优先度、申报市场、大类子类都按它挂靠的**项目主数据**现取。
+       年度目标行上自带 big / sub，但那是装载时抄过去的快照——项目的子类改了
+       它不跟着变，拿它筛会和成本分析那页给出不一样的结果。 */
     var G = allG.filter(function (g) {
-      return msSub(fd, g.dept) && msEq(fg, g.goal) && prioHit(projOf(g.code), gcat, gmkt);
+      var pj = projOf(g.code) || {};
+      return msSub(fd, g.dept) && msEq(fg, g.goal) && prioHit(projOf(g.code), gcat, gmkt) &&
+        msEq(gbig, pj.big) && msEq(gsub, pj.sub);
     });
     var ach = achieveNow(fd.length ? visGoals().filter(function (g) { return msSub(fd, g.dept); }) : null)
       .filter(function (a) { return msEq(fg, a.goal); });
@@ -460,12 +465,16 @@
     var goalNames = uniq(D.achieve.map(function (a) { return a.goal; }));
     var h = '<div class="flt">' +
       '<label>科室 ' + msel('pdept', '全部科室', deptList()) + '</label>' +
+      /* 大类 / 子类的选项和顺序跟成本分析那页保持一致：同一个筛选在两页里长得不一样，
+         人会以为是两套口径。 */
+      '<label>项目大类 ' + msel('gbig', '全部大类', ['制剂', '原料药']) + '</label>' +
+      '<label>项目子类 ' + msel('gsub', '全部子类', D.meta.subtypes['制剂'].concat(D.meta.subtypes['原料药'])) + '</label>' +
       '<label>年度目标 ' + msel('pgoal', '全部目标', goalNames) + '</label>' +
       '<label>排序类别 ' + msel('gcat', '全部类别', PRIO_CATS) + '</label>' +
       '<label>申报市场 ' + msel('gmkt', '全部市场', MKTS) + '</label>' +
       '<span class="rs muted">当前筛选出 <b>' + G.length + '</b> 项年度目标' +
-      ((fd.length || fg.length || gcat.length || gmkt.length)
-        ? ' <a href="javascript:;" onclick="mselClear(\'pdept\',\'pgoal\',\'gcat\',\'gmkt\')">清除筛选</a>' : '') + '</span></div>';
+      ((fd.length || fg.length || gcat.length || gmkt.length || gbig.length || gsub.length)
+        ? ' <a href="javascript:;" onclick="mselClear(\'pdept\',\'pgoal\',\'gcat\',\'gmkt\',\'gbig\',\'gsub\')">清除筛选</a>' : '') + '</span></div>';
 
     h += '<div class="kpis">' +
       kpi('年度计划目标', fmt(planN, 0), (msLabel(fd, '个科室') || '全所') + (fg.length ? ' · ' + msLabel(fg, '项目') : ''), '', '项') +
@@ -526,7 +535,7 @@
       { k: 'fin', t: '实际完成', cls: 'ctr', r: function (r) { return r.fin || '<span class="muted">未完成</span>'; } },
       { k: 'st', t: '状态', cls: 'ctr', r: function (r) { return stTag(r.st); } },
       { k: 'days', t: '滞后天数', cls: 'num', r: function (r) { return r.days == null ? '—' : '<b style="color:' + (r.days > 60 ? '#d9534f' : r.days > 30 ? '#e8a33d' : '#6b7c8f') + '">' + r.days + '</b>'; } }
-    ].concat(DEV_COLS), lagRows, { sort: 'days', onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editGoal(r._g); } }));
+    ].concat(DEV_COLS), lagRows, { sort: 'prio', desc: false, onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editGoal(r._g); } }));
 
     h += PMB.aiBox('progress', function () { return aiProgress({ G: G, finN: fin.length, onN: on.length, planN: planN }, ach, lagRows, rate, onRate, lagRate); });
     return h;
@@ -549,8 +558,8 @@
 
     var h = '<div class="flt">' +
       '<label>科室 ' + msel('cdept', '全部科室', deptList()) + '</label>' +
-      '<label>大类 ' + msel('big', '全部大类', ['制剂', '原料药']) + '</label>' +
-      '<label>子类 ' + msel('sub', '全部子类', D.meta.subtypes['制剂'].concat(D.meta.subtypes['原料药'])) + '</label>' +
+      '<label>项目大类 ' + msel('big', '全部大类', ['制剂', '原料药']) + '</label>' +
+      '<label>项目子类 ' + msel('sub', '全部子类', D.meta.subtypes['制剂'].concat(D.meta.subtypes['原料药'])) + '</label>' +
       '<label>排序类别 ' + msel('pcat', '全部类别', PRIO_CATS) + '</label>' +
       '<label>申报市场 ' + msel('pmkt', '全部市场', MKTS) + '</label>' +
       '<span class="rs muted">筛选出 <b>' + rows.length + '</b> 个项目' +
@@ -591,7 +600,7 @@
       { k: 'yrS', t: '年度支出', cls: 'num', r: function (r) { return fmt(r.yrS); } },
       { k: 'yrR', t: '年度预算使用率', cls: 'num', sv: function (r) { return yr(r); },
         r: function (r) { var v = yr(r); return v == null ? '<span class="muted">—</span>' : bar(v) + ' ' + pc(v); } }
-    ], rows, { sort: 'totR', onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editProject(r.code); } }),
+    ], rows, { sort: 'prio', desc: false, onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editProject(r.code); } }),
       '金额单位：万元 ｜ 单击行看项目详情，双击可编辑预算等信息');
 
     h += PMB.aiBox('cost', function () { return aiCost(rows, over, high, yUse, yOver); });
@@ -914,25 +923,34 @@
      都记得这回事，漏一条就又不一致了；载入时归一只有这一处，而且对已经写歪的行立刻生效。
      D.projects 是当前可见范围内的那些，查不到项目的行保持原样。
 
-     只动这三张表的 owner，不要顺手推广：
-     * nodes.owner 是**节点**负责人，不是项目负责人——库里有「临床部」「张瑜（项目经理）」
-       这种值，按项目覆盖会把真信息抹掉；
-     * goals/risks 的 dept 有「化学研究一室、二室」这种跨科室写法，projects 只记牵头科室。 */
-  var OWNER_FROM_PROJECT = ['goals', 'tasks', 'risks'];
+     管的不只是负责人：项目名、大类、子类同样是派生列。2026-09-22 实测库里漂了 26 处——
+     AV319 在年度目标里叫「AV319-AVACINCAPTAD PEGOL SODIUM玻璃体内注射液」、在项目详情里
+     叫「VACINCAPTAD…」；另有 24 行的大类/子类是项目建好之后才补的，派生表还停在空值上，
+     按子类筛选时这些项目一个都筛不出来。
 
-  function syncOwnerFromProjects() {
+     **哪几张表的哪几个字段跟着走，由服务端下发**（__BRIDGE__.derivedFromProject，
+     就是 data/projects.py 的 DERIVED_FROM_PROJECT）。前端不再自己抄一份清单——抄了就会
+     出现「后端加了字段、前端还是旧的那几个」，而且页面上看不出来。
+     两个刻意的例外（nodes.owner 是节点负责人、dept 可以跨科室）写在那张表旁边。 */
+  var DERIVED = B.derivedFromProject || {};
+
+  function syncFromProjects() {
     var D = window.D || {};
     if (!Array.isArray(D.projects)) return;
-    var owners = {};
-    D.projects.forEach(function (p) {
-      if (p && p.code && p.owner) owners[p.code] = p.owner;
-    });
-    OWNER_FROM_PROJECT.forEach(function (name) {
+    var master = {};
+    D.projects.forEach(function (p) { if (p && p.code) master[p.code] = p; });
+    Object.keys(DERIVED).forEach(function (name) {
       var rows = D[name];
       if (!Array.isArray(rows)) return;
+      var fields = DERIVED[name] || [];
       rows.forEach(function (row) {
-        var owner = row && row.code ? owners[row.code] : null;
-        if (owner && row.owner !== owner) row.owner = owner;
+        var p = row && row.code ? master[row.code] : null;
+        if (!p) return;                       // 查不到项目的行原样留着
+        fields.forEach(function (f) {
+          /* 主数据自己是空的就不覆盖：拿空值去盖派生表里已有的内容是净损失。
+             AV319 那种「两边都有值但不一样」的，以主数据为准——它才是唯一真源。 */
+          if (p[f] !== '' && p[f] != null && row[f] !== p[f]) row[f] = p[f];
+        });
       });
     });
   }
@@ -951,5 +969,5 @@
   PMB.init.widenIssueDesc = widenIssueDesc;
   PMB.init.lockRoleSelector = lockRoleSelector;
   PMB.init.addLogout = addLogout;
-  PMB.init.syncOwnerFromProjects = syncOwnerFromProjects;
+  PMB.init.syncFromProjects = syncFromProjects;
 })(window.__PMB__);

@@ -684,3 +684,20 @@ def test_action_log_round_trips_the_page_it_happened_on(monkeypatch):
     # 假游标按 `ORDER BY id DESC` 给（新在前），函数再翻回旧在前。
     assert [r["pg"] for r in rows] == ["", "数据中心"], "顺序仍是旧在前，老记录给空串"
     assert [r["ip"] for r in rows] == ["", "10.1.2.3"], "老记录没有 IP，给空串不硬猜"
+
+
+def test_the_derived_field_rule_is_shipped_so_the_front_end_has_no_second_copy(
+        client, monkeypatch):
+    """哪几张表的哪几个字段跟着项目主数据走，只有 data/projects.py 一份。
+
+    前端自己抄一份清单的话，后端加了字段前端还是旧的那几个——而页面上看不出来，
+    只表现为「同一个项目在两个页面上叫两个名字」（2026-09-22 的 AV319 就是这样）。
+    """
+    from data.projects import DERIVED_FROM_PROJECT
+
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
+    _use_board_payload(monkeypatch)
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    shipped = _bridge_of(client.get("/").text)["derivedFromProject"]
+    assert shipped == {name: list(fields) for name, fields in DERIVED_FROM_PROJECT.items()}
+    assert "nodes" not in shipped, "节点负责人不是项目负责人"

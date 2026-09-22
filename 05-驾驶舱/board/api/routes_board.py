@@ -211,6 +211,11 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         # 改了规则忘了改这边，用户看到的就是一句对不上的解释。能改的人拿到的是空的。
         "roleLockedNote": ({} if grant.can_edit_priority else
                            {name: ROLE_LOCKED_REASON.get(name, "") for name in ROLE_LOCKED_FIELDS}),
+        # 派生列：这些底单里的这些字段跟着项目主数据走，前端载入时归一一次。
+        # 规则只有 data/projects.py 一份——前端自己抄一份的话，后端加了字段
+        # 前端还是旧的那几个，页面上就又出现「同一个项目两个名字」。
+        "derivedFromProject": {name: list(fields)
+                               for name, fields in project_rules.DERIVED_FROM_PROJECT.items()},
         "deletableDatasets": list(DELETABLE_DATASETS),
         # 新增一行时表单该出哪几个字段。projects 走的是专用接口 /api/projects，
         # 它只认 CREATE_FIELDS 六项（多送一个字段直接 422，不静默丢弃），

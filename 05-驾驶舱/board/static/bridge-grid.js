@@ -487,7 +487,7 @@
     tagRowKeys();
     /* 载入时做过的那几道归一化得重做一遍：新数据是库里的原样，
        负责人还没从项目主数据同步过来，问题分类还没归一，科室还没排序。 */
-    ['normalizeIssueData', 'syncOwnerFromProjects', 'sortDepts'].forEach(function (name) {
+    ['normalizeIssueData', 'syncFromProjects', 'sortDepts'].forEach(function (name) {
       var fn = PMB.init[name];
       if (fn) { try { fn(); } catch (e) { if (window.console) console.warn('[grid] ' + name, e); } }
     });
@@ -817,7 +817,7 @@
 
   /* ---------- 8b. 项目详情弹窗里的新增 ---------- */
 
-  var IN_PROJECT = { nodes: '关键节点', goals: '年度目标', issues: '问题' };
+  var IN_PROJECT = { nodes: '关键节点', goals: '年度目标', issues: '问题', deviation: '纠偏记录' };
 
   function nextSeq(code) {
     /* 关键节点的序号是主键的一半，填重了会被唯一索引顶回来（服务端报的是「新增失败」，

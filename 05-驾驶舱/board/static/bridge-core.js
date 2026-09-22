@@ -21,7 +21,10 @@
      行版本号管不到这件事：它拦的是「两个人改同一行」，而整表导入是把整张表换掉。 */
   var DATASET_TOKENS = B.datasetTokens || {};
   var INDEXED = { issues: true, risks: true };   // 这两张表的编辑 key 是数组下标
-  var EDIT_DATASETS = ['projects', 'goals', 'issues', 'risks'];
+  /* 走 EDITS 覆盖层同步的底单。弹窗里的编辑都写这里，localStorage 一动就被拦下来
+     推成 POST /api/edits——版本号校验、409 冲突提示都在那条路上。
+     漏登记一张的结果是：页面上改完看着存上了，刷新就没了，一声不吭。 */
+  var EDIT_DATASETS = ['projects', 'goals', 'issues', 'risks', 'deviation'];
 
   var KEY_STATE = 'pmc_state_v4';
   var KEY_EDITS = 'pmc_edits_v4';
@@ -109,7 +112,9 @@
   function serverEditsToBoardForm() {
     /* 服务端按 row_key 存编辑；看板对 issues/risks 用数组下标，需要换算。 */
     var source = B.edits || {};
-    var output = { projects: {}, goals: {}, issues: {}, risks: {} };
+    /* 按 EDIT_DATASETS 现建，不写死键名：加一张表时漏改这里，它的覆盖层就没地方落。 */
+    var output = {};
+    EDIT_DATASETS.forEach(function (name) { output[name] = {}; });
     EDIT_DATASETS.forEach(function (name) {
       var patches = source[name] || {};
       if (!INDEXED[name]) {
@@ -465,7 +470,7 @@
   var INIT_ORDER = [
     'tagRowKeys',
     'applyPermissions', 'applyAI', 'buildChat', 'guardModalRepaint',
-    'fixGoalCompletion', 'normalizeIssueData', 'syncOwnerFromProjects', 'fixStaleHints',
+    'fixGoalCompletion', 'normalizeIssueData', 'syncFromProjects', 'fixStaleHints',
     'fixScopeDeadEnd', 'lockMonthlyFields', 'addDeleteButton', 'guardImport',
     'retypeMonthlyColumns', 'retireCostLedger', 'stopClientSideMonthly', 'pinLatestMonth',
     'multiSelectFilters', 'sortDepts', 'widenIssueDesc', 'lockRoleSelector',

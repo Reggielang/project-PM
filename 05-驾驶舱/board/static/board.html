@@ -249,7 +249,7 @@ function canEdit() { return isPMO() || S.role === '项目负责人'; }   /* 双�
 
 /* ---------- 编辑覆盖层 ---------- */
 var EK = 'pmc_edits_v4';
-var EDITS = { goals: {}, issues: {}, projects: {}, risks: {} };
+var EDITS = { goals: {}, issues: {}, projects: {}, risks: {}, deviation: {} };
 try { var _e = JSON.parse(localStorage.getItem(EK) || '{}'); for (var k in _e) if (k in EDITS) EDITS[k] = _e[k]; } catch (e) { }
 function saveEdits() { try { localStorage.setItem(EK, JSON.stringify(EDITS)); } catch (e) { toast('保存失败：本地存储已满'); } }
 function gKey(g) { return g.code + '|' + g.srcGoal; }
@@ -299,7 +299,14 @@ function prioCell(r) {
   return r.prioRaw ? '<span class="sm muted" title="' + esc(r.prioRaw) + '">' + esc(r.prioRaw) + '</span>'
                    : '<span class="muted">—</span>';
 }
-var PRIO_COL = { k: 'prio', t: '优先度', cls: 'ctr', sv: function (r) { return prioSort(r.prio); }, r: prioCell };
+/* 行上带了优先度就用行上的（项目主数据那张表自己），没带就按 code 回项目主数据取。
+   这样年度目标、滞后清单、下钻列表都能直接摆这一列，不用先把字段抄到行上——
+   抄到 D.goals 的行上会把这几个键留在底单行里，导出和编辑时都得再去过滤一遍。 */
+function prioRow(r) {
+  if (r && (r.prio != null || r.prioRaw)) return r;
+  return (r && projOf(r.code)) || {};
+}
+var PRIO_COL = { k: 'prio', t: '优先度', cls: 'ctr', sv: function (r) { return prioSort(prioRow(r).prio); }, r: function (r) { return prioCell(prioRow(r)); } };
 /* 滞后清单上的纠偏两列。摆在最后：原因大类是一段短语，夹在中间会把前面几列挤窄。 */
 var DEV_COLS = [
   { k: 'cause', t: '原因大类', cls: 'ctr', r: function (r) { return r.cause ? '<span class="tag t-warn">' + esc(r.cause) + '</span>' : '<span class="muted">—</span>'; } },
@@ -574,11 +581,16 @@ function stTag(s) {
 /* ---------- 下钻弹窗 ---------- */
 function drill(title, cols, rows, o) {
   o = o || {};
-  var body = (o.head || '') + tbl('drill_' + (++REGN), cols, rows, { limit: 300, sort: o.sort, onRow: o.onRow, onEdit: o.onEdit });
+  /* desc 必须转发。漏了它，调用方写的 desc:false（升序）到 tbl 手里是 undefined，
+     而 tbl 判的是 `o.desc !== false` —— undefined 不等于 false，于是一律降序。
+     drillGoals 一直传着 desc:false 想把「未完成」排在最前，实际出来的是「按期」在最前。 */
+  var body = (o.head || '') + tbl('drill_' + (++REGN), cols, rows,
+    { limit: 300, sort: o.sort, desc: o.desc, onRow: o.onRow, onEdit: o.onEdit });
   modal(title, body, true);
 }
 function goalCols() {
   return [
+    PRIO_COL,
     { k: 'code', t: '项目代码' },
     { k: 'name', t: '项目名称', r: function (r) { return '<span class="el">' + esc(r.name) + '</span>'; } },
     { k: 'dept', t: '牵头科室' }, { k: 'owner', t: '负责人', cls: 'ctr' },
@@ -604,7 +616,7 @@ function drillGoals(title, list, extra) {
     (on + late) + '</b>（按期 ' + on + ' ｜ 滞后完成 ' + late + '） ｜ 未完成 <b style="color:#d9534f">' +
     (running + overdue) + '</b>（进行中 ' + running + ' ｜ 滞后 ' + overdue + '）' +
     (extra ? ' ｜ ' + extra : '') + '</div>';
-  drill(title, goalCols(), list, { head: head, sort: 'st', desc: false, onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editGoal(r); } });
+  drill(title, goalCols(), list, { head: head, sort: 'prio', desc: false, onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editGoal(r); } });
 }
 
 /* ---------- 项目详情弹窗 ---------- */
@@ -650,13 +662,15 @@ function projModal(code) {
   h += '<div class="pgrid3"><div><div class="ph">工艺人员（' + (p.tech || []).length + '）</div><div class="plist">' + ((p.tech || []).map(esc).join('、') || '<span class="todo">无</span>') + '</div></div>' +
     '<div><div class="ph">质量人员（' + (p.qa || []).length + '）</div><div class="plist">' + ((p.qa || []).map(esc).join('、') || '<span class="todo">无</span>') + '</div></div>' +
     '<div><div class="ph">药理人员（' + (p.pharm || []).length + '）</div><div class="plist">' + ((p.pharm || []).map(esc).join('、') || '<span class="todo">无</span>') + '</div></div></div>';
+  /* 时间轴和节点表分两块各自带标题。原来「+ 新增关键节点」挂在时间轴标题上，
+     中间隔着整张甘特图——人滚到节点表这里，看到的是一张没有任何入口的表。
+     新增入口要挨着它作用的那张表，跟年度目标、相关问题一个样式。 */
   var tl = chTimeline(code);
-  if (tl) h += '<div class="ph2">项目总进度时间轴（关键节点 ' + nodesOf(code).length + ' 个）' + addHere('nodes', code) + '</div>' + tl +
-    '<div style="margin-top:10px"></div>' + nodeTable(code);
-  /* 没有节点的项目（76 个里有 38 个）也要出标题和新增入口——这里恰恰是最需要补录的地方。
-     原来这个分支只有一句「暂无数据」，等于把没数据的项目锁死在没数据。 */
-  else h += '<div class="ph2">项目总进度时间轴' + addHere('nodes', code) + '</div>' +
-    '<div class="empty">该项目在《研发项目关键节点进度计划表》中暂无关键节点数据</div>';
+  if (tl) h += '<div class="ph2">项目总进度时间轴</div>' + tl + '<div style="margin-top:10px"></div>';
+  h += '<div class="ph2">关键节点（' + nodesOf(code).length + '）' + addHere('nodes', code) + '</div>' +
+    /* 没有节点的项目（76 个里有 38 个）照样出标题和入口——这里恰恰最需要补录。 */
+    (tl ? nodeTable(code)
+        : '<div class="empty">该项目在《研发项目关键节点进度计划表》中暂无关键节点数据</div>');
   h += '<div class="ph2">年度目标（' + gs.length + '）' + addHere('goals', code) + '</div>' +
     tbl('pm_g' + (++REGN), [
       { k: 'goal', t: '年度目标' }, { k: 'srcGoal', t: '源表目标值' },
@@ -702,11 +716,66 @@ function devOf(code) { return (D.deviation || []).filter(function (d) { return d
 /* 措施的预计完成时间：源表一列里混着日期和「已完成」「持续进行」两种文字，
    归一得到的日期存 actDue，认不出的原样留在 actDueRaw。显示时日期优先。 */
 function devDue(d) { return d.actDue || d.actDueRaw || ''; }
+var DEV_FIELDS = [
+  { k: 'delay', t: '延迟时间' }, { k: 'cause', t: '原因大类' },
+  { k: 'actDept', t: '优化责任部门' }, { k: 'actOwner', t: '责任人', o: ['OWNER'] },
+  { k: 'actDue', t: '预计完成时间', ty: 'date' },
+  { k: 'actDueRaw', t: '预计完成时间(文字，如「持续进行」)' },
+  { k: 'actPct', t: '完成进度%（0–100）', ty: 'number' },
+  { k: 'reason', t: '延迟原因', w: 2, ta: 1 }, { k: 'rdAct', t: '研发措施', w: 2, ta: 1 },
+  { k: 'njAct', t: '内江基地措施', w: 2, ta: 1 },
+  { k: 'promote', t: '可沉淀 / 推广事项', w: 2, ta: 1 },
+  { k: 'actProg', t: '落实进度详情', w: 2, ta: 1 }
+];
+
+function editDev(code) {
+  if (!canEdit()) { toast('需 PMO 或项目负责人角色'); return; }
+  var d = devOf(code) || { code: code };
+  var p = projOf(code) || {};
+  var h = '<div class="sumbar">' + esc(code) + ' · ' + esc(p.name || '') + '</div><div class="pgrid">' +
+    DEV_FIELDS.map(function (f) {
+      var v = d[f.k] == null ? '' : d[f.k];
+      var box = f.ta
+        ? '<textarea id="ev_' + f.k + '" rows="3">' + esc(v) + '</textarea>'
+        : fieldInput('ev_' + f.k, f, v);
+      return '<label class="f"' + (f.w === 2 ? ' style="grid-column:span 2"' : '') + '>' + esc(f.t) + box + '</label>';
+    }).join('') + '</div>' +
+    /* 两个「预计完成时间」是有意分开的：源表一列里混着日期和「已完成」「持续进行」
+       两种文字，日期那列只收真日期，文字进原文列——归一时不猜日子，这里也不该让人
+       往日期框里填文字（填了存不进去，而页面上看着像存了）。 */
+    '<div class="hint">预计完成时间填得出日子就填上面那格；「已完成」「持续进行」这类写法填下面那格。' +
+    '保存即写入数据库，项目详情与滞后清单会一起刷新。</div>' +
+    '<button class="btn" onclick="fire(\'' + reg(function () { saveDev(code); }) + '\')">保存</button>';
+  modal((devOf(code) ? '编辑' : '新增') + '纠偏措施 · ' + code, h, true);
+}
+
+function saveDev(code) {
+  var d = devOf(code);
+  if (!d) { toast('这个项目还没有纠偏记录，请用「+ 新增纠偏记录」建一条'); return; }
+  var e = {}, b4 = {};
+  DEV_FIELDS.forEach(function (f) {
+    var el = $('#ev_' + f.k); if (!el) return;
+    b4[f.k] = d[f.k];
+    e[f.k] = f.ty === 'number' ? (el.value === '' ? null : num(el.value)) : el.value.trim();
+  });
+  var chg = diffLog(DEV_FIELDS, b4, e);
+  EDITS.deviation[code] = Object.assign(EDITS.deviation[code] || {}, e); saveEdits();
+  for (var k in e) d[k] = e[k];
+  log('编辑纠偏措施', code + '：' + (chg || '无字段变更'));
+  closeModal(); toast('已保存'); render();
+}
+
 function devBlock(code) {
   var d = devOf(code);
-  /* 没有纠偏记录的项目（库里 76 个里有 56 个）整块不出——空着一个「暂无」区块，
-     只会让每个项目的详情都长一截，而绝大多数项目本来就不该有这一节。 */
-  if (!d) return '';
+  /* 没有纠偏记录的项目（库里 76 个里有 55 个）不铺整块——空着一个「暂无」区块，
+     只会让每个项目的详情都长一截。但标题和入口要留一行：不留的话，这些项目就只能
+     去数据中心的底单里补，而那正是「在页面上改不了」的由来。 */
+  if (!d) {
+    /* 建一条走通用的新增路径（addHere → /api/rows），不走覆盖层：覆盖层只会把改动
+       当成「改某一行」推上去，而这一行还不存在，服务端按「不在你的可见范围内」拒掉。 */
+    var add = addHere('deviation', code);
+    return add ? '<div class="ph2">偏离分析与纠偏措施' + add + '</div>' : '';
+  }
   function seg(title, text) {
     if (!text || text === '/') return '';
     return '<div><div class="ph">' + esc(title) + '</div><div class="plist">' + esc(text) + '</div></div>';
@@ -720,7 +789,10 @@ function devBlock(code) {
     '</tbody></table>';
   var body = [seg('延迟原因', d.reason), seg('研发措施', d.rdAct), seg('内江基地措施', d.njAct),
               seg('可沉淀 / 推广事项', d.promote), seg('落实进度详情', d.actProg)].join('');
-  return '<div class="ph2">偏离分析与纠偏措施</div>' + head + '<div class="pgrid3">' + body + '</div>';
+  var edit = canEdit() ? ' <a class="glink" style="font-size:12px;font-weight:400" onclick="fire(\'' +
+    reg(function () { editDev(code); }) + '\')">✎ 编辑</a>' : '';
+  return '<div class="ph2">偏离分析与纠偏措施' + edit + '</div>' +
+    head + '<div class="pgrid3">' + body + '</div>';
 }
 
 /* 项目详情弹窗里各区块的「+ 新增」入口。单机版没有服务端，返回空串（区块标题照常显示，
@@ -1169,10 +1241,16 @@ function pgOverview() {
 function pgProgress() {
   var fd = S.f.pdept || '', fg = S.f.pgoal || '', gran = S.f.gran || 'month';
   var gcat = S.f.gcat || '', gmkt = S.f.gmkt || '';
+  var gbig = S.f.gbig || '', gsub = S.f.gsub || '';
   var allG = visGoals().filter(function (g) { return g.inKpi === '是'; });
-  /* 年度目标身上没有优先度，按它挂靠的项目筛。 */
-  var G = allG.filter(function (g) { return (!fd || (g.dept || '').indexOf(fd) >= 0) && (!fg || g.goal === fg) &&
-    prioHit(projOf(g.code), gcat ? [gcat] : [], gmkt ? [gmkt] : []); });
+  /* 优先度、申报市场、大类子类都按它挂靠的**项目主数据**现取。年度目标行上自带
+     big / sub，但那是装载时抄过去的快照，项目改了子类它不跟着变。 */
+  var G = allG.filter(function (g) {
+    var pj = projOf(g.code) || {};
+    return (!fd || (g.dept || '').indexOf(fd) >= 0) && (!fg || g.goal === fg) &&
+      prioHit(projOf(g.code), gcat ? [gcat] : [], gmkt ? [gmkt] : []) &&
+      (!gbig || pj.big === gbig) && (!gsub || pj.sub === gsub);
+  });
   var ach = achieveNow(fd ? visGoals().filter(function (g) { return (g.dept || '').indexOf(fd) >= 0; }) : null)
     .filter(function (a) { return !fg || a.goal === fg; });
   var fin = G.filter(done), on = fin.filter(function (g) { return g.ontime !== '逾期'; });
@@ -1185,6 +1263,10 @@ function pgProgress() {
   var h = '<div class="flt">' +
     '<label>科室 <select onchange="setF(\'pdept\',this.value)"><option value="">全部科室</option>' +
     deptList().map(function (d) { return '<option' + (fd === d ? ' selected' : '') + '>' + esc(d) + '</option>'; }).join('') + '</select></label>' +
+    '<label>项目大类 <select onchange="setF(\'gbig\',this.value)"><option value="">全部大类</option>' +
+    ['制剂', '原料药'].map(function (b) { return '<option' + (gbig === b ? ' selected' : '') + '>' + b + '</option>'; }).join('') + '</select></label>' +
+    '<label>项目子类 <select onchange="setF(\'gsub\',this.value)"><option value="">全部子类</option>' +
+    D.meta.subtypes['制剂'].concat(D.meta.subtypes['原料药']).map(function (x) { return '<option' + (gsub === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></label>' +
     '<label>年度目标 <select onchange="setF(\'pgoal\',this.value)"><option value="">全部目标</option>' +
     goalNames.map(function (g) { return '<option' + (fg === g ? ' selected' : '') + '>' + esc(g) + '</option>'; }).join('') + '</select></label>' +
     '<label>排序类别 <select onchange="setF(\'gcat\',this.value)"><option value="">全部类别</option>' +
@@ -1192,7 +1274,7 @@ function pgProgress() {
     '<label>申报市场 <select onchange="setF(\'gmkt\',this.value)"><option value="">全部市场</option>' +
     MKTS.map(function (m) { return '<option' + (gmkt === m ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></label>' +
     '<span class="rs muted">当前筛选出 <b>' + G.length + '</b> 项年度目标' +
-    ((fd || fg || gcat || gmkt) ? ' <a href="javascript:;" onclick="setF(\'pdept\',\'\');setF(\'pgoal\',\'\');setF(\'gcat\',\'\');setF(\'gmkt\',\'\')">清除筛选</a>' : '') + '</span></div>';
+    ((fd || fg || gcat || gmkt || gbig || gsub) ? ' <a href="javascript:;" onclick="setF(\'pdept\',\'\');setF(\'pgoal\',\'\');setF(\'gcat\',\'\');setF(\'gmkt\',\'\');setF(\'gbig\',\'\');setF(\'gsub\',\'\')">清除筛选</a>' : '') + '</span></div>';
 
   h += '<div class="kpis">' +
     kpi('年度计划目标', fmt(planN, 0), (fd || '全所') + (fg ? ' · ' + fg : ''), '', '项') +
@@ -1248,7 +1330,7 @@ function pgProgress() {
     { k: 'fin', t: '实际完成', cls: 'ctr', r: function (r) { return r.fin || '<span class="muted">未完成</span>'; } },
     { k: 'st', t: '状态', cls: 'ctr', r: function (r) { return stTag(r.st); } },
     { k: 'days', t: '滞后天数', cls: 'num', r: function (r) { return r.days == null ? '—' : '<b style="color:' + (r.days > 60 ? '#d9534f' : r.days > 30 ? '#e8a33d' : '#6b7c8f') + '">' + r.days + '</b>'; } }
-  ].concat(DEV_COLS), lagRows, { sort: 'days', onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editGoal(r._g); } }));
+  ].concat(DEV_COLS), lagRows, { sort: 'prio', desc: false, onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editGoal(r._g); } }));
 
   h += aiBox('progress', function () { return aiProgress({ G: G, finN: fin.length, onN: on.length, planN: planN }, ach, lagRows, rate, onRate, lagRate); });
   return h;
@@ -1273,9 +1355,9 @@ function pgCost() {
   var h = '<div class="flt">' +
     '<label>科室 <select onchange="setF(\'cdept\',this.value)"><option value="">全部科室</option>' +
     deptList().map(function (d) { return '<option' + (cdept === d ? ' selected' : '') + '>' + esc(d) + '</option>'; }).join('') + '</select></label>' +
-    '<label>大类 <select onchange="setF(\'big\',this.value)"><option value="">全部大类</option>' +
+    '<label>项目大类 <select onchange="setF(\'big\',this.value)"><option value="">全部大类</option>' +
     ['制剂', '原料药'].map(function (b) { return '<option' + (big === b ? ' selected' : '') + '>' + b + '</option>'; }).join('') + '</select></label>' +
-    '<label>子类 <select onchange="setF(\'sub\',this.value)"><option value="">全部子类</option>' +
+    '<label>项目子类 <select onchange="setF(\'sub\',this.value)"><option value="">全部子类</option>' +
     D.meta.subtypes['制剂'].concat(D.meta.subtypes['原料药']).map(function (x) { return '<option' + (sub === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></label>' +
     '<label>排序类别 <select onchange="setF(\'pcat\',this.value)"><option value="">全部类别</option>' +
     PRIO_CATS.map(function (c) { return '<option' + (pcat === c ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select></label>' +
@@ -1318,7 +1400,7 @@ function pgCost() {
     { k: 'yrS', t: '年度支出', cls: 'num', r: function (r) { return fmt(r.yrS); } },
     { k: 'yrR', t: '年度预算使用率', cls: 'num', sv: function (r) { return yr(r); },
       r: function (r) { var v = yr(r); return v == null ? '<span class="muted">—</span>' : bar(v) + ' ' + pc(v); } }
-  ], rows, { sort: 'totR', onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editProject(r.code); } }),
+  ], rows, { sort: 'prio', desc: false, onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editProject(r.code); } }),
     '金额单位：万元 ｜ 单击行看项目详情，双击可编辑预算等信息');
 
   h += aiBox('cost', function () { return aiCost(rows, over, high, yUse, yOver); });
@@ -1326,6 +1408,7 @@ function pgCost() {
 }
 function costDrill(title, list) {
   drill(title, [
+    PRIO_COL,
     { k: 'code', t: '项目代码' }, { k: 'name', t: '项目名称', r: function (r) { return '<span class="el">' + esc(r.name) + '</span>'; } },
     { k: 'dept', t: '牵头科室' }, { k: 'owner', t: '负责人', cls: 'ctr' },
     { k: 'totB', t: '立项总预算', cls: 'num', r: function (r) { return fmt(r.totB); } },
@@ -1333,7 +1416,7 @@ function costDrill(title, list) {
     { k: 'totR', t: '立项使用率', cls: 'num', r: function (r) { return r.totR == null ? '—' : bar(r.totR) + ' ' + pc(r.totR); } },
     { k: 'yrB', t: '年度预算', cls: 'num', r: function (r) { return r.yrB == null ? '机动' : fmt(r.yrB); } },
     { k: 'yrS', t: '年度支出', cls: 'num', r: function (r) { return fmt(r.yrS); } }
-  ], list, { sort: 'totR', onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editProject(r.code); } });
+  ], list, { sort: 'prio', desc: false, onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editProject(r.code); } });
 }
 
 /* ============ 4. 人员效率 ============ */
