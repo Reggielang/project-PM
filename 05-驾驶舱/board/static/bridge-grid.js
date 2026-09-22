@@ -27,6 +27,9 @@
   var EDITABLE = B.editableFields || {};
   var DELETABLE = B.deletableDatasets || [];
   var CASCADE_DELETE = B.cascadeDeleteDatasets || [];
+  /* 哪些底单有「按角色锁掉的列」，以及给人看的原因。能改的人拿到的是空对象。
+     判断留在服务端（ROLE_LOCKED_FIELDS），这里只负责把话显示出来。 */
+  var LOCK_NOTE = B.roleLockedNote || {};
   var CREATE_FIELDS = B.createFields || {};
   var REQUIRED_FIELDS = B.requiredFields || {};
   var RULES = B.fieldRules || {};
@@ -586,6 +589,8 @@
     h += '<div id="gridBody">' + bodyHtml(dataset) + '</div>';
     h += '<div class="hint">灰底列不可改：主键、系统算出来的（使用率、团队人数、完成度），' +
       '以及由别的底单顶掉的（项目支出来自月度投入）。' +
+      /* 不说一句的话，这几列在别人眼里就是莫名其妙变灰了，会去问「是不是坏了」。 */
+      (LOCK_NOTE[dataset] ? esc(LOCK_NOTE[dataset]) : '') +
       '保存会写入数据库，并把用到这份数据的其它页面一起刷新。</div>';
     return h + '</div>';
   }
@@ -711,7 +716,16 @@
     return window.confirm('还有 ' + dirtyCells() + ' 处改动没保存，' + what + '会丢掉它们。继续？');
   }
 
-  function addRow(dataset) {
+  /* 从项目详情弹窗里新增时的上下文：见 addInProject()。放在模块作用域而不是往
+     submitRow 的参数里塞——提交按钮是 onclick 里注册好的闭包，改签名要连着改三处。 */
+  var NEW_CTX = null;
+
+  function addRow(dataset, opts) {
+    NEW_CTX = opts || null;
+    /* lock：预填并锁死（从项目详情页进来时的项目代码——这一行只能挂在这个项目上）。
+       fill：预填但可改（关键节点的序号给个 max+1，填重了服务端会按唯一主键顶回来）。 */
+    var lock = (opts && opts.lock) || {};
+    var fill = (opts && opts.fill) || {};
     var cols = createCols(dataset);
     var required = REQUIRED_FIELDS[dataset] || [];
     var writable = EDITABLE[dataset] || [];
@@ -732,8 +746,15 @@
           '<input id="gn_dept" value="' + esc(lockedDept) + '" readonly ' +
           'style="background:#eef2f6;color:#6b7c8f" title="你的权限只能建本科室的项目"></label>';
       }
+      if (Object.prototype.hasOwnProperty.call(lock, c.k)) {
+        return '<label class="f">' + esc(c.t) + need +
+          '<input id="gn_' + c.k + '" value="' + esc(lock[c.k]) + '" readonly ' +
+          'style="background:#eef2f6;color:#6b7c8f" title="' +
+          esc((opts && opts.lockWhy) || '这一项由上下文决定，不能改') + '"></label>';
+      }
+      var pre = Object.prototype.hasOwnProperty.call(fill, c.k) ? fill[c.k] : null;
       return '<label class="f"' + (c.li ? ' style="grid-column:span 2"' : '') + '>' + esc(c.t) + need +
-        (window.fieldInput ? window.fieldInput('gn_' + c.k, c, null) : '') + '</label>';
+        (window.fieldInput ? window.fieldInput('gn_' + c.k, c, pre) : '') + '</label>';
     }).join('') + '</div>';
     body += '<div class="hint">' + (dataset === 'projects'
       ? '先填这 6 项即可。预算、人员、规格等其余列，建好之后在这张网格里直接补。'
@@ -742,10 +763,11 @@
       '新增会立即写入数据库。</div>' +
       '<button class="btn" id="gNewGo" onclick="fire(\'' +
       window.reg(function () { submitRow(dataset); }) + '\')">新增</button>';
-    window.modal('新增 · ' + typeOf(dataset), body, true);
+    window.modal((opts && opts.title) || ('新增 · ' + typeOf(dataset)), body, true);
   }
 
   function submitRow(dataset) {
+    var ctx = NEW_CTX;
     var payload = {};
     var wrong = [];
     createCols(dataset).forEach(function (c) {
@@ -785,8 +807,49 @@
       if (window.log) window.log('底单新增行', typeOf(dataset) + ' · ' + rowKey);
       if (window.closeModal) window.closeModal();
       note('已新增一行。');
+      /* 从项目详情弹窗进来的：回到那个弹窗，让人当场看见新加的这一行。
+         不能走 repaint()——弹窗里没有 #gridBox，它会退回全局 render() 把整页重画，
+         连刚才那个项目详情一起关掉，人得从头再点一遍才能确认加成功没有。 */
+      if (ctx && ctx.done) { NEW_CTX = null; ctx.done(rowKey); return; }
       repaint();
     });
+  }
+
+  /* ---------- 8b. 项目详情弹窗里的新增 ---------- */
+
+  var IN_PROJECT = { nodes: '关键节点', goals: '年度目标', issues: '问题' };
+
+  function nextSeq(code) {
+    /* 关键节点的序号是主键的一半，填重了会被唯一索引顶回来（服务端报的是「新增失败」，
+       看不出是重号）。给个 max+1 当默认值，让人不用自己去数。 */
+    var max = 0;
+    ((window.D || {}).nodes || []).forEach(function (row) {
+      if (row && row.code === code && +row.seq > max) max = +row.seq;
+    });
+    return max + 1;
+  }
+
+  function addInProject(dataset, code) {
+    var opts = {
+      lock: { code: code },
+      lockWhy: '在项目 ' + code + ' 的详情里新增，只能挂在这个项目上',
+      title: '新增' + IN_PROJECT[dataset] + ' · ' + code,
+      done: function () { if (window.projModal) window.projModal(code); }
+    };
+    if (dataset === 'nodes') opts.fill = { seq: nextSeq(code) };
+    addRow(dataset, opts);
+  }
+
+  function installAddHere() {
+    /* 看板自己的 addHere() 是个返回空串的钩子（单机版没有服务端）。这里换成真按钮。
+       用钩子而不是去改 projModal 生成的 HTML：那些区块标题里带括号和数字，
+       字符串替换会误伤，项目一换内容就变。 */
+    window.addHere = function (dataset, code) {
+      if (!IN_PROJECT[dataset] || !code || !canCreate(dataset)) return '';
+      return ' <a class="glink" style="font-size:12px;font-weight:400" onclick="fire(\'' +
+        window.reg(function () { addInProject(dataset, code); }) + '\')">+ 新增' +
+        IN_PROJECT[dataset] + '</a>';
+    };
   }
 
   function submitNewProject(payload) {
@@ -884,10 +947,19 @@
     });
   }
 
-  /* 还需要整表导入的只剩月度累计支出：它一个月来一次、几百行，是财务系统导出的，
-     手敲不现实。其余七张都能在这张网格里逐行改，不再留整表覆盖的入口——那是
-     「这张表从现在起以这份为准」，点错一次就把别人当天的填报全抹了。 */
-  var IMPORTABLE = { monthly: 1 };
+  /* 留着导入入口的两张，语义完全不同，文案必须跟着分开——说错一句，
+     人按下去的是「把别人今天填的全抹掉」还是「往里加几行」就分不清了。
+
+     monthly：一个月来一次、几百行，财务系统导出的，手敲不现实。**整表覆盖**。
+     issues：月例会决议一次十几条，全是新行。按 项目代码+类别+问题描述 **合并**，
+       库里原有的行原样保留（合并逻辑在 bridge-import.js 的 mergeImported）。
+     其余各张都能在网格里逐行改，不留整表覆盖的入口——那是「这张表从现在起以这份
+     为准」，点错一次就把别人当天的填报全抹了。 */
+  var IMPORTABLE = {
+    monthly: { mode: 'replace', tip: '这份文件会<b>替换掉现有的全部 {n} 行</b>，不是追加。' },
+    issues: { mode: 'merge', tip: '按「项目代码 + 问题类别 + 问题描述」<b>合并</b>：' +
+      '对得上的更新，对不上的新增，库里现有的 {n} 行里没被这份文件提到的<b>原样保留</b>。' },
+  };
 
   function canImport(dataset) {
     return !!(IMPORTABLE[dataset] && FLAGS.edit && canWrite());
@@ -899,9 +971,12 @@
     /* 复用看板自己的 doImport()：表头匹配、加密文件识别、老格式（累计数当月投入）
        拦截都在那条路上，另写一份等于把那些教训再踩一遍。它认 #impType / #impText /
        #impFile 三个元素，这里把它们摆进弹窗即可。 */
-    var h = '<div class="sumbar">整表导入「' + esc(type) + '」' +
-      '<br><span class="sm">这份文件会<b>替换掉现有的全部 ' + current + ' 行</b>，' +
-      '不是追加。覆盖前系统自动留一份快照，可回退。</span></div>';
+    var spec = IMPORTABLE[dataset] || {};
+    var replacing = spec.mode === 'replace';
+
+    var h = '<div class="sumbar">' + (replacing ? '整表导入「' : '导入「') + esc(type) + '」' +
+      '<br><span class="sm">' + String(spec.tip || '').replace('{n}', current) +
+      '覆盖前系统自动留一份快照，可回退。</span></div>';
     h += '<div class="hint" style="border-left:3px solid #d9534f">' +
       '别的人这会儿可能正在这张表上改。你打开页面之后如果有人动过它，这次导入会被拒绝，' +
       '刷新看过最新内容再导一次。</div>';
@@ -909,25 +984,63 @@
     h += '<div style="margin:10px 0"><button class="btn gh" onclick="fire(\'' +
       window.reg(function () { window.csvTemplate(type); }) +
       '\')">⬇ 先下载当前全量 CSV</button> ' +
-      '<span class="sm muted">用 Excel 改好、另存为 CSV(UTF-8)，再选回来</span></div>';
-    h += '<input type="file" id="impFile" accept=".csv,text/csv" style="font-size:12px;margin-bottom:8px">';
+      '<span class="sm muted">用 Excel 改好再选回来</span></div>';
+    /* .xlsx 直接收：以前只认 CSV，人得先「另存为 CSV(UTF-8)」，而 Excel 默认另存的是
+       本地编码，中文一导就是乱码——这一步是实际发生过的失败点。 */
+    h += '<input type="file" id="impFile" accept=".xlsx,.csv,text/csv" style="font-size:12px;margin-bottom:8px">';
     h += '<textarea id="impText" rows="4" placeholder="或直接粘贴 CSV 内容（首行为表头）"></textarea>';
     h += '<div style="margin-top:12px">' +
-      '<button class="btn" style="background:#d9534f;border-color:#d9534f" onclick="fire(\'' +
-      window.reg(function () { runImport(); }) + '\')">覆盖导入</button> ' +
+      '<button class="btn"' + (replacing ? ' style="background:#d9534f;border-color:#d9534f"' : '') +
+      ' onclick="fire(\'' + window.reg(function () { runImport(); }) + '\')">' +
+      (replacing ? '覆盖导入' : '合并导入') + '</button> ' +
       '<button class="btn gh" onclick="fire(\'' +
       window.reg(function () { if (window.closeModal) window.closeModal(); }) + '\')">取消</button>' +
       '</div>';
     window.modal('导入 · ' + type, h, true);
   }
 
+  function readAsBase64(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onerror = function () { reject(new Error('文件读不出来')); };
+      reader.onload = function () {
+        var bytes = new Uint8Array(reader.result);
+        var text = '';
+        /* 分块拼：一次 apply 几十万个参数会爆栈。 */
+        for (var i = 0; i < bytes.length; i += 8192) {
+          text += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+        }
+        resolve(window.btoa(text));
+      };
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
   function runImport() {
     var box = document.getElementById('impText');
     var file = document.getElementById('impFile');
     if (box && !String(box.value || '').trim() && file && file.files && file.files[0]) {
+      var picked = file.files[0];
+      /* xlsx 是个 zip，浏览器解不了，送去服务端转成 CSV 再走原来那条管线。 */
+      if (/\.xlsx$/i.test(picked.name)) {
+        readAsBase64(picked)
+          .then(function (b64) {
+            return PMB.post('/api/import/xlsx', { filename: picked.name, contentB64: b64 });
+          })
+          .then(function (result) {
+            if (!result || !result.csv) { note('这个 Excel 里没读到内容。', true); return; }
+            box.value = result.csv;
+            note('已读取「' + result.sheet + '」' + result.rows + ' 行，正在核对表头…');
+            runImport();
+          })
+          .catch(function (error) {
+            note(error.message || '这个 Excel 读不出来。', true);
+          });
+        return;
+      }
       var reader = new FileReader();
       reader.onload = function () { box.value = reader.result; runImport(); };
-      reader.readAsText(file.files[0], 'utf-8');
+      reader.readAsText(picked, 'utf-8');
       return;
     }
     if (!window.doImport) { note('导入功能没加载出来，刷新一下页面。', true); return; }
@@ -1053,7 +1166,7 @@
   }
 
   function trimDataCenter(html) {
-    /* 「数据导入」整块撤掉：八张底单里七张已经能在详情页逐行改，剩下月度累计支出
+    /* 「数据导入」整块撤掉：九张底单里八张已经能在详情页逐行改，剩下月度累计支出
        那一张的整表导入搬进了它自己的详情页——那里才看得见要覆盖的是哪张表、多少行。
        留着这个通用入口的风险是选错底单类型：2026-09-17 出过一次，月度文件导进了
        项目主数据。服务端的 PUT /api/datasets 照旧在，脚本和回退流程不受影响。
@@ -1219,6 +1332,7 @@
     installEvents();
     patchDataCenter();
     markMonthlyReport();
+    installAddHere();
   }
 
   PMB.init.tagRowKeys = tagRowKeys;

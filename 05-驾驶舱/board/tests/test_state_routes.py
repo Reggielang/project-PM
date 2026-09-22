@@ -16,6 +16,7 @@ from auth.permissions import (
     BoardGrant,
 )
 from auth.session import SESSION_COOKIE_NAME, Principal, encode_session
+from db import engine
 from tests.conftest import TEST_SECRET
 from tests.test_api import FakeDirectory
 
@@ -25,12 +26,13 @@ def client():
     return TestClient(app)
 
 
-def _login(client, monkeypatch, permissions):
+def _login(client, monkeypatch, permissions, role="PMO", board_role="项目管理员(PMO)"):
+    """默认以 PMO 登录。要测按角色的列权限就把 board_role 换掉（见 PRIORITY_ADMIN_ROLES）。"""
     grant = BoardGrant(
         user_id="uid-1",
         display_name="管静",
-        role="PMO",
-        board_role="项目管理员(PMO)",
+        role=role,
+        board_role=board_role,
         permissions=frozenset(permissions),
     )
     monkeypatch.setattr(deps, "PERMISSIONS", FakeDirectory({"uid-1": grant}))
@@ -54,12 +56,21 @@ class RecordingEngine:
         self.files = []
         self.existing = {}
         self.merged = []
+        # 已经被占掉的 (dataset, row_key)，用来测重号那条路。
+        self.taken = set()
 
     def apply_row_edits(self, changes, actor, actor_name=""):
         self.edits = (changes, actor, actor_name)
 
-    def append_dataset_row(self, dataset, row_key, payload, actor):
+    # /api/rows 走的是 create_dataset_row：它判重（主键是人填的那几张表会撞）、
+    # 会把软删过的同名行复活，并留一条历史。append_dataset_row 是裸 INSERT，不再用了。
+    DuplicateRowKey = engine.DuplicateRowKey
+
+    def create_dataset_row(self, dataset, row_key, payload, actor, actor_name=""):
+        if (dataset, row_key) in self.taken:
+            raise engine.DuplicateRowKey(dataset, row_key)
         self.rows.append((dataset, row_key, payload, actor))
+        return row_key
 
     def save_user_state(self, user_id, state):
         self.state = (user_id, state)
@@ -690,6 +701,51 @@ def test_new_rows_are_checked_too(client, monkeypatch, fake_engine):
         "targetYm": "2026-09", "prog": 0, "status": "进行中", "detail": ""}}).status_code == 200
 
 
+@pytest.mark.parametrize("dataset, payload", [
+    ("nodes", {"seq": 1, "node": "PV"}),
+    ("goals", {"srcGoal": "获批"}),
+    ("monthly", {"ym": "2026-09", "amt": 10}),
+])
+def test_composite_key_datasets_still_check_which_project_you_hang_it_on(
+        client, monkeypatch, fake_engine, dataset, payload):
+    """code 是复合主键的一半，但它指的仍然是一个**已经存在的项目**，该卡。
+
+    原来 `_check_code_visible` 判的是「code 在不在 key_fields 里」，把这三张表一并
+    放行了：科室主任可以给别的科室的项目挂关键节点、年度目标、月度投入——读侧的
+    隔离在写侧漏了个口子。判定改成「code 是不是唯一的主键字段」之后只剩 projects 豁免。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    assert client.post("/api/rows", json={
+        "dataset": dataset, "payload": dict(payload, code="别人科室的项目")}).status_code == 403
+    assert client.post("/api/rows", json={
+        "dataset": dataset, "payload": dict(payload, code="P1")}).status_code == 200
+
+
+def test_duplicate_key_says_so_instead_of_asking_you_to_retry(client, monkeypatch, fake_engine):
+    """关键节点和年度目标的主键是**人填的**，重号是常事。
+
+    原来这条路走 append_dataset_row（裸 INSERT），撞唯一键被兜成 503「请稍后重试」——
+    重试多少次都一样，而人看不出是序号重了。这条路只有问题走的时候不成立：
+    它的主键是 new-<uuid>，永远不会撞。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    fake_engine.taken.add(("nodes", "P1|3"))
+    response = client.post("/api/rows", json={
+        "dataset": "nodes", "payload": {"code": "P1", "seq": 3, "node": "PV"}})
+    assert response.status_code == 409, response.text
+    assert "已经存在" in response.json()["detail"], response.text
+
+
+def test_creating_a_project_is_not_blocked_by_its_own_invisibility(client, monkeypatch, fake_engine):
+    """projects 必须留着豁免：新项目的 code 就是它自己的身份，还不在任何人的可见集合里。
+
+    拿可见集合去卡它，等于谁也建不了新项目。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    assert client.post("/api/rows", json={
+        "dataset": "projects", "payload": {"code": "全新的项目"}}).status_code == 200
+
+
 def test_scope_failure_blocks_the_write_instead_of_letting_it_through(client, monkeypatch, fake_engine):
     """算不出可见范围时必须拒绝。放行等于「数据库抖一下，隔离就没了」。"""
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
@@ -866,3 +922,224 @@ def test_importing_another_ledger_is_not_touched_by_the_team_rule(client, monkey
     client.put("/api/datasets/people", json={"rows": [{"no": "5379", "name": "杨琳"}]})
     _key, row = fake_engine.datasets["people"][0]
     assert "team" not in row and "teamN" not in row
+
+
+# ---- 项目优先度：本系统第一组「按角色的列权限」 ----
+#
+# 优先度是立项管理部按季度发布的正式排序。开给所有有「编辑/导出」的人（库里 41 位，
+# 其中 28 位是项目负责人），等于谁都能把自己的项目改成第一名；而且下次发布跑一遍
+# 导入脚本，手改的会被静默盖掉——「改了看着生效、过几天自己变回去」最难查。
+
+PRIO_PATCH = {"prio": 1, "prioCat": "在研"}
+
+
+@pytest.mark.parametrize("board_role", ["Admin", "项目管理员(PMO)"])
+def test_admins_and_pmo_can_write_the_priority_columns(client, monkeypatch, fake_engine, board_role):
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role=board_role)
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "projects", "rowKey": "P1", "patch": PRIO_PATCH}]})
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("board_role", ["项目负责人", "科室主任", "所长", "董事长"])
+def test_everyone_else_is_refused_with_a_reason_they_can_act_on(
+        client, monkeypatch, fake_engine, board_role):
+    """报的必须是「这几列不归你改」，不能是「底单 projects 不接受 prio」——
+
+    后者会让人以为是字段名写错了，而它明明是这张底单的列。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role=board_role)
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "projects", "rowKey": "P1", "patch": PRIO_PATCH}]})
+    assert response.status_code == 403, response.text
+    assert "立项管理部" in response.json()["detail"], response.text
+    assert fake_engine.edits is None, "一条都不该写进去"
+
+
+def test_the_column_lock_does_not_spill_onto_ordinary_columns(client, monkeypatch, fake_engine):
+    """锁的是那五列，别的列谁都照改。裁白名单最容易裁多。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role="项目负责人")
+    assert client.post("/api/edits", json={"changes": [
+        {"dataset": "projects", "rowKey": "P1", "patch": {"name": "改个名字"}}]}).status_code == 200
+
+
+def test_new_rows_go_through_the_same_lock(client, monkeypatch, fake_engine):
+    """建行那条路 _check_fields(creating=True) 会把主键并进白名单，别把锁也一起并掉。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role="项目负责人")
+    response = client.post("/api/rows", json={
+        "dataset": "projects", "payload": {"code": "NEW9", "prio": 1}})
+    assert response.status_code == 403, response.text
+    assert fake_engine.rows == []
+
+
+# ---- 整表导入这条路不过 _check_fields，得单独挡 ----
+
+def _import_projects(client, rows):
+    return client.put("/api/datasets/projects", json={"rows": rows})
+
+
+def test_bulk_import_cannot_smuggle_a_priority_change_past_the_lock(
+        client, monkeypatch, fake_engine):
+    """PUT /api/datasets 是整行原样写入，只看「编辑/导出」那一位。
+
+    界面上没有 projects 的整表导入按钮，但接口敞着——不堵这里，列权限等于没做。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role="项目负责人")
+    fake_engine.existing = {"projects": [("P1", {"code": "P1", "prio": 7, "name": "原样"})]}
+    response = _import_projects(client, [{"code": "P1", "prio": 1, "name": "原样"}])
+    assert response.status_code == 403, response.text
+    assert "P1 的 prio" in response.json()["detail"], response.text
+    assert "projects" not in fake_engine.datasets
+
+
+def test_bulk_import_with_the_priority_untouched_still_works(client, monkeypatch, fake_engine):
+    """「导出 → 改别的列 → 回导」不能被这道闸挡死：导出的优先度原样带回来就该放行。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role="项目负责人")
+    fake_engine.existing = {"projects": [("P1", {"code": "P1", "prio": 7, "name": "旧名"})]}
+    response = _import_projects(client, [{"code": "P1", "prio": 7, "name": "新名"}])
+    assert response.status_code == 200, response.text
+
+
+def test_a_file_missing_the_priority_column_is_treated_as_erasing_it(
+        client, monkeypatch, fake_engine):
+    """整表导入是先删后插：文件里缺这一列，全表的优先度会被一起抹掉，而且不报错。
+
+    所以「没带这一列」跟「改了这一列」同等对待，提示里还要点出这种可能。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role="项目负责人")
+    fake_engine.existing = {"projects": [("P1", {"code": "P1", "prio": 7})]}
+    response = _import_projects(client, [{"code": "P1"}])
+    assert response.status_code == 403, response.text
+    assert "缺了这几列" in response.json()["detail"], response.text
+
+
+def test_blank_and_null_are_the_same_value_after_a_csv_round_trip(client, monkeypatch, fake_engine):
+    """没有优先度的项目（76 个里有 16 个），导出是空格子、回来是 ''，库里是 None。
+
+    不把这两者当同一个值的话，这些行每次回导都会被判成「改了优先度」。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role="项目负责人")
+    fake_engine.existing = {"projects": [("P1", {"code": "P1", "prio": None})]}
+    assert _import_projects(client, [{"code": "P1", "prio": ""}]).status_code == 200
+
+
+def test_admins_can_bulk_import_priorities(client, monkeypatch, fake_engine):
+    """发布新一版优先顺序表就是这么落库的，管理员这条路必须通。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role="Admin")
+    fake_engine.existing = {"projects": [("P1", {"code": "P1", "prio": 7})]}
+    assert _import_projects(client, [{"code": "P1", "prio": 1}]).status_code == 200
+
+
+# ---- 整表导入：先删后插，只看得见一部分的人不能用 ----
+
+def test_bulk_import_is_refused_to_anyone_who_cannot_see_the_whole_table(
+        client, monkeypatch, fake_engine):
+    """整表导入是「先删后插」，而浏览器推上来的只有**当前人可见的那些行**。
+
+    科室主任导一次月度支出，别的科室的行就被删光了——不报错、不留痕，
+    只有等那边的人发现自己的填报没了。2026-09-22 复查发现，之前一道范围校验都没有。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_OWN, PERM_EDIT_EXPORT], board_role="项目负责人")
+    response = client.put("/api/datasets/issues", json={"rows": [{"desc": "只有我看得见的那条"}]})
+    assert response.status_code == 403, response.text
+    assert "只看得到其中一部分行" in response.json()["detail"], response.text
+    assert "issues" not in fake_engine.datasets, "一行都不该写"
+
+
+def test_bulk_import_still_works_for_someone_who_sees_everything(client, monkeypatch, fake_engine):
+    """PMO 导月度支出、导月例会决议，是这条路存在的理由，不能一并堵死。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    assert client.put("/api/datasets/issues",
+                      json={"rows": [{"desc": "月例会决议一条"}]}).status_code == 200
+
+
+def test_tables_that_are_not_scoped_by_project_are_unaffected(client, monkeypatch, fake_engine):
+    """科室编制、人员名册不按项目过滤，谁看到的都是全量，整表导入不会删掉看不见的行。"""
+    _login(client, monkeypatch, [PERM_VIEW_OWN, PERM_EDIT_EXPORT], board_role="项目负责人")
+    assert client.put("/api/datasets/people",
+                      json={"rows": [{"no": "001", "name": "张三"}]}).status_code == 200
+
+
+# ---- .xlsx 导入：浏览器解不了 zip，服务端转成 CSV 再走原来那条管线 ----
+
+def _xlsx(rows):
+    from openpyxl import Workbook
+    import base64
+    import io as _io
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "问题闭环"
+    for row in rows:
+        sheet.append(row)
+    buffer = _io.BytesIO()
+    book.save(buffer)
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def test_xlsx_comes_back_as_csv_for_the_existing_import_pipeline(client, monkeypatch, fake_engine):
+    """转完回前端、而不是直接落库：表头匹配、底单类型判错的拦截、老格式拦截、
+
+    按主键合并、留档，全在那条路上。另写一份等于把那些教训再踩一遍。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    response = client.post("/api/import/xlsx", json={
+        "filename": "月例会.xlsx",
+        "contentB64": _xlsx([["问题描述", "完成进度%"], ["带,逗号的描述", 80]]),
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["sheet"] == "问题闭环"
+    assert body["csv"].startswith("问题描述,完成进度%\n")
+    assert '"带,逗号的描述"' in body["csv"], "带逗号的值要按 CSV 规矩加引号"
+    assert ",80\n" in body["csv"], "Excel 里填的 80 读出来不能变成 80.0"
+
+
+def test_a_file_that_is_not_a_spreadsheet_says_so_and_points_at_dlp(
+        client, monkeypatch, fake_engine):
+    """本机装了加密软件时，读到的是密文。报「表头不匹配」会把人往「选错底单类型」上引，
+
+    真正的原因一个字都不提——CSV 版 2026-09-18 踩过一次。
+    """
+    import base64
+
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    response = client.post("/api/import/xlsx", json={
+        "filename": "被加密的.xlsx",
+        "contentB64": base64.b64encode(b"\x00\x01 not a zip").decode("ascii"),
+    })
+    assert response.status_code == 422, response.text
+    assert "DLP" in response.json()["detail"], response.json()["detail"]
+
+
+def test_parsing_a_spreadsheet_needs_the_edit_permission(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL])
+    assert client.post("/api/import/xlsx", json={
+        "filename": "x.xlsx", "contentB64": _xlsx([["a"]])}).status_code == 403
+
+
+def test_rows_are_padded_to_the_widest_row_not_trimmed_per_row(client, monkeypatch, fake_engine):
+    """末列空着的那一行，按行各自裁到最后一个非空格子就会比表头少一列。
+
+    导入端是按下标取值的（doImport 的 hdr.indexOf），少一列不是少一个值——
+    是那一行从缺口往后全部错位，而且不报错。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    body = client.post("/api/import/xlsx", json={"contentB64": _xlsx([
+        ["问题描述", "状态", "进度详情"],
+        ["末列空着的一行", "进行中", ""],
+        ["末列有值的一行", "进行中", "有反馈"],
+    ])}).json()
+    widths = {len(line.split(",")) for line in body["csv"].strip().split("\n")}
+    assert widths == {3}, body["csv"]
+
+
+def test_hundreds_of_trailing_blank_rows_do_not_become_data(client, monkeypatch, fake_engine):
+    """Excel 里拖过格式的表，表尾常挂着几百个空行。全当数据的话，
+
+    导入端会报「第 340 行缺项目代码」之类，人对着文件怎么也找不到那一行。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    body = client.post("/api/import/xlsx", json={"contentB64": _xlsx(
+        [["问题描述"], ["真有一条"]] + [[] for _ in range(200)])}).json()
+    assert body["csv"].strip().split("\n") == ["问题描述", "真有一条"]

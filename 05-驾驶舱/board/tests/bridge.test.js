@@ -1644,6 +1644,35 @@ test('数据中心那张清单和导出按钮里的成本底单也摘掉', () =>
 
 /* 三个页面函数是整函数替换的，跑它们得把 V6 运行时那一圈全局函数都摆出来。
    先摆桩、再触发 DOMContentLoaded，多选替换和科室排序才装得上。 */
+/* 抠出 board.html 里一个顶层 var 声明。跟 boardFn 同一个用意：跑真货。
+   手抄一份 PRIO_CATS / DEV_COLS 的话，看板改了取值这里照样绿。 */
+function boardVar(name) {
+  const at = BOARD_HTML.indexOf('\nvar ' + name + ' = ');
+  if (at < 0) throw new Error('board.html 里没有顶层 var ' + name + '()，接口已经变了');
+  /* 数括号配平，不按行截：DEV_COLS 这种数组声明跨好几行，截一行拿到的是半截语法，
+     报出来的是「Unexpected end of input」，跟真正的问题差着十万八千里。 */
+  let depth = 0;
+  let end = -1;
+  for (let i = at; i < BOARD_HTML.length; i++) {
+    const ch = BOARD_HTML[i];
+    if (ch === '{' || ch === '[' || ch === '(') depth += 1;
+    else if (ch === '}' || ch === ']' || ch === ')') depth -= 1;
+    else if (ch === ';' && depth === 0) { end = i + 1; break; }
+  }
+  if (end < 0) throw new Error('找不到 var ' + name + ' 的结尾');
+  const src = BOARD_HTML.slice(at + 1, end);
+  /* 数括号不认字符串里的括号，抠多抠少都可能。编译一次当自检，
+     宁可在这儿炸，也别把截了一半的源码塞进沙箱。 */
+  new vm.Script(src, { filename: 'board.html:' + name });
+  return src;
+}
+
+/* 页面函数要用到的 board.html 小件：优先度的筛选排序、纠偏取数、问题的年月筛选。
+   页面测试要的是真实现，不是替身——打了桩，看板改了口径这几页照样绿。 */
+const PAGE_FNS = ['projOf', 'devOf', 'prioSort', 'prioOfCode', 'gantSort', 'prioCell',
+                  'prioHit', 'withCtx', 'yearOf', 'monthOf', 'issueYears'];
+const PAGE_VARS = ['PRIO_CATS', 'MKTS', 'PRIO_COL', 'DEV_COLS', 'ISSUE_MONTHS'];
+
 function withPages(env, extra) {
   env.sandbox.pgProgress = () => 'NATIVE_PROGRESS';
   env.sandbox.pgCost = () => 'NATIVE_COST';
@@ -1693,6 +1722,10 @@ function withPages(env, extra) {
     visIssues: () => env.sandbox.D.issues || [],
     visRisks: () => [],
   }, extra || {});
+  /* 优先度的筛选与列用 board.html 的真实现：桥接层的 multiCost / multiProgress 直接调它们，
+     这里打桩的话，看板改了口径这两页照样绿。放在 Object.assign 之后——projOf 要读 D。 */
+  PAGE_FNS.forEach((name) => vm.runInContext(boardFn(name), env.context));
+  PAGE_VARS.forEach((name) => vm.runInContext(boardVar(name), env.context));
   env.sandbox.__fire('DOMContentLoaded');
   /* applyAI 会把 window.aiBox 换成走服务端的那个；页面测试只要个安静的替身。 */
   env.sandbox.aiBox = () => '';
@@ -1776,13 +1809,15 @@ test('项目进度的科室和年度目标都是多选，KPI 小字写明等几�
         { code: 'A3', dept: '化学研究三室', goal: 'G1', inKpi: '是' },
       ],
       depts: JSON.parse(JSON.stringify(MS_DEPTS)),
+      /* 年度目标身上没有优先度，筛选要回项目主数据上取，所以这张表必须在。 */
+      projects: [{ code: 'A1' }, { code: 'A2' }, { code: 'A3' }],
     },
     S: { f: { pdept: ['化学研究一室', '化学研究二室'], pgoal: ['G1', 'G2'] }, page: 'progress', asOf: '2026-08', role: '所领导' },
   });
   const html = env.sandbox.pgProgress();
   assert.ok(html.indexOf('当前筛选出 <b>2</b> 项年度目标') >= 0, '三室那条不该进结果');
   assert.ok(html.indexOf('化学研究一室 等2个科室 · G1 等2项') >= 0, 'KPI 小字要点出选了几个');
-  assert.ok(html.indexOf("mselClear('pdept','pgoal')") >= 0, '清除筛选要一次清两个键');
+  assert.ok(html.indexOf("mselClear('pdept','pgoal','gcat','gmkt')") >= 0, '清除筛选要一次清四个键');
   assert.ok(html.indexOf("setF('gran'") >= 0, '月度/季度/年度是视图切换，不能跟着变多选');
 });
 
@@ -1859,7 +1894,8 @@ test('问题闭环的类别 / 状态 / 责任部门都是多选，三个条件�
   ['cat', 'ist', 'idept'].forEach((k) => {
     assert.strictEqual(html.indexOf("setF('" + k + "'"), -1, '旧的单选 select 不该再出现：' + k);
   });
-  assert.ok(html.indexOf("mselClear('cat','ist','idept')") >= 0, '清除筛选要一次清三个键');
+  assert.ok(html.indexOf("mselClear('cat','ist','idept','iyear','imonth')") >= 0,
+    '清除筛选要一次清五个键：漏掉哪个，那个筛选就清不掉，而按钮说它清了');
   /* 「导出当前视图」走同一条多选过滤 */
   assert.strictEqual(env.sandbox.viewRows('问题闭环底单').length, 1);
 });
@@ -3589,4 +3625,640 @@ test('底单列表不再出现「下载模板」那一列', () => {
   ], [{ n: '科室编制底单', c: 3 }]);
   assert.strictEqual(listed.indexOf('下载模板'), -1, '这一列该整列去掉：' + listed);
   assert.ok(listed.indexOf('glink') >= 0, '底单名还是可点的');
+});
+
+/* ---- 项目详情弹窗里的「+ 新增」（关键节点 / 年度目标 / 问题） ---- */
+
+const NODE_IMPMAP = {
+  '关键节点底单': { key: 'nodes', m: {
+    '项目代码': 'code', '节点序号': 'seq', '关键节点': 'node',
+    '计划完成': 'en', '状态': 'status', '节点预算(万元)': 'bud' } },
+  '年度目标明细底单': { key: 'goals', m: {
+    '项目代码': 'code', '源表目标值': 'srcGoal', '计划完成(最晚)': 'planLast' } },
+  '问题闭环底单': { key: 'issues', m: { '项目代码': 'code', '问题描述': 'desc' } },
+};
+
+function popupEnv(over) {
+  const opts = over || {};
+  const data = clone(BASE);
+  data.bootstrap.flags.edit = opts.edit === undefined ? true : opts.edit;
+  data.rowKeys = { nodes: ['IF145|1', 'IF145|2', 'SZ273|1'], goals: [], issues: [] };
+  data.rowVersions = { nodes: [1, 1, 1], goals: [], issues: [] };
+  data.editableFields = {
+    nodes: ['node', 'en', 'status', 'bud'],
+    goals: ['planLast'],
+    issues: ['desc'],
+  };
+  data.deletableDatasets = ['issues', 'nodes'];
+  data.fieldRules = {
+    'nodes.seq': { kind: 'int', min: 1, max: 999 },
+    'nodes.status': { kind: 'enum', values: ['待启动', '进行中', '已完成'] },
+    'nodes.en': { kind: 'date' },
+    bud: { kind: 'num', min: 0, max: 100000 },
+    desc: { kind: 'text', max: 2000 },
+  };
+  const env = makeEnv(data);
+  const s = withGrid(env, {
+    IMPMAP: NODE_IMPMAP,
+    D: {
+      nodes: [{ code: 'IF145', seq: 1, node: '处方工艺开发', status: '已完成' },
+              { code: 'IF145', seq: 2, node: '生产测试', status: '进行中' },
+              { code: 'SZ273', seq: 1, node: '小试', status: '进行中' }],
+      goals: [], issues: [], projects: [{ code: 'IF145' }],
+    },
+  });
+  s.NUMF = { n: 1, amt: 1, prog: 1, seq: 1, bud: 1 };
+  s.__reopened = [];
+  s.projModal = (code) => { s.__reopened.push(code); };
+  s.render = () => { s.__rendered = (s.__rendered || 0) + 1; };
+  return { env, s };
+}
+
+/* 从 addHere() 给的那段 HTML 里点开新增，返回弹窗。 */
+function openAdd(s, dataset, code) {
+  const html = s.addHere(dataset, code);
+  const hit = /fire\('(r\d+)'\)/.exec(html);
+  assert.ok(hit, dataset + ' 的新增入口应该是可点的：' + html);
+  s.fire(hit[1]);
+  return s.__modal;
+}
+
+test('项目详情弹窗里三个区块都有新增入口，其它底单没有', () => {
+  const { s } = popupEnv();
+  ['nodes', 'goals', 'issues'].forEach((name) => {
+    assert.ok(s.addHere(name, 'IF145').indexOf('+ 新增') >= 0, name + ' 该有入口');
+  });
+  /* 风险这次不开：弹窗里那张表是只读的，开了新增却删不掉、也改不了，更糟。 */
+  assert.strictEqual(s.addHere('risks', 'IF145'), '', '风险不开新增');
+  assert.strictEqual(s.addHere('projects', 'IF145'), '', '项目只在网格页建');
+});
+
+test('没有项目代码就不给新增入口', () => {
+  /* 弹窗一定有 code，但 addHere 是暴露给模板的钩子——拿不到 code 时给出按钮，
+     点下去建的是一条挂空的记录，只能去网格里删。 */
+  const { s } = popupEnv();
+  assert.strictEqual(s.addHere('nodes', ''), '');
+});
+
+test('只读角色看不到新增入口', () => {
+  /* 真正的开关是 bootstrap.flags.edit：bridge-core 在 DOMContentLoaded 时把
+     window.canEdit 整个换成 `() => !!FLAGS.edit`，夹具里另打的桩到这一步已经没了。 */
+  const { s } = popupEnv({ edit: false });
+  assert.strictEqual(s.addHere('nodes', 'IF145'), '');
+});
+
+test('从弹窗新增：项目代码预填并锁死，改不了', () => {
+  /* 不锁的话，在 IF145 的详情里能建出一条挂给别的项目的节点——人以为加在当前项目上，
+     它却出现在另一个项目的时间轴里。服务端也拦（_check_code_visible），但那是越权才拦，
+     挂到自己看得见的另一个项目上照样过。 */
+  const { s } = popupEnv();
+  const modal = openAdd(s, 'nodes', 'IF145');
+  assert.ok(modal.title.indexOf('IF145') >= 0, '标题带项目号：' + modal.title);
+  const field = /<input id="gn_code"[^>]*>/.exec(modal.body);
+  assert.ok(field, '该有项目代码这一格：' + modal.body.slice(0, 400));
+  assert.ok(field[0].indexOf('value="IF145"') >= 0, '预填：' + field[0]);
+  assert.ok(field[0].indexOf('readonly') >= 0, '锁死：' + field[0]);
+});
+
+test('从弹窗新增关键节点：序号默认给这个项目的 max+1', () => {
+  /* 序号是主键的一半，填重了只会被唯一索引顶回来，报的是「新增失败，请稍后重试」，
+     看不出是重号。IF145 有 1、2 两个节点，默认该是 3；别的项目的序号不算进来。 */
+  const { s } = popupEnv();
+  const modal = openAdd(s, 'nodes', 'IF145');
+  const field = /<input id="gn_seq"[^>]*>/.exec(modal.body);
+  assert.ok(field, '该有节点序号这一格：' + modal.body.slice(0, 600));
+  assert.ok(field[0].indexOf('value="3"') >= 0, 'IF145 已有 1、2，默认该是 3：' + field[0]);
+});
+
+test('从弹窗新增：提交后回到项目详情，而不是把整页重画', async () => {
+  /* 弹窗里没有 #gridBox，repaint() 会退回全局 render()，把项目详情一起关掉——
+     人得从头再点一遍才知道加成功没有。 */
+  const { env, s } = popupEnv();
+  const modal = openAdd(s, 'nodes', 'IF145');
+  s.__elements.gn_code = { value: 'IF145' };
+  s.__elements.gn_seq = { value: '3' };
+  s.__elements.gn_node = { value: '完成 PV' };
+  s.__elements.gn_status = { value: '待启动' };
+  fireButton(s, modal.body, '新增');
+  await tick();
+  const call = env.calls.filter((c) => String(c.url).indexOf('/api/rows') === 0)[0];
+  assert.ok(call, '没发出新增请求：' + JSON.stringify(env.calls.map((c) => c.url)));
+  const body = call.body;
+  assert.strictEqual(body.dataset, 'nodes');
+  assert.strictEqual(body.payload.code, 'IF145', '锁死的那一格也要送上去');
+  assert.strictEqual(body.payload.seq, 3, '序号按数字送，不是字符串');
+  assert.strictEqual(body.payload.node, '完成 PV');
+  await tick();
+  assert.deepStrictEqual(s.__reopened, ['IF145'], '该重新打开项目详情');
+  assert.ok(!s.__rendered, '不该走全局 render()');
+});
+
+test('从弹窗新增：新行当场并进内存，弹窗里立刻看得见', async () => {
+  const { env, s } = popupEnv();
+  const modal = openAdd(s, 'nodes', 'IF145');
+  s.__elements.gn_code = { value: 'IF145' };
+  s.__elements.gn_seq = { value: '3' };
+  s.__elements.gn_node = { value: '完成 PV' };
+  fireButton(s, modal.body, '新增');
+  await tick();
+  await tick();
+  const mine = s.D.nodes.filter((r) => r.code === 'IF145');
+  assert.strictEqual(mine.length, 3, '本地该多一行：' + JSON.stringify(s.D.nodes));
+  assert.strictEqual(mine[2].node, '完成 PV');
+  assert.strictEqual(s.__PMB__.ROW_KEYS.nodes.length, 4,
+    'rowKeys 要跟着登记（原本 3 行），新行才能接着改');
+});
+
+test('网格页的新增不受影响：没有预填、没有锁、建完还是重画网格', () => {
+  /* 网格页没有「当前是哪个项目」这个上下文，项目代码照旧是个可选的下拉
+     （SPEC.code 给的 CODE 选项），不是弹窗里那个锁死的只读框。 */
+  const { s } = popupEnv();
+  const grid = openGrid(s, '关键节点底单');
+  assert.ok(grid.indexOf('+ 新增一行') >= 0, '网格页顶上的入口还在：' + grid.slice(0, 400));
+  fireButton(s, grid, '+ 新增一行');
+  const field = /<(?:input|select) id="gn_code"[^>]*>/.exec(s.__modal.body);
+  assert.ok(field, '该有项目代码这一格：' + s.__modal.body.slice(0, 600));
+  assert.strictEqual(field[0].indexOf('readonly'), -1, '网格页不该锁死：' + field[0]);
+  assert.ok(/<input id="gn_seq"[^>]*value=""/.test(s.__modal.body),
+    '网格页不预填序号——它不知道该给哪个项目算 max+1：' + s.__modal.body.slice(0, 600));
+});
+
+/* ---- 项目优先度：排序与两个筛选 ---- */
+
+const PRIO_PROJECTS = [
+  { code: 'LA114', name: '兰瑞肽', dept: '化学研究一室', big: '制剂', prio: 2,
+    prioCat: '（待）已申报', mkt: '中国、欧洲、美国', prioCN: 1, prioRaw: '', totB: 100, totS: 10 },
+  { code: 'GO086', name: '戈舍瑞林', dept: '化学研究一室', big: '制剂', prio: 1,
+    prioCat: '在研', mkt: '中国、美国', prioCN: 1, prioRaw: '', totB: 100, totS: 10 },
+  { code: 'OL311', name: '奥氮平', dept: '化学研究一室', big: '制剂', prio: 22,
+    prioCat: '（待）已申报', mkt: '欧洲', prioCN: null, prioRaw: '', prioCNRaw: '不推荐', totB: 100, totS: 10 },
+  /* 库里 76 个项目有 14 个一个优先度都没有，排序和筛选都得容得下它们。 */
+  { code: 'WT2206', name: '硫代硫酸钠', dept: '化学研究一室', big: '制剂', prio: null,
+    prioCat: '', mkt: '中国', totB: 100, totS: 10 },
+  /* A 列写着文字的那种：名次留空，原文要显示出来，不能变成一个「—」。 */
+  { code: 'HY-1030', name: '氟维司群', dept: '化学研究一室', big: '制剂', prio: null,
+    prioCat: '在研', mkt: '美国', prioRaw: '待找到兴趣客户后再启动', totB: 100, totS: 10 },
+];
+
+function prioEnv(filters) {
+  const env = makeEnv(clone(BASE));
+  const seen = [];
+  withPages(env, {
+    D: {
+      meta: { yearBudget: 1000, spendAll: 500, namedBudget: 800, otherBudget: 200,
+              subtypes: { '制剂': ['普通制剂'], '原料药': ['改良新药'] } },
+      projects: JSON.parse(JSON.stringify(PRIO_PROJECTS)),
+      depts: JSON.parse(JSON.stringify(MS_DEPTS)),
+      goals: [], achieve: [],
+    },
+    S: { f: filters || {}, page: 'cost', asOf: '2026-08', role: '所领导' },
+    /* 反映出成本明细那张表的列定义和进来的行，好断言排序值。 */
+    tbl: (id, cols, rows) => { seen.push({ id, cols, rows }); return ''; },
+  });
+  return { env, seen };
+}
+
+const costTable = (seen) => seen.filter((t) => t.id === 'cost')[0];
+
+test('成本分析多出「优先度」列，且排在最前面', () => {
+  const { env, seen } = prioEnv();
+  env.sandbox.pgCost();
+  const cols = costTable(seen).cols;
+  assert.strictEqual(cols[0].k, 'prio', '优先度该是第一列：' + cols.map((c) => c.k).join(','));
+  assert.strictEqual(cols[0].t, '优先度');
+});
+
+test('没有名次的项目排最后，不是排最前', () => {
+  /* tbl() 对 null 当 -Infinity 处理。不垫底的话，升序点一下看到的是那 14 个
+     没有优先度的项目，第 1 名反而要翻页找。 */
+  const { env, seen } = prioEnv();
+  env.sandbox.pgCost();
+  const col = costTable(seen).cols[0];
+  const rank = (code) => col.sv(PRIO_PROJECTS.filter((p) => p.code === code)[0]);
+  assert.strictEqual(rank('GO086'), 1);
+  assert.ok(rank('WT2206') > rank('OL311'), '没名次的要排在第 22 名之后');
+});
+
+test('名次为空但源表写了文字时，把原文显示出来', () => {
+  /* 显示成「—」的话，人会以为立项管理部漏排了这个项目，而源表其实写了
+     「待找到兴趣客户后再启动」。 */
+  const { env, seen } = prioEnv();
+  env.sandbox.pgCost();
+  const col = costTable(seen).cols[0];
+  const cell = (code) => col.r(PRIO_PROJECTS.filter((p) => p.code === code)[0]);
+  assert.ok(cell('HY-1030').indexOf('待找到兴趣客户后再启动') >= 0, cell('HY-1030'));
+  assert.ok(cell('WT2206').indexOf('—') >= 0, '什么都没有才给破折号：' + cell('WT2206'));
+  assert.strictEqual(cell('GO086'), '<b>1</b>');
+});
+
+test('按排序类别筛：只勾「在研」，待申报的项目不进结果', () => {
+  const { env, seen } = prioEnv({ pcat: ['在研'] });
+  const html = env.sandbox.pgCost();
+  assert.deepStrictEqual(costTable(seen).rows.map((r) => r.code), ['GO086', 'HY-1030']);
+  assert.ok(html.indexOf('筛选出 <b>2</b> 个项目') >= 0, html.slice(0, 300));
+});
+
+test('按申报市场筛：mkt 是顿号分隔的多选，要按子串匹配', () => {
+  /* projects.mkt 存的是「中国、欧洲、美国」这种组合。按等值匹配的话，
+     只有单一市场的项目才筛得出来，三个市场的那些一个都不出现。 */
+  const { seen, env } = prioEnv({ pmkt: ['欧洲'] });
+  env.sandbox.pgCost();
+  assert.deepStrictEqual(costTable(seen).rows.map((r) => r.code), ['LA114', 'OL311']);
+});
+
+test('两个筛选叠加是「且」，不是「或」', () => {
+  const { seen, env } = prioEnv({ pcat: ['（待）已申报'], pmkt: ['欧洲'] });
+  env.sandbox.pgCost();
+  assert.deepStrictEqual(costTable(seen).rows.map((r) => r.code), ['LA114', 'OL311']);
+  const other = prioEnv({ pcat: ['在研'], pmkt: ['欧洲'] });
+  other.env.sandbox.pgCost();
+  assert.deepStrictEqual(costTable(other.seen).rows.map((r) => r.code), [],
+    '在研 + 欧洲：一个都没有');
+});
+
+test('一个都不勾就是不筛，所有项目都在', () => {
+  const { seen, env } = prioEnv();
+  env.sandbox.pgCost();
+  assert.strictEqual(costTable(seen).rows.length, PRIO_PROJECTS.length);
+});
+
+test('清除筛选一次清掉五个键', () => {
+  const { env } = prioEnv({ pcat: ['在研'] });
+  const html = env.sandbox.pgCost();
+  assert.ok(html.indexOf("mselClear('big','sub','cdept','pcat','pmkt')") >= 0,
+    '漏掉哪个键，那个筛选就清不掉，而按钮说它清了：' + html.slice(0, 400));
+});
+
+test('滞后清单也带优先度列，值从它挂靠的项目上取', () => {
+  /* 滞后清单是年度目标级的，行上本来没有这几列。抄错就是把 A 项目的名次
+     显示在 B 项目的目标上。 */
+  const env = makeEnv(clone(BASE));
+  const seen = [];
+  withPages(env, {
+    D: {
+      achieve: [],
+      projects: JSON.parse(JSON.stringify(PRIO_PROJECTS)),
+      goals: [
+        { code: 'OL311', name: '奥氮平', dept: '化学研究一室', goal: 'G1', inKpi: '是', ontime: '逾期' },
+        { code: 'GO086', name: '戈舍瑞林', dept: '化学研究一室', goal: 'G1', inKpi: '是', ontime: '逾期' },
+      ],
+      depts: JSON.parse(JSON.stringify(MS_DEPTS)),
+    },
+    S: { f: {}, page: 'progress', asOf: '2026-08', role: '所领导' },
+    tbl: (id, cols, rows) => { seen.push({ id, cols, rows }); return ''; },
+  });
+  env.sandbox.pgProgress();
+  const lag = seen.filter((t) => t.id === 'lag')[0];
+  assert.ok(lag, '该画出滞后清单：' + seen.map((t) => t.id).join(','));
+  assert.strictEqual(lag.cols[0].k, 'prio', '优先度该是第一列');
+  const byCode = {};
+  lag.rows.forEach((r) => { byCode[r.code] = r; });
+  assert.strictEqual(byCode['OL311'].prio, 22, '各取各的项目的名次');
+  assert.strictEqual(byCode['GO086'].prio, 1);
+});
+
+test('被角色锁掉的列，网格里要说清为什么变灰', () => {
+  /* 不说一句的话，这几列在项目负责人眼里就是莫名其妙不能点了，会去问「是不是坏了」。
+     话术由服务端下发（roleLockedNote），前端不再抄一份「哪几列被锁」的判断。 */
+  const data = clone(BASE);
+  data.rowKeys = { projects: ['P1'] };
+  data.rowVersions = { projects: [1] };
+  data.editableFields = { projects: ['name'] };     // 服务端已经把 prio 裁掉了
+  data.roleLockedNote = { projects: '项目优先度由立项管理部按季度发布，只有管理员 / PMO 能改。' };
+  data.deletableDatasets = [];
+  data.fieldRules = { name: { kind: 'text', max: 500 } };
+  const s = withGrid(makeEnv(data), {
+    IMPMAP: { '项目主数据底单': { key: 'projects', id: 'code', m: { '项目代码': 'code', '项目名称': 'name', '优先度排序': 'prio' } } },
+    D: { projects: [{ code: 'P1', name: '某项目', prio: 3 }] },
+  });
+  const grid = openGrid(s, '项目主数据底单');
+  assert.ok(grid.indexOf('立项管理部') >= 0, '灰底说明里要点出原因：' + grid.slice(-500));
+});
+
+test('能改优先度的人看不到那句说明', () => {
+  const data = clone(BASE);
+  data.rowKeys = { projects: ['P1'] };
+  data.rowVersions = { projects: [1] };
+  data.editableFields = { projects: ['name', 'prio'] };
+  data.roleLockedNote = {};                          // 服务端对管理员发的是空的
+  data.deletableDatasets = [];
+  data.fieldRules = { name: { kind: 'text', max: 500 } };
+  const s = withGrid(makeEnv(data), {
+    IMPMAP: { '项目主数据底单': { key: 'projects', id: 'code', m: { '项目代码': 'code', '项目名称': 'name', '优先度排序': 'prio' } } },
+    D: { projects: [{ code: 'P1', name: '某项目', prio: 3 }] },
+  });
+  const grid = openGrid(s, '项目主数据底单');
+  assert.strictEqual(grid.indexOf('立项管理部'), -1, '管理员不该看到这句：' + grid.slice(-400));
+});
+
+/* ---- 偏离分析与纠偏措施（deviation 底单） ---- */
+
+const DEV_ROW = {
+  code: 'GO086-1', delay: '推后4个月', cause: '工艺难度',
+  reason: '研发遇到难点，技术问题暂未解决',
+  rdAct: '1、本身项目难度3.6mg规格更大', njAct: '', promote: '【知识萃取】复杂制剂研发经验萃取',
+  actDept: '一室', actOwner: '刘云龙、张吉旺',
+  actDue: '2026-09-30', actDueRaw: '', actProg: '知识萃取还在进行中', actPct: 10,
+};
+
+function devBox(rows) {
+  const box = vm.createContext({ Math, console });
+  vm.runInContext('var D = ' + JSON.stringify({ deviation: rows }) + ';', box);
+  ['esc', 'devOf', 'devDue', 'bar', 'pc', 'num', 'clamp', 'devBlock'].forEach(
+    (name) => vm.runInContext(boardFn(name), box));
+  return box;
+}
+
+test('有纠偏记录的项目，详情里多一块「偏离分析与纠偏措施」', () => {
+  const box = devBox([DEV_ROW]);
+  const html = vm.runInContext('devBlock("GO086-1")', box);
+  ['偏离分析与纠偏措施', '推后4个月', '工艺难度', '研发遇到难点', '刘云龙、张吉旺',
+   '2026-09-30', '【知识萃取】复杂制剂研发经验萃取'].forEach((piece) => {
+    assert.ok(html.indexOf(piece) >= 0, '该出现「' + piece + '」：' + html.slice(0, 300));
+  });
+});
+
+test('没有纠偏记录的项目，整块不出', () => {
+  /* 库里 76 个项目只有 21 个有纠偏记录。空着一个「暂无」区块，
+     只会让另外 55 个项目的详情都长一截。 */
+  const box = devBox([DEV_ROW]);
+  assert.strictEqual(vm.runInContext('devBlock("LA114")', box), '');
+});
+
+test('源表里写 / 的段落不显示成一栏空措施', () => {
+  /* 「内江基地措施：/」看着像填了，其实是没填。 */
+  const box = devBox([Object.assign({}, DEV_ROW, { njAct: '/' })]);
+  const html = vm.runInContext('devBlock("GO086-1")', box);
+  assert.strictEqual(html.indexOf('内江基地措施'), -1, html);
+});
+
+test('预计完成时间是文字写法时照样显示出来', () => {
+  /* 源表有 7 行写的是「已完成」「持续进行」，归一不出日期。显示成「—」的话，
+     人会以为这条措施没定完成时间。 */
+  const box = devBox([Object.assign({}, DEV_ROW, { actDue: '', actDueRaw: '持续进行' })]);
+  const html = vm.runInContext('devBlock("GO086-1")', box);
+  assert.ok(html.indexOf('持续进行') >= 0, html.slice(0, 400));
+});
+
+test('滞后清单带上原因大类与措施进度，值从纠偏底单上取', () => {
+  const env = makeEnv(clone(BASE));
+  const seen = [];
+  withPages(env, {
+    D: {
+      achieve: [],
+      projects: [{ code: 'GO086-1', prio: 1, prioCat: '在研', mkt: '中国' },
+                 { code: 'LA114', prio: 2, prioCat: '（待）已申报', mkt: '中国' }],
+      deviation: [DEV_ROW],
+      goals: [
+        { code: 'GO086-1', name: '戈舍瑞林', dept: '化学研究一室', goal: 'G1', inKpi: '是', ontime: '逾期' },
+        { code: 'LA114', name: '兰瑞肽', dept: '化学研究一室', goal: 'G1', inKpi: '是', ontime: '逾期' },
+      ],
+      depts: JSON.parse(JSON.stringify(MS_DEPTS)),
+    },
+    S: { f: {}, page: 'progress', asOf: '2026-08', role: '所领导' },
+    tbl: (id, cols, rows) => { seen.push({ id, cols, rows }); return ''; },
+  });
+  env.sandbox.pgProgress();
+  const lag = seen.filter((t) => t.id === 'lag')[0];
+  const keys = lag.cols.map((c) => c.k);
+  assert.ok(keys.indexOf('cause') >= 0 && keys.indexOf('actPct') >= 0, keys.join(','));
+  const byCode = {};
+  lag.rows.forEach((r) => { byCode[r.code] = r; });
+  assert.strictEqual(byCode['GO086-1'].cause, '工艺难度');
+  assert.strictEqual(byCode['GO086-1'].actPct, 10);
+  /* 没有纠偏记录的项目这两列必须是空的，不能串到上一行的值。 */
+  assert.strictEqual(byCode['LA114'].cause, '');
+  assert.strictEqual(byCode['LA114'].actPct, null);
+});
+
+/* ---- 问题闭环：按提出月的年 / 月筛选 ---- */
+
+const YM_ISSUES = [
+  { cat: '项目相关', status: '进行中', respDept: '一室', desc: 'a', raiseYm: '2025-07' },
+  { cat: '项目相关', status: '进行中', respDept: '一室', desc: 'b', raiseYm: '2026-08' },
+  { cat: '项目相关', status: '进行中', respDept: '一室', desc: 'c', raiseYm: '2026-08' },
+  { cat: '知识萃取', status: '已闭环', respDept: '二室', desc: 'd', raiseYm: '2025-08' },
+  /* 提出月是空的那种：有筛选条件时不该混进结果里。 */
+  { cat: '项目相关', status: '进行中', respDept: '一室', desc: 'e', raiseYm: '' },
+];
+
+function ymEnv(filters) {
+  const env = makeEnv(clone(BASE));
+  const seen = [];
+  withPages(env, {
+    D: {
+      issues: JSON.parse(JSON.stringify(YM_ISSUES)),
+      meta: { issueCats: ['项目相关', '知识萃取'] },
+      depts: JSON.parse(JSON.stringify(MS_DEPTS)), projects: [],
+    },
+    S: { f: filters || {}, page: 'issues', asOf: '2026-08', role: '所领导' },
+    tbl: (id, cols, rows) => { seen.push({ id, rows }); return ''; },
+  });
+  return { env, seen };
+}
+const ledger = (seen) => seen.filter((t) => t.id === 'iss')[0];
+
+test('问题闭环多出「提出年」「提出月」两个筛选，年份从底单里采', () => {
+  /* 写死 2025/2026 的话，跨年之后新问题筛不出来，而且看不出是筛选的问题。 */
+  const { env } = ymEnv();
+  const html = env.sandbox.pgIssues();
+  assert.ok(html.indexOf('提出年') >= 0 && html.indexOf('提出月') >= 0, html.slice(0, 500));
+  assert.ok(html.indexOf('>2025<') >= 0 && html.indexOf('>2026<') >= 0, '年份选项来自数据');
+});
+
+test('按年筛：只看 2026 年提出的', () => {
+  const { env, seen } = ymEnv({ iyear: ['2026'] });
+  env.sandbox.pgIssues();
+  assert.deepStrictEqual(ledger(seen).rows.map((r) => r.desc), ['b', 'c']);
+});
+
+test('按月筛：年份不限，看历年的同一个月', () => {
+  /* 年和月各自独立。只勾 8月 就是跨年看 8 月——月度例会对比去年同期时要的就是这个。 */
+  const { env, seen } = ymEnv({ imonth: ['8月'] });
+  env.sandbox.pgIssues();
+  assert.deepStrictEqual(ledger(seen).rows.map((r) => r.desc), ['b', 'c', 'd']);
+});
+
+test('年月同时勾就是「且」', () => {
+  const { env, seen } = ymEnv({ iyear: ['2025'], imonth: ['8月'] });
+  env.sandbox.pgIssues();
+  assert.deepStrictEqual(ledger(seen).rows.map((r) => r.desc), ['d']);
+});
+
+test('提出月为空的条目，一旦设了年月条件就不该混进来', () => {
+  const { env, seen } = ymEnv({ iyear: ['2026'] });
+  env.sandbox.pgIssues();
+  assert.strictEqual(ledger(seen).rows.filter((r) => r.desc === 'e').length, 0);
+  const all = ymEnv();
+  all.env.sandbox.pgIssues();
+  assert.strictEqual(ledger(all.seen).rows.length, YM_ISSUES.length, '不筛的时候它还在');
+});
+
+test('月份筛选跟别的条件叠加', () => {
+  const { env, seen } = ymEnv({ imonth: ['8月'], cat: ['知识萃取'] });
+  env.sandbox.pgIssues();
+  assert.deepStrictEqual(ledger(seen).rows.map((r) => r.desc), ['d']);
+});
+
+/* ---- 问题闭环开导入：xlsx 走服务端转 CSV，且是「合并」不是「覆盖」 ---- */
+
+function importEnv(extra) {
+  const data = clone(BASE);
+  data.rowKeys = { issues: ['#0'], monthly: ['LA114|2026-08'] };
+  data.rowVersions = { issues: [1], monthly: [1] };
+  data.editableFields = { issues: ['desc', 'status'], monthly: ['amt'] };
+  data.deletableDatasets = ['issues'];
+  data.fieldRules = { desc: { kind: 'text', max: 2000 }, amt: { kind: 'num', min: -1e6, max: 1e6 } };
+  Object.assign(data.bootstrap.flags, { edit: true, viewAll: true });
+  const env = makeEnv(data);
+  const s = withGrid(env, {
+    IMPMAP: {
+      '问题闭环底单': { key: 'issues', m: { '问题描述': 'desc', '状态': 'status' } },
+      '月度累计支出底单': { key: 'monthly', m: { '项目代码': 'code', '月份(YYYY-MM)': 'ym', '本月投入(万元)': 'amt' } },
+    },
+    D: { issues: [{ code: '', cat: '', desc: '库里原有的一条', status: '进行中' }],
+         monthly: [{ code: 'LA114', ym: '2026-08', amt: 1 }] },
+  });
+  Object.assign(s, extra || {});
+  return { env, s };
+}
+
+function openImport(s, sheet) {
+  const grid = openGrid(s, sheet);
+  assert.ok(grid.indexOf('导入') >= 0, sheet + ' 该有导入入口：' + grid.slice(0, 400));
+  fireButton(s, grid, '导入');
+  return s.__modal;
+}
+
+test('问题闭环也能导入了，而且说的是「合并」不是「覆盖」', () => {
+  /* 月例会决议一次十几条全是新行。照搬月度支出那句「替换掉现有的全部 N 行」，
+     人按下去就是把库里 50 条问题全抹了。 */
+  const { s } = importEnv();
+  const modal = openImport(s, '问题闭环底单');
+  assert.ok(modal.body.indexOf('合并') >= 0, modal.body.slice(0, 400));
+  assert.strictEqual(modal.body.indexOf('替换掉现有的全部'), -1, '问题闭环不是整表覆盖');
+  assert.ok(modal.body.indexOf('原样保留') >= 0, '得说清库里没被提到的行会留着');
+  assert.ok(modal.body.indexOf('>合并导入</button>') >= 0, '按钮也得叫合并');
+});
+
+test('月度支出还是整表覆盖，红按钮不变', () => {
+  const { s } = importEnv();
+  const modal = openImport(s, '月度累计支出底单');
+  assert.ok(modal.body.indexOf('替换掉现有的全部 1 行') >= 0, modal.body.slice(0, 400));
+  assert.ok(modal.body.indexOf('>覆盖导入</button>') >= 0);
+});
+
+test('选 .xlsx 时送服务端转 CSV，再走原来那条导入管线', async () => {
+  /* 浏览器解不了 zip。另写一条落库路径的话，表头匹配、底单类型判错的拦截、
+     按主键合并、留档全都绕过去了。 */
+  const calls = [];
+  const { env, s } = importEnv();
+  openImport(s, '问题闭环底单');
+  const box = { value: '' };
+  s.__elements.impText = box;
+  s.__elements.impFile = { files: [{ name: '月例会决议.xlsx' }] };
+  s.FileReader = function () {
+    this.readAsArrayBuffer = function () {
+      this.result = new Uint8Array([0x50, 0x4b, 3, 4]).buffer;   // 'PK..'
+      this.onload();
+    };
+  };
+  s.btoa = (text) => 'B64:' + text.length;
+  let imported = 0;
+  s.doImport = () => { imported += 1; };
+  const nativeFetch = s.fetch;
+  s.fetch = (url, options) => {
+    if (String(url) === '/api/import/xlsx') {
+      calls.push(JSON.parse(options.body));
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(
+        { csv: '问题描述,状态\n新的一条,进行中', sheet: '问题闭环', rows: 2 }) });
+    }
+    return nativeFetch(url, options);
+  };
+  fireButton(s, s.__modal.body, '合并导入');
+  await tick(); await tick(); await tick();
+  assert.strictEqual(calls.length, 1, '该把文件送去服务端：' + JSON.stringify(calls));
+  assert.strictEqual(calls[0].filename, '月例会决议.xlsx');
+  assert.ok(calls[0].contentB64, '内容按 base64 送');
+  assert.strictEqual(box.value, '问题描述,状态\n新的一条,进行中', '转回来的 CSV 要落进输入框');
+  assert.strictEqual(imported, 1, '然后走看板自己的 doImport');
+});
+
+test('选 .csv 时不绕服务端，照旧本地读', () => {
+  const calls = [];
+  const { s } = importEnv();
+  openImport(s, '问题闭环底单');
+  const box = { value: '' };
+  s.__elements.impText = box;
+  s.__elements.impFile = { files: [{ name: '问题闭环.csv' }] };
+  s.FileReader = function () {
+    this.readAsText = function () { this.result = '问题描述\n本地读的'; this.onload(); };
+  };
+  s.doImport = () => {};
+  const nativeFetch = s.fetch;
+  s.fetch = (url, options) => { calls.push(String(url)); return nativeFetch(url, options); };
+  fireButton(s, s.__modal.body, '合并导入');
+  assert.strictEqual(calls.filter((u) => u === '/api/import/xlsx').length, 0, 'CSV 不该绕服务端');
+  assert.strictEqual(box.value, '问题描述\n本地读的');
+});
+
+/* ---- 甘特按优先度排 ---- */
+
+function gantEnv(filters) {
+  const env = makeEnv(clone(BASE));
+  const charts = [];
+  const goals = [];
+  /* 造 100 项：甘特截断在 80，正好能测出「优先度第 1 的被截掉了」。 */
+  for (let i = 0; i < 100; i += 1) {
+    goals.push({ code: 'P' + i, name: 'n' + i, dept: '化学研究一室', goal: 'G1', inKpi: '是',
+                 planLast: '2026-' + String((i % 12) + 1).padStart(2, '0') + '-01' });
+  }
+  /* P99 / P98 计划完成日排在最后（12月底），但优先度是第 1、第 2；P0 最早，没有优先度。 */
+  goals[99].planLast = '2026-12-31';
+  goals[98].planLast = '2026-12-30';
+  const projects = goals.map((g, i) => ({ code: g.code, prio: i === 99 ? 1 : (i === 98 ? 2 : null) }));
+  withPages(env, {
+    D: { achieve: [], goals, projects, depts: JSON.parse(JSON.stringify(MS_DEPTS)), deviation: [] },
+    S: { f: filters || {}, page: 'progress', asOf: '2026-08', role: '所领导' },
+    chGantt: (rows) => { charts.push(rows); return ''; },
+  });
+  env.sandbox.pgProgress();
+  return { env, rows: charts[0] || [] };
+}
+
+test('甘特默认还是按计划完成日排', () => {
+  const { rows } = gantEnv();
+  assert.strictEqual(rows.length, 80);
+  assert.ok(rows[0].label.indexOf('P0 ') >= 0, '1月那条排最前：' + rows[0].label);
+});
+
+test('切到「按优先度」，第 1 名排最前，而不是被 80 项的上限截掉', () => {
+  /* 这是这个开关存在的全部理由：100 项年度目标、甘特只画 80，按日期排的话
+     优先度第 1 的 P99（12月）根本画不出来——筛了优先度却看不到它。 */
+  const before = gantEnv().rows.map((r) => r.label);
+  assert.strictEqual(before.filter((l) => l.indexOf('P99') >= 0).length, 0, '按日期排时它被截掉了');
+  const { rows } = gantEnv({ gsort: 'prio' });
+  assert.ok(rows[0].label.indexOf('P99') >= 0, '第 1 名该在最前：' + rows[0].label);
+  assert.ok(rows[1].label.indexOf('P98') >= 0, rows[1].label);
+});
+
+test('按优先度排时，条上带出名次', () => {
+  /* 不带的话，一排项目代码看不出为什么是这个顺序。 */
+  const { rows } = gantEnv({ gsort: 'prio' });
+  assert.ok(rows[0].label.indexOf('#1 ') === 0, rows[0].label);
+  assert.strictEqual(rows[79].label.indexOf('#'), -1, '没有名次的不编一个出来：' + rows[79].label);
+});
+
+test('没有名次的排最后，且同名次内仍按计划完成日分先后', () => {
+  const { rows } = gantEnv({ gsort: 'prio' });
+  const noPrio = rows.slice(2);
+  assert.ok(noPrio.every((r) => r.label.indexOf('#') !== 0), '第 3 条起都没有名次');
+  assert.ok(noPrio[0].label.indexOf('P0 ') >= 0,
+    '同为「没名次」时按日期排，1月那条在最前：' + noPrio[0].label);
+});
+
+test('画不下的项数说出来，而不是让人以为筛出来就这些', () => {
+  const { env } = gantEnv({ gsort: 'prio' });
+  const html = env.sandbox.pgProgress();
+  assert.ok(html.indexOf('当前筛选出 100 项') >= 0, html.slice(html.indexOf('最多 80 项') - 80, 400));
 });

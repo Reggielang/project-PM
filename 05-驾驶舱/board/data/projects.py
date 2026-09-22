@@ -27,7 +27,45 @@ CODE_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9\-./ ]{0,62}$")
 MAX_TEXT = 120
 
 # 删项目时跟着软删的底单：这几张表的 code 是「这一行属于哪个项目」。
-CASCADE_DATASETS = ("tasks", "goals", "nodes", "issues", "risks")
+CASCADE_DATASETS = ("tasks", "goals", "nodes", "issues", "risks", "deviation")
+
+# 上游表里的项目代码 → 库里的项目代码。
+#
+# 立项管理部的优先顺序表、药物研究院的纠偏表，都按**单个品种**写代码；库里有几个
+# 项目是合并在管的（CR287 与 CA288 合成一条 CR287/CA288，MT002-2 并进 MT002-2/3）。
+# 不配别名的话，这些行在每次导入里都算「库里没有这个项目」被跳过，而报表上看不出
+# 少了谁——只会觉得这几个项目「还没排序」「没做纠偏分析」。
+#
+# 只放**确实指同一个在管项目**的那几条，不做模糊匹配：猜错一条就是把 A 项目的
+# 排名或纠偏措施挂到 B 项目上，页面上分辨不出来。
+# 注意 MT002-3 库里**有**单独一个项目，走精确匹配，不在这张表里。
+SOURCE_CODE_ALIASES = {
+    "CR287": "CR287/CA288",
+    "CA288": "CR287/CA288",
+    "MT002-2": "MT002-2/3",
+}
+
+_PAREN = re.compile(r"（[^）]*）|\([^)]*\)")
+
+
+def resolve_source_code(raw: str, known: set[str]) -> list[str]:
+    """上游表里的一个代码 → 库里的 0~n 个项目代码。
+
+    顺序要紧：**先整体精确匹配**。库里的 ``CR287/CA288`` 自己就带斜杠，
+    先按斜杠拆的话会拆成两个都对不上的代码。
+    一行覆盖两个项目的写法（``GO086（中美英加）/GO086-1（中英加）``）走拆分这一步。
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return []
+    if text in known:
+        return [text]
+    cleaned = _PAREN.sub("", text).strip()
+    hits = [part.strip() for part in cleaned.split("/") if part.strip() in known]
+    if hits:
+        return hits
+    aliased = SOURCE_CODE_ALIASES.get(text) or SOURCE_CODE_ALIASES.get(cleaned)
+    return [aliased] if aliased and aliased in known else []
 
 # 不跟着删的底单。财务底单是权威源，看板不替财务销账：删了它全所年度支出会跟着
 # 变小，而下次财务导月度底单这些行又原样回来，期间的数字对不上财务账。留下的

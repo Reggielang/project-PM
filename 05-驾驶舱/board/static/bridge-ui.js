@@ -443,8 +443,12 @@
   /* ---- 项目进度（V6 pgProgress，科室/年度目标改多选） ---- */
   function multiProgress() {
     var fd = msVal(S.f.pdept), fg = msVal(S.f.pgoal), gran = S.f.gran || 'month';
+    var gcat = msVal(S.f.gcat), gmkt = msVal(S.f.gmkt);
     var allG = visGoals().filter(function (g) { return g.inKpi === '是'; });
-    var G = allG.filter(function (g) { return msSub(fd, g.dept) && msEq(fg, g.goal); });
+    /* 年度目标身上没有优先度，按它挂靠的项目筛（prioHit 在 board.html 里）。 */
+    var G = allG.filter(function (g) {
+      return msSub(fd, g.dept) && msEq(fg, g.goal) && prioHit(projOf(g.code), gcat, gmkt);
+    });
     var ach = achieveNow(fd.length ? visGoals().filter(function (g) { return msSub(fd, g.dept); }) : null)
       .filter(function (a) { return msEq(fg, a.goal); });
     var fin = G.filter(done), on = fin.filter(function (g) { return g.ontime !== '逾期'; });
@@ -457,8 +461,11 @@
     var h = '<div class="flt">' +
       '<label>科室 ' + msel('pdept', '全部科室', deptList()) + '</label>' +
       '<label>年度目标 ' + msel('pgoal', '全部目标', goalNames) + '</label>' +
+      '<label>排序类别 ' + msel('gcat', '全部类别', PRIO_CATS) + '</label>' +
+      '<label>申报市场 ' + msel('gmkt', '全部市场', MKTS) + '</label>' +
       '<span class="rs muted">当前筛选出 <b>' + G.length + '</b> 项年度目标' +
-      ((fd.length || fg.length) ? ' <a href="javascript:;" onclick="mselClear(\'pdept\',\'pgoal\')">清除筛选</a>' : '') + '</span></div>';
+      ((fd.length || fg.length || gcat.length || gmkt.length)
+        ? ' <a href="javascript:;" onclick="mselClear(\'pdept\',\'pgoal\',\'gcat\',\'gmkt\')">清除筛选</a>' : '') + '</span></div>';
 
     h += '<div class="kpis">' +
       kpi('年度计划目标', fmt(planN, 0), (msLabel(fd, '个科室') || '全所') + (fg.length ? ' · ' + msLabel(fg, '项目') : ''), '', '项') +
@@ -484,31 +491,42 @@
     ], ach, { sort: 'rate', desc: false, onRow: function (r) { drillGoals(r.goal + (fd.length ? ' · ' + msLabel(fd, '个科室') : ''), r.rows, 'KPI分组：' + r.group); } }),
       (fd.length || fg.length ? '已按筛选条件过滤' : '完成率 = 实际完成 ÷ 年度计划数'));
 
-    var gRows = G.slice().sort(function (a, b) { return (a.planLast || '9') < (b.planLast || '9') ? -1 : 1; }).slice(0, 80)
+    /* 甘特截断在 80 项。按日期排时，优先度第 1 的项目可能根本画不出来——
+       筛了优先度却看不到它，是这一页最容易误导人的地方。 */
+    var gsort = S.f.gsort === 'prio' ? 'prio' : 'date';
+    var gRows = G.slice().sort(gantSort(gsort)).slice(0, 80)
       .map(function (g) {
-        return { label: g.code + ' ' + g.goal, plan: g.planLast, fin: done(g) ? g.fin : null,
+        return { label: (gsort === 'prio' && prioOfCode(g.code) != null ? '#' + prioOfCode(g.code) + ' ' : '') +
+                   g.code + ' ' + g.goal, plan: g.planLast, fin: done(g) ? g.fin : null,
                  ontime: g.ontime, overdue: !done(g) && dueBy(g), onClick: function () { projModal(g.code); } };
       });
     h += '<div class="sec"><h3>项目进度甘特<span class="sp"></span>' +
+      ['date', 'prio'].map(function (x) {
+        return '<span class="chip' + (gsort === x ? ' on' : '') + '" onclick="setF(\'gsort\',\'' + x + '\')">' + ({ date: '按计划完成日', prio: '按优先度' })[x] + '</span>';
+      }).join('') + '<span style="display:inline-block;width:10px"></span>' +
       ['month', 'quarter', 'year'].map(function (x) {
         return '<span class="chip' + (gran === x ? ' on' : '') + '" onclick="setF(\'gran\',\'' + x + '\')">' + ({ month: '月度', quarter: '季度', year: '年度' })[x] + '</span>';
       }).join('') + '</h3><div class="bd">' + chGantt(gRows, gran) +
-      '<div class="sm muted" style="margin-top:6px">跟随上方筛选，按计划完成日排序，最多 80 项</div></div></div>';
+      '<div class="sm muted" style="margin-top:6px">跟随上方筛选，' +
+      (gsort === 'prio' ? '按立项管理部的优先度排序（没有名次的排最后）' : '按计划完成日排序') +
+      '，最多 80 项' + (G.length > 80 ? '（当前筛选出 ' + G.length + ' 项，未画出的在下方清单里）' : '') +
+      '</div></div></div>';
 
     var lagRows = lag.map(function (g) {
       var days = null;
       if (g.planLast) { var end = done(g) ? new Date(g.fin) : asOfEnd(); days = Math.round((end - new Date(g.planLast)) / 864e5); }
-      return { code: g.code, name: g.name, goal: g.goal, dept: g.dept, owner: g.owner, planLast: g.planLast,
-               fin: done(g) ? g.fin : '', st: done(g) ? '滞后完成' : '滞后', days: days, _g: g };
+      return withCtx({ code: g.code, name: g.name, goal: g.goal, dept: g.dept, owner: g.owner, planLast: g.planLast,
+               fin: done(g) ? g.fin : '', st: done(g) ? '滞后完成' : '滞后', days: days, _g: g }, g.code);
     });
     h += sec('滞后清单（' + lagRows.length + ' 项）', tbl('lag', [
+      PRIO_COL,
       { k: 'code', t: '项目代码' }, { k: 'name', t: '项目名称', r: function (r) { return '<span class="el">' + esc(r.name) + '</span>'; } },
       { k: 'goal', t: '年度目标' }, { k: 'dept', t: '科室' }, { k: 'owner', t: '负责人' },
       { k: 'planLast', t: '计划完成', cls: 'ctr' },
       { k: 'fin', t: '实际完成', cls: 'ctr', r: function (r) { return r.fin || '<span class="muted">未完成</span>'; } },
       { k: 'st', t: '状态', cls: 'ctr', r: function (r) { return stTag(r.st); } },
       { k: 'days', t: '滞后天数', cls: 'num', r: function (r) { return r.days == null ? '—' : '<b style="color:' + (r.days > 60 ? '#d9534f' : r.days > 30 ? '#e8a33d' : '#6b7c8f') + '">' + r.days + '</b>'; } }
-    ], lagRows, { sort: 'days', onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editGoal(r._g); } }));
+    ].concat(DEV_COLS), lagRows, { sort: 'days', onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editGoal(r._g); } }));
 
     h += PMB.aiBox('progress', function () { return aiProgress({ G: G, finN: fin.length, onN: on.length, planN: planN }, ach, lagRows, rate, onRate, lagRate); });
     return h;
@@ -518,8 +536,9 @@
   function multiCost() {
     var M = D.meta, P = visProjects();
     var big = msVal(S.f.big), sub = msVal(S.f.sub), cdept = msVal(S.f.cdept);
+    var pcat = msVal(S.f.pcat), pmkt = msVal(S.f.pmkt);
     var rows = P.filter(function (p) {
-      return msEq(big, p.big) && msEq(sub, p.sub) && msSub(cdept, p.dept);
+      return msEq(big, p.big) && msEq(sub, p.sub) && msSub(cdept, p.dept) && prioHit(p, pcat, pmkt);
     });
     var totB = sum(rows, function (p) { return p.totB; }), totS = sum(rows, function (p) { return p.totS; });
     var yUse = M.yearBudget ? M.spendAll / M.yearBudget * 100 : 0;
@@ -532,8 +551,11 @@
       '<label>科室 ' + msel('cdept', '全部科室', deptList()) + '</label>' +
       '<label>大类 ' + msel('big', '全部大类', ['制剂', '原料药']) + '</label>' +
       '<label>子类 ' + msel('sub', '全部子类', D.meta.subtypes['制剂'].concat(D.meta.subtypes['原料药'])) + '</label>' +
+      '<label>排序类别 ' + msel('pcat', '全部类别', PRIO_CATS) + '</label>' +
+      '<label>申报市场 ' + msel('pmkt', '全部市场', MKTS) + '</label>' +
       '<span class="rs muted">筛选出 <b>' + rows.length + '</b> 个项目' +
-      ((big.length || sub.length || cdept.length) ? ' <a href="javascript:;" onclick="mselClear(\'big\',\'sub\',\'cdept\')">清除筛选</a>' : '') + '</span></div>';
+      ((big.length || sub.length || cdept.length || pcat.length || pmkt.length)
+        ? ' <a href="javascript:;" onclick="mselClear(\'big\',\'sub\',\'cdept\',\'pcat\',\'pmkt\')">清除筛选</a>' : '') + '</span></div>';
 
     h += '<div class="kpis">' +
       (isAll() ? kpi('年度总预算', fmt(M.yearBudget), '其中机动 ' + fmt(M.otherBudget) + ' 万元', '', '万元') : '') +
@@ -558,6 +580,7 @@
     }
 
     h += sec('项目成本明细（' + rows.length + ' 个项目）', tbl('cost', [
+      PRIO_COL,
       { k: 'code', t: '项目代码' }, { k: 'name', t: '项目名称', r: function (r) { return '<span class="el">' + esc(r.name) + '</span>'; } },
       { k: 'dept', t: '牵头科室' }, { k: 'big', t: '大类', cls: 'ctr' },
       { k: 'sub', t: '子类', cls: 'ctr', r: function (r) { return r.sub || todoSpan(r.code, '待定'); } },
@@ -699,8 +722,10 @@
   function multiIssues() {
     var I = visIssues();
     var fcat = msVal(S.f.cat), fst = msVal(S.f.ist), fdept = msVal(S.f.idept);
+    var fyear = msVal(S.f.iyear), fmonth = msVal(S.f.imonth);
     var rows = I.filter(function (r) {
-      return msEq(fcat, r.cat || '') && msEq(fst, r.status || '') && msSub(fdept, r.respDept || '');
+      return msEq(fcat, r.cat || '') && msEq(fst, r.status || '') && msSub(fdept, r.respDept || '') &&
+        msEq(fyear, yearOf(r.raiseYm)) && msEq(fmonth, monthOf(r.raiseYm));
     });
     var closed = I.filter(function (r) { return r.status === '已闭环'; });
     var cur = ym(S.asOf);
@@ -726,9 +751,13 @@
       '<label>类别 ' + msel('cat', '全部类别', D.meta.issueCats) + '</label>' +
       '<label>状态 ' + msel('ist', '全部状态', statuses) + '</label>' +
       '<label>责任部门 ' + msel('idept', '全部部门', respDepts) + '</label>' +
+      /* 按提出月筛。年和月各自独立：只勾 9月 就是看历年的 9 月。 */
+      '<label>提出年 ' + msel('iyear', '全部年份', issueYears(I)) + '</label>' +
+      '<label>提出月 ' + msel('imonth', '全部月份', ISSUE_MONTHS) + '</label>' +
       (canEdit() ? '<button class="btn" onclick="newIssue()">+ 新增问题</button>' : '') +
       '<span class="rs muted">筛选出 <b>' + rows.length + '</b> 条' +
-      ((fcat.length || fst.length || fdept.length) ? ' <a href="javascript:;" onclick="mselClear(\'cat\',\'ist\',\'idept\')">清除筛选</a>' : '') +
+      ((fcat.length || fst.length || fdept.length || fyear.length || fmonth.length)
+        ? ' <a href="javascript:;" onclick="mselClear(\'cat\',\'ist\',\'idept\',\'iyear\',\'imonth\')">清除筛选</a>' : '') +
       '</span></div>';
 
     h += '<div class="grid2">' +

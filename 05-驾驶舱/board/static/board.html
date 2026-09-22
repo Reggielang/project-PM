@@ -275,6 +275,58 @@ function visIssues() { return fCode(D.issues); }
 function visRisks() { return fCode(D.risks); }
 function projOf(code) { return D.projects.filter(function (p) { return p.code === code; })[0] || null; }
 
+/* ---- 项目优先度：立项管理部按季度发布的排序（scripts/load_priority.py 导入） ---- */
+var PRIO_CATS = ['（待）已申报', '在研'];
+var MKTS = ['中国', '欧洲', '美国'];
+/* 没有名次的排最后。给 null 的话 tbl() 会当成 -Infinity 排到最前，
+   升序点一下看到的是 14 个没有优先度的项目，第 1 名反而要翻页找。 */
+function prioSort(v) { return v == null ? 9999 : v; }
+function prioOfCode(code) { var p = projOf(code); return p && p.prio != null ? p.prio : null; }
+/* 甘特的排序口径。它截断在 80 项——按日期排时，优先度第 1 的项目可能根本画不出来。
+   同名次的再按计划完成日分先后，否则同一批项目每次渲染的顺序都可能不一样。 */
+function gantSort(mode) {
+  function date(a, b) { return (a.planLast || '9') < (b.planLast || '9') ? -1 : 1; }
+  if (mode !== 'prio') return date;
+  return function (a, b) {
+    var d = prioSort(prioOfCode(a.code)) - prioSort(prioOfCode(b.code));
+    return d || date(a, b);
+  };
+}
+/* 名次是空、但 A 列写了文字（「待找到兴趣客户后再启动」）时把原文显示出来，
+   而不是一个「—」——那会让人以为立项管理部漏排了这个项目。 */
+function prioCell(r) {
+  if (r.prio != null) return '<b>' + r.prio + '</b>';
+  return r.prioRaw ? '<span class="sm muted" title="' + esc(r.prioRaw) + '">' + esc(r.prioRaw) + '</span>'
+                   : '<span class="muted">—</span>';
+}
+var PRIO_COL = { k: 'prio', t: '优先度', cls: 'ctr', sv: function (r) { return prioSort(r.prio); }, r: prioCell };
+/* 滞后清单上的纠偏两列。摆在最后：原因大类是一段短语，夹在中间会把前面几列挤窄。 */
+var DEV_COLS = [
+  { k: 'cause', t: '原因大类', cls: 'ctr', r: function (r) { return r.cause ? '<span class="tag t-warn">' + esc(r.cause) + '</span>' : '<span class="muted">—</span>'; } },
+  { k: 'actPct', t: '措施进度', cls: 'num', r: function (r) { return r.actPct == null ? '<span class="muted">—</span>' : bar(r.actPct) + ' ' + pc(r.actPct, 0); } }
+];
+/* 把项目级的上下文（优先度、纠偏措施）抄到别的底单的行上。滞后清单是**年度目标级**的，
+   行上本来没有这几列。抄而不是每次现查：tbl 的排序回调会对每一行调一次。 */
+function withCtx(row, code) {
+  var p = projOf(code) || {}, d = devOf(code) || {};
+  row.prio = p.prio == null ? null : p.prio;
+  row.prioRaw = p.prioRaw || '';
+  row.prioCat = p.prioCat || '';
+  row.cause = d.cause && d.cause !== '/' ? d.cause : '';
+  row.actPct = d.actPct == null ? null : d.actPct;
+  return row;
+}
+/* 这个项目落不落在「排序类别 / 申报市场」两个筛选里。两个都空 = 不筛。
+   申报市场用子串匹配：projects.mkt 存的是顿号分隔的多选（「中国、欧洲、美国」）。 */
+function prioHit(p, cats, mkts) {
+  cats = cats || []; mkts = mkts || [];
+  if (!cats.length && !mkts.length) return true;
+  if (!p) return false;
+  if (cats.length && cats.indexOf(p.prioCat) < 0) return false;
+  if (mkts.length && !mkts.some(function (m) { return (p.mkt || '').indexOf(m) >= 0; })) return false;
+  return true;
+}
+
 /* ---------- as-of ---------- */
 function asOfEnd() { var p = S.asOf.split('-'); return new Date(+p[0], +p[1], 0); }
 function done(g) { if (!g.fin) return false; return new Date(g.fin) <= asOfEnd(); }
@@ -568,6 +620,13 @@ function projModal(code) {
   h += '<table class="kv"><tbody>' +
     row('项目代码', '<b>' + esc(p.code) + '</b>') + row('项目名称', esc(p.name)) +
     row('类型', esc(p.big || '—') + ' / ' + (p.sub ? esc(p.sub) : todoSpan(code, '子类待定'))) +
+    row('优先度排序', p.prio != null || p.prioRaw
+      ? prioCell(p) + (p.prioCat ? ' <span class="sm muted">' + esc(p.prioCat) + '</span>' : '') +
+        (p.prioCN != null || p.prioCNRaw
+          ? '　中国市场 ' + (p.prioCN != null ? '<b>' + p.prioCN + '</b>'
+                                             : '<span class="sm muted">' + esc(p.prioCNRaw) + '</span>')
+          : '')
+      : '') +
     row('项目阶段', esc(p.stage)) + row('牵头科室', esc(p.dept)) +
     row('项目负责人', '<b>' + esc(p.owner) + '</b>') +
     row('申报市场', p.mkt ? esc(p.mkt) + ' <span class="sm muted">(推断)</span>' : '') +
@@ -592,17 +651,24 @@ function projModal(code) {
     '<div><div class="ph">质量人员（' + (p.qa || []).length + '）</div><div class="plist">' + ((p.qa || []).map(esc).join('、') || '<span class="todo">无</span>') + '</div></div>' +
     '<div><div class="ph">药理人员（' + (p.pharm || []).length + '）</div><div class="plist">' + ((p.pharm || []).map(esc).join('、') || '<span class="todo">无</span>') + '</div></div></div>';
   var tl = chTimeline(code);
-  if (tl) h += '<div class="ph2">项目总进度时间轴（关键节点 ' + nodesOf(code).length + ' 个）</div>' + tl +
+  if (tl) h += '<div class="ph2">项目总进度时间轴（关键节点 ' + nodesOf(code).length + ' 个）' + addHere('nodes', code) + '</div>' + tl +
     '<div style="margin-top:10px"></div>' + nodeTable(code);
-  else h += '<div class="ph2">项目总进度时间轴</div><div class="empty">该项目在《研发项目关键节点进度计划表》中暂无关键节点数据</div>';
-  h += '<div class="ph2">年度目标（' + gs.length + '）</div>' +
+  /* 没有节点的项目（76 个里有 38 个）也要出标题和新增入口——这里恰恰是最需要补录的地方。
+     原来这个分支只有一句「暂无数据」，等于把没数据的项目锁死在没数据。 */
+  else h += '<div class="ph2">项目总进度时间轴' + addHere('nodes', code) + '</div>' +
+    '<div class="empty">该项目在《研发项目关键节点进度计划表》中暂无关键节点数据</div>';
+  h += '<div class="ph2">年度目标（' + gs.length + '）' + addHere('goals', code) + '</div>' +
     tbl('pm_g' + (++REGN), [
       { k: 'goal', t: '年度目标' }, { k: 'srcGoal', t: '源表目标值' },
       { k: 'planLast', t: '计划完成', cls: 'ctr' },
       { k: 'fin', t: '实际完成', cls: 'ctr', r: function (r) { return done(r) ? r.fin : '<span class="muted">未完成</span>'; } },
       { k: 'st', t: '情况', cls: 'ctr', r: function (r) { return done(r) ? (r.ontime === '逾期' ? stTag('滞后完成') : stTag('按期')) : (dueBy(r) ? stTag('滞后') : stTag('进行中')); } }
     ], gs, { onEdit: function (r) { editGoal(r); } });
-  if (iss.length) h += '<div class="ph2">相关问题（' + iss.length + '）</div>' +
+  h += devBlock(code);
+  /* 标题和新增入口无条件出，表格只在有数据时出：没有问题的项目更需要一个挂问题的地方。 */
+  h += '<div class="ph2">相关问题（' + iss.length + '）' + addHere('issues', code) + '</div>';
+  if (!iss.length) h += '<div class="empty">该项目暂无关联问题</div>';
+  if (iss.length) h +=
     tbl('pm_i' + (++REGN), [
       { k: 'prio', t: '优先级', cls: 'ctr', r: function (r) { return lvTag(r.prio); } },
       { k: 'cat', t: '类别', cls: 'ctr' },
@@ -621,6 +687,47 @@ function projModal(code) {
                : '<span class="sm muted">切换到「项目管理员(PMO)」或「项目负责人」角色即可编辑本页信息</span>') + '</div>';
   modal('项目详情 · ' + p.code, h, true);
 }
+
+/* ---- 问题闭环的年 / 月筛选，按提出月（raiseYm，YYYY-MM）---- */
+var ISSUE_MONTHS = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'];
+function yearOf(ym) { return String(ym || '').slice(0, 4); }
+/* 直接返回「9月」这种带单位的写法：msel 的选项文本就是它的值，给 '09' 的话
+   筛选条上显示的也是 '09'。反过来把 '9月' 映回 '09' 要多一张表，没必要。 */
+function monthOf(ym) { var m = +String(ym || '').slice(5, 7); return m >= 1 && m <= 12 ? m + '月' : ''; }
+/* 底单里出现过的年份，升序。写死 2025/2026 的话，跨年之后新问题筛不出来。 */
+function issueYears(rows) { return uniq(rows.map(function (r) { return yearOf(r.raiseYm); }).filter(Boolean)).sort(); }
+
+/* ---- 偏离分析与纠偏措施（deviation 底单，一个项目一行） ---- */
+function devOf(code) { return (D.deviation || []).filter(function (d) { return d.code === code; })[0] || null; }
+/* 措施的预计完成时间：源表一列里混着日期和「已完成」「持续进行」两种文字，
+   归一得到的日期存 actDue，认不出的原样留在 actDueRaw。显示时日期优先。 */
+function devDue(d) { return d.actDue || d.actDueRaw || ''; }
+function devBlock(code) {
+  var d = devOf(code);
+  /* 没有纠偏记录的项目（库里 76 个里有 56 个）整块不出——空着一个「暂无」区块，
+     只会让每个项目的详情都长一截，而绝大多数项目本来就不该有这一节。 */
+  if (!d) return '';
+  function seg(title, text) {
+    if (!text || text === '/') return '';
+    return '<div><div class="ph">' + esc(title) + '</div><div class="plist">' + esc(text) + '</div></div>';
+  }
+  var head = '<table class="kv"><tbody>' +
+    '<tr><th class="k">延迟情况</th><td>' + (d.delay && d.delay !== '/' ? esc(d.delay) : '<span class="muted">—</span>') +
+      (d.cause && d.cause !== '/' ? '　<span class="tag t-warn">' + esc(d.cause) + '</span>' : '') + '</td></tr>' +
+    '<tr><th class="k">措施责任</th><td>' + esc(d.actDept || '—') + (d.actOwner ? '　' + esc(d.actOwner) : '') + '</td></tr>' +
+    '<tr><th class="k">预计完成</th><td>' + (devDue(d) ? esc(devDue(d)) : '<span class="muted">—</span>') + '</td></tr>' +
+    '<tr><th class="k">落实进度</th><td>' + (d.actPct == null ? '<span class="muted">—</span>' : bar(d.actPct) + ' ' + pc(d.actPct, 0)) + '</td></tr>' +
+    '</tbody></table>';
+  var body = [seg('延迟原因', d.reason), seg('研发措施', d.rdAct), seg('内江基地措施', d.njAct),
+              seg('可沉淀 / 推广事项', d.promote), seg('落实进度详情', d.actProg)].join('');
+  return '<div class="ph2">偏离分析与纠偏措施</div>' + head + '<div class="pgrid3">' + body + '</div>';
+}
+
+/* 项目详情弹窗里各区块的「+ 新增」入口。单机版没有服务端，返回空串（区块标题照常显示，
+   只是不带按钮）；服务端模式由 bridge-grid.js 换掉它，走 /api/rows 那条已有的新增路径。
+   写成钩子而不是让桥接层去改 projModal 生成的 HTML 字符串：那些标题里带括号和数字，
+   字符串替换会误伤，而且项目一换内容就变。 */
+function addHere(dataset, code) { return ''; }
 
 /* ============ V6：项目总进度时间轴（关键节点甘特） ============ */
 var NODE_COL = {
@@ -1061,8 +1168,11 @@ function pgOverview() {
 /* ============ 2. 项目进度 ============ */
 function pgProgress() {
   var fd = S.f.pdept || '', fg = S.f.pgoal || '', gran = S.f.gran || 'month';
+  var gcat = S.f.gcat || '', gmkt = S.f.gmkt || '';
   var allG = visGoals().filter(function (g) { return g.inKpi === '是'; });
-  var G = allG.filter(function (g) { return (!fd || (g.dept || '').indexOf(fd) >= 0) && (!fg || g.goal === fg); });
+  /* 年度目标身上没有优先度，按它挂靠的项目筛。 */
+  var G = allG.filter(function (g) { return (!fd || (g.dept || '').indexOf(fd) >= 0) && (!fg || g.goal === fg) &&
+    prioHit(projOf(g.code), gcat ? [gcat] : [], gmkt ? [gmkt] : []); });
   var ach = achieveNow(fd ? visGoals().filter(function (g) { return (g.dept || '').indexOf(fd) >= 0; }) : null)
     .filter(function (a) { return !fg || a.goal === fg; });
   var fin = G.filter(done), on = fin.filter(function (g) { return g.ontime !== '逾期'; });
@@ -1077,8 +1187,12 @@ function pgProgress() {
     deptList().map(function (d) { return '<option' + (fd === d ? ' selected' : '') + '>' + esc(d) + '</option>'; }).join('') + '</select></label>' +
     '<label>年度目标 <select onchange="setF(\'pgoal\',this.value)"><option value="">全部目标</option>' +
     goalNames.map(function (g) { return '<option' + (fg === g ? ' selected' : '') + '>' + esc(g) + '</option>'; }).join('') + '</select></label>' +
+    '<label>排序类别 <select onchange="setF(\'gcat\',this.value)"><option value="">全部类别</option>' +
+    PRIO_CATS.map(function (c) { return '<option' + (gcat === c ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select></label>' +
+    '<label>申报市场 <select onchange="setF(\'gmkt\',this.value)"><option value="">全部市场</option>' +
+    MKTS.map(function (m) { return '<option' + (gmkt === m ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></label>' +
     '<span class="rs muted">当前筛选出 <b>' + G.length + '</b> 项年度目标' +
-    ((fd || fg) ? ' <a href="javascript:;" onclick="setF(\'pdept\',\'\');setF(\'pgoal\',\'\')">清除筛选</a>' : '') + '</span></div>';
+    ((fd || fg || gcat || gmkt) ? ' <a href="javascript:;" onclick="setF(\'pdept\',\'\');setF(\'pgoal\',\'\');setF(\'gcat\',\'\');setF(\'gmkt\',\'\')">清除筛选</a>' : '') + '</span></div>';
 
   h += '<div class="kpis">' +
     kpi('年度计划目标', fmt(planN, 0), (fd || '全所') + (fg ? ' · ' + fg : ''), '', '项') +
@@ -1101,31 +1215,40 @@ function pgProgress() {
   ], ach, { sort: 'rate', desc: false, onRow: function (r) { drillGoals(r.goal + (fd ? ' · ' + fd : ''), r.rows, 'KPI分组：' + r.group); } }),
     (fd || fg ? '已按筛选条件过滤' : '完成率 = 实际完成 ÷ 年度计划数'));
 
-  var gRows = G.slice().sort(function (a, b) { return (a.planLast || '9') < (b.planLast || '9') ? -1 : 1; }).slice(0, 80)
+  var gsort = S.f.gsort === 'prio' ? 'prio' : 'date';
+  var gRows = G.slice().sort(gantSort(gsort)).slice(0, 80)
     .map(function (g) {
-      return { label: g.code + ' ' + g.goal, plan: g.planLast, fin: done(g) ? g.fin : null,
+      return { label: (gsort === 'prio' && prioOfCode(g.code) != null ? '#' + prioOfCode(g.code) + ' ' : '') +
+                 g.code + ' ' + g.goal, plan: g.planLast, fin: done(g) ? g.fin : null,
                ontime: g.ontime, overdue: !done(g) && dueBy(g), onClick: function () { projModal(g.code); } };
     });
   h += '<div class="sec"><h3>项目进度甘特<span class="sp"></span>' +
+    ['date', 'prio'].map(function (x) {
+      return '<span class="chip' + (gsort === x ? ' on' : '') + '" onclick="setF(\'gsort\',\'' + x + '\')">' + ({ date: '按计划完成日', prio: '按优先度' })[x] + '</span>';
+    }).join('') + '<span style="display:inline-block;width:10px"></span>' +
     ['month', 'quarter', 'year'].map(function (x) {
       return '<span class="chip' + (gran === x ? ' on' : '') + '" onclick="setF(\'gran\',\'' + x + '\')">' + ({ month: '月度', quarter: '季度', year: '年度' })[x] + '</span>';
     }).join('') + '</h3><div class="bd">' + chGantt(gRows, gran) +
-    '<div class="sm muted" style="margin-top:6px">跟随上方筛选，按计划完成日排序，最多 80 项</div></div></div>';
+    '<div class="sm muted" style="margin-top:6px">跟随上方筛选，' +
+    (gsort === 'prio' ? '按立项管理部的优先度排序（没有名次的排最后）' : '按计划完成日排序') +
+    '，最多 80 项' + (G.length > 80 ? '（当前筛选出 ' + G.length + ' 项，未画出的在下方清单里）' : '') +
+    '</div></div></div>';
 
   var lagRows = lag.map(function (g) {
     var days = null;
     if (g.planLast) { var end = done(g) ? new Date(g.fin) : asOfEnd(); days = Math.round((end - new Date(g.planLast)) / 864e5); }
-    return { code: g.code, name: g.name, goal: g.goal, dept: g.dept, owner: g.owner, planLast: g.planLast,
-             fin: done(g) ? g.fin : '', st: done(g) ? '滞后完成' : '滞后', days: days, _g: g };
+    return withCtx({ code: g.code, name: g.name, goal: g.goal, dept: g.dept, owner: g.owner, planLast: g.planLast,
+             fin: done(g) ? g.fin : '', st: done(g) ? '滞后完成' : '滞后', days: days, _g: g }, g.code);
   });
   h += sec('滞后清单（' + lagRows.length + ' 项）', tbl('lag', [
+    PRIO_COL,
     { k: 'code', t: '项目代码' }, { k: 'name', t: '项目名称', r: function (r) { return '<span class="el">' + esc(r.name) + '</span>'; } },
     { k: 'goal', t: '年度目标' }, { k: 'dept', t: '科室' }, { k: 'owner', t: '负责人' },
     { k: 'planLast', t: '计划完成', cls: 'ctr' },
     { k: 'fin', t: '实际完成', cls: 'ctr', r: function (r) { return r.fin || '<span class="muted">未完成</span>'; } },
     { k: 'st', t: '状态', cls: 'ctr', r: function (r) { return stTag(r.st); } },
     { k: 'days', t: '滞后天数', cls: 'num', r: function (r) { return r.days == null ? '—' : '<b style="color:' + (r.days > 60 ? '#d9534f' : r.days > 30 ? '#e8a33d' : '#6b7c8f') + '">' + r.days + '</b>'; } }
-  ], lagRows, { sort: 'days', onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editGoal(r._g); } }));
+  ].concat(DEV_COLS), lagRows, { sort: 'days', onRow: function (r) { projModal(r.code); }, onEdit: function (r) { editGoal(r._g); } }));
 
   h += aiBox('progress', function () { return aiProgress({ G: G, finN: fin.length, onN: on.length, planN: planN }, ach, lagRows, rate, onRate, lagRate); });
   return h;
@@ -1135,8 +1258,10 @@ function pgProgress() {
 function pgCost() {
   var M = D.meta, P = visProjects();
   var big = S.f.big || '', sub = S.f.sub || '', cdept = S.f.cdept || '';
+  var pcat = S.f.pcat || '', pmkt = S.f.pmkt || '';
   var rows = P.filter(function (p) {
-    return (!big || p.big === big) && (!sub || p.sub === sub) && (!cdept || (p.dept || '').indexOf(cdept) >= 0);
+    return (!big || p.big === big) && (!sub || p.sub === sub) && (!cdept || (p.dept || '').indexOf(cdept) >= 0) &&
+      prioHit(p, pcat ? [pcat] : [], pmkt ? [pmkt] : []);
   });
   var totB = sum(rows, function (p) { return p.totB; }), totS = sum(rows, function (p) { return p.totS; });
   var yUse = M.yearBudget ? M.spendAll / M.yearBudget * 100 : 0;
@@ -1152,8 +1277,12 @@ function pgCost() {
     ['制剂', '原料药'].map(function (b) { return '<option' + (big === b ? ' selected' : '') + '>' + b + '</option>'; }).join('') + '</select></label>' +
     '<label>子类 <select onchange="setF(\'sub\',this.value)"><option value="">全部子类</option>' +
     D.meta.subtypes['制剂'].concat(D.meta.subtypes['原料药']).map(function (x) { return '<option' + (sub === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></label>' +
+    '<label>排序类别 <select onchange="setF(\'pcat\',this.value)"><option value="">全部类别</option>' +
+    PRIO_CATS.map(function (c) { return '<option' + (pcat === c ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select></label>' +
+    '<label>申报市场 <select onchange="setF(\'pmkt\',this.value)"><option value="">全部市场</option>' +
+    MKTS.map(function (m) { return '<option' + (pmkt === m ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></label>' +
     '<span class="rs muted">筛选出 <b>' + rows.length + '</b> 个项目' +
-    ((big || sub || cdept) ? ' <a href="javascript:;" onclick="setF(\'big\',\'\');setF(\'sub\',\'\');setF(\'cdept\',\'\')">清除筛选</a>' : '') + '</span></div>';
+    ((big || sub || cdept || pcat || pmkt) ? ' <a href="javascript:;" onclick="setF(\'big\',\'\');setF(\'sub\',\'\');setF(\'cdept\',\'\');setF(\'pcat\',\'\');setF(\'pmkt\',\'\')">清除筛选</a>' : '') + '</span></div>';
 
   h += '<div class="kpis">' +
     (isAll() ? kpi('年度总预算', fmt(M.yearBudget), '其中机动 ' + fmt(M.otherBudget) + ' 万元', '', '万元') : '') +
@@ -1178,6 +1307,7 @@ function pgCost() {
   }
 
   h += sec('项目成本明细（' + rows.length + ' 个项目）', tbl('cost', [
+    PRIO_COL,
     { k: 'code', t: '项目代码' }, { k: 'name', t: '项目名称', r: function (r) { return '<span class="el">' + esc(r.name) + '</span>'; } },
     { k: 'dept', t: '牵头科室' }, { k: 'big', t: '大类', cls: 'ctr' },
     { k: 'sub', t: '子类', cls: 'ctr', r: function (r) { return r.sub || todoSpan(r.code, '待定'); } },
@@ -1349,8 +1479,10 @@ function personDrill(r) {
 /* ============ 5. 问题闭环 ============ */
 function pgIssues() {
   var I = visIssues(), cat = S.f.cat || '', st = S.f.ist || '', idept = S.f.idept || '';
+  var iyear = S.f.iyear || '', imonth = S.f.imonth || '';
   var rows = I.filter(function (r) {
-    return (!cat || r.cat === cat) && (!st || r.status === st) && (!idept || (r.respDept || '').indexOf(idept) >= 0);
+    return (!cat || r.cat === cat) && (!st || r.status === st) && (!idept || (r.respDept || '').indexOf(idept) >= 0) &&
+      (!iyear || yearOf(r.raiseYm) === iyear) && (!imonth || monthOf(r.raiseYm) === imonth);
   });
   var closed = I.filter(function (r) { return r.status === '已闭环'; });
   var cur = ym(S.asOf);
@@ -1376,8 +1508,13 @@ function pgIssues() {
     ['进行中', '已闭环'].map(function (x) { return '<option' + (st === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></label>' +
     '<label>责任部门 <select onchange="setF(\'idept\',this.value)"><option value="">全部部门</option>' +
     respDepts.map(function (x) { return '<option' + (idept === x ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select></label>' +
+    '<label>提出年 <select onchange="setF(\'iyear\',this.value)"><option value="">全部年份</option>' +
+    issueYears(I).map(function (y) { return '<option' + (iyear === y ? ' selected' : '') + '>' + y + '</option>'; }).join('') + '</select></label>' +
+    '<label>提出月 <select onchange="setF(\'imonth\',this.value)"><option value="">全部月份</option>' +
+    ISSUE_MONTHS.map(function (m) { return '<option' + (imonth === m ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></label>' +
     (canEdit() ? '<button class="btn" onclick="newIssue()">+ 新增问题</button>' : '') +
-    '<span class="rs muted">筛选出 <b>' + rows.length + '</b> 条</span></div>';
+    '<span class="rs muted">筛选出 <b>' + rows.length + '</b> 条' +
+    ((cat || st || idept || iyear || imonth) ? ' <a href="javascript:;" onclick="setF(\'cat\',\'\');setF(\'ist\',\'\');setF(\'idept\',\'\');setF(\'iyear\',\'\');setF(\'imonth\',\'\')">清除筛选</a>' : '') + '</span></div>';
 
   h += '<div class="grid2">' +
     sec('问题类别分布', chHBar(Object.keys(cats).map(function (c) {
@@ -1865,17 +2002,25 @@ function parseCSV(t) {
   return rows.filter(function (r) { return r.some(function (x) { return String(x).trim(); }); });
 }
 var IMPMAP = {
-  '项目主数据底单': { key: 'projects', id: 'code', m: { '项目代码': 'code', '项目名称': 'name', '项目大类': 'big', '项目子类': 'sub', '牵头科室': 'dept', '负责人': 'owner', '绩效满分(年度目标分)': 'pw', '立项总预算(万元)': 'totB', '项目累计支出(万元)': 'totS', '年度预算(万元)': 'yrB', '年度支出(万元)': 'yrS', '工艺人员': 'tech', '质量人员': 'qa', '药理人员': 'pharm', '项目阶段': 'stage', '申报市场(推断)': 'mkt', '规格(推断)': 'spec', '项目启动时间': 'start', '立项总工期(月)': 'dur', '批量': 'batch', '生产车间': 'shop' } },
+  '项目主数据底单': { key: 'projects', id: 'code', m: { '项目代码': 'code', '项目名称': 'name', '项目大类': 'big', '项目子类': 'sub', '牵头科室': 'dept', '负责人': 'owner', '绩效满分(年度目标分)': 'pw', '立项总预算(万元)': 'totB', '项目累计支出(万元)': 'totS', '年度预算(万元)': 'yrB', '年度支出(万元)': 'yrS', '工艺人员': 'tech', '质量人员': 'qa', '药理人员': 'pharm', '项目阶段': 'stage', '申报市场(推断)': 'mkt', '规格(推断)': 'spec', '项目启动时间': 'start', '立项总工期(月)': 'dur', '批量': 'batch', '生产车间': 'shop', '优先度排序': 'prio', '优先度原文': 'prioRaw', '排序类别': 'prioCat', '中国市场排序': 'prioCN', '中国市场排序原文': 'prioCNRaw' } },
   '年度目标明细底单': { key: 'goals', m: { '项目代码': 'code', '项目名称': 'name', '项目大类': 'big', '项目子类': 'sub', '年度目标': 'goal', '源表目标值': 'srcGoal', '计划完成(最早)': 'planFirst', '计划完成(最晚)': 'planLast', '实际完成': 'fin', '是否按期完成': 'ontime', '状态': 'status', '是否纳入年度KPI': 'inKpi', 'KPI分组': 'group', '牵头科室': 'dept', '责任人': 'owner' } },
   '进度计划底单': { key: 'tasks', m: { '项目代码': 'code', '里程碑(1-6)': 'ms', '工作内容': 'work', '责任人': 'owner', '原计划完成': 'plan', '最新计划完成': 'latest', '完成时间/完成情况': 'fin', '是否按期完成': 'ontime', '状态': 'status', '推迟原因': 'reason' } },
+  /* 关键节点：项目详情弹窗里那条时间轴 + 节点表的数据源。列序就是网格里的列序，也是导出表头。
+     精度、状态原文、PPT 原文三列在弹窗里不显示，但必须留在这儿——IMPMAP 同时是导出列表，
+     漏一列就是「导出即可回导」这条不成立：导出来没有，回导回去就被清空了。 */
+  '关键节点底单': { key: 'nodes', m: { '项目代码': 'code', '节点序号': 'seq', '关键节点': 'node', '计划开始': 'st', '计划开始精度': 'stp', '计划完成': 'en', '计划完成精度': 'enp', '状态': 'status', '状态原文': 'statusRaw', '节点预算(万元)': 'bud', '节点累计支出(万元)': 'spend', '责任人': 'owner', '指导人': 'mentor', '起止时间(PPT原文)': 'raw' } },
   '成本底单': { key: 'cost', m: { '项目代码': 'code', '立项总预算(万元)': 'totB', '项目累计支出至6月(万元)': 'totS', '年度预算(万元)': 'yrB', '年度累计支出至6月(万元)': 'yrS' } },
   '科室编制底单': { key: 'depts', m: { '科室': 'dept', '主任': 'director', '总人数': 'n' } },
   '人员名册底单': { key: 'people', m: { '工号': 'no', '姓名': 'name', '所属科室': 'dept', '岗位/职级(选填)': 'pos' } },
+  /* 偏离分析与纠偏措施：《年度计划偏离分析及纠编措施落实进度表》两个 sheet 合成一行。
+     粒度是**项目级**，跟进度计划（里程碑级）、年度目标（目标级）都不是一回事，
+     所以单开一张，不往那两张上挂。 */
+  '纠偏措施底单': { key: 'deviation', m: { '项目代码': 'code', '延迟时间': 'delay', '延迟原因': 'reason', '原因大类': 'cause', '研发措施': 'rdAct', '内江基地措施': 'njAct', '可沉淀/推广事项': 'promote', '优化责任部门': 'actDept', '责任人': 'actOwner', '预计完成时间': 'actDue', '预计完成时间(原文)': 'actDueRaw', '进度详情': 'actProg', '完成进度%': 'actPct' } },
   '问题闭环底单': { key: 'issues', m: { '问题类别': 'cat', '问题处理优先级': 'prio', '项目代码': 'code', '问题描述': 'desc', '责任部门': 'respDept', '责任人': 'resp', '提出月(YYYY-MM)': 'raiseYm', '目标闭环月(YYYY-MM)': 'targetYm', '完成进度%': 'prog', '状态': 'status', '进度详情': 'detail' } },
   '风险预警底单': { key: 'risks', m: { '风险类型(建议)': 'type', '项目代码': 'code', '风险描述(源自进度状态原文)': 'desc', '责任人': 'owner', '等级': 'level', '发生概率%': 'prob', '影响程度': 'impact', '处置状态': 'status', '关联年度目标': 'goal', '牵头科室': 'dept' } },
   '月度累计支出底单': { key: 'monthly', m: { '项目代码': 'code', '月份(YYYY-MM)': 'ym', '年度累计支出(万元)': 'cum', '项目累计支出(万元)': 'tcum' } }
 };
-var NUMF = { pw: 1, totB: 1, totS: 1, yrB: 1, yrS: 1, prog: 1, prob: 1, impact: 1, n: 1, ms: 1, dur: 1, cum: 1, tcum: 1 };
+var NUMF = { pw: 1, totB: 1, totS: 1, yrB: 1, yrS: 1, prog: 1, prob: 1, impact: 1, n: 1, ms: 1, dur: 1, cum: 1, tcum: 1, seq: 1, bud: 1, spend: 1, prio: 1, prioCN: 1, actPct: 1 };
 var LISTF = { tech: 1, qa: 1, pharm: 1, team: 1 };
 function normHdr(x) { return String(x == null ? '' : x).replace(/^﻿/, '').replace(/\s+/g, '').trim(); }
 /* 用「可导入表头」把任意行集合转成 CSV —— 保证导出即可回导 */
@@ -2138,6 +2283,8 @@ function pgData() {
   var M = D.meta;
   var sheets = [
     ['项目主数据底单', D.projects.length], ['进度计划底单', D.tasks.length],
+    ['关键节点底单', (D.nodes || []).length],
+    ['纠偏措施底单', (D.deviation || []).length],
     ['年度目标明细底单', D.goals.length], ['成本底单', D.cost.length],
     ['科室编制底单', D.depts.length], ['人员名册底单', D.people.length],
     ['问题闭环底单', D.issues.length], ['风险预警底单', D.risks.length],
