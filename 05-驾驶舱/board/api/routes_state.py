@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import logging
@@ -20,12 +22,15 @@ from auth.permissions import (
     PERM_DIRECT,
     PERM_EXPORT_MONTHLY,
     PERM_EDIT_EXPORT,
+    SCOPE_ALL,
 )
 from data.datasets import (
     DATASET_NAMES,
     DATASETS_BY_NAME,
-    EDITABLE_FIELDS,
     META_DATASET,
+    ROLE_LOCKED_FIELDS,
+    ROLE_LOCKED_REASON,
+    editable_fields_for,
     patch_errors,
     row_key_for,
 )
@@ -90,6 +95,21 @@ class DatasetRows(BaseModel):
     base_token: str | None = Field(default=None, alias="baseToken", max_length=64)
 
 
+class XlsxUpload(BaseModel):
+    """一份待解析的 .xlsx。内容按 base64 走 JSON，不用 multipart。
+
+    走 multipart 要装 python-multipart，为一个接口加一条部署依赖不划算；
+    这份文件是人手填的月度表，十几到几百 KB，base64 撑得住。
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    filename: str = Field(default="", max_length=255)
+    # base64 比原文大 1/3，按原文 6MB 留口子。
+    content_b64: str = Field(alias="contentB64", min_length=1, max_length=8_000_000)
+    sheet: str | None = Field(default=None, max_length=64)
+
+
 class FileArchive(BaseModel):
     """一次导出的留档请求。"""
 
@@ -126,16 +146,27 @@ def _writable(principal, grant) -> dict:
     }
 
 
-def _check_fields(dataset: str, patch: dict | None, creating: bool = False) -> None:
+def _check_fields(dataset: str, patch: dict | None, creating: bool = False,
+                  with_locked: bool = True) -> None:
     """只接受该底单的表单真的会写的字段。
 
     不设白名单就等于开放任意写：实测可以塞进不存在的字段名、把 totB 写成字符串、
     甚至改掉 projects 的 code —— 而 code 是 row_key 的来源，改了覆盖层就和底单行对不上，
     这条编辑下次加载直接消失。dept 更要命，它决定谁能看见这条记录。
+
+    ``with_locked`` 是按角色开的那几列（项目优先度），由调用方传 ``grant.can_edit_priority``。
+    不传就是放行——这个默认值只给不涉及锁定列的调用方省事，业务路径必须显式传。
     """
     if not patch:
         return
-    allowed = EDITABLE_FIELDS.get(dataset, frozenset())
+    # 先单独挡按角色锁的那几列。混进下面的「不接受这些字段」里报的话，人看到的是
+    # 「底单 projects 不接受 prio」——而它明明是这张底单的列，只是不该由你来改。
+    if not with_locked:
+        locked = set(patch) & ROLE_LOCKED_FIELDS.get(dataset, frozenset())
+        if locked:
+            raise HTTPException(status_code=403, detail=ROLE_LOCKED_REASON.get(
+                dataset, f"底单 {dataset} 的这几列只有管理员能改。"))
+    allowed = editable_fields_for(dataset, with_locked=with_locked)
     if creating:
         # 主键在建行时必须能写（新项目的 code 就是它的 row_key），建完才锁死。
         allowed = allowed | set(DATASETS_BY_NAME[dataset].key_fields)
@@ -166,10 +197,15 @@ def _check_code_visible(dataset: str, code, scope: dict) -> None:
     """问题 / 风险的 ``code`` 是「这条记录挂在哪个项目」的**引用**，表单里可改——
     可以留空（全所级事项，与 V6 的 fCode() 语义一致），但不能指向看不见的项目。
 
-    projects / goals 的 ``code`` 是它们自己的**主键**，不是引用，跳过这条校验：
-    新建项目时它本来就还不在任何人的可见集合里。
+    只有 projects 跳过这条校验：它的 ``code`` 就是这一行自己的身份，新建项目时
+    它本来就还不在任何人的可见集合里，拿可见集合去卡等于谁也建不了。
+
+    goals / nodes / monthly 的 ``code`` 是复合主键的一半，但它指的仍然是**一个已经
+    存在的项目**，该卡。原来这里写的是 ``"code" in key_fields``，把这三张表一并
+    放行了——科室主任可以给别的科室的项目挂一个关键节点或年度目标，读侧的隔离
+    在写侧漏了个口子。判定改成「code 是不是唯一的主键字段」。
     """
-    if "code" in DATASETS_BY_NAME[dataset].key_fields:
+    if DATASETS_BY_NAME[dataset].key_fields == ("code",):
         return
     text = str(code or "").strip()
     if text and text not in scope["codes"]:
@@ -184,7 +220,7 @@ def save_edits(request: Request, body: RowEditBatch):
     for change in body.changes:
         _check_dataset(change.dataset, editable_only=True)
         _check_row_visible(change.dataset, change.row_key, scope)
-        _check_fields(change.dataset, change.patch)
+        _check_fields(change.dataset, change.patch, with_locked=grant.can_edit_priority)
         if change.patch and "code" in change.patch:
             _check_code_visible(change.dataset, change.patch["code"], scope)
     changes = [
@@ -238,7 +274,8 @@ def create_row(request: Request, body: NewRow):
     """新增一行底单（V6 的新增问题、批示转问题）。"""
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _check_dataset(body.dataset, editable_only=True)
-    _check_fields(body.dataset, body.payload, creating=True)
+    _check_fields(body.dataset, body.payload, creating=True,
+                  with_locked=grant.can_edit_priority)
     # 新增行还没有 row_key 可校验，能卡的是它挂在哪个项目上。
     _check_code_visible(body.dataset, body.payload.get("code"), _writable(principal, grant))
     dataset = DATASETS_BY_NAME[body.dataset]
@@ -247,7 +284,19 @@ def create_row(request: Request, body: NewRow):
     if row_key.startswith("#"):
         row_key = f"new-{uuid.uuid4().hex[:16]}"
     try:
-        engine.append_dataset_row(body.dataset, row_key, body.payload, actor=principal.user_id)
+        # 走 create_dataset_row 而不是 append_dataset_row：后者是裸 INSERT，撞唯一键
+        # 只能兜成「请稍后重试」。这条路原本只有问题（主键是 new-<uuid>，永不撞）走，
+        # 现在关键节点和年度目标的主键是**人填的**（项目代码|节点序号 / 项目代码|源表目标值），
+        # 重号是常事，必须报成「已经有这一行了」。
+        # 它还顺带解决另一件事：唯一键不看 deleted_at，删掉 IF145|3 之后再建同一个，
+        # 裸 INSERT 会永久撞键——这个序号就此不可用。create_dataset_row 会把它复活。
+        engine.create_dataset_row(body.dataset, row_key, body.payload,
+                                  actor=principal.user_id, actor_name=grant.display_name)
+    except engine.DuplicateRowKey as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{row_key} 这一行已经存在了，换一个再试（同一个项目下的序号不能重复）。",
+        ) from exc
     except Exception as exc:
         LOGGER.error("board_row_create_failed error_type=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="新增失败，请稍后重试。") from exc
@@ -257,7 +306,10 @@ def create_row(request: Request, body: NewRow):
 
 # 只有「能新增的」才谈得上删除：问题与风险是人在页面上建出来的，
 # 项目与年度目标来自整表导入，要去掉就重新导一份底单。
-DELETABLE_DATASETS = ("issues", "risks")
+# nodes 跟着「弹窗里能新增关键节点」一起加进来：能建不能删，误加的那一行就永远挂在
+# 项目的时间轴上，只能靠改节点名遮盖——这正是 issues / risks 当初开删除的理由，
+# 见下面 delete_row 的说明。其余底单的行来自整表导入，要去掉请重新导入。
+DELETABLE_DATASETS = ("issues", "risks", "nodes")
 
 
 @router.delete("/api/rows/{dataset}/{row_key}")
@@ -365,12 +417,97 @@ def refresh_project_spend(actor: str) -> dict:
     return {"year": outcome["year"], "projects": written, "meta": outcome["meta"], **report}
 
 
+def _same_locked_value(incoming, stored) -> bool:
+    """CSV 走一圈回来，空格子是 ''、库里是 None，这两者算同一个值。"""
+    if incoming in (None, "") and stored in (None, ""):
+        return True
+    return incoming == stored
+
+
+def _check_locked_fields_unchanged(dataset: str, prepared: list[tuple[str, dict]]) -> None:
+    """整表导入**不过** ``_check_fields``，按角色锁的列必须在这儿再挡一次。
+
+    2026-09-22 复查发现的洞：``PUT /api/datasets/{name}`` 是整行原样写入，只看
+    「编辑/导出」这一位（库里 41 个人有）。界面上没有 projects 的整表导入按钮
+    （``IMPORTABLE`` 只开了 monthly），但接口是敞开的，直接发一个请求就能绕过列权限
+    把优先度改掉。
+
+    做法是**逐行比对**而不是整次拒绝：非管理员照常「导出 → 改别的列 → 回导」，
+    导出的优先度原样带回来，比对一致就放行；真动了才拦，并指出是哪几行哪几列。
+
+    文件里**没有**这一列同样算改动——整表替换是先删后插，缺列的那次导入会把全表的
+    优先度一起抹掉，而且不报错。
+    """
+    locked = ROLE_LOCKED_FIELDS.get(dataset) or frozenset()
+    if not locked:
+        return
+    stored = dict(engine.fetch_dataset_rows_with_keys([dataset]).get(dataset, []))
+    changed: list[str] = []
+    for row_key, row in prepared:
+        before = stored.get(row_key) or {}
+        for field in sorted(locked):
+            if not _same_locked_value(row.get(field), before.get(field)):
+                changed.append(f"{row_key} 的 {field}")
+                if len(changed) >= 6:
+                    break
+        if len(changed) >= 6:
+            break
+    if changed:
+        raise HTTPException(
+            status_code=403,
+            detail=(ROLE_LOCKED_REASON.get(dataset, f"底单 {dataset} 的这几列只有管理员能改。") +
+                    f"这份文件改动了：{'、'.join(changed)}（可能还有更多）。"
+                    "如果你没打算改它，多半是文件里缺了这几列——整表导入会把缺的列清空。"),
+        )
+
+
+@router.post("/api/import/xlsx")
+def parse_xlsx(request: Request, body: XlsxUpload):
+    """.xlsx → CSV 文本，交回前端走它原来那条导入管线。
+
+    为什么绕服务端一圈：浏览器自己解不了 xlsx，要么引一个前端库，要么在这儿转。
+    转完回前端而不是直接落库，是为了**不另开一条导入路径**——表头匹配、底单类型
+    判错的拦截、老格式（累计数当月投入）的拦截、按主键合并、留档，全在那条路上，
+    另写一份等于把那些教训再踩一遍。
+    """
+    require_permission(request, PERM_EDIT_EXPORT)
+    try:
+        blob = base64.b64decode(body.content_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="文件内容传坏了，请重新选一次。") from exc
+    try:
+        text, sheet = spreadsheet.xlsx_to_csv(blob, body.sheet)
+    except spreadsheet.NotASpreadsheet as exc:
+        # 这条最可能的成因是本机的加密软件（深信服 DLP）把文件加密了。
+        # 报「表头不匹配」会把人往「选错底单类型」上引，真正的原因一个字都不提。
+        raise HTTPException(
+            status_code=422,
+            detail=(f"{exc} 如果这个文件在 Excel 里打得开，多半是本机的加密软件"
+                    "（DLP）加密了它：另存一份到桌面，或者先另存为 CSV 再导。"),
+        ) from exc
+    try:
+        spreadsheet.check_size(text)
+    except spreadsheet.ContentTooLarge as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"csv": text, "sheet": sheet, "rows": text.count("\n")}
+
+
 @router.put("/api/datasets/{name}")
 def replace_dataset(request: Request, name: str, body: DatasetRows):
     """整表导入：调用方明确要求替换整张底单，覆盖是预期行为。"""
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _check_dataset(name)
     dataset = DATASETS_BY_NAME[name]
+    # 整表导入是「先删后插」。发起人只看得见自己范围内的行，浏览器推上来的也只有那些——
+    # 落库等于把看不见的那些一起删了，不报错、不留痕，只有等别人发现自己的填报没了。
+    # 按项目范围过滤的底单一律要求「查看全部项目」；不过滤的（科室编制、人员名册）不受限。
+    if dataset.scoped and grant.scope != SCOPE_ALL:
+        raise HTTPException(
+            status_code=403,
+            detail=(f"整表导入会用这份文件替换整张「{name}」底单，而你只看得到其中一部分行——"
+                    "导进去会把看不到的那些删掉。整表导入需要「查看全部项目」权限；"
+                    "只改自己范围内的行，请在底单详情页里逐行改。"),
+        )
     prepared: list[tuple[str, dict]] = []
     seen: dict[str, int] = {}
     for index, row in enumerate(body.rows):
@@ -384,6 +521,8 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
         else:
             seen[key] = 0
         prepared.append((key, row))
+    if not grant.can_edit_priority:
+        _check_locked_fields_unchanged(name, prepared)
     # 整表导入不可逆：先把覆盖前的全量行留一份快照，否则误导入就没有回退路径。
     try:
         previous = [row for _key, row in engine.fetch_dataset_rows_with_keys().get(name, [])]

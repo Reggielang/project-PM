@@ -2,6 +2,8 @@
 """HTTP 行为：未登录、无权限、已授权三条路径。"""
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -281,6 +283,45 @@ def test_board_page_ships_row_versions_next_to_row_keys(client, monkeypatch):
     html = client.get("/").text
     assert '"rowVersions"' in html, "__BRIDGE__ 里必须带行版本号"
     assert '"projects":[4]' in html, "版本号要与 rowKeys 同序原样下发"
+
+
+def _bridge_of(html):
+    """把页面里的 window.__BRIDGE__ 解出来。
+
+    不能直接在整页 HTML 里找 `"prio"`：同一份 __BRIDGE__ 里还带着 fieldRules，
+    优先度的**校验规则**是所有人都要下发的（前端据此当场标错），它里面就有这个词。
+    按子串断言会永远为真，用例绿着、列权限其实没生效。
+    """
+    at = html.index("window.__BRIDGE__=") + len("window.__BRIDGE__=")
+    depth = 0
+    for i in range(at, len(html)):
+        if html[i] == "{":
+            depth += 1
+        elif html[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return json.loads(html[at:i + 1])
+    raise AssertionError("页面里的 __BRIDGE__ 没有配平的大括号")
+
+
+@pytest.mark.parametrize("board_role, listed", [
+    ("项目管理员(PMO)", True), ("Admin", True),
+    ("项目负责人", False), ("科室主任", False), ("所长", False), ("董事长", False),
+])
+def test_priority_columns_are_only_shipped_to_those_who_may_change_them(
+        client, monkeypatch, board_role, listed):
+    """网格照着下发的 editableFields 决定哪几列可改（bridge-grid 的 col.ro）。
+
+    不该改的人拿不到这几列，格子自然是灰的——前端一行判断都不用写。
+    写侧另有 _check_fields 把同一刀再落一遍：只靠不下发是假防护，接口敞着。
+    """
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant(board_role, board_role)}))
+    _use_board_payload(monkeypatch)
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    columns = _bridge_of(client.get("/").text)["editableFields"]["projects"]
+    assert ("prio" in columns) is listed, board_role + " 拿到的列不对：" + str(columns)
+    # 普通列一个都不能被裁掉——裁白名单最容易裁多。
+    assert "name" in columns, "别的列谁都照改：" + str(columns)
 
 
 def test_default_month_takes_the_latest_month_in_the_monthly_ledger():

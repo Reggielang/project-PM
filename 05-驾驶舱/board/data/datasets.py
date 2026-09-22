@@ -30,6 +30,8 @@ EDITABLE_FIELDS: dict[str, frozenset[str]] = {
         "start", "dur", "totB", "totS", "yrB", "yrS", "pw", "cat", "src",
         "tech", "qa", "pharm",
         "team", "teamN", "totR", "yrBelong",
+        # 优先度五列在白名单里，但另外还要过一道**角色**关，见 ROLE_LOCKED_FIELDS。
+        "prio", "prioCat", "prioRaw", "prioCN", "prioCNRaw",
     }),
     "goals": frozenset({"planLast", "fin", "status", "ontime"}),
     "issues": frozenset({
@@ -37,10 +39,17 @@ EDITABLE_FIELDS: dict[str, frozenset[str]] = {
         "raiseYm", "targetYm", "prog", "status", "detail",
     }),
     "risks": frozenset({"type", "code", "owner", "level", "prob", "impact", "status", "desc"}),
-    # 下面四张是网格编辑（底单详情页）才开的，字段取 IMPMAP 里那张表的导入列。
+    # 下面五张是网格编辑（底单详情页）才开的，字段取 IMPMAP 里那张表的导入列。
     # tasks 的 code 是「这条计划属于哪个项目」的引用，可改，同样要校验挂靠范围。
     "tasks": frozenset({
         "code", "ms", "work", "owner", "plan", "latest", "fin", "ontime", "status", "reason",
+    }),
+    # nodes 的 code + seq 是主键，不在这里——挪一个节点的序号等于换一行，要插队就新建。
+    # raw / statusRaw 是《研发项目关键节点进度计划表》的原文，留着可改：源表本身就会
+    # 改口径，锁死的话只能眼看着它和上面几列对不上，没有任何补救入口。
+    "nodes": frozenset({
+        "node", "st", "stp", "en", "enp", "status", "statusRaw",
+        "bud", "spend", "owner", "mentor", "raw",
     }),
     # monthly 的 code + ym 是主键，不在这里——改了这两个等于换一行，要新增就建新行。
     # amt 是「本月投入」，改它必须跟着重算项目支出，见 routes_state.save_edits。
@@ -48,7 +57,52 @@ EDITABLE_FIELDS: dict[str, frozenset[str]] = {
     "people": frozenset({"no", "name", "dept", "pos"}),
     # depts 的 dept 是主键，同上。
     "depts": frozenset({"director", "n"}),
+    # 偏离分析与纠偏措施。一个项目一行（code 是主键，不可改）。
+    # 它和 tasks / goals 不是一个粒度：那两张是里程碑级、目标级，这张是**项目级**的
+    # 「今年为什么偏了、怎么纠、纠到哪一步了」，来源是《年度计划偏离分析及纠编措施
+    # 落实进度表》的两个 sheet 合成一行。
+    "deviation": frozenset({
+        "delay", "reason", "cause",
+        "rdAct", "njAct", "promote", "actDept", "actOwner",
+        "actDue", "actDueRaw", "actProg", "actPct",
+    }),
 }
+
+
+# 在 EDITABLE_FIELDS 里、但还要另过一道**角色**关的列。
+#
+# 这是本系统第一个按列的权限。现有模型里「能改哪些行」由 routes_state._writable 按
+# 可见范围算，「能改哪些列」是 EDITABLE_FIELDS 这张全局表——没有「这个人能改这几列」
+# 这一层。优先度需要它：那是立项管理部按季度发布的正式排序，谁都能改的话，
+# 一来项目负责人能把自己排到第一，二来下次发布跑一遍导入就把手改的静默盖掉。
+#
+# 实现方式是**裁白名单**而不是加一道判断：editable_fields_for() 按角色算出这个人
+# 真正能写的列，服务端拿它校验、也拿它下发给网格。网格本来就是照着下发的这份
+# 决定哪几列变灰的（bridge-grid.js 的 col.ro），所以前端一行不用改。
+#
+# 注意：整表导入（PUT /api/datasets）不过 _check_fields，得单独堵，
+# 见 routes_state._check_locked_fields_unchanged。
+ROLE_LOCKED_FIELDS: dict[str, frozenset[str]] = {
+    "projects": frozenset({"prio", "prioCat", "prioRaw", "prioCN", "prioCNRaw"}),
+}
+
+# 被挡下来时给人看的理由。跟字段表放一起：拒绝的理由和拒绝的规则分在两个文件里，
+# 改了规则忘了改话术，用户看到的就是一句对不上的解释。
+ROLE_LOCKED_REASON: dict[str, str] = {
+    "projects": "项目优先度由立项管理部按季度发布，只有管理员 / PMO 能改。",
+}
+
+
+def editable_fields_for(dataset: str, *, with_locked: bool) -> frozenset[str]:
+    """这个人在这张底单上真正能写的列。
+
+    ``with_locked`` 由调用方按角色给（``grant.can_edit_priority``）。这里不 import auth——
+    data 层不认识权限模型，认识了就成了双向依赖。
+    """
+    allowed = EDITABLE_FIELDS.get(dataset, frozenset())
+    if with_locked:
+        return allowed
+    return allowed - ROLE_LOCKED_FIELDS.get(dataset, frozenset())
 
 
 # 字段值的**格式**约束。上面的白名单管「能不能写这个字段」，这里管「值长什么样」。
@@ -81,6 +135,19 @@ _STAGES = ("待启动", "实验室研究", "已备案", "非临床批", "临床"
            "申报资料撰写及稳定性考察", "技术转移阶段", "发补阶段", "待获批", "已获批")
 _GOAL_STATUS = ("进行中", "已完成", "滞后", "滞后完成", "已取消")
 _ONTIME = ("按期", "逾期", "无计划日期")
+# 关键节点的状态自成一套，和年度目标那套不通用（它有「计划中」「未启动」，没有「滞后」）。
+# 值域取自看板画时间轴用的 NODE_COL 配色表（static/board.html）——那张表定义了哪些状态
+# 有颜色，落进来一个表外的值，时间轴上那一条就是无色的，界面上看不出是数据错了。
+# 库里实测 6 种（已完成 103 / 未启动 78 / 进行中 67 / 计划中 9 / 待启动 5 / 暂停 1），
+# 「未完成」只在配色表里有、还没有人用过，一并锁进来。
+_NODE_STATUS = ("待启动", "未启动", "计划中", "进行中", "已完成", "未完成", "暂停")
+# 优先度的排序类别：《化学药物研究所研发优先顺序表》里四张表，去掉制剂/原料药这一维
+# （它已经在 projects.big 上了），剩下的就是这两档。源表第 3、4 张叫「研发阶段」，
+# 这里用「在研」——旁边已经有个 projects.stage 叫「项目阶段」，两个「阶段」摆在
+# 同一排筛选条上分不清谁是谁。
+_PRIO_CATS = ("（待）已申报", "在研")
+# 计划开始 / 完成的日期精度：源表里写到月的那些，日期是补出来的月末，不是真的那一天。
+_DATE_PREC = ("月", "日")
 
 ENUM_RULES: dict[str, dict] = {
     "projects.big": {"values": ("制剂", "原料药")},
@@ -108,6 +175,10 @@ ENUM_RULES: dict[str, dict] = {
                               "人员效率不佳", "进度滞后", "合规审查缺陷整改")},
     "risks.level": {"values": ("高", "中", "低")},
     "risks.status": {"values": ("未处置", "处置中", "已处置")},
+    "projects.prioCat": {"values": _PRIO_CATS},
+    "nodes.status": {"values": _NODE_STATUS},
+    "nodes.stp": {"values": _DATE_PREC},
+    "nodes.enp": {"values": _DATE_PREC},
 }
 
 FIELD_RULES: dict[str, dict] = {
@@ -126,6 +197,23 @@ FIELD_RULES: dict[str, dict] = {
     "totS": {"kind": "num", "min": -10_000_000, "max": 10_000_000},
     "yrS": {"kind": "num", "min": -10_000_000, "max": 10_000_000},
     "totR": {"kind": "num", "min": -100_000, "max": 100_000},
+    # 节点序号是 row_key 的一半（code|seq），必须是整数：库里 265 行存的是 1.0 这种浮点，
+    # 迁移时统一成 int——不统一的话，新增一行填 1 得到 'X|1'、老行是 'X|1.0'，
+    # 同一个节点会变成两行，而且两行都建得出来。min 从 1 起：row_key_for 用的是
+    # `str(值 or "")`，seq=0 会被当成空值退化成按行序号生成主键。
+    "nodes.seq": {"kind": "int", "min": 1, "max": 999},
+    # 优先度名次。源表四张表各自从 1 排起，最长那张 23 行；留到 999 是给以后加项目的余量。
+    # 只收整数：名次要能排序，收了 "1（暂缓）" 这种就排不了了——那类写法进 prioRaw。
+    "prio": {"kind": "int", "min": 1, "max": 999},
+    "prioCN": {"kind": "int", "min": 1, "max": 99},
+    # 纠偏措施的完成进度。源表那一列是 0–1 的小数（0 / 0.1 / 0.2 / 0.3 / 0.6 / 1），
+    # 导入时 ×100 存成 0–100，跟问题闭环的 prog 同一个口径——两个口径摆在同一张
+    # 项目详情里，人得先想一下「这个 0.3 是 30% 还是 0.3%」。
+    "actPct": {"kind": "num", "min": 0, "max": 100},
+    # 节点预算 / 节点累计支出，万元。实测预算 12.9–14832.9、支出 0–2810.15。
+    # 支出留负数：和 totS / yrS 同口径，冲销做得出来。
+    "bud": {"kind": "num", "min": 0, "max": 100_000},
+    "spend": {"kind": "num", "min": -100_000, "max": 100_000},
     # —— 日期 YYYY-MM-DD ——
     # tasks 的 plan / latest / fin 实测 134 行全是标准日期，没有「延至三季度」这类文字。
     "planFirst": {"kind": "date"},
@@ -134,6 +222,16 @@ FIELD_RULES: dict[str, dict] = {
     "start": {"kind": "date"},
     "plan": {"kind": "date"},
     "latest": {"kind": "date"},
+    # 关键节点的计划开始 / 计划完成。实测 265 行里非空的全是标准日期，没有文字写法；
+    # 源表写到月的那些已经在装载时补成了月末，精度记在 stp / enp 上。
+    # 用带前缀的键：st / en 是两个字母的通名，将来别的底单再出现一个同名字段，
+    # 不带前缀就会被这条日期规则误伤。
+    "nodes.st": {"kind": "date"},
+    "nodes.en": {"kind": "date"},
+    # 纠偏措施的预计完成时间。源表一列里混着三种写法：2026.09.30、
+    # 2026-08-31 00:00:00（真 datetime）、「已完成」「持续进行」（文字）。
+    # 认得出的归一成日期存这里，认不出的原样进 actDueRaw——不猜一个日子。
+    "actDue": {"kind": "date"},
     # —— 月份 YYYY-MM ——
     "ym": {"kind": "month"},
     "raiseYm": {"kind": "month"},
@@ -148,6 +246,13 @@ FIELD_RULES: dict[str, dict] = {
     "detail": {"kind": "text", "max": _TEXT_LONG},
     "work": {"kind": "text", "max": _TEXT_LONG},
     "reason": {"kind": "text", "max": _TEXT_LONG},
+    # 纠偏的那几段长文。源表实测最长 443 字（研发措施），留到 2000 跟别的长文一个口径。
+    # 原因大类不锁值域：18 种写法里有「车间排产、滤芯堵塞」这种把两件事写在一起的，
+    # 锁了以后每加一种就要改代码，跟 projects.cat、issues.respDept 同一个判断。
+    "rdAct": {"kind": "text", "max": _TEXT_LONG},
+    "njAct": {"kind": "text", "max": _TEXT_LONG},
+    "promote": {"kind": "text", "max": _TEXT_LONG},
+    "actProg": {"kind": "text", "max": _TEXT_LONG},
 }
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -256,7 +361,13 @@ DATASETS: tuple[Dataset, ...] = (
     Dataset("people", (), False),
     Dataset("issues", (), True),
     Dataset("risks", (), True),
-    Dataset("nodes", (), True),
+    # 一个项目一个关键节点一行。原来按行序号生成主键（#0…#264），在弹窗里插一个节点
+    # 就把它后面每一行的身份都往后挪一位——改的是 A 行，写进去的是 B 行。
+    # 迁移脚本：scripts/migrate_node_keys.py。
+    Dataset("nodes", ("code", "seq"), True),
+    # 一个项目一行的偏离分析与纠偏措施。主键就是项目代码：源表两个 sheet 都是
+    # 按项目组织的，一个项目不会有第二条纠偏记录。
+    Dataset("deviation", ("code",), True),
     Dataset("directives", (), False),
     # 一个项目一个月一行；按行序号生成主键的话，导入顺序一变，同一行就换了身份。
     Dataset("monthly", ("code", "ym"), True),
@@ -267,11 +378,26 @@ DATASET_NAMES = tuple(item.name for item in DATASETS)
 SCOPED_DATASETS = frozenset(item.name for item in DATASETS if item.scoped)
 
 
+def _key_part(value) -> str:
+    """把一个主键字段渲染成字符串。
+
+    整数值的浮点要按整数渲染：``1`` 和 ``1.0`` 在 JSON 里是两个值，``str()`` 出来是
+    ``'1'`` 和 ``'1.0'``，拼成主键就是两行——而它们说的是同一条记录。
+    这条路真的走得到：装载时从 Excel 读出来的节点序号是 ``1.0``，浏览器发上来的是
+    ``1``（JS 里 1 和 1.0 是同一个数，``JSON.stringify`` 写出来就是 ``1``），
+    两边各建一行，页面上是两条一模一样的节点，谁也覆盖不了谁。
+    ``field_error`` 拦不住这个：它的 int 规则判的是 ``float(v) != int(v)``，1.0 过得去。
+    """
+    if isinstance(value, float) and not isinstance(value, bool) and value == int(value):
+        return str(int(value))
+    return str(value or "").strip()
+
+
 def row_key_for(dataset: Dataset, row: dict, index: int) -> str:
     """生成稳定的行主键；缺少主键字段时退回行序号，保持导入顺序。"""
     if not dataset.key_fields:
         return f"#{index}"
-    parts = [str(row.get(field) or "").strip() for field in dataset.key_fields]
+    parts = [_key_part(row.get(field)) for field in dataset.key_fields]
     if not any(parts):
         return f"#{index}"
     return "|".join(parts)

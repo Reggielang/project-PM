@@ -14,11 +14,11 @@ from data.visibility import (
 from db import engine
 
 
-# 前四张是 V6 的行编辑（EDITS 的四个分组）；后四张是底单详情页的网格编辑。
+# 前四张是 V6 的行编辑（EDITS 的四个分组）；后六张是底单详情页的网格编辑。
 # 这个元组同时决定 rowKeys / rowVersions 下发哪几张表，以及写侧允许改哪几张——
 # routes_state 的 _check_dataset(editable_only=True) 认的就是它。
 EDITABLE_DATASETS = ("projects", "goals", "issues", "risks",
-                     "tasks", "monthly", "people", "depts")
+                     "tasks", "monthly", "people", "depts", "nodes", "deviation")
 
 
 def build_board_payload(scope: str, department: str | None, person: str | None) -> dict[str, Any]:

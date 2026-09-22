@@ -67,6 +67,15 @@ LOG_VIEWER_ROLES = frozenset({"Admin", "项目管理员(PMO)"})
 # 存的是**看板角色名**（ROLE_TO_BOARD_ROLE 的值），宜搭里叫 PMO、看板里叫「项目管理员(PMO)」。
 PROJECT_ADMIN_ROLES = frozenset({"Admin", "项目管理员(PMO)"})
 
+# 能改项目优先度的角色。优先度是**立项管理部按季度正式发布**的排序，不是研发填报项。
+# 开给所有有「编辑/导出」的人，等于任何一个项目负责人都能把自己的项目改成第 1 名；
+# 而且下一次发布跑一遍导入脚本，手改的会被静默覆盖——「改了看着生效、过几天自己变回去」
+# 是最难查的一类。所以锁到角色上，跟删项目、看系统日志同一个口径。
+#
+# 成员跟 PROJECT_ADMIN_ROLES 眼下一样，但**不复用**它：那一个管的是「能不能删项目」，
+# 合成一个之后，改「谁能删项目」会顺手改掉「谁能改优先度」，两件毫不相干的事。
+PRIORITY_ADMIN_ROLES = frozenset({"Admin", "项目管理员(PMO)"})
+
 SCOPE_ALL = "all"
 SCOPE_DEPT = "dept"
 SCOPE_OWN = "own"
@@ -114,6 +123,16 @@ class BoardGrant:
     def can_admin_projects(self) -> bool:
         """能不能删项目。级联软删，按**角色**判，见 PROJECT_ADMIN_ROLES。"""
         return self.board_role in PROJECT_ADMIN_ROLES
+
+    @property
+    def can_edit_priority(self) -> bool:
+        """能不能改项目优先度那几列。按**角色**判，见 PRIORITY_ADMIN_ROLES。
+
+        这是本系统里第一个**按列**的权限。现有模型（``_writable``）管的是「能改哪些行」，
+        列的白名单是全局一份；这一位把白名单按角色裁一刀，服务端下发给网格的
+        ``editableFields`` 里就没有这几列，格子自动变灰。
+        """
+        return self.board_role in PRIORITY_ADMIN_ROLES
 
     @property
     def can_direct(self) -> bool:

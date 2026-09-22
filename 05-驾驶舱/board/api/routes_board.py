@@ -28,7 +28,13 @@ from auth.permissions import (
 from auth.session import Principal, auth_enabled
 from api.routes_state import DELETABLE_DATASETS, SHARED_DIRECTIVES
 from data.board_html import read_static, render_board
-from data.datasets import EDITABLE_FIELDS, FIELD_RULES
+from data.datasets import (
+    EDITABLE_FIELDS,
+    FIELD_RULES,
+    ROLE_LOCKED_FIELDS,
+    ROLE_LOCKED_REASON,
+    editable_fields_for,
+)
 from data import projects as project_rules
 from data.payload import build_board_payload, build_merged_board_data
 from db import engine
@@ -193,7 +199,18 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         "datasetTokens": payload["datasetTokens"],
         # 每张底单允许写哪些字段。网格页据此决定哪几列可改——列表由服务端给，
         # 前端再抄一份的话，两边迟早对不上：用户改了半天才被 422 顶回来。
-        "editableFields": {name: sorted(fields) for name, fields in EDITABLE_FIELDS.items()},
+        #
+        # 按登录人算，不是发一份全局的：项目优先度那几列只有管理员 / PMO 能改
+        # （ROLE_LOCKED_FIELDS）。别人拿到的这份里没有它们，网格照着 col.ro 自己就把
+        # 格子涂灰了，前端一行不用改。写侧另有 _check_fields 把同一刀再落一遍——
+        # 不能只靠不下发，接口是敞开的。
+        "editableFields": {name: sorted(editable_fields_for(name, with_locked=grant.can_edit_priority))
+                           for name in EDITABLE_FIELDS},
+        # 被角色锁掉的列，网格页拿它在「灰底列不可改」那句说明里点出原因。
+        # 只是话术，规则仍然只有服务端一份（ROLE_LOCKED_FIELDS）——前端再抄一份判断，
+        # 改了规则忘了改这边，用户看到的就是一句对不上的解释。能改的人拿到的是空的。
+        "roleLockedNote": ({} if grant.can_edit_priority else
+                           {name: ROLE_LOCKED_REASON.get(name, "") for name in ROLE_LOCKED_FIELDS}),
         "deletableDatasets": list(DELETABLE_DATASETS),
         # 新增一行时表单该出哪几个字段。projects 走的是专用接口 /api/projects，
         # 它只认 CREATE_FIELDS 六项（多送一个字段直接 422，不静默丢弃），
