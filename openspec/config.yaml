@@ -1,0 +1,56 @@
+schema: spec-driven
+
+context: |
+  项目：药物研究院「项目管理驾驶舱」。V6 单机版看板的服务端化改造——
+  钉钉登录、宜搭管权限、MySQL 管底单、单容器部署。
+
+  技术栈：FastAPI + MySQL + 原生 JS 桥接层（不改看板页面源码，外挂接管其本地持久化）+
+  Docker 单容器。测试：pytest（服务端）+ node 跑 tests/bridge.test.js（桥接层）。
+
+  代码在 05-驾驶舱/board/。文档在 openspec/references/ 下按内容类型分：
+  requirements/（需求与 URS）、design/（历史设计文档）、history/（任务清单与版本迭代日志）。
+  README.md 在仓库根，是运维手册（本地运行、测试、部署、装载、误导入回退）。
+
+  口径来源优先级，冲突时按此裁定：
+  05-驾驶舱/board/tests/ 的用例 > 代码 > README.md > openspec/references/design/。
+  design/ 下写的是当时的方案，不是现在的事实，已确认多处与现状脱节。
+
+  约定：
+  - 文档与 spec 一律中文。
+  - 「底单」指 board_dataset_rows 里按 dataset 区分的业务表；「台账」指 board_km_* 关键指标表。
+    两者分开注册，台账不进首屏。
+  - 数据隔离必须在服务端做完，前端过滤只是显示层。
+  - 凡能从行算出的汇总一律现算，不读存量快照。
+  - 本机有深信服 DLP 透明加密：node 进程写的 .md/.json/.js 在 Git Bash 下读到的是密文，
+    且 grep 静默返回空。读写 openspec CLI 产物一律走 Python。
+
+# Project context (optional)
+# This is shown to AI when creating artifacts.
+# Add your tech stack, conventions, style guides, domain knowledge, etc.
+# Example:
+#   context: |
+#     Tech stack: TypeScript, React, Node.js
+#     We use conventional commits
+#     Domain: e-commerce platform
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always include a "Non-goals" section
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

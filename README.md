@@ -5,6 +5,32 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 
 本文件在仓库根目录；下表及正文里的 `board/...` 一律相对 `05-驾驶舱/`。
 
+## 行为契约看 spec，本文件看怎么用
+
+系统「必须做到什么」以 [`openspec/specs/`](openspec/specs/) 下的 16 份 spec 为准，
+它们是可校验的 Requirement / Scenario，改行为要先改 spec。
+本文件保留 spec 不承载的部分：**为什么这么做**、实测数据、字段与接口清单、以及运维操作。
+两边冲突时以 spec 为准。
+
+| spec | 对应本文章节 |
+|---|---|
+| [`auth/dingtalk-sso`](openspec/specs/auth/dingtalk-sso/spec.md) | 钉钉身份如何对上宜搭里的人 |
+| [`auth/permissions`](openspec/specs/auth/permissions/spec.md) | 宜搭权限表与钉钉身份 |
+| [`auth/field-level-access`](openspec/specs/auth/field-level-access/spec.md) | 支出两列置灰 |
+| [`board/visibility`](openspec/specs/board/visibility/spec.md) | 不挂项目号的那几张表也要收口；展示的数字一律现算 |
+| [`board/payload`](openspec/specs/board/payload/spec.md) | 截止月跟着导入的数据走 |
+| [`board/bridge`](openspec/specs/board/bridge/spec.md) | 桥接层怎么工作；后台重绘不能踩正开着的弹窗 |
+| [`board/grid`](openspec/specs/board/grid/spec.md) | 删除一行 |
+| [`datasets/registry`](openspec/specs/datasets/registry/spec.md) | 数据库表 |
+| [`datasets/row-edit`](openspec/specs/datasets/row-edit/spec.md) | 一条记录只有一个当前值；并发：行版本号 |
+| [`datasets/import`](openspec/specs/datasets/import/spec.md) | 导入怎么落库 |
+| [`datasets/rollback`](openspec/specs/datasets/rollback/spec.md) | 装载底单；误导入之后怎么回退 |
+| [`projects/lifecycle`](openspec/specs/projects/lifecycle/spec.md) | 新增与删除项目 |
+| [`projects/derived-fields`](openspec/specs/projects/derived-fields/spec.md) | 月度支出：每月导当月投入，服务端加和 |
+| [`projects/priority`](openspec/specs/projects/priority/spec.md) | 见 `openspec/references/history/版本迭代.md` 的 2026-09-22 批次 |
+| [`km-ledger`](openspec/specs/km-ledger/spec.md) | 关键指标台账（V8） |
+| [`ai/insight`](openspec/specs/ai/insight/spec.md) | AI：两条互不干扰的路 |
+
 ## 目录
 
 | 路径 | 说明 |
@@ -337,7 +363,7 @@ localStorage 键与接口的对应：
 
 ### 新增与删除项目
 
-入口在**数据中心页**的「项目主数据管理」一节（桥接层包住 `pgData()` 追加），
+入口在**底单详情页的网格**里（原先单挂在数据中心页的「项目主数据管理」一节，已并入网格），
 权限位是**导入 / 导出底单**，没有这个权限位连这一节都不渲染。
 
 选这个权限位不是因为它更严，而是因为**这个能力本来就在它手里**：导入走的是「按主键增改」，
@@ -406,8 +432,8 @@ localStorage 键与接口的对应：
 
 **「撤销本项目修改」按钮已摘掉**。它紧挨着「保存」，字面像是撤销刚才那一次改动，
 实际是 `delete EDITS.projects[code]` —— 把该项目**历史上所有**编辑一次清光再整页重载，
-而且没有二次确认。年度目标弹窗的「撤销本条修改」保留（那一颗的作用域就是当前这一条目标，
-名副其实）。摘法：`bridge-ui.js` 的 `DROP_BUTTONS` 登记按钮文字，在 `modal()` 出口按文字摘掉——
+而且没有二次确认。年度目标弹窗的「撤销本条修改」**后来也一并摘掉**了——表单系统里没有
+「退回我的全部修改」这个动作。摘法：`bridge-ui.js` 的 `DROP_BUTTONS` 登记按钮文字，在 `modal()` 出口按文字摘掉——
 看板这些按钮既没 id 也没类名，`onclick` 又是每次都变的 `fire('rNNN')`。
 有用例盯着这些文字在 `board.html` 里还存不存在，换新版副本时会先红。
 
@@ -630,7 +656,7 @@ ai- + sha256(模型名 + 页签 + 截止月 + scope + 科室 + 本人)[:32]
 要点段不是我另写的取数逻辑：面板本来就带一个 `gen()` 参数（看板传的是规则引擎结论的
 生成函数），桥接层在 `aiBox()` 里顺手把它跑一遍留下结果，去掉标签转成纯文本当数据段，
 同时留作兜底展示。所以**模型看到的数字和用户在面板上看到的数字是同一份**，
-筛选条件一变两边一起变，也不存在两处取数逻辑对不上的问题。数据段限 4000 字符，超了截断并注明。
+筛选条件一变两边一起变，也不存在两处取数逻辑对不上的问题。数据段限 8000 字符（服务端上限），超了按行截断并注明。
 
 几条输出约束是踩出来的，不是凑数：
 
@@ -904,7 +930,11 @@ CSV→xlsx 转换失败只记日志、不影响原文留档——原文才是可
 
 ## 装载底单
 
-看板 HTML 自带一份内置数据，首次部署时把它灌进 MySQL：
+首次部署时把一份完整的底单模板灌进 MySQL。
+
+> 看板 HTML 里原来自带的那份内置数据**已于 2026-09-18 清空**，现在模板要用
+> `restore_snapshot.py` 导出的快照。模板里没有种子时脚本会直接报错并指路，不会写半套。
+> 装载还有一道守卫：模板里某张表是空的而库里有行，在写第一张表之前就整体中止。
 
 ```bash
 cd board
