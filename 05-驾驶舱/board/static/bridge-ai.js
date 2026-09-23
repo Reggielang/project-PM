@@ -108,9 +108,13 @@
     return project.cr;
   }
 
-  function pick(fn, fallback) {
+  /* 按项目范围过滤的底单一律走看板的可见范围函数，**取不到就给空**，绝不回退到原始数组。
+     回退等于「函数没加载出来时把全所数据塞进 prompt」——2026-09-22 实测到这条：
+     新加的纠偏 / 进度计划 / 关键节点三段还没配可见范围函数时，科室主任的对话上下文里
+     出现了别的科室的项目号。少给数据是遗漏，多给是越权，两者不对等。 */
+  function pick(fn) {
     try {
-      return (typeof window[fn] === 'function' ? window[fn]() : fallback) || [];
+      return (typeof window[fn] === 'function' ? window[fn]() : null) || [];
     } catch (error) {
       return [];
     }
@@ -119,24 +123,57 @@
   function detailLines(key) {
     var D = window.D || {}, S = window.S || {};
     if (key === 'issues') {
-      return ['项目号|类别|优先级|责任人|责任科室|状态|目标闭环月|问题描述'].concat(
-        pick('visIssues', D.issues).map(function (r) {
+      /* 提出月必须给：页面上能按年/月筛，模型看不到这一列就答不了「9 月提出的问题」。 */
+      return ['项目号|类别|优先级|责任人|责任科室|状态|提出月|目标闭环月|完成进度%|问题描述'].concat(
+        pick('visIssues').map(function (r) {
           return [r.code || '全所', r.cat || '-', r.prio || '-', r.resp || '-', r.respDept || '-',
-            r.status || '未闭环', r.targetYm || '-', clip(r.desc, 45)].join('|');
+            r.status || '未闭环', r.raiseYm || '-', r.targetYm || '-', num(r.prog, 0),
+            clip(r.desc, 45)].join('|');
+        }));
+    }
+    if (key === 'nodes') {
+      /* 关键节点：2026-09 起是一张正式底单，265 行覆盖 38 个项目。
+         它比年度目标细一级，「这个项目卡在哪一步」只有这里答得了。 */
+      return ['项目号|序号|关键节点|计划开始|计划完成|状态|节点预算|节点累计支出'].concat(
+        pick('visNodes').map(function (n) {
+          return [n.code, n.seq, clip(n.node, 24), n.st || '-', n.en || '-', n.status || '-',
+            num(n.bud, 1), num(n.spend, 1)].join('|');
+        }));
+    }
+    if (key === 'deviation') {
+      /* 纠偏措施：一个项目一行，「今年为什么偏了、怎么纠、纠到哪一步」。
+         措施正文几百字，这里只给到能点名的程度，细节让模型去问。 */
+      return ['项目号|延迟时间|原因大类|优化责任部门|措施责任人|预计完成|落实进度%|落实情况'].concat(
+        pick('visDeviation').map(function (d) {
+          return [d.code, d.delay || '-', d.cause || '-', d.actDept || '-', d.actOwner || '-',
+            d.actDue || d.actDueRaw || '-', num(d.actPct, 0), clip(d.actProg, 40)].join('|');
+        }));
+    }
+    if (key === 'tasks') {
+      /* 进度计划：里程碑级，134 行。年度目标只说「获批」，这里说的是「第几项发补、
+         原计划哪天、推迟原因是什么」——追责到具体动作要靠它。 */
+      return ['项目号|里程碑|工作内容|责任人|原计划完成|最新计划完成|完成时间|是否按期|状态|推迟原因'].concat(
+        pick('visTasks').map(function (t) {
+          return [t.code, t.ms || '-', clip(t.work, 24), t.owner || '-', t.plan || '-',
+            t.latest || '-', t.fin || '-', t.ontime || '-', t.status || '-',
+            clip(t.reason, 30)].join('|');
         }));
     }
     if (key === 'risk') {
       return ['项目号|风险类型|等级|概率%|影响|责任人|科室|处置状态|说明'].concat(
-        pick('visRisks', D.risks).map(function (r) {
+        pick('visRisks').map(function (r) {
           return [r.code || '—', r.type || '-', r.level || '-', num(r.prob, 0), num(r.impact, 0),
             r.owner || '-', r.dept || '-', r.status || '未处理', clip(r.desc, 30)].join('|');
         }));
     }
     if (key === 'goals') {
       /* 只给对话抽屉用；六个分析面板没有「年度目标」这一页。 */
-      return ['项目号|项目名称|科室|负责人|年度目标|计划完成日|实际完成日|是否按期|状态|计入考核'].concat(
-        pick('visGoals', D.goals).map(function (g) {
-          return [g.code, g.name || '-', g.dept || '-', g.owner || '-', g.goal || '-',
+      return ['项目号|项目名称|优先度|科室|负责人|年度目标|计划完成日|实际完成日|是否按期|状态|计入考核'].concat(
+        pick('visGoals').map(function (g) {
+          /* 优先度在项目主数据上，按项目号现取——年度目标行上没有这一列。 */
+          var p = (typeof window.projOf === 'function' && window.projOf(g.code)) || {};
+          return [g.code, g.name || '-', p.prio == null ? '未排序' : p.prio,
+            g.dept || '-', g.owner || '-', g.goal || '-',
             g.planLast || '-', g.fin || '-', g.ontime || '-', g.status || '-', g.inKpi || '-'].join('|');
         }));
     }
@@ -154,11 +191,14 @@
         return [x.name, x.dept || '-', x.pos || '-', x.inEff ? '是' : '否'].join('|');
       }));
     }
-    return ['项目号|项目名称|科室|负责人|阶段|目标完成率%|立项预算使用率%|年度预算使用率%'].concat(
-      pick('visProjects', D.projects).map(function (p) {
+    /* 优先度、排序类别、大类子类、申报市场是 2026-09 补进主数据的。不给的话，
+       「先看哪几个项目」「制剂里哪些超支」这类问题模型只能凭项目号猜。 */
+    return ['项目号|项目名称|科室|负责人|阶段|优先度|排序类别|大类|子类|申报市场|目标完成率%|立项预算使用率%|年度预算使用率%'].concat(
+      pick('visProjects').map(function (p) {
         var yr = (p.yrB && p.yrS != null) ? num(p.yrS / p.yrB * 100, 1) : '-';
         return [p.code, p.name || '-', p.dept || '未定', p.owner || '未定', p.stage || '未定',
-          num(liveCr(p), 1), num(p.totR, 1), yr].join('|');
+          p.prio == null ? '未排序' : p.prio, p.prioCat || '-', p.big || '-', p.sub || '-',
+          p.mkt || '-', num(liveCr(p), 1), num(p.totR, 1), yr].join('|');
       }));
   }
 
@@ -411,18 +451,23 @@
 
   var CHAT_CONTEXT_LIMIT = 58000;    // 服务端 MAX_CONTEXT_CHARS = 60000，留点余量
   var CHAT_HISTORY_TURNS = 10;       // 服务端上限 12 条，这里按「轮」算，一轮两条
+  /* 顺序 = 给额度的优先顺序：额度不够时后面的段会被整段跳过，所以把「问得最多的」
+     放前面。项目主数据 + 年度目标是骨架，纠偏和关键节点回答「为什么偏、卡在哪一步」。 */
   var CHAT_SECTIONS = [
-    { key: 'cost', title: '项目主数据（含预算使用率）' },
+    { key: 'cost', title: '项目主数据（含优先度、类型、申报市场、预算使用率）' },
     { key: 'goals', title: '年度目标' },
     { key: 'issues', title: '问题闭环' },
+    { key: 'deviation', title: '偏离分析与纠偏措施' },
+    { key: 'tasks', title: '进度计划（里程碑级）' },
+    { key: 'nodes', title: '关键节点' },
     { key: 'risk', title: '风险预警' },
     { key: 'staff', title: '科室编制与人员名册' }
   ];
   var CHAT_EXAMPLES = [
+    '优先度前十的项目里，哪几个进度滞后了',
     '哪些项目立项预算超支了？分别超了多少',
-    '现在最该督办的三件事是什么',
-    '有哪些问题已经过了目标闭环月还没闭环',
-    '各科室的项目数和人数对不对得上'
+    '今年偏离计划的项目，纠偏措施落实到哪一步了',
+    '有哪些问题已经过了目标闭环月还没闭环'
   ];
 
   var chat = { open: false, controller: null, history: [], lastFocus: null };
@@ -856,6 +901,11 @@
   }
 
   PMB.aiBox = aiBox;
+  /* 测试接缝：模型看到的是什么，得能不调模型就断言。面板那条路要先跑一遍
+     「渲染 → 重新分析 → 读请求体」才看得到明细，对话那条路更绕；
+     而「关键节点有没有进 prompt」「八张表的顺序对不对」是该逐条守住的事。 */
+  PMB.detailLinesForTest = detailLines;
+  PMB.chatSectionsForTest = CHAT_SECTIONS;
 
   PMB.init.applyAI = applyAI;
   PMB.init.buildChat = buildChat;

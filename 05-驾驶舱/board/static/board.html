@@ -273,6 +273,12 @@ function fCode(arr) { var m = visCodes(); return isAll() ? arr : arr.filter(func
 function visGoals() { return fCode(D.goals); }
 function visIssues() { return fCode(D.issues); }
 function visRisks() { return fCode(D.risks); }
+/* 服务端已按登录人的可见范围裁过一遍，这里再按页头选的科室 / 负责人裁一次——
+   和上面三个同一口径。AI 的明细段读的就是这几个函数，少一个就等于那张表
+   在「科室主任只看本科室」时会漏出别人的行。 */
+function visTasks() { return fCode(D.tasks || []); }
+function visNodes() { return fCode(D.nodes || []); }
+function visDeviation() { return fCode(D.deviation || []); }
 function projOf(code) { return D.projects.filter(function (p) { return p.code === code; })[0] || null; }
 
 /* ---- 项目优先度：立项管理部按季度发布的排序（scripts/load_priority.py 导入） ---- */
@@ -1821,7 +1827,19 @@ function aiProgress(f, ach, lag, rate, onRate, lagRate) {
   if (top.length) act.push('【督办】滞后集中在 ' + b(top.map(function (d) { return d + '(' + byDept[d] + '项)'; }).join('、')) + '，建议由所长按科室约谈并出具纠偏计划。');
   if (deep.length) act.push('【升级】' + b(deep.length + ' 项') + '滞后超 60 天（' + deep.slice(0, 3).map(function (r) { return r.code; }).join('、') + '），已非进度问题而是资源/技术卡点，建议升级为月例会决议并纳入问题闭环。');
   if (onRate < 80) act.push('【治本】滞后完成占比偏高，说明原始计划偏乐观。建议冻结「原计划完成」为基线，变更需 PMO 发起、所长批准。');
-  act.push('【细化】当前只到「年度目标」颗粒度，按 L2 的 68 个关键节点建任务级计划后，完成度会更平滑、卡点定位更准。');
+  /* 优先度和纠偏措施是 2026-09 进来的两块数据。滞后里混着「优先度第 3」和「没排序」，
+     不分开说，模型只会按滞后天数排，把该先救的项目埋在名单中间。 */
+  var hiLag = lag.filter(function (r) { var p = projOf(r.code); return p && p.prio != null && p.prio <= 10; });
+  if (hiLag.length) act.push('【排序】滞后项目里有 ' + b(hiLag.length + ' 个') + '属立项管理部优先度前十：' +
+    hiLag.slice(0, 5).map(function (r) { return r.code + '(#' + projOf(r.code).prio + ')'; }).join('、') +
+    '，资源冲突时优先保这几个。');
+  var devs = visDeviation();
+  var devSlow = devs.filter(function (d) { return (d.actPct || 0) < 50; });
+  if (devs.length) act.push('【纠偏】' + b(devs.length + ' 个项目') + '已做偏离分析，其中 ' +
+    devSlow.length + ' 个的纠偏措施落实不足一半：' +
+    devSlow.slice(0, 5).map(function (d) { return d.code + '(' + (d.cause || '未归类') + ')'; }).join('、') +
+    '，按原因大类归堆比逐项催更省力。');
+  act.push('【细化】当前只到「年度目标」颗粒度，按关键节点建任务级计划后，完成度会更平滑、卡点定位更准。');
   return out.join('') + li(act);
 }
 function aiCost(rows, over, high, yUse, yOver) {
@@ -1839,6 +1857,11 @@ function aiCost(rows, over, high, yUse, yOver) {
   if (isAll()) act.push('【年度】年度预算使用率 ' + b(pc(yUse)) + '，时间进度 ' + pc(expect) + '，' +
     (yUse > expect + 10 ? '支出偏快，关注四季度缺口' : yUse < expect - 15 ? '支出偏慢，警惕年底集中支付' : '节奏基本匹配') +
     '；机动预算 ' + fmt(D.meta.otherBudget) + ' 万元（占 ' + pc(D.meta.otherBudget / D.meta.yearBudget * 100) + '）建议明确分配规则。');
+  /* 超支要分优先级看：高优先度项目超支多半该追加预算，低优先度超支该先问要不要继续做。 */
+  var hiOver = over.filter(function (p) { return p.prio != null && p.prio <= 10; });
+  if (hiOver.length) act.push('【取舍】超支项目里 ' + b(hiOver.length + ' 个') + '属优先度前十（' +
+    hiOver.slice(0, 5).map(function (p) { return p.code + '(#' + p.prio + ')'; }).join('、') +
+    '），这几个倾向追加而非压缩；其余超支项目建议先复核是否仍要按原范围做下去。');
   var noB = rows.length - withB.length;
   if (noB > 0) act.push('【数据】' + b(noB + ' 个项目') + '无立项总预算，其使用率无法计算——补齐后覆盖面才完整。');
   return out.join('') + li(act);
@@ -1919,7 +1942,23 @@ function callLocalAI(prompt) {
 }
 function aiFacts() {
   var f = portfolio(), ach = achieveNow(), M = D.meta;
+  /* 优先度、纠偏措施、关键节点是 2026-09 新进来的三块数据。不写进口径摘要的话，
+     模型只能看到明细段里的行，说不出「覆盖了多少、还差多少」这种总量判断，
+     而管理者问的第一个问题往往就是这个。 */
+  var P = visProjects();
+  var ranked = P.filter(function (p) { return p.prio != null; });
+  var dev = visDeviation();
+  var devDone = dev.filter(function (d) { return d.actPct >= 100; });
+  var nodes = visNodes();
+  var nodeCodes = uniq(nodes.map(function (n) { return n.code; }));
   return ['【口径】截止月 ' + S.asOf + '；角色 ' + S.role + '；可见项目 ' + f.P.length + ' 个。',
+  '【优先度】立项管理部已排序 ' + ranked.length + ' 个项目（未排序 ' + (P.length - ranked.length) +
+    '）；按类别：' + PRIO_CATS.map(function (c) {
+      return c + ' ' + ranked.filter(function (p) { return p.prioCat === c; }).length;
+    }).join('、') + '。名次 1 最高。',
+  '【纠偏措施】' + dev.length + ' 个项目有偏离分析，措施已完成 ' + devDone.length +
+    ' 个；原因大类：' + uniq(dev.map(function (d) { return d.cause; }).filter(Boolean)).slice(0, 6).join('、') + '。',
+  '【关键节点】' + nodes.length + ' 个节点，覆盖 ' + nodeCodes.length + ' 个项目。',
   '【年度目标】计划 ' + f.planN + '，完成 ' + f.finN + '，按期 ' + f.onN + '。分类：' + ach.map(function (a) { return a.goal + ' ' + a.finN + '/' + a.planN; }).join('；') + '。',
   '【绩效】得分 ' + fmt(f.sc, 1) + ' / 满分 ' + fmt(f.pw, 1) + '。',
   '【成本】年度总预算 ' + fmt(M.yearBudget) + ' 万元（机动 ' + fmt(M.otherBudget) + '），已用 ' + fmt(M.spendAll) + ' 万元（全口径），使用率 ' + pc(M.spendAll / M.yearBudget * 100) + '。',
