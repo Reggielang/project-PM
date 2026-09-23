@@ -10,6 +10,11 @@ assets/*
 /_work/
 process_term_data/
 .vscode/
+# openspec 装出来的技能与命令。两个原因不跟踪：
+#   一是 openspec update 随时能重新生成，仓库里存一份没用；
+#   二是 DLP 透明加密下 git 读到的是密文（提交后是 Bin，不是文本），
+#      换台机器 clone 出来打不开，/opsx:* 会全部失效。
+.claude/
 
 # Python runtime artifacts
 __pycache__/
