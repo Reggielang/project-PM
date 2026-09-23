@@ -74,4 +74,4 @@
 - [x] 5.4 `git diff --stat <本 change 起点>..HEAD -- 05-驾驶舱/` 输出为空，确认代码零改动
 - [x] 5.5 执行 sync：把 16 份 delta spec 落到 `openspec/specs/`，`openspec list --specs` 列出 16 个 capability
 - [x] 5.6 用 Python 抽查 3 份主 spec，确认 `## Purpose` 已被带入、无 `TBD` 占位符残留
-- [ ] 5.7 归档本 change 到 `openspec/changes/archive/`，`openspec list` 中不再有在途 change
+- [x] 5.7 归档本 change 到 `openspec/changes/archive/`，`openspec list` 中不再有在途 change
