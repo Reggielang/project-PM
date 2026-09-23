@@ -657,14 +657,15 @@ def test_the_forms_own_fields_still_go_through(client, monkeypatch, fake_engine)
     """白名单收窄了就会把正常保存打挂，所以按各个表单真的会写的字段过一遍。"""
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.post("/api/edits", json={"changes": [
-        # saveProject()：PROJ_FIELDS 加上它自己重算的 team / teamN / totR / yrBelong
+        # saveProject()：PROJ_FIELDS 加上它自己重算的 team / teamN / yrBelong。
+        # 它也会算 totR，但那是现算指标、不在白名单里，桥接层提交前会剥掉。
         {"dataset": "projects", "rowKey": "P1", "patch": {
             "name": "蔗糖铁注射液", "big": "制剂", "sub": "复杂制剂", "dept": "化学研究一室",
             "owner": "张瑜1", "stage": "发补阶段", "mkt": "中国", "spec": "", "batch": "",
             "shop": "", "start": "", "dur": None, "totB": 1832.96, "totS": 2389.78,
             "yrB": 77.5, "yrS": 147.72, "pw": 3, "cat": "血液", "src": "欧洲客户",
             "tech": ["刘云龙"], "qa": ["刘丹"], "pharm": [],
-            "team": ["张瑜1", "刘云龙", "刘丹"], "teamN": 3, "totR": 130.4,
+            "team": ["张瑜1", "刘云龙", "刘丹"], "teamN": 3,
             "yrBelong": "项目年度预算"}},
         # saveGoal()
         {"dataset": "goals", "rowKey": "P1|获批", "patch": {
@@ -679,6 +680,32 @@ def test_the_forms_own_fields_still_go_through(client, monkeypatch, fake_engine)
     ]})
     assert response.status_code == 200, response.json()
     assert response.json()["saved"] == 4
+
+
+def test_the_budget_rate_cannot_be_written(client, monkeypatch, fake_engine):
+    """立项预算使用率写不进去。
+
+    它由 totS / totB 在每个读取点现算，库里那一列是死列。留在白名单里的代价很具体：
+    有人在网格里手填一个 60%，写得进库、读不出来——页面照样显示现算的 1141%，
+    而他以为自己改好了。写不进去才会立刻发现这格不归自己管。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "projects", "rowKey": "P1", "patch": {"totR": 60}},
+    ]})
+    assert response.status_code == 422, response.text
+    assert "totR" in response.text
+
+
+def test_the_budget_rate_taints_the_whole_batch(client, monkeypatch, fake_engine):
+    """混在一批合法改动里也不放行——半批写入比整批拒绝更难查。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "projects", "rowKey": "P1", "patch": {"name": "蔗糖铁注射液"}},
+        {"dataset": "projects", "rowKey": "P1", "patch": {"totR": 60}},
+    ]})
+    assert response.status_code == 422, response.text
+    assert not fake_engine.edits, "被拒了就一行都不能写"
 
 
 def test_an_issue_cannot_be_pinned_to_an_invisible_project(client, monkeypatch, fake_engine):
@@ -809,7 +836,8 @@ def test_monthly_import_writes_the_recomputed_spend_into_projects(client, monkey
     assert response.json()["spend"]["projects"] == 1
     dataset, updates, _actor = fake_engine.merged[0]
     assert dataset == "projects"
-    assert updates["LU172"] == {"yrS": 812.11, "totS": 1052.39, "totR": None}
+    # 立项预算使用率不在写回范围里——它由 totS / totB 现算，写回反而会留下过期值。
+    assert updates["LU172"] == {"yrS": 812.11, "totS": 1052.39}
 
 
 def test_importing_another_ledger_does_not_touch_project_spend(client, monkeypatch, fake_engine):

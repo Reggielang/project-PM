@@ -20,7 +20,6 @@ def test_year_spend_sums_the_months_of_that_year():
     assert out["updates"]["LU172"]["yrS"] == 812.11
     # 项目累计 = 上年结转 + 本年各月
     assert out["updates"]["LU172"]["totS"] == 1052.39
-    assert out["updates"]["LU172"]["totR"] == 56.4
 
 
 def test_previous_year_counts_into_the_running_total_but_not_this_year():
@@ -54,10 +53,30 @@ def test_missing_opening_balance_counts_as_zero():
     assert out["updates"]["A"]["totS"] == 5
 
 
-def test_project_without_budget_keeps_its_rate():
+def test_the_rate_is_not_part_of_the_write_back():
+    """立项预算使用率不在加和写回的范围里。
+
+    它是「累计支出 ÷ 立项总预算」，分母 totB 在可写白名单里、随时能被改。
+    加和写回它的话，改了分母不会触发重算，库里就留下一个和当前 totS/totB
+    对不上的数——而页面、导出、AI 明细段都照着那个数报。现在它在每个读取点现算。
+    """
+    projects = [{"code": "LU172", "pre": 240.28, "totB": 1867.58}]
+    out = spend.recompute(projects, [{"code": "LU172", "ym": "2026-08", "amt": 10.39}])
+    assert set(out["updates"]["LU172"]) == {"yrS", "totS"}
+    assert "totR" not in out["updates"]["LU172"]
+    assert spend.SPEND_FIELDS == ("yrS", "totS")
+
+
+def test_a_stale_rate_on_the_row_is_never_carried_forward():
+    """行上存着的旧比率不会被原样带回去。
+
+    改之前是 `rate = ... if budget else project.get("totR")`：没有立项总预算时
+    保留旧值，于是一个预算被清空的项目会永远顶着它当年算出来的比率。
+    """
     projects = [{"code": "A", "totB": None, "totR": 42}]
     out = spend.recompute(projects, [{"code": "A", "ym": "2026-08", "amt": 5}])
-    assert out["updates"]["A"]["totR"] == 42, "没有立项预算就算不出使用率，别写成 0"
+    assert "totR" not in out["updates"]["A"]
+    assert 42 not in out["updates"]["A"].values()
 
 
 def test_codes_with_no_project_are_reported():

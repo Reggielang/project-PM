@@ -487,7 +487,7 @@
     tagRowKeys();
     /* 载入时做过的那几道归一化得重做一遍：新数据是库里的原样，
        负责人还没从项目主数据同步过来，问题分类还没归一，科室还没排序。 */
-    ['normalizeIssueData', 'syncFromProjects', 'sortDepts'].forEach(function (name) {
+    ['liveBudgetRate', 'normalizeIssueData', 'syncFromProjects', 'sortDepts'].forEach(function (name) {
       var fn = PMB.init[name];
       if (fn) { try { fn(); } catch (e) { if (window.console) console.warn('[grid] ' + name, e); } }
     });

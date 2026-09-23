@@ -69,7 +69,8 @@ def test_a_clean_project_gets_the_derived_fields():
     # saveProject() 保存时会重算这几项，新建时不给出的话人员效率页会当成 0 人团队。
     assert row["team"] == ["杨琳"] and row["teamN"] == 1
     assert row["yrBelong"] == "其他预算(机动项目预算)"
-    assert row["totR"] is None
+    # 立项预算使用率是现算指标，新建行上不该有这一列——写个 None 进去只是多一列死数据。
+    assert "totR" not in row
 
 
 def test_required_fields_are_enforced():
