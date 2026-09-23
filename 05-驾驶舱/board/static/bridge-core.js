@@ -180,6 +180,27 @@
     if (index >= 0 && list && index < list.length) list[index] += 1;
   }
 
+  /* 现算出来的列不往服务端发。
+
+     saveProject() 会把它自己算的 totR 一起写进 EDITS，而 totR 已经不在服务端的可写
+     白名单里了——带上它整批编辑会被判未登记字段，422，项目详情弹窗的保存直接打挂，
+     而用户看到的只是「保存失败」。剥掉之后其余字段照常走。
+
+     只在提交这一步剥，不动 EDITS 本身：那是看板自己的结构，动它会牵出一串。 */
+  var DERIVED_ONLY_FIELDS = { projects: ['totR'] };
+
+  function stripDerived(name, patch) {
+    var drop = DERIVED_ONLY_FIELDS[name];
+    if (!drop || !patch || typeof patch !== 'object') return patch;
+    var out = null;
+    Object.keys(patch).forEach(function (key) {
+      if (drop.indexOf(key) >= 0) return;
+      if (!out) out = {};
+      out[key] = patch[key];
+    });
+    return out || {};
+  }
+
   function diffEdits(next) {
     /* 只提交发生变化的行；整表覆盖会让并发编辑互相抹掉对方的其它行。 */
     var changes = [];
@@ -193,13 +214,14 @@
         if (INDEXED[name]) {
           var index = Number(editKey);
           if (!(index < keys.length)) {
-            creations.push({ dataset: name, editKey: editKey, index: index, payload: after[editKey] });
+            creations.push({ dataset: name, editKey: editKey, index: index,
+              payload: stripDerived(name, after[editKey]) });
             return;
           }
-          changes.push({ dataset: name, rowKey: keys[index], patch: after[editKey],
+          changes.push({ dataset: name, rowKey: keys[index], patch: stripDerived(name, after[editKey]),
             version: versionOf(name, index) });
         } else {
-          changes.push({ dataset: name, rowKey: editKey, patch: after[editKey],
+          changes.push({ dataset: name, rowKey: editKey, patch: stripDerived(name, after[editKey]),
             version: versionOf(name, keys.indexOf(editKey)) });
         }
       });
@@ -455,9 +477,37 @@
   }
 
 
+  /* 立项预算使用率一律现算，不读库里那一列。
+
+     改之前它是存量列，有四个写入口、口径互不一致：项目详情弹窗保存会重算；导入月度
+     底单和项目增删会重算，但分母为空时**保留旧值**；网格逐格编辑不重算——而分母
+     totB 恰恰在可写白名单里；整表导入则是文件带什么是什么。同一行明细里，年度预算
+     使用率是现算的（yrS / yrB），只有它读存量，跟 projects.cr 当年那个毛病一样。
+
+     现算之后写入口归零：服务端不再产出它，白名单里也没有它了。页面四处读取点
+     （下钻表、详情弹窗、成本页 KPI、TOP15 图）与 AI 明细段读到的都是这里改写后的值，
+     所以不必逐处去包 board.html 里的函数——那几处有两个在写死的字符串里，
+     逐处包要动 cleanHTML 的正则，换新版看板副本时最容易静默失效。
+
+     分母缺失时置 null 而不是 0：看板对 null 显示「无预算」，对 0 会画一根 0% 的进度条，
+     「没预算」和「一分没花」在图上长得一模一样。 */
+  function liveBudgetRate() {
+    var rows = (window.D || {}).projects;
+    if (!Array.isArray(rows)) return;
+    rows.forEach(function (row) {
+      if (!row || typeof row !== 'object') return;
+      var budget = Number(row.totB);
+      var total = Number(row.totS);
+      var ok = row.totB != null && row.totB !== '' && budget &&
+        row.totS != null && row.totS !== '' && !isNaN(total);
+      row.totR = ok ? +(total / budget * 100).toFixed(1) : null;
+    });
+  }
+
   PMB.num = num;
   PMB.versionOf = versionOf;
   PMB.init.applyPermissions = applyPermissions;
+  PMB.init.liveBudgetRate = liveBudgetRate;
 
   /* 启动顺序照搬拆分前那张表，一个字没动——它是承重的：
      applyPermissions 要早于 km.js 的监听器，render 必须最后。
@@ -469,6 +519,10 @@
      网格页才能整页接管，不被日志清洗那一层挤进来。 */
   var INIT_ORDER = [
     'tagRowKeys',
+    /* liveBudgetRate 必须早于所有读 totR 的人：applyAI 的明细段、bridge-ui 的超支
+       筛选与 TOP15 图、以及最后那次 render()。它只改 D.projects 上的一列，
+       不动下标，所以排在 tagRowKeys 之后是安全的。 */
+    'liveBudgetRate',
     'applyPermissions', 'applyAI', 'buildChat', 'guardModalRepaint',
     'fixGoalCompletion', 'normalizeIssueData', 'syncFromProjects', 'fixStaleHints',
     'fixScopeDeadEnd', 'lockMonthlyFields', 'addDeleteButton', 'guardImport',

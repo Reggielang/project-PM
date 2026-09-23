@@ -1056,10 +1056,13 @@ test('失败后手动重试仍然可用', async () => {
 
 const BOARD_DATA = {
   projects: [
+    /* totR 是**现算**的（totS / totB），行上带的这个 999 是库里那一列的历史存量值，
+       用来守住「不再读它」——明细段里该出现的是 12.3，不是 999。 */
     { code: 'WT2206', name: '硫代硫酸钠注射液', dept: '化学研究一室', owner: '杨琳', stage: '已获批',
-      cr: 100, totR: 12.3, yrB: 100, yrS: 20 },
+      cr: 100, totB: 1000, totS: 123, totR: 999, yrB: 100, yrS: 20 },
+    /* 没有立项总预算：使用率现算不出来，是「无预算」而不是某个数。 */
     { code: 'FC181', name: '头孢胶囊', dept: '化学研究二室', owner: '张瑜1', stage: '发补',
-      cr: 50, totR: null, yrB: null, yrS: 3 },
+      cr: 50, totB: null, totS: 40, totR: null, yrB: null, yrS: 3 },
   ],
   issues: [{ code: 'FC181', cat: '进度', prio: '高', resp: '张瑜1', respDept: '化学研究二室',
     status: '', targetYm: '2026-09', desc: '设备交付延迟，需协调采购与工程' }],
@@ -1127,6 +1130,81 @@ test('明细段把项目逐行给模型，要点里被截断的名单有地方�
   assert.strictEqual(detailCell(prompt, 'WT2206', '负责人'), '杨琳');
   assert.strictEqual(detailCell(prompt, 'WT2206', '立项预算使用率%'), '12.3');
   assert.strictEqual(detailCell(prompt, 'FC181', '立项预算使用率%'), '-', '没有值的字段给横杠');
+});
+
+test('使用率旁边要给出算它的两个金额', async () => {
+  /* 只给比率的代价：模型说得出 1141%，说不出超了多少钱，更判断不了这个比率
+     成不成立——SU083-A 的立项总预算比它的期初结转还小，那不是超支，是分母不对。 */
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withData(env);
+  await reanalyze(env, 'cost', () => RULE_HTML);
+  const prompt = aiCalls(env)[0].body.prompt;
+  assert.strictEqual(detailCell(prompt, 'WT2206', '立项总预算'), '1000');
+  assert.strictEqual(detailCell(prompt, 'WT2206', '项目累计支出'), '123');
+  const rate = Number(detailCell(prompt, 'WT2206', '立项预算使用率%'));
+  const budget = Number(detailCell(prompt, 'WT2206', '立项总预算'));
+  const spent = Number(detailCell(prompt, 'WT2206', '项目累计支出'));
+  assert.strictEqual(Math.round(spent / budget * 1000) / 10, rate,
+    '同一行里三个数必须自洽，否则模型拿它们互相印证会得出更离谱的结论');
+});
+
+test('明细段上限要够装下真实规模的项目明细', () => {
+  /* 上限是个数字常量，夹具只有两行项目时怎么调都绿，所以这条直接守住它。
+
+     2026-09-23 按库里真实的 76 个项目实测：加了「立项总预算」「项目累计支出」
+     两列之后，明细段全长从 5,049 字涨到 5,952 字。上限留在 5000 的话装得下
+     62/76 行——截掉 14 个项目，而这一段存在的理由就是「让模型点得出名字」，
+     截掉的那些它一个都点不出来。
+
+     下限取 5,900（实测值留一点余量）。真要往下调，先拿 76 个项目重新量一遍。 */
+  const src = fs.readFileSync(path.join(__dirname, '..', 'static', 'bridge-ai.js'), 'utf8');
+  const detail = Number((src.match(/var AI_DETAIL_LIMIT = (\d+)/) || [])[1]);
+  const prompt = Number((src.match(/var AI_PROMPT_LIMIT = (\d+)/) || [])[1]);
+  assert.ok(detail >= 5900,
+    'AI_DETAIL_LIMIT = ' + detail + '，装不下 76 个项目的明细（实测需 5,952 字）');
+  assert.ok(prompt <= 8000 - 300,
+    'AI_PROMPT_LIMIT 要给服务端 MAX_PROMPT_CHARS = 8000 留余量');
+  assert.ok(detail < prompt, '明细段上限不能比总长兜底还大');
+});
+
+test('明细段装得满时按整行截断，并说明截到第几行', async () => {
+  /* 超了要整行截、并留一句「共 N 行、到第几行为止」——切半行的话模型会把
+     残缺的项目号当成真的。这条用宽行把上限撑爆来验证截断本身还在工作。 */
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  const data = clone(BOARD_DATA);
+  data.projects = [];
+  for (let i = 0; i < 200; i++) {
+    data.projects.push({
+      code: 'PJ' + String(1000 + i), name: '硫代硫酸钠注射液' + i,
+      dept: '化学研究一室', owner: '杨琳', stage: '申报资料撰写及稳定性考察',
+      prio: i + 1, prioCat: '（待）已申报', big: '制剂', sub: '复杂制剂', mkt: '中国',
+      cr: 50, totB: 1832.96, totS: 2389.78, totR: 999, yrB: 77.5, yrS: 147.72,
+    });
+  }
+  env.sandbox.D = data;
+  env.sandbox.S = { role: '所长', asOf: '2026-06' };
+  installVis(env, data);
+  withBoard(env);
+  env.sandbox.aiFacts = () => '【口径】截止月 2026-09。';
+  await reanalyze(env, 'cost', () => RULE_HTML);
+  const prompt = aiCalls(env)[0].body.prompt;
+  assert.ok(/（明细共 200 行，此处到第 \d+ 行为止）/.test(prompt), '截断要说清截到哪');
+  assert.ok(prompt.length < 8000, '服务端 MAX_PROMPT_CHARS = 8000，超了整个请求 422');
+  const lines = prompt.split(String.fromCharCode(10)).filter((l) => /^PJ\d+\|/.test(l));
+  lines.forEach((l) => {
+    assert.strictEqual(l.split('|').length, 15, '整行截断，不能切出半行：' + l);
+  });
+});
+
+test('没有立项总预算的行，比率给横杠但金额照给', async () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withData(env);
+  await reanalyze(env, 'cost', () => RULE_HTML);
+  const prompt = aiCalls(env)[0].body.prompt;
+  assert.strictEqual(detailCell(prompt, 'FC181', '立项预算使用率%'), '-');
+  assert.strictEqual(detailCell(prompt, 'FC181', '立项总预算'), '-', '没填就是没填');
+  assert.strictEqual(detailCell(prompt, 'FC181', '项目累计支出'), '40',
+    '花了多少是知道的，别因为没预算就把它一起藏起来');
 });
 
 test('明细走看板的可见范围函数，不把越权项目塞进 prompt', async () => {
@@ -1311,6 +1389,60 @@ test('对话上下文走可见范围函数，不把越权项目送出去', async
   assert.ok(context.indexOf('WT2206') >= 0);
   assert.strictEqual(context.indexOf('FC181'), -1, '直接读 D.projects 就会把别的科室的项目送出去');
   assert.strictEqual(context.indexOf('药理室'), -1, '人员段也按本科室过滤');
+});
+
+test('科室主任名单先保底，额度再紧也不能被挤掉', async () => {
+  /* 2026-09-23：模型在超支建议里点名「化学研究三室（牛坡）、化学研究一室（李彬）」，
+     两个名字上下文里根本没有。主任名单原本混在排最后的 staff 段里，额度不够整段跳过，
+     模型手上没名单就从项目负责人里凑了几个。 */
+  const env = makeEnv(clone(BASE));
+  const data = clone(BOARD_DATA);
+  env.sandbox.D = data;
+  env.sandbox.S = { role: '所长', asOf: '2026-06' };
+  withChat(env);
+  installVis(env, data);
+  await ask(env, '各科室主任是谁');
+  const context = chatCalls(env)[0].body.context;
+  assert.ok(context.indexOf('科室与主任名单') >= 0, '保底段必须在');
+  assert.ok(context.indexOf('王五') >= 0, '主任名字要给到模型');
+  assert.ok(context.indexOf('科室与主任名单') < context.indexOf('项目主数据'),
+    '保底档排在竞争档前面');
+});
+
+test('额度只够一两段时，被丢掉的是后面的明细，不是主任名单', async () => {
+  const env = makeEnv(clone(BASE));
+  const data = clone(BOARD_DATA);
+  env.sandbox.D = data;
+  env.sandbox.S = { role: '所长', asOf: '2026-06' };
+  withChat(env);
+  installVis(env, data);
+  /* 口径摘要撑到几乎占满额度：剩下的钱只够保底档。 */
+  env.sandbox.aiFacts = () => '口'.repeat(57200);
+  await ask(env, '各科室主任是谁');
+  const context = chatCalls(env)[0].body.context;
+  assert.ok(context.indexOf('王五') >= 0, '主任名单是保底的，额度再紧也得在');
+  assert.strictEqual(context.indexOf('风险预警'), -1, '排在后面的明细段该被丢掉');
+});
+
+test('人员名册留在竞争档，不跟着保底', async () => {
+  /* 名册是变长的（154 行）。保底它就会把项目明细挤掉，那是更严重的损失。 */
+  const src = fs.readFileSync(path.join(__dirname, '..', 'static', 'bridge-ai.js'), 'utf8');
+  const pinned = src.slice(src.indexOf('var CHAT_PINNED = ['),
+                           src.indexOf('var CHAT_SECTIONS = ['));
+  assert.ok(pinned.indexOf("'depts'") >= 0, '保底档要有科室表');
+  assert.strictEqual(pinned.indexOf("'staff'"), -1, '人员名册不该进保底档');
+});
+
+test('保底的科室段只给科室与主任，不带人员名册', () => {
+  const env = makeEnv(clone(BASE));
+  const data = clone(BOARD_DATA);
+  env.sandbox.D = data;
+  env.sandbox.S = { role: '所长' };
+  const lines = env.sandbox.__PMB__.detailLinesForTest('depts');
+  assert.strictEqual(lines[0], '科室|人数|主任');
+  assert.ok(lines.join('|').indexOf('王五') >= 0);
+  assert.strictEqual(lines.join('|').indexOf('项目经理'), -1, '岗位是人员名册的列，不该混进来');
+  assert.strictEqual(lines.join('|').indexOf('药理室'), -1, '口径同人员页：只算 inEff 的科室');
 });
 
 test('流式回答逐块渲染，markdown 拼成 DOM 而不是塞 innerHTML', async () => {
@@ -2051,6 +2183,115 @@ test('撞上别人先改了（409）要提示并刷新，不能当成存好了',
   for (let i = 0; i < 6; i += 1) await tick();
   assert.ok(said.some((m) => m.indexOf('已被其他人修改') >= 0), said.join(' / '));
   assert.strictEqual(reloaded, true, '屏幕上已经画成新值了，不刷新他会以为存上了');
+});
+
+
+/* ---- 立项预算使用率一律现算 ---- */
+
+/* 改之前它是库里的存量列，四个写入口口径互不一致：项目详情弹窗保存会重算；导入月度
+   底单和项目增删会重算，但分母为空时保留旧值；网格逐格编辑不重算——而分母 totB 恰恰
+   在可写白名单里；整表导入则是文件带什么是什么。同一行里年度预算使用率是现算的，
+   只有它读存量，跟 projects.cr 当年那个毛病一样。
+
+   现在页面四处读取点与 AI 明细段读的都是 D.projects 上被改写后的那一列。 */
+
+function withRates(rows) {
+  const env = makeEnv(clone(BASE));
+  env.sandbox.D = { projects: rows };
+  env.sandbox.esc = (t) => String(t);
+  env.sandbox.toast = () => {};
+  env.sandbox.render = () => {};
+  env.sandbox.closeModal = () => {};
+  env.sandbox.__fire('DOMContentLoaded');
+  return env;
+}
+
+test('使用率按 totS / totB 现算，库里存着的旧值不再被读', () => {
+  const rows = [{ code: 'P1', totB: 1000, totS: 123, totR: 999 }];
+  withRates(rows);
+  assert.strictEqual(rows[0].totR, 12.3, '读到的必须是现算值，不是行上那个 999');
+});
+
+test('改了立项总预算，使用率跟着变——不必等任何一次重算', () => {
+  const rows = [{ code: 'P1', totB: 1000, totS: 500, totR: 999 }];
+  const env = withRates(rows);
+  assert.strictEqual(rows[0].totR, 50);
+  /* 在网格里把分母改小：这条路服务端不触发支出重算，改之前使用率会一直停在 50。 */
+  rows[0].totB = 250;
+  env.sandbox.__PMB__.init.liveBudgetRate();
+  assert.strictEqual(rows[0].totR, 200, '分母变了，比率必须跟着变');
+});
+
+test('没有立项总预算就是「无预算」，不沿用此前算出过的值', () => {
+  const rows = [
+    { code: 'P1', totB: null, totS: 500, totR: 42 },
+    { code: 'P2', totB: '', totS: 500, totR: 42 },
+    { code: 'P3', totB: 0, totS: 500, totR: 42 },
+  ];
+  withRates(rows);
+  rows.forEach((row) => {
+    assert.strictEqual(row.totR, null,
+      row.code + ' 的分母缺失，比率该是 null；给 0 的话看板会画一根 0% 的进度条，' +
+      '「没预算」和「一分没花」在图上长得一模一样');
+  });
+});
+
+test('没有累计支出也算不出比率', () => {
+  const rows = [{ code: 'P1', totB: 1000, totS: null, totR: 42 }];
+  withRates(rows);
+  assert.strictEqual(rows[0].totR, null);
+});
+
+test('现算跑在读它的人之前', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'static', 'bridge-core.js'), 'utf8');
+  const list = src.slice(src.indexOf('var INIT_ORDER = ['));
+  const at = (name) => list.indexOf("'" + name + "'");
+  assert.ok(at('liveBudgetRate') > 0, 'liveBudgetRate 没进 INIT_ORDER');
+  ['applyAI', 'multiSelectFilters', 'initGrid'].forEach((name) => {
+    assert.ok(at('liveBudgetRate') < at(name),
+      'liveBudgetRate 必须早于 ' + name + '，否则它读到的还是库里那一列');
+  });
+});
+
+test('成本页的超支判定按现算值走', () => {
+  /* bridge-ui 的超支筛选、TOP15 图、下钻表读的都是 p.totR。存量值说没超、现算说超了，
+     三处会一起报错——这正是 2026-09-23 那次 AI 回答里 SU083-A 的形状。 */
+  const rows = [
+    /* SU083-A 的形状：分母 122.8 小于期初结转，比率上千。这里用整除的数，
+       断言才不用去猜 toFixed(1) 的进位。 */
+    { code: 'OVER', totB: 100, totS: 1141, totR: 50 },
+    { code: 'FINE', totB: 1000, totS: 500, totR: 999 },
+  ];
+  withRates(rows);
+  const over = rows.filter((p) => p.totR != null && p.totR > 100);
+  assert.deepStrictEqual(over.map((p) => p.code), ['OVER'],
+    '存量说没超、现算说超了，三处读取点会一起报错');
+  assert.strictEqual(rows[0].totR, 1141);
+  assert.strictEqual(rows[1].totR, 50);
+});
+
+test('提交编辑时把现算列剥掉——它已经不在服务端白名单里了', () => {
+  /* saveProject() 会把自己算的 totR 一起写进 EDITS。带上去整批 422，
+     项目详情弹窗保存直接打挂，而用户只看到一句「保存失败」。 */
+  const { storage, calls } = makeEnv(clone(BASE));
+  const edits = JSON.parse(storage.getItem('pmc_edits_v4'));
+  edits.projects.P1 = { name: '蔗糖铁', totB: 1832.96, totS: 2389.78, totR: 130.4, teamN: 3 };
+  storage.setItem('pmc_edits_v4', JSON.stringify(edits));
+  const change = calls.filter((c) => c.url === '/api/edits')[0].body.changes[0];
+  assert.ok(!('totR' in change.patch), 'totR 不该发出去');
+  assert.deepStrictEqual(Object.keys(change.patch).sort(),
+    ['name', 'teamN', 'totB', 'totS'], '其余字段一个不能少');
+});
+
+test('新增行也剥，别从新建那条路漏出去', () => {
+  const { storage, calls } = makeEnv(clone(BASE));
+  const edits = JSON.parse(storage.getItem('pmc_edits_v4'));
+  edits.issues['9'] = { desc: '新问题' };            // 下标越界 → 走 /api/rows
+  edits.projects.P9 = { name: '新项目', totR: 77 };
+  storage.setItem('pmc_edits_v4', JSON.stringify(edits));
+  const pushed = calls.filter((c) => c.url === '/api/edits')[0].body.changes
+    .filter((c) => c.rowKey === 'P9')[0];
+  assert.ok(!('totR' in pushed.patch));
 });
 
 

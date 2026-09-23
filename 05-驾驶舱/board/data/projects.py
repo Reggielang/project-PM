@@ -203,7 +203,8 @@ def clean_new_project(payload: dict[str, Any]) -> dict[str, Any]:
     # saveProject() 保存时会重算这几项，新建时一并给出，否则人员效率页与成本页
     # 会把这个项目当成「团队 0 人、预算口径未定」来算。
     row = with_team(row)
-    row["totR"] = None
+    # totR 不在这里置空了：它是现算指标，新建行上根本没有这一列，读取点按
+    # totS / totB 算不出来就显示「无预算」。写一个 None 进去只是多一列死数据。
     # 年度预算还没填，按看板的口径归入机动预算（board.html saveProject 同一判断）。
     row["yrBelong"] = "其他预算(机动项目预算)"
     return row

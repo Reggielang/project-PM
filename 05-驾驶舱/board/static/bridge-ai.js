@@ -81,7 +81,13 @@
   /* 要点是规则引擎的结论，名单被 slice 过（「9 个项目：a、b、c、d、e」只列 5 个），
      模型会把列出的当成全部。所以除了要点，再给一份原始明细，让它有名单可点名。
      明细只取字段、拼行，不做任何聚合——聚合是规则引擎的事，这里再算一遍就是两套口径。 */
-  var AI_DETAIL_LIMIT = 5000;    // 明细段上限；服务端 MAX_PROMPT_CHARS = 8000，超了整个请求 422
+  /* 明细段上限。服务端 MAX_PROMPT_CHARS = 8000，超了整个请求 422 而不是截断。
+     2026-09-23 从 5000 提到 6000：项目明细加了「立项总预算」「项目累计支出」两列之后，
+     按真实 76 个项目实测全长 5,952 字，卡在 5000 会截掉 14 个项目——而这一段存在的
+     理由就是「让模型点得出名字」，截掉的那些它一个都点不出来。
+     提到 6000 之后总长约 7,231，离服务端 8000 还有余量。
+     要点段长的页面仍可能截几行：明细拿的是 min(本上限, 剩余额度)，那是安全退化。 */
+  var AI_DETAIL_LIMIT = 6000;
   var AI_PROMPT_LIMIT = 7600;    // 总长兜底，留给服务端校验一点余量
 
   function clip(text, n) {
@@ -177,6 +183,18 @@
             g.planLast || '-', g.fin || '-', g.ontime || '-', g.status || '-', g.inKpi || '-'].join('|');
         }));
     }
+    if (key === 'depts') {
+      /* 只有科室与主任，不含人员名册。给对话上下文的保底档用：
+         主任名单是「谁该为这个科室的事负责」的唯一来源，定长 6 行，
+         而它原本混在 staff 段里排最后，额度不够就跟着人员名册一起被丢掉。 */
+      var only = (D.depts || []).filter(function (d) { return d.inEff; });
+      if (S.role === '科室主任' && S.dept) {
+        only = only.filter(function (d) { return d.dept === S.dept; });
+      }
+      return ['科室|人数|主任'].concat(only.map(function (d) {
+        return [d.dept, d.n, d.director || '-'].join('|');
+      }));
+    }
     if (key === 'staff') {
       /* 科室表的口径抄的是看板人员页：只算 inEff 的科室；科室主任只看本科室。 */
       var deps = (D.depts || []).filter(function (d) { return d.inEff; });
@@ -193,12 +211,19 @@
     }
     /* 优先度、排序类别、大类子类、申报市场是 2026-09 补进主数据的。不给的话，
        「先看哪几个项目」「制剂里哪些超支」这类问题模型只能凭项目号猜。 */
-    return ['项目号|项目名称|科室|负责人|阶段|优先度|排序类别|大类|子类|申报市场|目标完成率%|立项预算使用率%|年度预算使用率%'].concat(
+    /* 立项总预算与项目累计支出要跟着使用率一起给。只给比率的代价是实测出来的：
+       2026-09-23 有人问「哪些项目立项预算超支了、分别超了多少」，模型报了
+       SU083-A 1141.1%，然后自己说「数据里没有各项目的立项预算金额，因此无法给出
+       超支的绝对金额」。它答不出金额，更要紧的是**判断不了这个比率成不成立**——
+       那个项目的立项总预算 122.8 万比它的期初结转 1289 万还小，分子是跨年累计，
+       这根本不是超支 11 倍，是分母的口径不对。给了两个金额，模型自己就能说出这句话。 */
+    return ['项目号|项目名称|科室|负责人|阶段|优先度|排序类别|大类|子类|申报市场|目标完成率%|立项总预算|项目累计支出|立项预算使用率%|年度预算使用率%'].concat(
       pick('visProjects').map(function (p) {
         var yr = (p.yrB && p.yrS != null) ? num(p.yrS / p.yrB * 100, 1) : '-';
         return [p.code, p.name || '-', p.dept || '未定', p.owner || '未定', p.stage || '未定',
           p.prio == null ? '未排序' : p.prio, p.prioCat || '-', p.big || '-', p.sub || '-',
-          p.mkt || '-', num(liveCr(p), 1), num(p.totR, 1), yr].join('|');
+          p.mkt || '-', num(liveCr(p), 1), num(p.totB, 2), num(p.totS, 2),
+          num(p.totR, 1), yr].join('|');
       }));
   }
 
@@ -451,6 +476,19 @@
 
   var CHAT_CONTEXT_LIMIT = 58000;    // 服务端 MAX_CONTEXT_CHARS = 60000，留点余量
   var CHAT_HISTORY_TURNS = 10;       // 服务端上限 12 条，这里按「轮」算，一轮两条
+  /* 身份类数据先保底，不参与后面的额度竞争。
+
+     2026-09-23 踩到的：有人问「哪些项目立项预算超支了」，模型在建议里点名了
+     「化学研究三室（牛坡）、化学研究四室（徐彬）、化学研究一室（李彬）」——
+     牛坡、李彬这两个名字上下文里根本没有，徐彬是某个项目的负责人不是科室主任。
+     原因是主任名单在 staff 段里，而 staff 排在最后，额度不够就整段跳过，
+     模型手上没有名单，于是从项目行的负责人里凑了几个。
+
+     只保底科室表（定长 6 行）。人员名册留在竞争档——它是变长的，
+     保底它会把项目明细挤掉，那是更严重的损失。 */
+  var CHAT_PINNED = [
+    { key: 'depts', title: '科室与主任名单' }
+  ];
   /* 顺序 = 给额度的优先顺序：额度不够时后面的段会被整段跳过，所以把「问得最多的」
      放前面。项目主数据 + 年度目标是骨架，纠偏和关键节点回答「为什么偏、卡在哪一步」。 */
   var CHAT_SECTIONS = [
@@ -482,6 +520,21 @@
     } catch (error) { /* 口径摘要取不到就不带，明细照给 */ }
 
     var budget = CHAT_CONTEXT_LIMIT - parts.join('\n\n').length;
+    /* 保底档：先扣额度再进竞争。这里不设 budget < 500 的下限判断——
+       它们是定长的小表，扣完还不够装明细的话，那也轮不到明细了。 */
+    CHAT_PINNED.forEach(function (section) {
+      var pinned;
+      try {
+        pinned = detailLines(section.key);
+      } catch (error) {
+        return;
+      }
+      if (!pinned || pinned.length < 2) return;
+      var body = clipLines(pinned, budget);
+      parts.push('【' + section.title + '】' + String.fromCharCode(10) + body);
+      budget -= body.length + section.title.length + 6;
+    });
+
     CHAT_SECTIONS.forEach(function (section) {
       if (budget < 500) return;
       var lines;

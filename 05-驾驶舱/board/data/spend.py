@@ -26,7 +26,10 @@ MERGED_CODES: dict[str, tuple[str, ...]] = {
     "MT002-2/3": ("MT002-2", "MT002-3"),
 }
 
-SPEND_FIELDS = ("yrS", "totS", "totR")
+# 立项预算使用率不在这里。它是比率不是金额，由「累计支出 ÷ 立项总预算」在每个读取点
+# 现算——加和写回它的话，改分母（totB 在可写白名单里）不会触发重算，库里就留下一个
+# 和当前 totS/totB 对不上的数，而页面、导出、AI 明细都照着它报。
+SPEND_FIELDS = ("yrS", "totS")
 
 
 def _num(value: Any) -> float | None:
@@ -111,9 +114,7 @@ def recompute(projects: list[dict], monthly: list[dict], year: str = "") -> dict
         all_sum = sum(item["all"] for item in hit)
         pre = _num(project.get("pre")) or 0.0
         total = round(pre + all_sum, 2)
-        budget = _num(project.get("totB"))
-        rate = round(total / budget * 100, 1) if budget else project.get("totR")
-        fresh = {"yrS": year_sum, "totS": total, "totR": rate}
+        fresh = {"yrS": year_sum, "totS": total}
         if any(_num(project.get(field)) != _num(fresh[field]) for field in SPEND_FIELDS):
             updates[code] = fresh
 

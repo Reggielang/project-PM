@@ -17,7 +17,8 @@ META_ROW_KEY = "meta"
 
 
 # 每张可编辑底单允许写入的字段。取自 V6 的编辑表单实际会写的键：
-# projects 是 PROJ_FIELDS 22 项加上 saveProject() 重算的 team/teamN/totR/yrBelong；
+# projects 是 PROJ_FIELDS 22 项加上 saveProject() 重算的 team/teamN/yrBelong；
+# saveProject() 也会算 totR，但它由桥接层在提交前剥掉——见下面 totR 那条注释；
 # risks 是 RISK_FIELDS 8 项；issues 取「编辑」与「新增」两条路径的并集。
 #
 # 不在表里的字段一律拒收。要紧的是 projects/goals 的**主键字段不可写**：
@@ -29,7 +30,10 @@ EDITABLE_FIELDS: dict[str, frozenset[str]] = {
         "name", "big", "sub", "dept", "owner", "stage", "mkt", "spec", "batch", "shop",
         "start", "dur", "totB", "totS", "yrB", "yrS", "pw", "cat", "src",
         "tech", "qa", "pharm",
-        "team", "teamN", "totR", "yrBelong",
+        # totR（立项预算使用率）不在这里：它在每个读取点由 totS / totB 现算，
+        # 库里那一列是死列。留在白名单里就等于允许手填一个和分子分母对不上的比率，
+        # 而现算之后它谁也影响不了——写得进去、读不出来，最难查。
+        "team", "teamN", "yrBelong",
         # 优先度五列在白名单里，但另外还要过一道**角色**关，见 ROLE_LOCKED_FIELDS。
         "prio", "prioCat", "prioRaw", "prioCN", "prioCNRaw",
     }),
@@ -196,6 +200,9 @@ FIELD_RULES: dict[str, dict] = {
     "yrB": {"kind": "num", "min": 0, "max": 10_000_000},
     "totS": {"kind": "num", "min": -10_000_000, "max": 10_000_000},
     "yrS": {"kind": "num", "min": -10_000_000, "max": 10_000_000},
+    # 死列：不再写入也不再读取。值由「累计支出 ÷ 立项总预算」在每个读取点现算，
+    # 库里存着的是 2026-09-23 之前加和写回的历史值。规则留着是因为整表导入的文件里
+    # 仍可能带这一列，带了要按格式校验而不是直接炸；写不进 board_dataset_rows。
     "totR": {"kind": "num", "min": -100_000, "max": 100_000},
     # 节点序号是 row_key 的一半（code|seq），必须是整数：库里 265 行存的是 1.0 这种浮点，
     # 迁移时统一成 int——不统一的话，新增一行填 1 得到 'X|1'、老行是 'X|1.0'，
