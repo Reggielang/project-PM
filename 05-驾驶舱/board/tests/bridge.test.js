@@ -1071,14 +1071,50 @@ const BOARD_DATA = {
     { dept: '药理室', director: '李四', n: 5, inEff: false }],
   people: [{ name: '杨琳', dept: '化学研究一室', pos: '项目经理', inEff: true },
     { name: '李四', dept: '药理室', pos: '研究员', inEff: false }],
+  /* 2026-09 进来的三块数据。不进夹具的话，「AI 看不看得到它们」就无从断言。 */
+  nodes: [{ code: 'WT2206', seq: 1, node: '完成工艺验证', st: '2026-01-31', en: '2026-06-30',
+    status: '进行中', bud: 498, spend: 5.4 }],
+  deviation: [{ code: 'FC181', delay: '推后4个月', cause: '工艺难度', actDept: '一室',
+    actOwner: '刘云龙', actDue: '2026-09-30', actDueRaw: '', actPct: 10,
+    actProg: '知识萃取还在进行中' }],
+  tasks: [{ code: 'FC181', ms: 6, work: '完成发补（第2项）', owner: '张瑜1', plan: '2026-10-31',
+    latest: '2026-12-31', fin: null, ontime: '', status: '滞后', reason: '预计滞后3个月' }],
 };
 
+/* 看板给每张按项目过滤的底单都定义了一个可见范围函数，AI 明细只认这些函数——
+   取不到就给空，不回退到原始数组（回退等于把全所数据塞进 prompt）。
+   夹具站在 board.html 的位置上，所长能看全部，所以原样返回。
+   要测越权就在用例里单独把其中一个换掉。 */
+function installVis(env, data) {
+  ['visProjects|projects', 'visGoals|goals', 'visIssues|issues', 'visRisks|risks',
+   'visNodes|nodes', 'visTasks|tasks', 'visDeviation|deviation'].forEach((pair) => {
+    const [fn, key] = pair.split('|');
+    env.sandbox[fn] = () => data[key] || [];
+  });
+}
+
 function withData(env, extra) {
-  env.sandbox.D = clone(BOARD_DATA);
+  const data = clone(BOARD_DATA);
+  env.sandbox.D = data;
   env.sandbox.S = Object.assign({ role: '所长', asOf: '2026-06' }, extra || {});
+  installVis(env, data);
   withBoard(env);
   env.sandbox.aiFacts = () => '【口径】截止月 2026-09。';
-  return env.sandbox.D;
+  return data;
+}
+
+/* 从 prompt 的明细段里按**表头名**取某一行的某一列。
+   写死列下标或整行文本的话，往明细里加一列就要改一串用例，而真正该守的是
+   「这个值有没有正确地给到模型」，不是它排在第几格。 */
+function detailCell(prompt, code, header) {
+  const lines = String(prompt).split(String.fromCharCode(10));
+  const head = lines.filter((l) => l.indexOf('项目号|') === 0)[0];
+  assert.ok(head, '明细段里没有表头：' + String(prompt).slice(0, 300));
+  const at = head.split('|').indexOf(header);
+  assert.ok(at >= 0, '表头里没有「' + header + '」：' + head);
+  const row = lines.filter((l) => l.indexOf(code + '|') === 0)[0];
+  assert.ok(row, '明细段里没有 ' + code + ' 这一行');
+  return row.split('|')[at];
 }
 
 test('明细段把项目逐行给模型，要点里被截断的名单有地方可查', async () => {
@@ -1087,9 +1123,10 @@ test('明细段把项目逐行给模型，要点里被截断的名单有地方�
   await reanalyze(env, 'cost', () => RULE_HTML);
   const prompt = aiCalls(env)[0].body.prompt;
   assert.ok(prompt.indexOf('【明细】') >= 0);
-  assert.ok(prompt.indexOf('WT2206|硫代硫酸钠注射液|化学研究一室|杨琳|已获批|100|12.3|20') >= 0,
-    '一行一条、字段用竖线分隔');
-  assert.ok(prompt.indexOf('FC181|头孢胶囊|化学研究二室|张瑜1|发补|50|-|-') >= 0, '没有值的字段给横杠');
+  assert.strictEqual(detailCell(prompt, 'WT2206', '项目名称'), '硫代硫酸钠注射液');
+  assert.strictEqual(detailCell(prompt, 'WT2206', '负责人'), '杨琳');
+  assert.strictEqual(detailCell(prompt, 'WT2206', '立项预算使用率%'), '12.3');
+  assert.strictEqual(detailCell(prompt, 'FC181', '立项预算使用率%'), '-', '没有值的字段给横杠');
 });
 
 test('明细走看板的可见范围函数，不把越权项目塞进 prompt', async () => {
@@ -1108,8 +1145,12 @@ test('问题页与风险页的明细带责任人和原始描述', async () => {
   await reanalyze(env, 'issues', () => '<div>问题要点</div>');
   await reanalyze(env, 'risk', () => '<div>风险要点</div>');
   const [issues, risk] = aiCalls(env).map((c) => c.body.prompt);
-  assert.ok(issues.indexOf('FC181|进度|高|张瑜1|化学研究二室|未闭环|2026-09|设备交付延迟') >= 0);
-  assert.ok(risk.indexOf('FC181|设备交付进度|-|-|-|张瑜1|化学研究二室|未处理|滞后') >= 0);
+  assert.strictEqual(detailCell(issues, 'FC181', '责任人'), '张瑜1');
+  assert.ok(detailCell(issues, 'FC181', '问题描述').indexOf('设备交付延迟') === 0,
+    '描述给原文（长了才截断）');
+  assert.strictEqual(detailCell(issues, 'FC181', '目标闭环月'), '2026-09');
+  assert.strictEqual(detailCell(risk, 'FC181', '风险类型'), '设备交付进度');
+  assert.strictEqual(detailCell(risk, 'FC181', '说明'), '滞后');
 });
 
 test('人员页明细给科室与人员，科室主任只看本科室', async () => {
@@ -1232,8 +1273,11 @@ async function ask(env, question) {
 
 test('提问把可见范围内的明细一起送给服务端，模型才答得出具体项目', async () => {
   const env = makeEnv(clone(BASE));
-  env.sandbox.D = clone(BOARD_DATA);
+  const data = clone(BOARD_DATA);
+  env.sandbox.D = data;
   env.sandbox.S = { role: '所长', asOf: '2026-06', page: 'issues' };
+  /* AI 明细只认可见范围函数，取不到就给空。所长能看全部，原样返回。 */
+  installVis(env, data);
   const made = withChat(env);
   env.sandbox.aiFacts = () => '【口径】截止月 2026-06。';
 
@@ -2972,10 +3016,9 @@ test('AI 提示词的目标完成率按当前 goals 现算，不读 projects.cr'
   env.sandbox.done = (goal) => !!String(goal.fin || '').trim();
 
   await reanalyze(env, 'cost', () => RULE_HTML);
-  const line = aiCalls(env)[0].body.prompt.split(String.fromCharCode(10))
-    .filter((l) => l.indexOf(data.projects[0].code + '|') === 0)[0];
-  assert.ok(line, '明细段里没有这个项目');
-  assert.strictEqual(line.split('|')[5], '0', '应当是现算的 0，不是库里存的 100：' + line);
+  const prompt = aiCalls(env)[0].body.prompt;
+  assert.strictEqual(detailCell(prompt, data.projects[0].code, '目标完成率%'), '0',
+    '应当是现算的 0，不是库里存的 100');
 });
 
 test('看板还没定义 projStat 时退回行上的值，不把明细段整段弄丢', async () => {
@@ -4682,4 +4725,95 @@ test('drill() 必须把 desc 转发给 tbl，否则升序一律变降序', () =>
   box.tbl = (id, cols, rows, o) => { seen.push(o); return ''; };
   vm.runInContext("drill('t', [], [], { sort: 'prio', desc: false })", box);
   assert.strictEqual(seen[0].desc, false, 'desc 没转发：' + JSON.stringify(seen[0]));
+});
+
+
+/* ---- AI 拿到的数据：2026-09 新增的三块必须进得去 ---- */
+
+function chatCtx(env) {
+  /* 对话抽屉每次实时拼上下文，不走缓存。这里只取拼好的那段文本。 */
+  return env.sandbox.__PMB__.chatContextForTest
+    ? env.sandbox.__PMB__.chatContextForTest() : null;
+}
+
+test('项目明细带上优先度、排序类别、大类子类、申报市场', async () => {
+  /* 不给的话，「先看哪几个项目」「制剂里哪些超支」模型只能凭项目号猜。 */
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  const data = withData(env);
+  Object.assign(data.projects[0], { prio: 2, prioCat: '在研', big: '制剂', sub: '普通制剂', mkt: '中国、美国' });
+  await reanalyze(env, 'cost', () => RULE_HTML);
+  const prompt = aiCalls(env)[0].body.prompt;
+  assert.strictEqual(detailCell(prompt, 'WT2206', '优先度'), '2');
+  assert.strictEqual(detailCell(prompt, 'WT2206', '排序类别'), '在研');
+  assert.strictEqual(detailCell(prompt, 'WT2206', '大类'), '制剂');
+  assert.strictEqual(detailCell(prompt, 'WT2206', '申报市场'), '中国、美国');
+  assert.strictEqual(detailCell(prompt, 'FC181', '优先度'), '未排序',
+    '没排序的写「未排序」，不要给个横杠让模型当成 0');
+});
+
+test('问题明细带上提出月与完成进度', async () => {
+  /* 页面上能按年 / 月筛问题，模型看不到提出月就答不了「9 月提出的那几条」。 */
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  const data = withData(env);
+  data.issues[0].raiseYm = '2026-09';
+  data.issues[0].prog = 30;
+  await reanalyze(env, 'issues', () => '<div>要点</div>');
+  const prompt = aiCalls(env)[0].body.prompt;
+  assert.strictEqual(detailCell(prompt, 'FC181', '提出月'), '2026-09');
+  assert.strictEqual(detailCell(prompt, 'FC181', '完成进度%'), '30');
+});
+
+test('AI 明细能给出关键节点、纠偏措施、进度计划三张新表', () => {
+  /* 这三块是 2026-09 进来的。不给的话，「这个项目卡在哪一步」「为什么偏了、纠到哪一步」
+     模型一个字都答不上来——而这正是月例会上问得最多的两个问题。 */
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withData(env);
+  const lines = env.sandbox.__PMB__.detailLinesForTest;
+  assert.ok(lines, '桥接层要把 detailLines 暴露出来才好测');
+  const nodes = lines('nodes').join(String.fromCharCode(10));
+  assert.ok(nodes.indexOf('完成工艺验证') >= 0, nodes);
+  assert.ok(nodes.indexOf('节点累计支出') >= 0, '表头要带节点预算与累计支出');
+  const dev = lines('deviation').join(String.fromCharCode(10));
+  assert.ok(dev.indexOf('工艺难度') >= 0 && dev.indexOf('刘云龙') >= 0, dev);
+  const tasks = lines('tasks').join(String.fromCharCode(10));
+  assert.ok(tasks.indexOf('完成发补（第2项）') >= 0 && tasks.indexOf('预计滞后3个月') >= 0, tasks);
+});
+
+test('对话抽屉把八张表都挂进上下文，且按问得最多的排在前面', () => {
+  /* 额度不够时后面的段会被整段跳过，所以顺序就是优先级。 */
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  withData(env);
+  const sections = env.sandbox.__PMB__.chatSectionsForTest;
+  assert.ok(sections, '桥接层要把 CHAT_SECTIONS 暴露出来才好测');
+  const keys = sections.map((s) => s.key);
+  assert.deepStrictEqual(Array.from(keys),
+    ['cost', 'goals', 'issues', 'deviation', 'tasks', 'nodes', 'risk', 'staff']);
+});
+
+test('可见范围函数取不到时给空，不回退到原始数组', () => {
+  /* 2026-09-22 实测到这条：新加的纠偏 / 进度计划 / 关键节点三段还没配可见范围函数时，
+     pick() 回退读了 D.deviation，科室主任的对话上下文里出现了别的科室的项目号。
+     少给数据是遗漏，多给是越权，两者不对等——所以这条路一律失败关闭。 */
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  const data = withData(env);
+  delete env.sandbox.visDeviation;          // 模拟「这张表还没配可见范围函数」
+  const lines = env.sandbox.__PMB__.detailLinesForTest('deviation');
+  assert.strictEqual(lines.length, 1, '只剩表头，一行数据都不给：' + lines.join(' / '));
+  assert.ok(data.deviation.length > 0, '而原始数组里是有行的');
+});
+
+test('科室主任问话时，别的科室的关键节点 / 纠偏不进上下文', () => {
+  const env = makeEnv(clone(BASE), null, { content: '结论' });
+  const data = withData(env, { role: '科室主任', dept: '化学研究一室' });
+  /* 看板按科室过滤后，这三张表里 FC181 的行都不该留下。 */
+  env.sandbox.visDeviation = () => [];
+  env.sandbox.visTasks = () => [];
+  env.sandbox.visNodes = () => data.nodes.filter((n) => n.code === 'WT2206');
+  const lines = env.sandbox.__PMB__.detailLinesForTest;
+  ['deviation', 'tasks'].forEach((key) => {
+    assert.strictEqual(lines(key).length, 1, key + ' 该是空的');
+  });
+  const nodes = lines('nodes').join(String.fromCharCode(10));
+  assert.ok(nodes.indexOf('WT2206') >= 0);
+  assert.strictEqual(nodes.indexOf('FC181'), -1);
 });

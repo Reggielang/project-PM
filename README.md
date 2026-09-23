@@ -17,24 +17,41 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | `board/yida/client.py` | 宜搭 OpenAPI 客户端 |
 | `board/ai/client.py` | 私有化大模型调用（**仅服务端**，前端拿不到模型地址）：`chat()` 一问一答、`stream_chat()` 流式 |
 | `board/dingtalk/directory.py` | 钉钉部门路径 → 「化学研究X室」 |
-| `board/data/datasets.py` | 12 张底单的定义与 row_key 规则 |
+| `board/data/datasets.py` | 13 张底单的定义、row_key 规则、字段值域，以及**按角色锁列**的 `ROLE_LOCKED_FIELDS` |
 | `board/data/spend.py` | 月度投入 → 项目支出的服务端加和（纯计算，不碰库，方便单测） |
-| `board/data/projects.py` | 新增 / 删除项目的纯逻辑：字段清洗、关联代码展开（拆分项目子代码的认领规则） |
+| `board/data/projects.py` | 新增 / 删除项目的纯逻辑：字段清洗、关联代码展开（拆分项目子代码的认领规则）；另有 `DERIVED_FROM_PROJECT`（派生列跟随规则）与 `SOURCE_CODE_ALIASES`（上游表代码 → 库内代码） |
 | `board/data/visibility.py` | **服务端可见范围过滤**（数据隔离的唯一防线）：按项目裁剪 + `restrict_org_wide()` 收口无项目号的表 + `derive_totals()` 现算汇总 |
 | `board/data/board_html.py` | 把底单注入看板的 `window.__DATA__` |
+| `board/data/payload.py` | 组装首屏三件套：数据 + 行主键 + 行版本号，按可见范围过滤后交给前端 |
+| `board/data/km.py` | 14 张关键指标台账的字段定义（与 V6 底单分开注册，见「关键指标台账」一节） |
+| `board/data/alerts.py` | 关键指标的到期预警（页头铃铛） |
+| `board/errors.py` | 统一的业务异常类型 |
 | `board/db/engine.py` | MySQL 连接、建表与行读写 |
-| `board/data/spreadsheet.py` | 留档的 CSV → xlsx 转换 |
+| `board/db/km_schema.py` | 从 `data/km.py` 的字段定义**生成**台账表结构，启动时建表并补列 |
+| `board/data/spreadsheet.py` | 留档的 CSV → xlsx 转换；以及导入用的 xlsx → CSV（`xlsx_to_csv`） |
 | `board/scripts/load_board_data.py` | 一次性把看板内置数据装载进 MySQL |
 | `board/scripts/restore_snapshot.py` | 从覆盖前快照回滚一张底单 |
 | `board/scripts/sync_cost_from_projects.py` | 成本底单下架前的金额对齐脚本，留档备查，**不该再跑** |
 | `board/scripts/migrate_monthly_to_amounts.py` | 月度底单「累计 → 当月投入」口径切换的一次性迁移 |
 | `board/scripts/merge_edits_into_rows.py` | 把历史编辑覆盖层一次性合并进底单行 |
+| `board/scripts/normalize_issues.py` | 问题闭环的月份归一（Excel 另存 CSV 会把 `2026-08` 写成 `26-Aug`） |
+| `board/scripts/normalize_enums.py` | 枚举列的存量值清洗 |
+| `board/scripts/migrate_from_8765.py` | 旧端口那一版的数据迁移（一次性） |
+| `board/scripts/render_probe*.js` | **整页装配探针**：真 board.html + 全部 bridge 文件，看页面真的渲染成什么、改一格真的往服务端发什么。抓的是单测的桩抓不到的那类问题（列名对不上、数据中心 HTML 结构变了接不进去） |
+| `board/scripts/e2e_edit.py` | 编辑保存回写的端到端脚本 |
+| `board/scripts/sync_derived_from_projects.py` | 派生列（owner/name/big/sub）对齐项目主数据。**不加参数就是体检**，列出所有漂移；加 `--commit` 才写 |
+| `board/scripts/load_priority.py` | 导入《化学药物研究所研发优先顺序表》→ 项目优先度五列 |
+| `board/scripts/load_deviation.py` | 导入《年度计划偏离分析及纠编措施落实进度表》→ 纠偏措施底单 |
+| `board/scripts/migrate_node_keys.py` | 关键节点主键迁移：行序号 → `项目代码\|节点序号`（一次性） |
 | `board/static/board.html` | **V6 看板副本**，业务代码一行未改 |
 | `board/static/bridge-core.js` | **桥接层核心**：共享状态（`window.__PMB__`）、预载、拦截写入、权限覆盖、启动顺序表 |
 | `board/static/bridge-ai.js` | AI 分析面板与 AI 助手抽屉 |
 | `board/static/bridge-import.js` | 导入前校验、按主键增改、月度支出口径 |
 | `board/static/bridge-projects.js` | 问题 / 风险删除按钮、数据中心的项目主数据管理 |
-| `board/static/bridge-ui.js` | 显示层修补：文案、换行、置灰、筛选多选、科室排序、截止月 |
+| `board/static/bridge-ui.js` | 显示层修补：文案、换行、置灰、筛选多选、科室排序、截止月、派生列跟随项目主数据 |
+| `board/static/bridge-grid.js` | **底单详情页**（类 Excel 网格）：逐格改、攒着一次保存、新增与删除、导入导出 |
+| `board/static/bridge-log.js` | 系统操作日志页 |
+| `board/static/km.js` | 关键指标台账的页签与渲染（不改看板 HTML，往 `NAV` 塞页签 + 包 `render`） |
 | `board/api/` | FastAPI 路由与页面 |
 
 ## 宜搭权限表与钉钉身份
@@ -473,6 +490,45 @@ localStorage 也不是数据源——桥接层 `preload()` 每次用服务端的
 `yearBudget` 是唯一一个没有维护入口的数——一年只变一次，目前直接改库。
 项目侧不需要入口：`yrB` 在项目总览双击就能编辑，改完 `namedBudget` 下次打开页面自动跟着变。
 
+## 关键指标台账（V8）
+
+14 张按项目组织的专项台账，库里 191 行。入口是页头左侧的「关键指标」页签，
+铃铛是到期预警（`GET /api/alerts`）。
+
+| 台账 | `dataset` | 字段数 | 台账 | `dataset` | 字段数 |
+|---|---|---:|---|---|---:|
+| 参比制剂 | `km_ref` | 11 | 稳定性研究 | `km_stability` | 8 |
+| 项目瓶颈 | `km_bottleneck` | 7 | 申报资料撰写与审核 | `km_dossier` | 7 |
+| 生产设备评估与建设 | `km_equipment` | 11 | 关键注册路径 | `km_pathway` | 5 |
+| 关键物料 | `km_material` | 29 | 器械验证 | `km_device` | 8 |
+| 方法开发 / 验证 / 转移 | `km_method` | 6 | FDA 迎检 | `km_fda` | 8 |
+| 处方 / 工艺开发 | `km_formula` | 6 | 非临床研究 | `km_nonclinical` | 9 |
+| 生产预试与验证 | `km_pv` | 12 | 临床与 BE | `km_clinical` | 25 |
+
+**和 V6 的底单分开注册，不进 `DATASETS`**（`data/km.py`）。两点理由：
+
+1. 那 13 张是整块注入 `window.__DATA__` 的，关键指标一律**按需拉取**——进哪个项目的哪个专项
+   才发哪个请求。混在一起的话 `build_board_payload` 会把 191 行台账也塞进首屏。
+2. 写入不走 `board_row_edits` 覆盖层。这些台账没有「导入底单 + 人工改几格」的二元结构，
+   行本身就是数据，直接写 `board_dataset_rows.payload`，但仍逐次写 `board_row_history` 留痕。
+
+表结构由 `db/km_schema.py` 从 `data/km.py` 的字段定义**生成**，启动时 `ensure_km_schema()`
+建表并补列——加一个字段只改 `data/km.py`，不用手写 DDL。
+
+| 接口 | 权限 | 说明 |
+|---|---|---|
+| `GET /api/km/meta` | 登录 | 14 张台账的字段定义 |
+| `GET /api/km/{dataset}` | 登录 | 按项目拉一张台账 |
+| `POST /api/km/{dataset}` | 编辑/导出 | 新增或改一行 |
+| `DELETE /api/km/{dataset}/{row_key}` | 编辑/导出 | 删一行 |
+| `GET /api/alerts` | 登录 | 到期预警（铃铛） |
+
+前端是 `static/km.js`，不改看板 HTML：往 `NAV` 里塞页签 + 包一层 `window.render` 接管它的渲染。
+**必须包 render**——看板 `render()` 里那句页面映射是硬编码的，新页签的 key 不在里面会直接抛
+TypeError，只往 `NAV` 里 push 不够。
+
+> 删项目时这 14 张台账跟着级联软删，见 `engine.delete_project_cascade`。
+
 ## AI：两条互不干扰的路
 
 | 入口 | 是什么 | 接口 | 缓存 |
@@ -592,18 +648,30 @@ ai- + sha256(模型名 + 页签 + 截止月 + scope + 科室 + 本人)[:32]
 LA114、FC181、SU083、PA023」只列了 5 个，模型把列出的 5 个当成了全部，产出的结论里
 就把 9 说成 5（实测）。所以 prompt 里再接一段 `【明细】`，一行一条原始记录：
 
-| 页 | 明细内容 | 实测行数 / 长度 |
+| 段 | 明细内容 | 实测行数 |
 |---|---|---|
-| 总览 / 进度 / 成本 | 项目号\|名称\|科室\|负责人\|阶段\|目标完成率%\|立项预算使用率%\|年度预算使用率% | 75 行，约 4,000 字 |
-| 问题闭环 | 项目号\|类别\|优先级\|责任人\|责任科室\|状态\|目标闭环月\|问题描述（截 45 字） | 66 行，约 5,300 字 |
-| 风险预警 | 项目号\|风险类型\|等级\|概率%\|影响\|责任人\|科室\|处置状态\|说明（截 30 字） | 31 行，约 1,500 字 |
-| 人员效率 | 科室表（科室\|人数\|主任）+ 人员表（姓名\|科室\|岗位\|计入人效分母） | 约 156 行 |
+| 项目主数据 | 项目号\|名称\|科室\|负责人\|阶段\|**优先度**\|**排序类别**\|**大类**\|**子类**\|**申报市场**\|目标完成率%\|立项预算使用率%\|年度预算使用率% | 76 行 |
+| 年度目标 | 项目号\|名称\|**优先度**\|科室\|负责人\|年度目标\|计划完成日\|实际完成日\|是否按期\|状态\|计入考核 | 96 行 |
+| 问题闭环 | 项目号\|类别\|优先级\|责任人\|责任科室\|状态\|**提出月**\|目标闭环月\|**完成进度%**\|问题描述（截 45 字） | 50 行 |
+| **纠偏措施** | 项目号\|延迟时间\|原因大类\|优化责任部门\|措施责任人\|预计完成\|落实进度%\|落实情况 | 21 行 |
+| **进度计划** | 项目号\|里程碑\|工作内容\|责任人\|原计划完成\|最新计划完成\|完成时间\|是否按期\|状态\|推迟原因 | 134 行 |
+| **关键节点** | 项目号\|序号\|关键节点\|计划开始\|计划完成\|状态\|节点预算\|节点累计支出 | 265 行 |
+| 风险预警 | 项目号\|风险类型\|等级\|概率%\|影响\|责任人\|科室\|处置状态\|说明（截 30 字） | 31 行 |
+| 人员效率 | 科室表（科室\|人数\|主任）+ 人员表（姓名\|科室\|岗位\|计入人效分母） | 约 154 行 |
+
+六个分析面板各取其中一段；对话抽屉按上表顺序尽量都带（额度不够时后面的段整段跳过，
+所以顺序就是优先级）。加粗的列是 2026-09-22 补进去的。
 
 明细有两条硬约束：
 
-1. **必须走看板的可见范围函数**（`visProjects()` / `visIssues()` / `visRisks()`），不能直接读
-   `D.projects`。科室主任、项目负责人的可见集合是这几个函数过滤出来的，读原始数组等于
-   把全所数据塞进 prompt。人员页还要再按科室主任的本科室过滤一次（看板人员页就是这么做的）。
+1. **必须走看板的可见范围函数**（`visProjects()` / `visGoals()` / `visIssues()` / `visRisks()` /
+   `visTasks()` / `visNodes()` / `visDeviation()`），不能直接读 `D.projects`。科室主任、项目负责人的
+   可见集合是这几个函数过滤出来的，读原始数组等于把全所数据塞进 prompt。
+   人员页还要再按科室主任的本科室过滤一次（看板人员页就是这么做的）。
+
+   **取不到就给空，不回退到原始数组。** 2026-09-22 实测：新加的纠偏 / 进度计划 / 关键节点
+   三段还没配可见范围函数时，`pick()` 回退读了 `D.deviation`，科室主任的对话上下文里出现了
+   别的科室的项目号。少给数据是遗漏，多给是越权，两者不对等。
 2. **只取字段、拼行，不做任何聚合**。聚合是规则引擎的事，这里再算一遍就是两套口径，
    模型看到的数和用户看到的数会对不上。
 
@@ -725,7 +793,7 @@ SSE 生成器里，客户端半路关掉页面时 Starlette 把生成器直接�
 
 | 表 | 存什么 | 谁在写 |
 |---|---|---|
-| `board_dataset_rows` | 12 张底单的**基线行**，全表一张，用 `dataset` 区分 | 只有首次装载和整表导入 |
+| `board_dataset_rows` | 13 张底单的**基线行**，全表一张，用 `dataset` 区分 | 只有首次装载和整表导入 |
 | `board_row_edits` | 行编辑**覆盖层**，对应 V6 的 `EDITS` | 行内编辑（增量） |
 | `board_row_history` | 每次编辑的改动前后值，只增不改 | 编辑时自动留痕 |
 | `board_user_state` | 每人的页签 / 月份 / 筛选 | `PUT /api/user-state` |
@@ -743,7 +811,7 @@ SSE 生成器里，客户端半路关掉页面时 Starlette 把生成器直接�
 
 | 列 | 类型 | 说明 |
 |---|---|---|
-| `dataset` | varchar(32) | 底单名：`projects` `tasks` `goals` `achieve` `cost` `depts` `people` `issues` `risks` `nodes` `directives` `monthly`，外加 `meta`（数据截止时间等看板元信息） |
+| `dataset` | varchar(32) | 底单名：`projects` `tasks` `goals` `achieve` `cost` `depts` `people` `issues` `risks` `nodes` `deviation` `directives` `monthly`，外加 `meta`（数据截止时间等看板元信息） |
 | `row_key` | varchar(191) | 行主键，规则见下 |
 | `row_index` | int | 导入顺序，**下发顺序靠它** |
 | `payload` | json | 整行数据 |
@@ -917,6 +985,7 @@ cd 05-驾驶舱 && docker compose --env-file ../.env up -d --build
 | `POST /api/files` | 导出留档 | 按 category |
 | `GET /api/files`、`GET /api/files/{id}` | 留档列表与下载（默认 xlsx，`?fmt=csv` 取原文） | 导入 / 导出底单 |
 | `PUT /api/shared/directives` | 批示 | 下达批示 |
+| `POST /api/import/xlsx` | 编辑/导出 | .xlsx → CSV 文本，交回前端走原来那条导入管线（浏览器解不了 zip） |
 | `GET /api/ai/analysis` | 只读上次的 AI 结论，**不调模型**（面板渲染走这条） | 任一查看权限 |
 | `POST /api/ai/analyze` | AI 分析（服务端代调模型，结果带缓存），只有「重新分析」会打 | 任一查看权限 |
 | `POST /api/ai/chat` | AI 助手对话，SSE 流式，不缓存 | 任一查看权限 |
@@ -952,6 +1021,8 @@ cd 05-驾驶舱 && docker compose --env-file ../.env up -d --build
 | issues | `code+cat+desc` | 66/66 |
 | risks | `code+type+desc` | 31/31 |
 | monthly | `code+ym` | 214/214 |
+| nodes | `code+seq` | 265/265 |
+| deviation | `code` | 21/21 |
 
 空值不覆盖已有值（与看板项目主数据那条合并路径同口径）。代价是**没法用导入把某一格清空**，
 要清空请在页面上改。
