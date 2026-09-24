@@ -5255,3 +5255,533 @@ test('说明性文字那三列的列名不带「原文」字样', () => {
     assert.strictEqual(line(name).indexOf('原文'), -1, name + ' 还留着「原文」字样');
   });
 });
+
+
+/* ---- 导入的列类型判定：同一个字段名在不同底单里可以是完全不同的类型 ---- */
+
+const IMPORT_RULES = {
+  'issues.prio': { kind: 'enum', values: ['高', '中', '低'] },
+  'projects.prio': { kind: 'int', min: 1, max: 999 },
+  prio: { kind: 'int', min: 1, max: 999 },
+  prog: { kind: 'num', min: 0, max: 100 },
+  tech: { kind: 'list' },
+};
+
+const IMPORT_IMPMAP = {
+  '问题闭环底单': { key: 'issues', m: {
+    '问题类别': 'cat', '问题处理优先级': 'prio', '问题描述': 'desc', '完成进度%': 'prog' } },
+  '项目主数据底单': { key: 'projects', id: 'code', m: {
+    '项目代码': 'code', '优先度排序': 'prio', '工艺人员': 'tech' } },
+};
+
+function importKindEnv(over) {
+  const opts = over || {};
+  const data = clone(BASE);
+  if (opts.noBridgeRules !== true) data.fieldRules = IMPORT_RULES;
+  const env = makeEnv(data);
+  const s = env.sandbox;
+  s.__elements = {};
+  s.__toasts = [];
+  Object.assign(s, {
+    D: { issues: [], projects: [], monthly: [] },
+    IMPMAP: JSON.parse(JSON.stringify(IMPORT_IMPMAP)),
+    NUMF: { prio: 1, prog: 1 },
+    LISTF: { tech: 1 },
+    toast: (m) => s.__toasts.push(String(m)),
+    log: () => {}, render: () => {}, modal: () => {},
+    persist: () => {}, applyMonthly: () => {},
+    $: (sel) => s.__elements[String(sel).replace(/^#/, '')] || null,
+  });
+  s.IMPALIAS = {};   // 这几条用例自带 IMPMAP，没有历史列名要兼容
+  ['num', 'parseCSV', 'normHdr', 'importKind', 'impNames', 'doImport']
+    .forEach((n) => vm.runInContext(boardFn(n), env.context));
+  return { env, s };
+}
+
+function runImport(s, type, csv) {
+  s.__elements.impType = { value: type };
+  s.__elements.impText = { value: csv };
+  s.__elements.impFile = null;
+  s.doImport();
+}
+
+test('导入的列类型按「底单.字段」判定，不按字段名一刀切', () => {
+  /* projects.prio 是名次（整数），issues.prio 是「高/中/低」。只按字段名查的那张 NUMF
+     里有 prio:1，于是 num('高') → null——2026-09-24 那次导入就是这么丢掉 26 行优先级的。 */
+  const { s } = importKindEnv();
+  assert.strictEqual(s.importKind('issues', 'prio'), 'enum');
+  assert.strictEqual(s.importKind('projects', 'prio'), 'int');
+  assert.strictEqual(s.importKind('issues', 'prog'), 'num', '没有点号键就退回按字段名');
+  assert.strictEqual(s.importKind('issues', 'desc'), 'text', '都没登记就是文本');
+});
+
+test('没有服务端规则时退回老的按字段名两张表', () => {
+  /* 单机版看板没有底单级的值域表，这条路得留着。 */
+  const { s } = importKindEnv({ noBridgeRules: true });
+  s.window.__BRIDGE__ = {};
+  assert.strictEqual(s.importKind('issues', 'prio'), 'num');
+  assert.strictEqual(s.importKind('projects', 'tech'), 'list');
+});
+
+test('同一份 CSV：问题闭环的「高」原样进库，项目主数据的「3」进库是数字', () => {
+  const { s } = importKindEnv();
+  runImport(s, '问题闭环底单', '问题类别,问题处理优先级,问题描述,完成进度%\n项目相关,高,甲问题,80');
+  assert.strictEqual(s.D.issues.length, 1);
+  assert.strictEqual(s.D.issues[0].prio, '高', '枚举列不能被解析成 null：' + JSON.stringify(s.D.issues[0]));
+  assert.strictEqual(s.D.issues[0].prog, 80, '数值列照旧按数字解析');
+
+  runImport(s, '项目主数据底单', '项目代码,优先度排序,工艺人员\nAA-1,3,张三、李四');
+  const p = s.D.projects.filter((x) => x.code === 'AA-1')[0];
+  assert.strictEqual(p.prio, 3, '同一个字段名在这张底单里是整数');
+  assert.strictEqual(Array.from(p.tech).join('、'), '张三、李四', 'list 列仍按顿号拆开');
+});
+
+test('数值列里解析不出数字的格子会报出来，不静默留空', () => {
+  /* 静默丢弃过一次就够了：那 26 行优先级是过了一天才从库里查出来的。 */
+  const { s } = importKindEnv();
+  runImport(s, '项目主数据底单', '项目代码,优先度排序\nAA-1,不推荐');
+  assert.strictEqual(s.D.projects[0].prio, null);
+  assert.ok(s.__toasts.some((m) => m.indexOf('解析不出数字') >= 0),
+    '该有一条提示：' + JSON.stringify(s.__toasts));
+});
+
+test('进度列写成 90% 照样解析成 90', () => {
+  const { s } = importKindEnv();
+  runImport(s, '问题闭环底单', '问题类别,问题处理优先级,问题描述,完成进度%\n项目相关,中,乙问题,90%');
+  assert.strictEqual(s.D.issues[0].prog, 90);
+  assert.strictEqual(s.__toasts.filter((m) => m.indexOf('解析不出数字') >= 0).length, 0,
+    '剥掉百分号之后是数字，不该报');
+});
+
+
+/* ---- 问题闭环：列名统一、列序、详情弹窗、旧表头仍能回导 ---- */
+
+function issueImpmap() {
+  const line = BOARD_HTML.split(NEWLINE).filter((l) => l.indexOf("key: 'issues'") >= 0)[0];
+  const body = /m: \{(.*)\} \},?\s*$/.exec(line);
+  assert.ok(body, '问题闭环底单的列定义没解析出来');
+  return (body[1].match(/'([^']+)':\s*'([^']+)'/g) || [])
+    .map((x) => /'([^']+)':\s*'([^']+)'/.exec(x)).map((m) => [m[1], m[2]]);
+}
+
+test('底单列名与问题台账列名逐列一致', () => {
+  /* 同一份数据两处叫法不同，人对不上号。2026-09-24 之前 12 列里有 6 列对不上。 */
+  const env = perfEnv();
+  vm.runInContext(boardFn('issCols'), env.context);
+  const ledger = {};
+  env.sandbox.issCols('2026-08').forEach((c) => { ledger[c.k] = c.t; });
+  const bad = issueImpmap()
+    .filter(([label, field]) => ledger[field] && ledger[field] !== label)
+    .map(([label, field]) => field + '：底单「' + label + '」≠ 台账「' + ledger[field] + '」');
+  assert.deepStrictEqual(bad, [], bad.join('；'));
+});
+
+test('「纳入绩效考核」在台账与底单里都是最后一列', () => {
+  const env = perfEnv();
+  vm.runInContext(boardFn('issCols'), env.context);
+  const cols = env.sandbox.issCols('2026-08');
+  assert.strictEqual(cols[cols.length - 1].k, 'inPerf', '台账最后一列：' + cols.map((c) => c.k).join(','));
+  const imp = issueImpmap();
+  assert.strictEqual(imp[imp.length - 1][1], 'inPerf', '底单最后一列：' + imp.map((x) => x[1]).join(','));
+});
+
+test('问题详情弹窗里有「纳入绩效考核」，没填的显示「未定」', () => {
+  /* add-issue-kpi-flag 把这一列加进了台账、编辑弹窗和新增表单，漏了详情弹窗——
+     而台账上写着「单击看详情」，单击那条路才是最常走的。 */
+  const env = perfEnv();
+  const s = env.sandbox;
+  const shown = [];
+  Object.assign(s, {
+    lvTag: (v) => String(v), stTag: (v) => String(v), bar: () => '', pc: () => '',
+    canEdit: () => false, projModal: () => {},
+    modal: (title, html) => shown.push({ title, html }),
+  });
+  ['esc', 'reg', 'fire', 'issDetail'].forEach((n) => vm.runInContext(boardFn(n), env.context));
+  vm.runInContext('var REG = {}, REGN = 0;', env.context);
+
+  s.D.issues = [{ cat: '注册', prio: '高', desc: '甲', inPerf: '是' }];
+  s.issDetail(s.D.issues[0]);
+  assert.ok(shown[0].html.indexOf('纳入绩效考核') >= 0, '详情该有这一行');
+  assert.ok(/纳入绩效考核[\s\S]*?是/.test(shown[0].html), shown[0].html.slice(0, 400));
+
+  s.D.issues = [{ cat: '注册', prio: '高', desc: '乙' }];
+  s.issDetail(s.D.issues[0]);
+  const html = shown[1].html;
+  const cell = html.slice(html.indexOf('纳入绩效考核'), html.indexOf('纳入绩效考核') + 120);
+  assert.ok(cell.indexOf('未定') >= 0, '没填该显示「未定」：' + cell);
+  assert.strictEqual(cell.indexOf('否'), -1, '没填不能显示成「否」：' + cell);
+});
+
+test('列名改过之后，旧表头的文件仍然导得进去', () => {
+  /* 底单列名同时是导出表头。改了名字，此前导出的文件回导会被判成「缺列」，
+     导进去全是空——所以旧名字要留一份别名。 */
+  const { s } = importKindEnv();
+  s.IMPMAP = { '问题闭环底单': { key: 'issues', m: {
+    '类别': 'cat', '优先级': 'prio', '问题描述': 'desc', '进度': 'prog' } } };
+  s.IMPALIAS = { '问题闭环底单': {
+    '类别': ['问题类别'], '优先级': ['问题处理优先级'], '进度': ['完成进度%'] } };
+  runImport(s, '问题闭环底单', '问题类别,问题处理优先级,问题描述,完成进度%' + NEWLINE + '项目相关,高,老表头的一条,80');
+  assert.strictEqual(s.D.issues.length, 1, '旧表头该认得出来：' + JSON.stringify(s.__toasts));
+  assert.strictEqual(s.D.issues[0].cat, '项目相关');
+  assert.strictEqual(s.D.issues[0].prio, '高');
+  assert.strictEqual(s.D.issues[0].prog, 80);
+});
+
+test('台账里每一列都有对应的列宽规则', () => {
+  /* 漏配一列，它就会和「问题描述」一起去分剩余空间，把描述挤成一列窄条。 */
+  const env = perfEnv();
+  vm.runInContext(boardFn('issCols'), env.context);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'static', 'bridge-ui.js'), 'utf8');
+  const missing = env.sandbox.issCols('2026-08')
+    .map((c) => c.k)
+    .filter((k) => k !== 'desc')                 // desc 是有意留着吃剩余空间的那一列
+    .filter((k) => css.indexOf('th.iw-' + k + '{') < 0);
+  // issCols() 返回的是 vm 里的数组，deepStrictEqual 比原型会挂，比拼串。
+  assert.strictEqual(Array.from(missing).join('、'), '', '这几列没配宽度');
+});
+
+
+/* ---- 新增表单只出服务端收的列；表头不再挂 ✎ ---- */
+
+const ACHIEVE_IMPMAP = {
+  '年度目标达成汇总底单': { key: 'achieve', m: {
+    '年度目标': 'goal', '项目大类': 'big', 'KPI分组': 'group', '计划数': 'planN' } },
+};
+
+function achieveEnv(createFields) {
+  const data = clone(BASE);
+  data.bootstrap.flags.edit = true;
+  data.rowKeys = { achieve: ['获得批件|制剂'] };
+  data.rowVersions = { achieve: [1] };
+  data.editableFields = { achieve: ['group'] };
+  data.createFields = createFields === undefined ? { achieve: ['goal', 'big', 'group'] } : createFields;
+  data.fieldRules = { 'achieve.big': { kind: 'enum', values: ['制剂', '原料药'] } };
+  const env = makeEnv(data);
+  const s = withGrid(env, {
+    IMPMAP: ACHIEVE_IMPMAP,
+    D: {
+      achieve: [{ goal: '获得批件', big: '制剂', group: '获得批件', planN: 9 }],
+      goals: [{ goal: '获得批件', big: '制剂' }, { goal: '完成备案', big: '制剂' },
+              { goal: '启动BE', big: '原料药' }],
+    },
+  });
+  return { env, s };
+}
+
+test('年度目标达成汇总的新增表单里没有「计划数」', () => {
+  /* 计划数由服务端按当前目标行现算。表单摆出来、服务端不收，填了就是 422——
+     实测：带 planN 提交 422「底单 achieve 不接受这些字段：planN」。 */
+  const { s } = achieveEnv();
+  const grid = openGrid(s, '年度目标达成汇总底单');
+  fireButton(s, grid, '新增');
+  const body = s.__modal.body;
+  assert.ok(body.indexOf('gn_goal') >= 0 && body.indexOf('gn_big') >= 0);
+  assert.strictEqual(body.indexOf('gn_planN'), -1, '计划数不该出现：' + body.slice(0, 400));
+});
+
+test('新增表单的提示不再把建行专用列一律叫「主键列」', () => {
+  const { s } = achieveEnv();
+  const grid = openGrid(s, '年度目标达成汇总底单');
+  fireButton(s, grid, '新增');
+  const body = s.__modal.body;
+  assert.ok(body.indexOf('只有新增这一次能填') >= 0, body.slice(-400));
+  assert.strictEqual(body.indexOf('计划数'), -1, '提示里也不该再点名计划数');
+});
+
+test('建行一个字段都不收的底单不给新增入口', () => {
+  /* 成本、批示的数由别的底单算出来。给了入口只能弹一张空表单，
+     而服务端那一关报的是「不支持行编辑」，对不上号。 */
+  const { s } = achieveEnv({ achieve: [] });
+  const grid = openGrid(s, '年度目标达成汇总底单');
+  assert.strictEqual(grid.indexOf('+ 新增一行'), -1, '不该有新增按钮：' + grid.slice(0, 300));
+});
+
+test('底单网格的表头不再挂 ✎', () => {
+  /* 可改不可改已经用灰底区分了（页脚也写着「灰底列不可改」），这个符号只是噪声。 */
+  const { s } = achieveEnv();
+  const grid = openGrid(s, '年度目标达成汇总底单');
+  assert.strictEqual(grid.indexOf('✎'), -1, '表头里还有 ✎：' + grid.slice(0, 400));
+});
+
+
+test('年度目标那一格是可输入的下拉：给选项，但不锁死', () => {
+  /* 年度目标底单那一列的选项来自达成汇总，达成汇总这一列的选项又来自年度目标底单。
+     两边都做成纯下拉，新的目标类型就再也诞生不了——2026-09-24 想加「启动中试」时
+     发现没地方建，就是这个问题。 */
+  const { s } = achieveEnv();
+  const grid = openGrid(s, '年度目标达成汇总底单');
+  fireButton(s, grid, '新增');
+  const body = s.__modal.body;
+  assert.ok(/<input id="gn_goal"[^>]*list="dl_goal"/.test(body), '该是可输入的下拉：' + body.slice(0, 400));
+  const dl = body.slice(body.indexOf('<datalist id="dl_goal">'));
+  ['获得批件', '完成备案', '启动BE'].forEach((name) => {
+    assert.ok(dl.indexOf('value="' + name + '"') >= 0, '选项里该有 ' + name + '：' + dl.slice(0, 300));
+  });
+});
+
+test('在年度目标里打一个全新的名字，照样提交得出去', async () => {
+  const { env, s } = achieveEnv();
+  const grid = openGrid(s, '年度目标达成汇总底单');
+  fireButton(s, grid, '新增');
+  s.__elements.gn_goal = { value: '启动中试(制剂)' };
+  s.__elements.gn_big = { value: '制剂' };
+  s.__elements.gn_group = { value: '启动中试' };
+  fireButton(s, s.__modal.body, '新增');
+  await tick();
+  const call = env.calls.filter((c) => String(c.url).indexOf('/api/rows') === 0)[0];
+  assert.ok(call, '没发出新增请求：' + JSON.stringify(env.calls.map((c) => c.url)));
+  assert.strictEqual(call.body.dataset, 'achieve');
+  assert.strictEqual(call.body.payload.goal, '启动中试(制剂)', '选项里没有的名字也得送上去');
+  assert.strictEqual(call.body.payload.planN, undefined, '计划数是现算的，不该出现在 payload 里');
+});
+
+
+/* ---- 责任人 / 责任部门：多值列用勾选面板 ---- */
+
+const SIX = '胡和平、吴明蓉、管静、严建军、任永春、张文娟';
+
+function multiEnv() {
+  const data = clone(BASE);
+  data.bootstrap.flags.edit = true;
+  data.rowKeys = { issues: ['#0', '#1'] };
+  data.rowVersions = { issues: [1, 1] };
+  data.editableFields = { issues: ['resp', 'respDept', 'desc'] };
+  data.fieldRules = { desc: { kind: 'text', max: 2000 } };
+  const env = makeEnv(data);
+  const s = withGrid(env, {
+    IMPMAP: { '问题闭环底单': { key: 'issues', m: {
+      '问题描述': 'desc', '责任部门': 'respDept', '责任人': 'resp' } } },
+    D: {
+      issues: [
+        { desc: '甲', respDept: '化学研究一室', resp: SIX },
+        { desc: '乙', respDept: '立项管理部、北美事业部', resp: '徐彬' },
+      ],
+    },
+  });
+  /* 人员名册里只有前两个人；管静、严建军、任永春、张文娟这四个是跨部门的，
+     名册里没有——实测 31 个在用的名字里有 21 个是这种。 */
+  s.optsFor = (token) => (token === 'OWNER'
+    ? ['', '胡和平', '吴明蓉', '徐彬', '牛坡']
+    : ['', '化学研究一室', '化学研究二室']);
+  return { env, s };
+}
+
+/* 展开某一行某一列的勾选面板，返回这一页的 HTML。 */
+function openPanel(s, label) {
+  let html = openGrid(s, '问题闭环底单');
+  const cell = html.slice(html.indexOf('data-gk="' + label + '"'));
+  const hit = /fire\('(r\d+)'\)/.exec(cell);
+  assert.ok(hit, label + ' 那一格没有可点的按钮：' + cell.slice(0, 300));
+  s.fire(hit[1]);
+  return s.pgData();
+}
+
+/* 面板里每一项的回调 id：按「id 紧跟着哪个名字」配对。
+   往前切一段再找第一个 fire() 会切到上一项头上，点错人。 */
+function panelPicks(html) {
+  const map = {};
+  const re = /fire\('(r\d+)'\)"><span>([^<]+)<\/span>/g;
+  let m;
+  while ((m = re.exec(html))) map[m[2]] = m[1];
+  return map;
+}
+
+test('责任人是勾选面板，不是单选下拉', () => {
+  /* 实测 76 行里 42 行的责任人含顿号，最多一行 6 个人。单选下拉一动就把多人打平成一个。 */
+  const s = multiEnv().s;
+  const html = openGrid(s, '问题闭环底单');
+  const cell = html.slice(html.indexOf('data-gk="resp"') - 200, html.indexOf('data-gk="resp"') + 300);
+  assert.ok(cell.indexOf('class="msel') >= 0, '该是多选控件：' + cell);
+  assert.strictEqual(cell.indexOf('<select'), -1, '不该还是单选下拉：' + cell);
+  assert.ok(html.indexOf(SIX) >= 0, '按钮上该把六个人都显示出来');
+});
+
+test('选项是「名册 ∪ 底单里已经出现过的」，名册外的名字也选得回来', () => {
+  const s = multiEnv().s;
+  const html = openPanel(s, 'resp');
+  const pop = html.slice(html.indexOf('<div class="mpop">'));
+  ['胡和平', '吴明蓉', '徐彬', '牛坡'].forEach((n) => {
+    assert.ok(pop.indexOf('<span>' + n + '</span>') >= 0, '名册里的 ' + n + ' 该在');
+  });
+  ['管静', '严建军', '任永春', '张文娟'].forEach((n) => {
+    assert.ok(pop.indexOf('<span>' + n + '</span>') >= 0, '名册里没有但底单在用的 ' + n + ' 也该在');
+  });
+});
+
+test('取消一个人，其余五个还在', () => {
+  const s = multiEnv().s;
+  const picks = panelPicks(openPanel(s, 'resp'));
+  assert.ok(picks['管静'], '没找到「管静」那一项：' + Object.keys(picks).join(','));
+  s.fire(picks['管静']);
+  const cell = s.pgData().slice(s.pgData().indexOf('data-gk="resp"'));
+  assert.ok(cell.indexOf('胡和平、吴明蓉、严建军、任永春、张文娟') >= 0,
+    '去掉管静之后其余五个该原样留着：' + cell.slice(0, 300));
+});
+
+test('同一个名字勾两次只存一次', () => {
+  const s = multiEnv().s;
+  const pick = (name) => {
+    const picks = panelPicks(s.pgData());
+    assert.ok(picks[name], '面板里没有 ' + name);
+    s.fire(picks[name]);
+  };
+  openPanel(s, 'resp');
+  pick('牛坡');                       // 勾上：加到末尾
+  const after = s.pgData().slice(s.pgData().indexOf('data-gk="resp"'));
+  assert.ok(after.indexOf(SIX + '、牛坡') >= 0, '先加到末尾：' + after.slice(0, 260));
+  pick('牛坡');                       // 再点一次 = 取消，而不是加第二遍
+  const cell = s.pgData().slice(s.pgData().indexOf('data-gk="resp"'));
+  assert.ok(cell.indexOf(SIX) >= 0, '其余六个原样：' + cell.slice(0, 260));
+  assert.strictEqual(cell.indexOf('、牛坡'), -1, '取消后值里不该还有牛坡：' + cell.slice(0, 260));
+});
+
+test('责任部门同样是勾选面板', () => {
+  const s = multiEnv().s;
+  const html = openGrid(s, '问题闭环底单');
+  const cell = html.slice(html.indexOf('data-gk="respDept"') - 200,
+                          html.indexOf('data-gk="respDept"') + 200);
+  assert.ok(cell.indexOf('class="msel') >= 0, cell);
+  assert.ok(html.indexOf('立项管理部、北美事业部') >= 0, '多值原样显示');
+});
+
+
+/* ---- 列宽：按列集合归属、按人留存、没调过的表排版不变 ---- */
+
+const CW_A = [{ k: 'code', t: '项目' }, { k: 'name', t: '名称' }, { k: 'dept', t: '科室' }];
+const CW_B = [{ k: 'code', t: '项目' }, { k: 'name', t: '名称' }, { k: 'dept', t: '科室' },
+              { k: 'more', t: '多一列' }];
+
+function colwEnv() {
+  const env = makeEnv(clone(BASE));
+  const s = env.sandbox;
+  vm.runInContext('var SORT = {}, PAGE = {}, TBLREG = {}, REG = {}, REGN = 0;', env.context);
+  vm.runInContext('function canEdit() { return false; }', env.context);
+  ['esc', 'clamp', 'reg', 'fire', 'tbl', 'pager'].forEach((n) => vm.runInContext(boardFn(n), env.context));
+  s.S = { f: {} };
+  s.__rendered = 0;
+  s.render = () => { s.__rendered += 1; };
+  s.save = () => { s.localStorage.setItem('pmc_state_v4', JSON.stringify(s.S)); };
+  return { env, s };
+}
+
+const CW_ROWS = [{ code: 'A', name: '甲', dept: '一室' }];
+
+test('列宽的键按列集合算，不按表的渲染序号', () => {
+  /* 全站 17 处 tbl() 里有 5 类表的 id 每次渲染重新生成（drill_7 下次就是 drill_19），
+     按 id 记的话这几张的调整永远留不住——而它们恰恰是列最多、最需要调的。 */
+  const { s } = colwEnv();
+  const key = s.__PMB__.colw.key;
+  assert.strictEqual(key(CW_A), key(CW_A.slice()), '同一套列同一个键');
+  assert.notStrictEqual(key(CW_A), key(CW_B), '加一列就换键');
+  assert.notStrictEqual(key(CW_A), key([CW_A[1], CW_A[0], CW_A[2]]), '换了列序也换键');
+});
+
+test('没调过的表：一个字节都不多发', () => {
+  /* 「引入调宽能力之后观感不变」全靠这一条——没记录就不切固定布局、不写行内宽度。 */
+  const { s } = colwEnv();
+  const html = s.tbl('t1', CW_A, CW_ROWS, {});
+  assert.strictEqual(html.indexOf('table-layout:fixed'), -1, html.slice(0, 200));
+  assert.strictEqual(html.indexOf('style="width:'), -1, html.slice(0, 200));
+  assert.strictEqual(html.indexOf('恢复默认列宽'), -1, '没调过就没有恢复入口');
+  assert.strictEqual(s.colWidths(CW_A), null);
+});
+
+test('调过之后：切固定布局、逐列写宽度、出现恢复入口', () => {
+  const { s } = colwEnv();
+  s.__PMB__.colw.set(CW_A, { code: 120, name: 300, dept: 90 });
+  const html = s.tbl('t1', CW_A, CW_ROWS, {});
+  assert.ok(html.indexOf('table-layout:fixed') >= 0);
+  assert.ok(html.indexOf('data-k="name" style="width:300px"') >= 0, html.slice(0, 400));
+  assert.ok(html.indexOf('恢复默认列宽') >= 0);
+  /* 另一套列不受影响——键不同。 */
+  assert.strictEqual(s.tbl('t2', CW_B, [], {}).indexOf('table-layout:fixed'), -1);
+});
+
+test('列宽随 save() 走已有的 user-state 通道', () => {
+  const { s } = colwEnv();
+  s.__PMB__.colw.set(CW_A, { code: 120 });
+  const saved = JSON.parse(s.localStorage.getItem('pmc_state_v4'));
+  const key = s.__PMB__.colw.key(CW_A);
+  assert.strictEqual(saved.colw[key].code, 120, JSON.stringify(saved.colw));
+});
+
+test('列宽有下限，拖不没', () => {
+  const { s } = colwEnv();
+  s.__PMB__.colw.set(CW_A, { code: 5, name: 0, dept: 80 });
+  const one = s.colWidths(CW_A);
+  assert.strictEqual(one.code, s.__PMB__.colw.min, '太窄的钳到下限');
+  assert.strictEqual(one.name, undefined, '0 当没调过，不占位');
+  assert.strictEqual(one.dept, 80);
+});
+
+test('留存的键有上限，超了丢最早用的那张表', () => {
+  /* S 是整份存进 board_user_state 的，不设上限会随表数和列数一直长。 */
+  const { s } = colwEnv();
+  const max = s.__PMB__.colw.maxKeys;
+  for (let i = 0; i < max + 3; i++) {
+    s.__PMB__.colw.set([{ k: 'c' + i, t: 'x' }, { k: 'd' + i, t: 'y' }], { ['c' + i]: 100 });
+  }
+  const all = s.__PMB__.colw.all();
+  assert.strictEqual(Object.keys(all).length, max, '键数该钳在上限');
+  assert.ok(!all[s.__PMB__.colw.key([{ k: 'c0', t: 'x' }, { k: 'd0', t: 'y' }])], '最早那张该被丢掉');
+});
+
+test('恢复默认：记录清掉，表回到原来的排版', () => {
+  const { s } = colwEnv();
+  s.__PMB__.colw.set(CW_A, { code: 120, name: 300, dept: 90 });
+  const html = s.tbl('t1', CW_A, CW_ROWS, {});
+  const hit = /fire\('(r\d+)'\)/.exec(html.slice(html.indexOf('恢复默认列宽') - 120));
+  assert.ok(hit, '恢复入口该是可点的：' + html.slice(-300));
+  s.fire(hit[1]);
+  assert.strictEqual(s.colWidths(CW_A), null, '记录该被清掉');
+  assert.ok(s.__rendered > 0, '清完要重画');
+  const after = s.tbl('t1', CW_A, CW_ROWS, {});
+  assert.strictEqual(after.indexOf('table-layout:fixed'), -1);
+  assert.strictEqual(after.indexOf('恢复默认列宽'), -1);
+});
+
+test('每个表头都带一个拖拽手柄，且不占位', () => {
+  const { s } = colwEnv();
+  const html = s.tbl('t1', CW_A, CW_ROWS, {});
+  assert.strictEqual((html.match(/class="cwg"/g) || []).length, 3, '三列三个手柄');
+  assert.ok(html.indexOf('data-cwk="name"') >= 0);
+});
+
+
+test('底单详情网格用的是同一套列宽机制', () => {
+  /* 两套渲染各写一套的话，日后「报表表格这么存、网格那么存」就分叉了。 */
+  const { s } = multiEnv();
+  const cols = [{ k: 'desc' }, { k: 'respDept' }, { k: 'resp' }];
+  let html = openGrid(s, '问题闭环底单');
+  assert.ok(html.indexOf('data-cwds="issues"') >= 0, '网格该带上按 dataset 反查的标记');
+  assert.strictEqual(html.indexOf('style="width:'), -1, '没调过就不写行内宽度');
+  assert.strictEqual(html.indexOf('恢复默认列宽'), -1, '没调过就没有恢复入口');
+  assert.ok((html.match(/class="cwg"/g) || []).length >= 3, '每个表头都该有手柄');
+
+  s.S = s.S || { f: {} };
+  s.__PMB__.colw.set(cols, { desc: 260, resp: 150 });
+  html = openGrid(s, '问题闭环底单');
+  assert.ok(html.indexOf('data-k="desc" style="width:260px"') >= 0, html.slice(0, 500));
+  assert.ok(html.indexOf('恢复默认列宽') >= 0, '调过就该有恢复入口');
+});
+
+
+test('网格表头带 data-k，但不该被报表表格的排序处理器抓走', () => {
+  /* 拖列宽要靠 data-k 认列。加上之后，board.html 那个全局的 th[data-k] 点击排序
+     会把网格表头也算进去——点一下就 SORT[undefined] 然后整页重画。 */
+  const src = BOARD_HTML.slice(BOARD_HTML.indexOf("closest('th[data-k]')"));
+  const guard = src.slice(0, 400);
+  assert.ok(/!th\s*\|\|\s*!th\.dataset\.t/.test(guard),
+    '排序处理器该挡掉没有 data-t 的表头：' + guard.slice(0, 200));
+});
+
+test('拖拽手柄按下时会吞掉随后那一下 click', () => {
+  /* 手柄在 th 里，mouseup 之后那一下 click 会冒泡到排序处理器。
+     拖完顺手把表重排一遍，是最容易让人以为「拖坏了」的那种。 */
+  const src = fs.readFileSync(path.join(__dirname, '..', 'static', 'bridge-ui.js'), 'utf8');
+  const at = src.indexOf('function dragColumnWidths');
+  assert.ok(at > 0, 'bridge-ui 里该有 dragColumnWidths');
+  const body = src.slice(at, at + 2600);
+  assert.ok(body.indexOf('stopPropagation') >= 0, '该拦下那一下 click');
+  assert.ok(body.indexOf('getBoundingClientRect') >= 0, '拖之前该先固化各列当前宽度');
+});

@@ -29,7 +29,7 @@ from auth.session import Principal, auth_enabled
 from api.routes_state import DELETABLE_DATASETS, SHARED_DIRECTIVES
 from data.board_html import read_static, render_board
 from data.datasets import (
-    CREATE_ONLY_FIELDS,
+    DATASET_NAMES,
     EDITABLE_FIELDS,
     FIELD_RULES,
     ROLE_LOCKED_FIELDS,
@@ -225,9 +225,13 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         # 必须是同一份，两边各持一份就会出现「填得进去、保存说不接受」。
         # 没登记建行专用列的底单不下发，前端照旧用网格那套列。
         "createFields": {
-            "projects": list(project_rules.CREATE_FIELDS),
+            # 每张底单都算一份：表单出的格子和服务端建行时收的字段必须是同一份。
+            # 只给「有建行专用列的底单」下发是不够的——achieve 没有建行专用列，
+            # 于是表单把「计划数」也摆了出来，而它是现算列，填了直接 422。
             **{name: sorted(creatable_fields_for(name, with_locked=grant.can_edit_priority))
-               for name in CREATE_ONLY_FIELDS},
+               for name in DATASET_NAMES},
+            # projects 走的是专用接口 /api/projects，只认它自己那 6 项，放在最后覆盖。
+            "projects": list(project_rules.CREATE_FIELDS),
         },
         # 主键缺一半就会建出一条挂不上任何统计的行（row_key 变成 "P1|"），
         # 页面上还看不出问题出在哪。

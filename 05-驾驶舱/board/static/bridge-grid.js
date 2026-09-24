@@ -223,6 +223,55 @@
     return (meta['制剂'] || []).concat(meta['原料药'] || []);
   }
 
+  /* 可输入 + 带选项的列：选项只是提示，**仍可手输新值**。
+
+     achieve.goal 必须留这条口子：年度目标底单那一列的选项来自达成汇总，
+     达成汇总这一列的选项又来自年度目标底单——两边都做成纯下拉，新的目标类型
+     就再也诞生不了。2026-09-24 想加「启动中试」时发现没地方建，就是这个问题。 */
+  var SUGGEST = {
+    'achieve.goal': function () {
+      var D = window.D || {};
+      return uniqSorted((D.goals || []).map(function (g) { return g.goal; })
+        .concat((D.achieve || []).map(function (a) { return a.goal; }))).filter(Boolean);
+    }
+  };
+
+  /* 多值列：一格里装多个值、以分隔符拼接存放。实测问题闭环 76 行里，责任人 42 行含顿号
+     （最多一行 6 个人）、责任部门 32 行含顿号。
+
+     改成多选之前这两列渲染成单选下拉：存量的组合值靠「选项里没有就补进去」勉强显示得出来，
+     但只要动一下就只能选中一个人，多人组合当场被打平。
+
+     选项取「参照来源 ∪ 本列在本底单里已经出现过的值」。只取参照来源不够——责任人出现过的
+     31 个名字里有 21 个不在人员名册（项目管理部、立项管理部、内江基地、北美事业部的人），
+     只给名册的话这些人选不回来。 */
+  var MULTI = {
+    'issues.resp': { sep: '、', from: 'OWNER' },
+    'issues.respDept': { sep: '、', from: 'DEPT' }
+  };
+
+  /* 哪一格的勾选面板开着。记的是「底单 + 行主键 + 字段」三件套，不是渲染时生成的 id——
+     每次 repaint() 都会重画，按 id 记的话面板一改就关。 */
+  var GM_OPEN = null;
+
+  function gmSame(a, dataset, rowKey, field) {
+    return !!a && a.d === dataset && a.r === rowKey && a.f === field;
+  }
+
+  function splitMulti(value, sep) {
+    return String(value == null ? '' : value).split(sep)
+      .map(function (x) { return x.trim(); }).filter(Boolean);
+  }
+
+  function multiOptions(dataset, field, cfg) {
+    var used = [];
+    ((window.D || {})[dataset] || []).forEach(function (r) {
+      used = used.concat(splitMulti(r[field], cfg.sep));
+    });
+    var ref = (window.optsFor && window.optsFor(cfg.from)) || [];
+    return uniqSorted(Array.prototype.slice.call(ref).concat(used)).filter(Boolean);
+  }
+
   var DEPENDENT = {
     'goals.goal': { dep: 'big', opts: function (r) { return achieveOpts('goal', r.big); } },
     'goals.group': { dep: '', opts: function () { return achieveOpts('group', ''); } },
@@ -274,6 +323,10 @@
       var spec = SPEC[dataset + '.' + k] || SPEC[k] || {};
       var rule = ruleFor(dataset, k);
       var col = { k: k, t: label, ro: writable.indexOf(k) < 0, kind: rule.kind, rule: rule };
+      var mul = MULTI[dataset + '.' + k];
+      if (mul) { col.multi = mul; return col; }
+      var suggest = SUGGEST[dataset + '.' + k];
+      if (suggest) { col.dl = suggest; return col; }
       var dep = DEPENDENT[dataset + '.' + k];
       if (dep) {
         /* col.o 给的是「依赖格还没填」时的那一份，fieldInput 靠它决定渲染成 select；
@@ -354,7 +407,9 @@
       ' class="' + (wrong ? 'gbad' : (dirty ? 'gdirty' : '')) + '"' +
       (tip ? ' title="' + esc(tip) + '"' : '');
     var body;
-    if (col.o) {
+    if (col.multi) {
+      body = multiCell(dataset, rk, col, v, at);
+    } else if (col.o) {
       body = '<select' + at + '>' + optionsFor(col, v, row) + '</select>';
     } else if (isLong(col)) {
       /* 这三类值在一行输入框里根本看不全：多选的组合值（「发补阶段、已获批」）、
@@ -367,6 +422,47 @@
     }
     return '<td class="ged' + cls + '">' + body +
       (wrong ? '<span class="gwhy">' + esc(wrong) + '</span>' : '') + '</td>';
+  }
+
+  /* 勾选面板。选中项按分隔符拼回一个带 data-gk 的隐藏输入，再走 onCellChange——
+     网格的改动收集只认这三个 data 属性，不另开一条提交路径。
+     复用筛选条那套 .msel/.msbtn/.mpop 样式：同一个界面里两种多选长得不一样，人会以为是两回事。 */
+  function multiCell(dataset, rowKey, col, value, at) {
+    var sep = col.multi.sep;
+    var picked = splitMulti(value, sep);
+    var open = gmSame(GM_OPEN, dataset, rowKey, col.k);
+    var rows = open ? multiOptions(dataset, col.k, col.multi).map(function (o) {
+      var pick = window.reg(function () { gmPick(dataset, rowKey, col, o); });
+      return '<label class="mrow"><input type="checkbox"' +
+        (picked.indexOf(o) >= 0 ? ' checked' : '') +
+        ' onchange="fire(\'' + pick + '\')"><span>' + esc(o) + '</span></label>';
+    }).join('') : '';
+    var toggle = window.reg(function () {
+      GM_OPEN = open ? null : { d: dataset, r: rowKey, f: col.k };
+      repaint();
+    });
+    return '<span class="msel' + (open ? ' open' : '') + '">' +
+      '<input type="hidden"' + at + ' value="' + esc(picked.join(sep)) + '">' +
+      '<button type="button" class="msbtn" onclick="fire(\'' + toggle + '\')">' +
+      esc(picked.length ? picked.join(sep) : '—') + '<i class="msar"></i></button>' +
+      (open ? '<div class="mpop">' + rows + '</div>' : '') + '</span>';
+  }
+
+  /* 勾一项 / 取消一项。去重靠 indexOf：同一个名字勾两次也只存一次。 */
+  function gmPick(dataset, rowKey, col, option) {
+    var row = rowOf(dataset, rowKey) || {};
+    var held = pending[qid(dataset, rowKey)];
+    var cur = (held && Object.prototype.hasOwnProperty.call(held.patch, col.k))
+      ? held.patch[col.k] : row[col.k];
+    var picked = splitMulti(cur, col.multi.sep);
+    var at = picked.indexOf(option);
+    if (at >= 0) picked.splice(at, 1); else picked.push(option);
+    onCellChange({
+      dataset: { gd: dataset, grk: rowKey, gk: col.k },
+      value: picked.join(col.multi.sep),
+      classList: { add: function () {}, remove: function () {}, toggle: function () {} }
+    });
+    repaint();
   }
 
   function isLong(col) {
@@ -658,10 +754,17 @@
     if (G.page > pages) G.page = pages;
     var shown = rows.slice((G.page - 1) * PAGE_SIZE, G.page * PAGE_SIZE);
 
-    var h = '<div class="gwrap"><table class="gtbl"><thead><tr><th class="gidx">#</th>' +
+    /* 列宽与报表表格共用一套：同一个键算法、同一份留存、同一个恢复入口。
+       网格本来就是固定布局，所以「没调过不改观感」在这边退化成「没调过就不写行内 width」。 */
+    var cw = (window.colWidths && window.colWidths(cols)) || null;
+    var h = '<div class="gwrap tw" data-cwds="' + esc(dataset) + '"' + (cw ? ' data-cw="1"' : '') +
+      '><table class="gtbl"><thead><tr><th class="gidx">#</th>' +
       cols.map(function (c) {
-        return '<th class="' + (c.ro ? 'gro' : '') + '" title="' +
-          esc(c.ro ? '只读列' : hintOf(c)) + '">' + esc(c.t) + (c.ro ? '' : ' ✎') + '</th>';
+        var w = cw && cw[c.k];
+        return '<th class="' + (c.ro ? 'gro' : '') + '" data-k="' + esc(c.k) + '"' +
+          (w ? ' style="width:' + w + 'px"' : '') + ' title="' +
+          esc(c.ro ? '只读列' : hintOf(c)) + '">' +
+          (window.colwGrip ? window.colwGrip(c.k) : '') + esc(c.t) + '</th>';
       }).join('') +
       (canDelete(dataset) ? '<th class="gidx">操作</th>' : '') +
       '</tr></thead><tbody>';
@@ -684,7 +787,8 @@
           : '') +
         '</tr>';
     });
-    h += '</tbody></table></div>';
+    h += '</tbody></table>' +
+      ((cw && window.colwReset) ? window.colwReset(cols) : '') + '</div>';
 
     if (pages > 1) {
       h += '<div class="gpage">' +
@@ -727,10 +831,19 @@
     return DELETABLE.indexOf(dataset) >= 0;
   }
 
+  /* 拖拽处理器在 bridge-ui 里，它按 .tw 上的 data-tbl 去 TBLREG 反查列定义。
+     网格不是 tbl() 画的，没有 TBLREG 记录，所以另给一条按 dataset 反查的路。 */
+  window.colwColsOf = function (dataset) {
+    return dataset ? colsOf(dataset) : null;
+  };
+
   function canCreate(dataset) {
     if (!canWrite()) return false;
     if (dataset === 'projects') return !!FLAGS.edit;
-    return true;
+    /* 建行时一个字段都不收的底单（成本、批示——它们的数由别的底单算出来）别给新增入口：
+       给了只能弹出一张空表单，而服务端那一关报的是「不支持行编辑」，对不上号。 */
+    var only = CREATE_FIELDS[dataset];
+    return !only || only.length > 0;
   }
 
   function createCols(dataset) {
@@ -826,12 +939,22 @@
       }
       var pre = Object.prototype.hasOwnProperty.call(fill, c.k) ? fill[c.k]
         : (c.opts && seed[c.k] != null ? seed[c.k] : null);
+      if (c.dl) {
+        /* 有选项、但不锁死：下拉给的是提示，打一个全新的名字同样提交得了。 */
+        return '<label class="f">' + esc(c.t) + need +
+          '<input id="gn_' + c.k + '" list="dl_' + c.k + '" value="' + esc(pre == null ? '' : pre) + '">' +
+          '<datalist id="dl_' + c.k + '">' + c.dl().map(function (o) {
+            return '<option value="' + esc(o) + '">';
+          }).join('') + '</datalist></label>';
+      }
       return '<label class="f"' + (c.li ? ' style="grid-column:span 2"' : '') + '>' + esc(c.t) + need +
         (window.fieldInput ? window.fieldInput('gn_' + c.k, c, pre) : '') + '</label>';
     }).join('') + '</div>';
     body += '<div class="hint">' + (dataset === 'projects'
       ? '先填这 6 项即可。预算、人员、规格等其余列，建好之后在这张网格里直接补。'
-      : '主键列（' + (keys.map(function (c) { return c.t; }).join('、') || '无') +
+      /* 不写死「主键列」：这里面既有主键（建成就是另一条记录了），也有建行专用列
+         （归属、分类、口径，建成之后不该再改）。一律叫主键列会把后者说错。 */
+      : '这几列（' + (keys.map(function (c) { return c.t; }).join('、') || '无') +
         '）只有新增这一次能填，建好之后不可改。') +
       '新增会立即写入数据库。</div>' +
       '<button class="btn" id="gNewGo" onclick="fire(\'' +

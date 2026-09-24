@@ -528,7 +528,10 @@
     'fixScopeDeadEnd', 'lockMonthlyFields', 'addDeleteButton', 'guardImport',
     'retypeMonthlyColumns', 'retireCostLedger', 'stopClientSideMonthly', 'pinLatestMonth',
     'multiSelectFilters', 'sortDepts', 'widenIssueDesc', 'lockRoleSelector',
-    'addLogout', 'addLogPage', 'initGrid'
+    'addLogout', 'addLogPage', 'initGrid',
+    /* 列宽：注样式 + 挂拖拽。放最后——它只加一个全局 mousedown 委托，
+       不依赖任何一页的结构，也不改任何数据。 */
+    'dragColumnWidths'
   ];
 
   preload();
