@@ -129,7 +129,7 @@ def main() -> None:
 
     # ---- 1. 年度目标（用户报的那一条） ----
     section("1. goals 年度目标进度")
-    GK = "HY-2003-A|完成PV"
+    GK = "HY-2003-A|完成工艺验证(原料药)"
     g0 = snapshot("goals", GK)
     check("1.0 目标行可见", bool(g0), f"row_key={GK}")
 
@@ -146,7 +146,7 @@ def main() -> None:
               {"planLast": "2026-06-30", "fin": "2026-08-20", "status": "滞后完成", "ontime": "逾期"})
 
     r = post_edit("goals", GK, {"goal": "换个目标名"})
-    check("1.7 写非白名单字段 goal 被拒", r.status_code == 422, f"HTTP {r.status_code} {r.text[:90]}")
+    check("1.7 写主键 goal 被拒（建成之后不可改）", r.status_code == 422, f"HTTP {r.status_code} {r.text[:90]}")
     r = post_edit("goals", GK, {"code": "XX-001"})
     check("1.8 写主键 code 被拒", r.status_code == 422, f"HTTP {r.status_code} {r.text[:90]}")
 
@@ -154,7 +154,7 @@ def main() -> None:
     before = snapshot("goals", GK)
     r = CLIENT.post("/api/edits", json={"changes": [
         {"dataset": "goals", "rowKey": GK, "patch": {"status": "滞后完成"}},   # 这条本身合法
-        {"dataset": "goals", "rowKey": GK, "patch": {"srcGoal": "非法字段"}},
+        {"dataset": "goals", "rowKey": GK, "patch": {"nonsense": "非法字段"}},
     ]})
     after = snapshot("goals", GK)
     check("1.9 一批里有非法字段 → 整批回滚，合法那条也不写入",

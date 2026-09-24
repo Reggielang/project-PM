@@ -215,7 +215,7 @@ const BASE = {
   },
   rowKeys: {
     projects: ['P1', 'P2'],
-    goals: ['P1|获批'],
+    goals: ['P1|获得批件'],
     issues: ['#0', '#7', 'new-abc'],
     risks: [],
   },
@@ -318,11 +318,11 @@ test('连续两次编辑不同的行，第二次不会重发第一次的内容',
   const edits = JSON.parse(storage.getItem('pmc_edits_v4'));
   edits.projects.P2 = { name: '第一次' };
   storage.setItem('pmc_edits_v4', JSON.stringify(edits));
-  edits.goals['P1|获批'] = { status: '已完成' };
+  edits.goals['P1|获得批件'] = { status: '已完成' };
   storage.setItem('pmc_edits_v4', JSON.stringify(edits));
   const bodies = calls.filter((c) => c.url === '/api/edits').map((c) => c.body.changes);
   assert.deepStrictEqual(bodies[0], [{ dataset: 'projects', rowKey: 'P2', patch: { name: '第一次' }, version: 1 }]);
-  assert.deepStrictEqual(bodies[1], [{ dataset: 'goals', rowKey: 'P1|获批', patch: { status: '已完成' }, version: 1 }]);
+  assert.deepStrictEqual(bodies[1], [{ dataset: 'goals', rowKey: 'P1|获得批件', patch: { status: '已完成' }, version: 1 }]);
 });
 
 test('导入的整表发到底单接口，且不落本地', () => {
@@ -2076,8 +2076,8 @@ test('问题闭环的类别 / 状态 / 责任部门都是多选，三个条件�
   ['cat', 'ist', 'idept'].forEach((k) => {
     assert.strictEqual(html.indexOf("setF('" + k + "'"), -1, '旧的单选 select 不该再出现：' + k);
   });
-  assert.ok(html.indexOf("mselClear('cat','ist','idept','iyear','imonth')") >= 0,
-    '清除筛选要一次清五个键：漏掉哪个，那个筛选就清不掉，而按钮说它清了');
+  assert.ok(html.indexOf("mselClear('cat','ist','idept','iyear','imonth','iperf')") >= 0,
+    '清除筛选要一次清六个键：漏掉哪个，那个筛选就清不掉，而按钮说它清了');
   /* 「导出当前视图」走同一条多选过滤 */
   assert.strictEqual(env.sandbox.viewRows('问题闭环底单').length, 1);
 });
@@ -2095,6 +2095,53 @@ test('问题状态的下拉选项照底单实际取值给，写死的两个值�
   const html = env.sandbox.pgIssues();
   assert.ok(html.indexOf('value="持续跟进"') >= 0, '底单里自造的状态也得能筛');
   assert.ok(html.indexOf('筛选出 <b>4</b> 条') >= 0, '不勾任何一项 = 不过滤');
+});
+
+const PERF_ISSUES = [
+  { cat: '注册', status: '进行中', respDept: '化学研究一室', prio: '高', inPerf: '是' },
+  { cat: '注册', status: '进行中', respDept: '化学研究一室', prio: '中', inPerf: '否' },
+  /* 存量那 50 条就是这个样子：这一列压根不存在。空 ≠ 否。 */
+  { cat: '质量管理', status: '进行中', respDept: '化学研究二室', prio: '低' },
+];
+
+function perfEnv(f) {
+  const env = makeEnv(clone(BASE));
+  withPages(env, {
+    D: {
+      issues: JSON.parse(JSON.stringify(PERF_ISSUES)),
+      meta: { issueCats: ['注册', '质量管理'] },
+      depts: [],
+    },
+    S: { f: f || {}, page: 'issues', asOf: '2026-08', role: '所领导' },
+  });
+  return env;
+}
+
+test('问题台账多出「纳入绩效考核」一列，没填的显示「未定」而不是「否」', () => {
+  /* 一律显示成「否」的话，「还没人定」和「定了不纳考」就糊成了一件事，
+     之后再也分不开——存量 50 条全是空的。 */
+  const env = perfEnv();
+  vm.runInContext(boardFn('issCols'), env.context);   // withPages 把它打了桩，这里要真货
+  const cols = env.sandbox.issCols('2026-08');
+  const col = cols.filter((c) => c.k === 'inPerf')[0];
+  assert.ok(col, '台账该有这一列，实际有：' + cols.map((c) => c.k).join(','));
+  assert.strictEqual(col.t, '纳入绩效考核');
+  assert.ok(col.r({ inPerf: '是' }).indexOf('是') >= 0);
+  assert.ok(col.r({}).indexOf('未定') >= 0, '空值该显示「未定」：' + col.r({}));
+  assert.strictEqual(col.r({}).indexOf('否'), -1, '空值不能显示成「否」：' + col.r({}));
+});
+
+test('按「纳入绩效考核」筛：空的不算「否」', () => {
+  assert.ok(perfEnv({ iperf: ['是'] }).sandbox.pgIssues().indexOf('筛选出 <b>1</b> 条') >= 0);
+  assert.ok(perfEnv({ iperf: ['否'] }).sandbox.pgIssues().indexOf('筛选出 <b>1</b> 条') >= 0,
+    '只该筛出明确填了「否」的那条，空的不算');
+  assert.ok(perfEnv({}).sandbox.pgIssues().indexOf('筛选出 <b>3</b> 条') >= 0, '不勾 = 不过滤');
+});
+
+test('这个筛选的选项写死是/否，不从数据里采', () => {
+  /* 采样的话，存量全空时会得到一个空下拉，谁也筛不了。 */
+  const html = perfEnv().sandbox.pgIssues();
+  assert.ok(html.indexOf('value="是"') >= 0 && html.indexOf('value="否"') >= 0, html.slice(0, 300));
 });
 
 test('老状态里存的问题筛选单值照样生效（字符串当一项）', () => {
@@ -3932,7 +3979,7 @@ const NODE_IMPMAP = {
     '项目代码': 'code', '节点序号': 'seq', '关键节点': 'node',
     '计划完成': 'en', '状态': 'status', '节点预算(万元)': 'bud' } },
   '年度目标明细底单': { key: 'goals', m: {
-    '项目代码': 'code', '源表目标值': 'srcGoal', '计划完成(最晚)': 'planLast' } },
+    '项目代码': 'code', '年度目标': 'goal', '计划完成(最晚)': 'planLast' } },
   '问题闭环底单': { key: 'issues', m: { '项目代码': 'code', '问题描述': 'desc' } },
 };
 
@@ -4085,17 +4132,18 @@ test('网格页的新增不受影响：没有预填、没有锁、建完还是�
 
 const PRIO_PROJECTS = [
   { code: 'LA114', name: '兰瑞肽', dept: '化学研究一室', big: '制剂', prio: 2,
-    prioCat: '（待）已申报', mkt: '中国、欧洲、美国', prioCN: 1, prioRaw: '', totB: 100, totS: 10 },
+    prioCat: '（待）已申报', mkt: '中国、欧洲、美国', totB: 100, totS: 10 },
   { code: 'GO086', name: '戈舍瑞林', dept: '化学研究一室', big: '制剂', prio: 1,
-    prioCat: '在研', mkt: '中国、美国', prioCN: 1, prioRaw: '', totB: 100, totS: 10 },
+    prioCat: '在研', mkt: '中国、美国', totB: 100, totS: 10 },
   { code: 'OL311', name: '奥氮平', dept: '化学研究一室', big: '制剂', prio: 22,
-    prioCat: '（待）已申报', mkt: '欧洲', prioCN: null, prioRaw: '', prioCNRaw: '不推荐', totB: 100, totS: 10 },
+    prioCat: '（待）已申报', mkt: '欧洲', totB: 100, totS: 10 },
   /* 库里 76 个项目有 14 个一个优先度都没有，排序和筛选都得容得下它们。 */
   { code: 'WT2206', name: '硫代硫酸钠', dept: '化学研究一室', big: '制剂', prio: null,
     prioCat: '', mkt: '中国', totB: 100, totS: 10 },
-  /* A 列写着文字的那种：名次留空，原文要显示出来，不能变成一个「—」。 */
+  /* 源表把名次写成文字的那种：名次留空，页面上就是一个「—」。原文不落库，
+     由 load_priority.py 汇总上报，见 2026-09-24 删掉 prioRaw 那次变更。 */
   { code: 'HY-1030', name: '氟维司群', dept: '化学研究一室', big: '制剂', prio: null,
-    prioCat: '在研', mkt: '美国', prioRaw: '待找到兴趣客户后再启动', totB: 100, totS: 10 },
+    prioCat: '在研', mkt: '美国', totB: 100, totS: 10 },
 ];
 
 function prioEnv(filters) {
@@ -4137,14 +4185,13 @@ test('没有名次的项目排最后，不是排最前', () => {
   assert.ok(rank('WT2206') > rank('OL311'), '没名次的要排在第 22 名之后');
 });
 
-test('名次为空但源表写了文字时，把原文显示出来', () => {
-  /* 显示成「—」的话，人会以为立项管理部漏排了这个项目，而源表其实写了
-     「待找到兴趣客户后再启动」。 */
+test('名次为空就是一个「—」，不再有原文列兜底', () => {
+  /* prioRaw 删掉之后，认不出数字的名次不落库。页面上只有两种形态：有名次、没名次。 */
   const { env, seen } = prioEnv();
   env.sandbox.pgCost();
   const col = costTable(seen).cols[0];
   const cell = (code) => col.r(PRIO_PROJECTS.filter((p) => p.code === code)[0]);
-  assert.ok(cell('HY-1030').indexOf('待找到兴趣客户后再启动') >= 0, cell('HY-1030'));
+  assert.ok(cell('HY-1030').indexOf('—') >= 0, cell('HY-1030'));
   assert.ok(cell('WT2206').indexOf('—') >= 0, '什么都没有才给破折号：' + cell('WT2206'));
   assert.strictEqual(cell('GO086'), '<b>1</b>');
 });
@@ -4598,7 +4645,7 @@ function modalEnv(nodes) {
   const s = withGrid(env, {
     IMPMAP: {
       '关键节点底单': { key: 'nodes', m: { '项目代码': 'code', '节点序号': 'seq', '关键节点': 'node' } },
-      '年度目标明细底单': { key: 'goals', m: { '项目代码': 'code', '源表目标值': 'srcGoal' } },
+      '年度目标明细底单': { key: 'goals', m: { '项目代码': 'code', '年度目标': 'goal' } },
       '问题闭环底单': { key: 'issues', m: { '项目代码': 'code', '问题描述': 'desc' } },
     },
     D: {
@@ -5057,4 +5104,154 @@ test('科室主任问话时，别的科室的关键节点 / 纠偏不进上下�
   const nodes = lines('nodes').join(String.fromCharCode(10));
   assert.ok(nodes.indexOf('WT2206') >= 0);
   assert.strictEqual(nodes.indexOf('FC181'), -1);
+});
+
+
+/* ---- 年度目标的四个参照列：选项从参照底单现取，按同一行里另一格收窄 ---- */
+
+const GOAL_IMPMAP = {
+  '年度目标明细底单': { key: 'goals', m: {
+    '项目代码': 'code', '项目名称': 'name', '项目大类': 'big', '项目子类': 'sub',
+    '年度目标': 'goal', '计划完成(最早)': 'planFirst', '计划完成(最晚)': 'planLast',
+    'KPI分组': 'group', '是否纳入年度KPI': 'inKpi', '牵头科室': 'dept' } },
+};
+
+const ACHIEVE_ROWS = [
+  { goal: '获得批件', big: '制剂', group: '获得批件', planN: 9 },
+  { goal: '递交申报', big: '制剂', group: '申报与发补', planN: 15 },
+  { goal: '递交CTD资料', big: '原料药', group: '申报与发补', planN: 9 },
+  { goal: '完成工艺验证(原料药)', big: '原料药', group: '工艺验证', planN: 7 },
+];
+
+function goalEnv(over) {
+  const opts = over || {};
+  const data = clone(BASE);
+  data.bootstrap.flags.edit = true;
+  data.rowKeys = { goals: [], projects: ['IF145', 'HY-2003-A'] };
+  data.rowVersions = { goals: [], projects: [1, 1] };
+  data.editableFields = { goals: ['planLast', 'fin', 'status', 'ontime'] };
+  /* 服务端按注册表算出的建行白名单：可写 ∪ 主键 ∪ 建行专用。
+     「计划完成(最晚)」是可写列，在网格里改；其余是建行专用或主键。 */
+  data.createFields = opts.createFields || {
+    goals: ['code', 'goal', 'name', 'big', 'sub', 'dept', 'group', 'inKpi', 'planFirst', 'planLast'],
+  };
+  data.requiredFields = { goals: ['code', 'goal'] };
+  data.fieldRules = {};
+  const env = makeEnv(data);
+  const s = withGrid(env, {
+    IMPMAP: GOAL_IMPMAP,
+    D: {
+      goals: [],
+      achieve: opts.achieve || ACHIEVE_ROWS,
+      projects: [{ code: 'IF145', big: '制剂', sub: '复杂制剂' },
+                 { code: 'HY-2003-A', big: '原料药', sub: '原料药' }],
+      meta: { subtypes: { '制剂': ['固体制剂', '普通制剂', '复杂制剂', '改良新药'],
+                          '原料药': ['辅料', '原料药'] } },
+    },
+  });
+  vm.runInContext(boardFn('projOf'), env.context);
+  return { env, s };
+}
+
+/* 弹窗里某一格的 <select>…</select> 之间那段；不是 select 就返回空串。 */
+function selectOf(body, field) {
+  const open = body.indexOf('<select id="gn_' + field + '"');
+  if (open < 0) return '';
+  const start = body.indexOf('>', open) + 1;
+  const end = body.indexOf('</select>', start);
+  return end < 0 ? '' : body.slice(start, end);
+}
+
+test('年度目标那一格给的是达成汇总里登记过的目标名，不是一个空输入框', () => {
+  const { s } = goalEnv();
+  const body = openAdd(s, 'goals', 'IF145').body;
+  const options = selectOf(body, 'goal');
+  assert.ok(options, '年度目标该是下拉，不是文本框：' + body.slice(0, 400));
+  assert.ok(options.indexOf('获得批件') >= 0, options);
+});
+
+test('年度目标按大类收窄：制剂项目看不到原料药那几个目标', () => {
+  /* 填错一个字这条目标就静默挂不上达成明细——achieveNow() 里是一句 if (!r) return。 */
+  const { s } = goalEnv();
+  const options = selectOf(openAdd(s, 'goals', 'IF145').body, 'goal');
+  assert.ok(options.indexOf('递交申报') >= 0, '制剂的目标该在：' + options);
+  assert.strictEqual(options.indexOf('递交CTD资料'), -1, '原料药的目标不该在：' + options);
+});
+
+test('大类子类按所属项目收窄，填不出与项目不一致的组合', () => {
+  /* goals 行上的大类子类是装载期抄过去的快照。实测库里已经漂了 3 行：
+     LA114 的三条年度目标写「普通制剂」，而项目主数据是「复杂制剂」。 */
+  const { s } = goalEnv();
+  const body = openAdd(s, 'goals', 'IF145').body;
+  assert.ok(selectOf(body, 'big').indexOf('制剂') >= 0);
+  assert.strictEqual(selectOf(body, 'big').indexOf('原料药'), -1, '不是这个项目的大类');
+  assert.ok(selectOf(body, 'sub').indexOf('复杂制剂') >= 0);
+  assert.strictEqual(selectOf(body, 'sub').indexOf('固体制剂'), -1, '不是这个项目的子类');
+});
+
+test('KPI分组的选项也从达成汇总取，新登记一个分组不用改代码', () => {
+  const { s } = goalEnv({
+    achieve: ACHIEVE_ROWS.concat([{ goal: '启动中试(制剂)', big: '制剂', group: '启动中试' }]),
+  });
+  const body = openAdd(s, 'goals', 'IF145').body;
+  assert.ok(selectOf(body, 'group').indexOf('启动中试') >= 0, selectOf(body, 'group'));
+  assert.ok(selectOf(body, 'goal').indexOf('启动中试(制剂)') >= 0, selectOf(body, 'goal'));
+});
+
+test('新增表单只出服务端建行时收的列', () => {
+  /* 表单摆出来、服务端不收的格子，填了就是 422，而人看不出是哪几格惹的祸。
+     2026-09-24 之前这张表把整 14 列都摆着，服务端只收其中 6 个。 */
+  const { s } = goalEnv({ createFields: { goals: ['code', 'goal', 'big'] } });
+  const body = openAdd(s, 'goals', 'IF145').body;
+  assert.ok(body.indexOf('gn_goal') >= 0 && body.indexOf('gn_big') >= 0);
+  assert.strictEqual(body.indexOf('gn_group'), -1, 'KPI分组不在白名单里就不该出：' + body.slice(0, 300));
+  assert.strictEqual(body.indexOf('gn_dept'), -1, '牵头科室同理');
+});
+
+test('达成汇总还没登记过的目标名，网格里照样留着不被清空', () => {
+  /* 回填进来的 13 种目标名（启动BE、完成备案…）没有对应的 achieve 行。
+     打开网格就把它们置空的话，这 25 行会一次性失去身份。 */
+  const { env, s } = goalEnv();
+  s.D.goals = [{ code: 'IF145', goal: '启动BE', big: '制剂', __rk: 'IF145|启动BE' }];
+  s.D.achieve = ACHIEVE_ROWS;
+  env.sandbox.ROW_KEYS = { goals: ['IF145|启动BE'] };
+  const html = openGrid(s, '年度目标明细底单');
+  assert.ok(html.indexOf('启动BE') >= 0, '存量值得留着：' + html.slice(0, 500));
+});
+
+/* ---- 底单列定义的源码级检查（IMPMAP 解析完就看不出重名了） ---- */
+const NEWLINE = '\n';
+const SHEET_RE = /'[^']+': \{ key: '\w+'/;
+const SHEET_NAME_RE = /'([^']+)': \{ key:/;
+const SHEET_BODY_RE = /m: \{(.*)\} \},?\s*$/;
+const LABEL_RE = /'([^']+)':\s*'[^']*'/g;
+const LABEL_ONE_RE = /'([^']+)':/;
+
+test('同一张底单里的列名两两不同', () => {
+  /* IMPMAP 是对象字面量：键重了后写的覆盖先写的，那一列直接消失、还不报错。
+     而它同时是网格列、导出表头和可回导列表——丢一列就是「导出即可回导」不成立。
+     JS 解析完就看不出重名了，所以这条只能盯源码。 */
+  const lines = BOARD_HTML.split(NEWLINE).filter((l) => SHEET_RE.test(l));
+  assert.ok(lines.length >= 12, '应该找得到 12 张底单的定义，实际 ' + lines.length);
+  lines.forEach((line) => {
+    const sheet = SHEET_NAME_RE.exec(line)[1];
+    const body = SHEET_BODY_RE.exec(line);
+    assert.ok(body, sheet + ' 的列定义没解析出来');
+    const labels = (body[1].match(LABEL_RE) || []).map((x) => LABEL_ONE_RE.exec(x)[1]);
+    const dupes = labels.filter((x, i) => labels.indexOf(x) !== i);
+    assert.deepStrictEqual(dupes, [], sheet + ' 有重名的列：' + dupes.join('、'));
+  });
+});
+
+test('说明性文字那三列的列名不带「原文」字样', () => {
+  /* 原来叫「状态原文」「起止时间(PPT原文)」「预计完成时间(原文)」。直接去掉「原文」
+     会和同表的「状态」「预计完成时间」撞名，所以改叫「说明」，见上一条用例。 */
+  const line = (name) => BOARD_HTML.split(NEWLINE)
+    .filter((l) => l.indexOf("key: '" + name + "'") >= 0)[0];
+  assert.ok(line('nodes').indexOf("'状态说明': 'statusRaw'") >= 0, line('nodes'));
+  assert.ok(line('nodes').indexOf("'起止时间': 'raw'") >= 0, line('nodes'));
+  assert.ok(line('deviation').indexOf("'预计完成时间说明': 'actDueRaw'") >= 0, line('deviation'));
+  ['nodes', 'deviation'].forEach((name) => {
+    assert.strictEqual(line(name).indexOf('原文'), -1, name + ' 还留着「原文」字样');
+  });
 });

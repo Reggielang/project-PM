@@ -18,7 +18,8 @@ from db import engine
 # 这个元组同时决定 rowKeys / rowVersions 下发哪几张表，以及写侧允许改哪几张——
 # routes_state 的 _check_dataset(editable_only=True) 认的就是它。
 EDITABLE_DATASETS = ("projects", "goals", "issues", "risks",
-                     "tasks", "monthly", "people", "depts", "nodes", "deviation")
+                     "tasks", "monthly", "people", "depts", "nodes", "deviation",
+                     "achieve")
 
 
 def build_board_payload(scope: str, department: str | None, person: str | None) -> dict[str, Any]:

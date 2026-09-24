@@ -90,9 +90,9 @@ def _org_data():
              "yrB": 900.0, "yrS": 300.0},
         ],
         "goals": [
-            {"code": "P1", "srcGoal": "获批", "big": "制剂", "inKpi": "是"},
-            {"code": "P1", "srcGoal": "获批", "big": "制剂", "inKpi": "是"},
-            {"code": "P2", "srcGoal": "获批", "big": "制剂", "inKpi": "是"},
+            {"code": "P1", "goal": "获得批件", "big": "制剂", "inKpi": "是"},
+            {"code": "P1", "goal": "获得批件", "big": "制剂", "inKpi": "是"},
+            {"code": "P2", "goal": "获得批件", "big": "制剂", "inKpi": "是"},
         ],
         "depts": [
             {"dept": "化学研究一室", "n": 49, "director": "李彬", "inEff": True},
@@ -105,7 +105,7 @@ def _org_data():
             {"name": "傅光翊", "dept": "药理室", "pos": "研究员", "no": "9999"},
             {"name": "路人甲", "dept": "药理室", "pos": "研究员", "no": "8888"},
         ],
-        "achieve": [{"srcGoal": "获批", "big": "制剂", "goal": "获得批件", "planN": 3}],
+        "achieve": [{"big": "制剂", "goal": "获得批件", "planN": 3}],
         "meta": {
             "yearBudget": 17860.52, "namedBudget": 9548.56, "otherBudget": 8311.96,
             "spendAll": 7939.62, "spendProj": 7873.58, "nonProj": 66.03,

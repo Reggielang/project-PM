@@ -159,10 +159,10 @@ def recount_achieve(data: dict[str, Any]) -> None:
     for goal in data.get("goals") or []:
         if goal.get("inKpi") != "是":
             continue
-        key = (goal.get("srcGoal"), goal.get("big"))
+        key = (goal.get("goal"), goal.get("big"))
         planned[key] = planned.get(key, 0) + 1
     data["achieve"] = [
-        dict(row, planN=planned.get((row.get("srcGoal"), row.get("big")), 0))
+        dict(row, planN=planned.get((row.get("goal"), row.get("big")), 0))
         for row in (data.get("achieve") or [])
     ]
 

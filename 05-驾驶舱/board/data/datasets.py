@@ -2,7 +2,7 @@
 """V6 看板的 12 张底单定义。
 
 ``row_key`` 与 V6 的编辑覆盖层 key 保持一致：projects 用 ``code``、goals 用
-``code|srcGoal``、其余按行序号。``scoped`` 表示该表随项目可见范围过滤，语义
+``code|goal``、其余按行序号。``scoped`` 表示该表随项目可见范围过滤，语义
 照搬 V6 的 ``fCode()``：行上没有 code 的一律保留。
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ META_ROW_KEY = "meta"
 # risks 是 RISK_FIELDS 8 项；issues 取「编辑」与「新增」两条路径的并集。
 #
 # 不在表里的字段一律拒收。要紧的是 projects/goals 的**主键字段不可写**：
-# row_key 由 code（goals 还有 srcGoal）算出，放任改 code 会让覆盖层和底单行对不上，
+# row_key 由 code（goals 还有 goal）算出，放任改 code 会让覆盖层和底单行对不上，
 # 编辑下次加载就凭空消失。issues/risks 的 code 是「这条问题挂在哪个项目」的引用字段，
 # 表单里本来就能改，所以允许——但要另外校验改成的项目在不在可写范围内。
 EDITABLE_FIELDS: dict[str, frozenset[str]] = {
@@ -34,13 +34,20 @@ EDITABLE_FIELDS: dict[str, frozenset[str]] = {
         # 库里那一列是死列。留在白名单里就等于允许手填一个和分子分母对不上的比率，
         # 而现算之后它谁也影响不了——写得进去、读不出来，最难查。
         "team", "teamN", "yrBelong",
-        # 优先度五列在白名单里，但另外还要过一道**角色**关，见 ROLE_LOCKED_FIELDS。
-        "prio", "prioCat", "prioRaw", "prioCN", "prioCNRaw",
+        # 优先度两列在白名单里，但另外还要过一道**角色**关，见 ROLE_LOCKED_FIELDS。
+        "prio", "prioCat",
     }),
     "goals": frozenset({"planLast", "fin", "status", "ontime"}),
+    # 年度目标类型（达成明细的参照表）。goal + big 是主键，建行时可写、建成锁死，
+    # 所以不在这里；planN 也不在——它由 recount_achieve() 按当前目标行每次现算，
+    # 手填的值写得进去、读不出来。真正能改的只有 KPI 分组。
+    "achieve": frozenset({"group"}),
     "issues": frozenset({
         "cat", "prio", "code", "desc", "respDept", "resp",
         "raiseYm", "targetYm", "prog", "status", "detail",
+        # 这条问题算不算绩效。空 ≠ 否：空是「还没定」，一律写「否」之后这两种
+        # 情况就再也分不开了，所以不回填存量行。
+        "inPerf",
     }),
     "risks": frozenset({"type", "code", "owner", "level", "prob", "impact", "status", "desc"}),
     # 下面五张是网格编辑（底单详情页）才开的，字段取 IMPMAP 里那张表的导入列。
@@ -87,13 +94,17 @@ EDITABLE_FIELDS: dict[str, frozenset[str]] = {
 # 注意：整表导入（PUT /api/datasets）不过 _check_fields，得单独堵，
 # 见 routes_state._check_locked_fields_unchanged。
 ROLE_LOCKED_FIELDS: dict[str, frozenset[str]] = {
-    "projects": frozenset({"prio", "prioCat", "prioRaw", "prioCN", "prioCNRaw"}),
+    "projects": frozenset({"prio", "prioCat"}),
+    # 年度目标类型是全所口径：加一行，所有科室的达成明细都多一行；改一行，
+    # 所有人看到的分组跟着变。主键列一并锁住——建行也得是管理员。
+    "achieve": frozenset({"goal", "big", "group"}),
 }
 
 # 被挡下来时给人看的理由。跟字段表放一起：拒绝的理由和拒绝的规则分在两个文件里，
 # 改了规则忘了改话术，用户看到的就是一句对不上的解释。
 ROLE_LOCKED_REASON: dict[str, str] = {
     "projects": "项目优先度由立项管理部按季度发布，只有管理员 / PMO 能改。",
+    "achieve": "年度目标类型是全所口径，改一行所有科室的达成明细都会跟着变，只有管理员 / PMO 能改。",
 }
 
 
@@ -107,6 +118,29 @@ def editable_fields_for(dataset: str, *, with_locked: bool) -> frozenset[str]:
     if with_locked:
         return allowed
     return allowed - ROLE_LOCKED_FIELDS.get(dataset, frozenset())
+
+
+# 只在建行时可写的列。建成之后锁死——改它等于换一条记录的归属或口径。
+#
+# 2026-09-24 实测的洞：_check_fields(creating=True) 原来只额外放行自然主键列，
+# 而新增表单把整张表的列都摆出来（createFields 只给 projects 配过）。建一条年度目标
+# 时填了大类 / KPI分组 / 是否纳入年度KPI 一律 422——建出来的行挂不上达成明细、
+# 也进不了 KPI 口径，而人在页面上看不出是哪几格惹的祸。
+CREATE_ONLY_FIELDS: dict[str, frozenset[str]] = {
+    "goals": frozenset({"name", "big", "sub", "dept", "owner", "group", "inKpi", "planFirst"}),
+}
+
+
+def creatable_fields_for(dataset: str, *, with_locked: bool) -> frozenset[str]:
+    """建一行时接受的列：可写列 ∪ 自然主键列 ∪ 建行专用列。
+
+    新增表单该出哪几格，取的也是这一份（``routes_board`` 下发 ``createFields``）。
+    两边各算一份的话，页面上填得进去、保存说不接受——正是这个函数要消灭的症状。
+    """
+    item = DATASETS_BY_NAME.get(dataset)
+    keys = frozenset(item.key_fields) if item else frozenset()
+    return (editable_fields_for(dataset, with_locked=with_locked)
+            | keys | CREATE_ONLY_FIELDS.get(dataset, frozenset()))
 
 
 # 字段值的**格式**约束。上面的白名单管「能不能写这个字段」，这里管「值长什么样」。
@@ -150,11 +184,15 @@ _NODE_STATUS = ("待启动", "未启动", "计划中", "进行中", "已完成",
 # 这里用「在研」——旁边已经有个 projects.stage 叫「项目阶段」，两个「阶段」摆在
 # 同一排筛选条上分不清谁是谁。
 _PRIO_CATS = ("（待）已申报", "在研")
+# 项目大类。项目主数据、年度目标、年度目标类型三张表都用它，配对键也靠它，
+# 三处各写一份的话，哪天多一类就会有一张表选不到、静默挂不上。
+_BIG = ("制剂", "原料药")
 # 计划开始 / 完成的日期精度：源表里写到月的那些，日期是补出来的月末，不是真的那一天。
 _DATE_PREC = ("月", "日")
 
 ENUM_RULES: dict[str, dict] = {
-    "projects.big": {"values": ("制剂", "原料药")},
+    "projects.big": {"values": _BIG},
+    "achieve.big": {"values": _BIG},
     # 值域取自 meta.subtypes（编辑项目的子类下拉读它）：制剂四种 + 原料药两种。
     "projects.sub": {"values": ("固体制剂", "普通制剂", "复杂制剂", "改良新药", "辅料", "原料药")},
     "projects.stage": {"values": _STAGES, "multi": True},
@@ -175,6 +213,7 @@ ENUM_RULES: dict[str, dict] = {
                               "批示事项")},
     "issues.prio": {"values": ("高", "中", "低")},
     "issues.status": {"values": ("进行中", "已闭环")},
+    "issues.inPerf": {"values": ("是", "否")},
     "risks.type": {"values": ("投资成本预警", "客户/项目交付信用", "设备交付进度",
                               "人员效率不佳", "进度滞后", "合规审查缺陷整改")},
     "risks.level": {"values": ("高", "中", "低")},
@@ -210,9 +249,12 @@ FIELD_RULES: dict[str, dict] = {
     # `str(值 or "")`，seq=0 会被当成空值退化成按行序号生成主键。
     "nodes.seq": {"kind": "int", "min": 1, "max": 999},
     # 优先度名次。源表四张表各自从 1 排起，最长那张 23 行；留到 999 是给以后加项目的余量。
-    # 只收整数：名次要能排序，收了 "1（暂缓）" 这种就排不了了——那类写法进 prioRaw。
+    # 只收整数：名次要能排序，收了 "1（暂缓）" 这种就排不了了——那类写法由装载脚本
+    # 汇总上报，不落库（2026-09-24 删掉 prioRaw 之后就没有承接它的列了）。
     "prio": {"kind": "int", "min": 1, "max": 999},
-    "prioCN": {"kind": "int", "min": 1, "max": 99},
+    # 年度目标类型的计划数。只读（现算），规则留着是因为导入的文件里带这一列，
+    # 带了要按格式校验而不是当文本收下。
+    "planN": {"kind": "int", "min": 0, "max": 9999},
     # 纠偏措施的完成进度。源表那一列是 0–1 的小数（0 / 0.1 / 0.2 / 0.3 / 0.6 / 1），
     # 导入时 ×100 存成 0–100，跟问题闭环的 prog 同一个口径——两个口径摆在同一张
     # 项目详情里，人得先想一下「这个 0.3 是 30% 还是 0.3%」。
@@ -361,8 +403,11 @@ class Dataset:
 DATASETS: tuple[Dataset, ...] = (
     Dataset("projects", ("code",), True),
     Dataset("tasks", (), True),
-    Dataset("goals", ("code", "srcGoal"), True),
-    Dataset("achieve", (), False),
+    Dataset("goals", ("code", "goal"), True),
+    # 年度目标类型：一个目标名一个大类一行，是达成明细的参照表。主键就是这两列
+    # （原来按行序号 #0…#6，开放维护之后插一行就把后面每一行的身份都往后挪一位）。
+    # 迁移脚本：scripts/migrate_achieve_key.py。
+    Dataset("achieve", ("goal", "big"), False),
     Dataset("cost", (), True),
     Dataset("depts", ("dept",), False),
     Dataset("people", (), False),

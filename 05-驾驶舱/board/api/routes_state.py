@@ -30,6 +30,7 @@ from data.datasets import (
     META_DATASET,
     ROLE_LOCKED_FIELDS,
     ROLE_LOCKED_REASON,
+    creatable_fields_for,
     editable_fields_for,
     patch_errors,
     row_key_for,
@@ -166,10 +167,10 @@ def _check_fields(dataset: str, patch: dict | None, creating: bool = False,
         if locked:
             raise HTTPException(status_code=403, detail=ROLE_LOCKED_REASON.get(
                 dataset, f"底单 {dataset} 的这几列只有管理员能改。"))
-    allowed = editable_fields_for(dataset, with_locked=with_locked)
-    if creating:
-        # 主键在建行时必须能写（新项目的 code 就是它的 row_key），建完才锁死。
-        allowed = allowed | set(DATASETS_BY_NAME[dataset].key_fields)
+    # 建行时接受的列由注册表算：可写 ∪ 主键 ∪ 建行专用。主键在建行时必须能写
+    # （新项目的 code 就是它的 row_key），建完才锁死；建行专用列同理。
+    allowed = (creatable_fields_for(dataset, with_locked=with_locked) if creating
+               else editable_fields_for(dataset, with_locked=with_locked))
     unknown = sorted(set(patch) - allowed)
     if unknown:
         raise HTTPException(
@@ -286,7 +287,7 @@ def create_row(request: Request, body: NewRow):
     try:
         # 走 create_dataset_row 而不是 append_dataset_row：后者是裸 INSERT，撞唯一键
         # 只能兜成「请稍后重试」。这条路原本只有问题（主键是 new-<uuid>，永不撞）走，
-        # 现在关键节点和年度目标的主键是**人填的**（项目代码|节点序号 / 项目代码|源表目标值），
+        # 现在关键节点和年度目标的主键是**人填的**（项目代码|节点序号 / 项目代码|年度目标），
         # 重号是常事，必须报成「已经有这一行了」。
         # 它还顺带解决另一件事：唯一键不看 deleted_at，删掉 IF145|3 之后再建同一个，
         # 裸 INSERT 会永久撞键——这个序号就此不可用。create_dataset_row 会把它复活。
@@ -309,7 +310,10 @@ def create_row(request: Request, body: NewRow):
 # nodes 跟着「弹窗里能新增关键节点」一起加进来：能建不能删，误加的那一行就永远挂在
 # 项目的时间轴上，只能靠改节点名遮盖——这正是 issues / risks 当初开删除的理由，
 # 见下面 delete_row 的说明。其余底单的行来自整表导入，要去掉请重新导入。
-DELETABLE_DATASETS = ("issues", "risks", "nodes")
+# achieve 跟着「年度目标类型可维护」一起加进来：这张表的行从此是人建出来的，
+# 误建一行就会在所有科室的达成明细里多出一行，只能靠改名遮盖——和 issues 当初
+# 开删除是同一个理由。软删不级联，挂在它下面的年度目标行不受影响。
+DELETABLE_DATASETS = ("issues", "risks", "nodes", "achieve")
 
 
 @router.delete("/api/rows/{dataset}/{row_key}")

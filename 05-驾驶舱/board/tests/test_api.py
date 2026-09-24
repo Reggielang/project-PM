@@ -324,6 +324,24 @@ def test_priority_columns_are_only_shipped_to_those_who_may_change_them(
     assert "name" in columns, "别的列谁都照改：" + str(columns)
 
 
+def test_the_create_form_columns_come_from_the_registry(client, monkeypatch):
+    """新增表单出的格子，和服务端建行时收的字段，必须是同一份。
+
+    两边各持一份的症状是「页面上填得进去、保存说不接受」：2026-09-24 实测，建一条
+    年度目标时填了大类 / KPI分组 / 是否纳入年度KPI 一律 422，而表单把它们都摆着。
+    """
+    from data.datasets import creatable_fields_for
+
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant("Admin", "Admin")}))
+    _use_board_payload(monkeypatch)
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    bridge = _bridge_of(client.get("/").text)
+    assert set(bridge["createFields"]["goals"]) == set(
+        creatable_fields_for("goals", with_locked=True))
+    # 主键缺一半会建出一条挂不上任何统计的行（row_key 变成 "P1|"）。
+    assert set(bridge["requiredFields"]["goals"]) == {"code", "goal"}
+
+
 def test_default_month_takes_the_latest_month_in_the_monthly_ledger():
     """页头的月份下拉撤掉了，截止月由这里定——取错就是全站看错口径。"""
     data = {
@@ -448,10 +466,10 @@ def test_residual_overlay_is_still_merged_so_nothing_is_lost(monkeypatch):
 
     rows = {
         "projects": [("CA026", {"code": "CA026", "name": "注射用卡非佐米", "dept": "化学研究一室"})],
-        "goals": [("CA026|获批", {"code": "CA026", "srcGoal": "获批", "fin": "2026-03-10"})],
+        "goals": [("CA026|获得批件", {"code": "CA026", "goal": "获得批件", "fin": "2026-03-10"})],
         "meta": [("meta", {"asOf": "2026-06"})],
     }
-    overlay = {"goals": {"CA026|获批": {"fin": "2026-07-07", "status": "已完成"}}}
+    overlay = {"goals": {"CA026|获得批件": {"fin": "2026-07-07", "status": "已完成"}}}
     monkeypatch.setattr(payload_module.engine, "fetch_dataset_rows_with_versions",
                         lambda datasets=None: {n: [(k, r, 1) for k, r in v] for n, v in rows.items()})
     monkeypatch.setattr(payload_module.engine, "fetch_row_edits", lambda: overlay)
