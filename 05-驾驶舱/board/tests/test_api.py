@@ -330,7 +330,7 @@ def test_the_create_form_columns_come_from_the_registry(client, monkeypatch):
     两边各持一份的症状是「页面上填得进去、保存说不接受」：2026-09-24 实测，建一条
     年度目标时填了大类 / KPI分组 / 是否纳入年度KPI 一律 422，而表单把它们都摆着。
     """
-    from data.datasets import creatable_fields_for
+    from data.datasets import DATASET_NAMES, creatable_fields_for
 
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant("Admin", "Admin")}))
     _use_board_payload(monkeypatch)
@@ -340,6 +340,15 @@ def test_the_create_form_columns_come_from_the_registry(client, monkeypatch):
         creatable_fields_for("goals", with_locked=True))
     # 主键缺一半会建出一条挂不上任何统计的行（row_key 变成 "P1|"）。
     assert set(bridge["requiredFields"]["goals"]) == {"code", "goal"}
+
+    # 每张底单都要算一份，不只是「有建行专用列的」那几张。achieve 没有建行专用列，
+    # 漏配的后果是表单把「计划数」也摆出来，而它是现算列，填了直接 422。
+    for name in DATASET_NAMES:
+        if name == "projects":
+            continue        # 它走专用接口，只认自己那 6 项
+        assert set(bridge["createFields"][name]) == set(
+            creatable_fields_for(name, with_locked=True)), name
+    assert "planN" not in bridge["createFields"]["achieve"]
 
 
 def test_default_month_takes_the_latest_month_in_the_monthly_ledger():

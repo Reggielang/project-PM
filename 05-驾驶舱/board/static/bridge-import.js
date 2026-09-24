@@ -112,17 +112,24 @@
     return (rows && rows[0]) ? rows[0].map(window.normHdr) : [];
   }
 
+  /* 这一列在这份文件的表头里有没有。认现用名，也认历史名（列名改过之后，
+     此前导出的文件还得能回导）——判定「更像哪张底单」和「缺了哪几列」都要一致地认，
+     只在一处认的话，老文件会被判成「更像别的底单」而拦下来。 */
+  function headerHas(seen, type, col) {
+    var names = window.impNames ? window.impNames(type, col) : [col];
+    return names.some(function (n) { return !!seen[window.normHdr(n)]; });
+  }
+
   function matchCounts(header) {
     /* 每张底单有多少列在这份 CSV 里出现了。列名用看板自己的 normHdr 归一。 */
-    var norm = window.normHdr;
     var seen = {};
     header.forEach(function (h) { seen[h] = 1; });
     var out = [];
     Object.keys(window.IMPMAP || {}).forEach(function (type) {
       var cols = Object.keys(window.IMPMAP[type].m);
-      var hit = cols.filter(function (c) { return seen[norm(c)]; });
+      var hit = cols.filter(function (c) { return headerHas(seen, type, c); });
       out.push({ type: type, hit: hit.length, total: cols.length, missing: cols.filter(function (c) {
-        return !seen[norm(c)];
+        return !headerHas(seen, type, c);
       }) });
     });
     return out;
@@ -281,7 +288,7 @@
     if (!header.length) return false;
     var seen = {};
     header.forEach(function (h) { seen[h] = 1; });
-    return Object.keys(cfg.m).some(function (col) { return !seen[window.normHdr(col)]; });
+    return Object.keys(cfg.m).some(function (col) { return !headerHas(seen, type, col); });
   }
 
   function guardImport() {

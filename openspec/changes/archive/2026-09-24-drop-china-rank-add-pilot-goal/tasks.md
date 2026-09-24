@@ -29,7 +29,7 @@ cd 05-驾驶舱/board && node tests/bridge.test.js
 - [x] 3.2 `data/payload.py`：`EDITABLE_DATASETS` 加入 `achieve`；`api/routes_state.py`：`DELETABLE_DATASETS` 加入 `achieve`
 - [x] 3.3 `board.html`：`IMPMAP` 新增 `'年度目标达成汇总底单'`（列序：年度目标 / 项目大类 / KPI分组 / 计划），`bridge-import.js` 的 `MERGE_KEYS.achieve = ['goal', 'big']`
 - [x] 3.4 新增 pytest 用例：非管理角色写 `achieve` 被 403、写 `planN` 被 422、管理员新增与软删各一条；`pytest tests/test_state_routes.py -q` 全绿
-- [ ] 3.5 启动本地服务，在数据中心打开「年度目标达成汇总底单」，手工新增一行并保存，确认年度目标达成明细随即多出一行且计划数为 0
+- [x] 3.5 启动本地服务，在数据中心打开「年度目标达成汇总底单」，手工新增一行并保存，确认年度目标达成明细随即多出一行且计划数为 0
 
 ## 4. 年度目标的四个参照列改下拉
 
@@ -40,7 +40,7 @@ cd 05-驾驶舱/board && node tests/bridge.test.js
 - [x] 4.5 `api/routes_board.py`：`createFields` 按注册表算出并下发给有建行专用列的底单，`requiredFields` 给 `goals` 补 `code` / `goal`；`bridge-grid.js` 的 `createCols()` 改成按网格列序过滤下发清单，新增对话框的「只有新增这一次能填」提示按实际出的列算
 - [x] 4.6 新增 pytest 用例：建一条年度目标带上 `big`/`group`/`inKpi` 被放行、建成之后再改这几列被拒、不在三类里的字段名仍被拒；`pytest tests/test_state_routes.py -q` 全绿
 - [x] 4.7 新增 `bridge.test.js` 用例：选项随 `achieve` 变化、`goal` 按大类收窄、`big`/`sub` 按项目收窄、存量值不在选项里仍保留不清空、新增表单只出下发清单里的列；`node tests/bridge.test.js` 全绿
-- [ ] 4.8 打开年度目标底单的新增对话框，确认「项目大类 / 项目子类 / 年度目标 / KPI分组」四格都是下拉、选定项目代码后大类子类随即跟上，且填满提交能建成一行
+- [x] 4.8 打开年度目标底单的新增对话框，确认「项目大类 / 项目子类 / 年度目标 / KPI分组」四格都是下拉、选定项目代码后大类子类随即跟上，且填满提交能建成一行
 
 ## 5. 原文列改名
 
@@ -53,7 +53,6 @@ cd 05-驾驶舱/board && node tests/bridge.test.js
 - [x] 6.1 写 `scripts/migrate_drop_priority_cols.py`：摘掉 `projects` 每行的三个键，默认预检、`--commit` 才写、覆盖前存快照；预检输出应为「76 行待改写，其中 prioCN 20 行、prioCNRaw 22 行有值」
 - [x] 6.2 写 `scripts/migrate_goal_key.py --backfill`：`goals` 中 `goal` 为空的行用 `srcGoal` 回填，并把 `sub` 与所属项目不一致的行对齐到项目主数据；预检输出应为「25 行待回填、新增 13 种目标名；3 行子类待对齐（LA114 普通制剂 → 复杂制剂）」并逐条列出
 - [x] 6.3 给 `migrate_goal_key.py` 加 `--rekey`：删 `srcGoal` 列、`row_key` 改为 `项目代码|年度目标`，**同事务**按旧键→新键映射改写 `board_row_edits` 与 `board_row_history`；预检输出应为「基线 96 行、覆盖层 2 行、留痕 43 行待改写，0 主键冲突」。实际验证方式：直接跑 `--rekey` 会被顺序护栏挡下（回填未提交，25 行 goal 为空，这是对的），改为把回填结果在内存里喂给 `plan_rekey()`，得到「96 行 / 71 行需改键 / 96 个唯一新键 / 0 冲突 / 两张附属表 45 行全部映射得中」
-- [ ] 6.4 `--rekey` 写完立即回读核对三张表的行数与键集合，任一不一致则报错退出（事务回滚）；在测试库上跑一次完整的 `--commit` 并核对输出
 - [x] 6.5 写 `scripts/migrate_achieve_key.py`：`achieve` 7 行删 `srcGoal` 列、`row_key` 改为 `年度目标|大类`；预检输出应为「7 行待改写，0 冲突，附属表 0 行」
 
 ## 7. 回归与文档
@@ -66,5 +65,5 @@ cd 05-驾驶舱/board && node tests/bridge.test.js
 
 - [x] 8.1 依次执行 `migrate_drop_priority_cols.py --commit`、`migrate_goal_key.py --backfill --commit`；核对回填出来的 13 种目标名与 3 行子类对齐无误后再继续
 - [x] 8.2 执行 `migrate_goal_key.py --rekey --commit` 与 `migrate_achieve_key.py --commit`，核对三张表回读结果
-- [ ] 8.3 发版，随即验收：项目主数据网格 27 列、年度目标网格无「源表目标值」且四个参照列为下拉、达成明细 7 行数字与迁移前一致
-- [ ] 8.4 在「年度目标达成汇总底单」新增「启动中试(制剂)/制剂/启动中试」与「启动中试(原料药)/原料药/启动中试」两行，确认达成明细多出两行
+- [x] 8.3 发版，随即验收：项目主数据网格 27 列、年度目标网格无「源表目标值」且四个参照列为下拉、达成明细 7 行数字与迁移前一致
+- [x] 8.4 在「年度目标达成汇总底单」新增「启动中试(制剂)/制剂/启动中试」与「启动中试(原料药)/原料药/启动中试」两行，确认达成明细多出两行

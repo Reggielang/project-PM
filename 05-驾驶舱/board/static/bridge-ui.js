@@ -233,7 +233,10 @@
       'th.iw-raiseYm{width:78px} th.iw-targetYm{width:84px}',
       'th.iw-prog{width:96px} th.iw-status{width:74px}',
       /* 详情列给个首选宽度，剩下的才留给问题描述那一列。 */
-      'th.iw-detail{width:240px}'
+      'th.iw-detail{width:240px}',
+      /* 不给它宽度的话，它会和「问题描述」一起去分剩余空间，把描述挤成一列窄条。
+         固定布局下没有显式宽度的列不管排第几都参与瓜分，挪到最后也不解决。 */
+      'th.iw-inPerf{width:96px}'
     ].join('\n');
     document.head.appendChild(style);
   }
@@ -963,6 +966,141 @@
   PMB.normIssue = normIssue;
 
   PMB.init.fixGoalCompletion = fixGoalCompletion;
+
+  /* ---------- 列宽：用户可拖，按人留存 ---------- */
+
+  var COLW_MIN = 40;          // 再窄就点不着了
+  var COLW_MAX_KEYS = 20;     // S 是整份存进 board_user_state 的，不设上限会一直长
+
+  /* 列宽记在「列集合」上，不记在表的渲染序号上。
+
+     全站 17 处 tbl() 里有 5 类表的 id 每次渲染重新生成（drill_7 下次就是 drill_19，
+     还有 pm_g{n} pm_i{n} pm_r{n} nd{n}），按 id 记的话这几张的调整永远留不住——
+     而它们恰恰是列最多、最需要调的那几张（下钻清单、项目详情里的年度目标/问题/风险/关键节点）。
+
+     顺带解决另一件事：同一张表在页面上和在下钻弹窗里本来就该一样宽。
+     代价是列集合一变（加一列）旧记录失效、回到默认——这正是想要的，列都不一样了，
+     把旧宽度按位置套上去只会错位。 */
+  function colwKey(cols) {
+    var keys = cols.map(function (c) { return c.k; });
+    var s = keys.join('|'), h = 5381;
+    for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    /* 键里带上列数与首末列名：纯哈希撞一次，就是两张列结构不同的表共享宽度。 */
+    return keys.length + '.' + keys[0] + '.' + keys[keys.length - 1] + '.' + h.toString(36);
+  }
+
+  function colwAll() {
+    var S = window.S || {};
+    if (!S.colw || typeof S.colw !== 'object') S.colw = {};
+    return S.colw;
+  }
+
+  /* 这张表有没有用户调过的宽度。没有就回 null——tbl() 据此决定「一个字节都不多发」，
+     「没调过的表排版一个像素都不变」全靠这一句。 */
+  window.colWidths = function (cols) {
+    if (!cols || !cols.length) return null;
+    var got = colwAll()[colwKey(cols)];
+    return (got && Object.keys(got).length) ? got : null;
+  };
+
+  window.colwGrip = function (field) {
+    return '<span class="cwg" data-cwk="' + window.esc(field) + '"></span>';
+  };
+
+  window.colwReset = function (cols) {
+    var key = colwKey(cols);
+    return '<a class="cwrst" onclick="fire(\'' + window.reg(function () {
+      delete colwAll()[key];
+      if (window.save) window.save();
+      if (window.render) window.render();
+    }) + '\')">恢复默认列宽</a>';
+  };
+
+  /* 写回一张表的列宽。只写这张表被调过的那些列——没调过的表在 S.colw 里连个键都没有。 */
+  function colwSet(cols, widths) {
+    var all = colwAll();
+    var key = colwKey(cols);
+    delete all[key];                       // 删了再加：键顺序即最近使用顺序
+    var one = {};
+    Object.keys(widths).forEach(function (k) {
+      var px = Math.round(widths[k]);
+      if (px > 0) one[k] = Math.max(COLW_MIN, px);
+    });
+    all[key] = one;
+    var keys = Object.keys(all);
+    while (keys.length > COLW_MAX_KEYS) delete all[keys.shift()];
+    if (window.save) window.save();
+  }
+
+  PMB.colw = { key: colwKey, set: colwSet, all: colwAll, min: COLW_MIN, maxKeys: COLW_MAX_KEYS };
+
+  function injectColwCss() {
+    var style = document.createElement('style');
+    style.textContent = [
+      /* 手柄绝对定位：它不占位，所以没调过的表排版一个像素都不变。 */
+      '.tw th{position:relative}',
+      '.cwg{position:absolute;top:0;right:0;width:5px;height:100%;cursor:col-resize;z-index:2}',
+      '.cwg:hover{background:var(--blue3)}',
+      '.tw[data-cw] .cwrst{display:inline-block;margin:4px 2px 0;font-size:11px;color:var(--mut);cursor:pointer}',
+      '.tw[data-cw] .cwrst:hover{color:var(--blue3);text-decoration:underline}'
+    ].join('');
+    document.head.appendChild(style);
+  }
+
+  function dragColumnWidths() {
+    injectColwCss();
+    document.addEventListener('mousedown', function (e) {
+      var grip = (e.target && e.target.closest) ? e.target.closest('.cwg') : null;
+      if (!grip) return;
+      var th = grip.closest('th');
+      var box = grip.closest('.tw');
+      if (!th || !box) return;
+      var reg = (window.TBLREG || {})[box.getAttribute('data-tbl')];
+      var cols = reg && reg.cols;
+      /* 底单详情网格不是 tbl() 画的，TBLREG 里没有它，按 dataset 反查。 */
+      if (!cols && window.colwColsOf) cols = window.colwColsOf(box.getAttribute('data-cwds'));
+      if (!cols || !cols.length) return;
+      if (e.preventDefault) e.preventDefault();
+
+      /* 先把当前各列的实际宽度固化下来。从自动布局切到固定布局的那一刻，
+         只给被拖的那一列写 width 的话，其余列会按固定布局重新分配，整张表当场跳一下。 */
+      var ths = Array.prototype.slice.call(th.parentNode.children);
+      ths.forEach(function (x) {
+        if (!x.style.width) x.style.width = Math.round(x.getBoundingClientRect().width) + 'px';
+      });
+      /* 手柄在 th 里，mouseup 之后那一下 click 会冒泡到表头的排序处理器上。
+         拖完顺手把表重排一遍，是最容易让人以为「拖坏了」的那种。按下就先拦一次 click。 */
+      document.addEventListener('click', function swallow(ev) {
+        document.removeEventListener('click', swallow, true);
+        ev.stopPropagation();
+        if (ev.preventDefault) ev.preventDefault();
+      }, true);
+
+      var startX = e.clientX;
+      var startW = th.getBoundingClientRect().width;
+      var moved = false;
+
+      function move(ev) {
+        moved = true;
+        th.style.width = Math.max(COLW_MIN, Math.round(startW + ev.clientX - startX)) + 'px';
+      }
+      function up() {
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+        if (!moved) return;                 // 只是点了一下，别把整表宽度钉死
+        var widths = {};
+        ths.forEach(function (x) {
+          var k = x.getAttribute('data-k');
+          if (k) widths[k] = parseFloat(x.style.width) || 0;
+        });
+        colwSet(cols, widths);
+        if (window.render) window.render();
+      }
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+    });
+  }
+
   PMB.init.normalizeIssueData = normalizeIssueData;
   PMB.init.fixStaleHints = fixStaleHints;
   PMB.init.fixScopeDeadEnd = fixScopeDeadEnd;
@@ -974,4 +1112,5 @@
   PMB.init.lockRoleSelector = lockRoleSelector;
   PMB.init.addLogout = addLogout;
   PMB.init.syncFromProjects = syncFromProjects;
+  PMB.init.dragColumnWidths = dragColumnWidths;
 })(window.__PMB__);
