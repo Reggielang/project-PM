@@ -219,18 +219,19 @@
 
      主键取自实测的唯一性（括号里是 唯一值/总行数）：
        projects code(75/75)       depts   dept(6/6)          monthly code+ym(214)
-       goals    code+srcGoal(96)  tasks   code+ms+work(134)  people  工号(148)
+       goals    code+goal(96)     tasks   code+ms+work(134)  people  工号(148)
        issues   code+cat+desc(66) risks   code+type+desc(31)
      nodes 没有唯一键，但它本来就不在 IMPMAP 里，不可导入。 */
   var MERGE_KEYS = {
     projects: ['code'],
-    goals: ['code', 'srcGoal'],
+    goals: ['code', 'goal'],
     tasks: ['code', 'ms', 'work'],
     depts: ['dept'],
     people: ['no'],
     issues: ['code', 'cat', 'desc'],
     risks: ['code', 'type', 'desc'],
-    monthly: ['code', 'ym']
+    monthly: ['code', 'ym'],
+    achieve: ['goal', 'big']
   };
 
   function rowKeyOfImport(dataset, row) {

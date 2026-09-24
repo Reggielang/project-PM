@@ -43,7 +43,7 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | `board/yida/client.py` | 宜搭 OpenAPI 客户端 |
 | `board/ai/client.py` | 私有化大模型调用（**仅服务端**，前端拿不到模型地址）：`chat()` 一问一答、`stream_chat()` 流式 |
 | `board/dingtalk/directory.py` | 钉钉部门路径 → 「化学研究X室」 |
-| `board/data/datasets.py` | 13 张底单的定义、row_key 规则、字段值域，以及**按角色锁列**的 `ROLE_LOCKED_FIELDS` |
+| `board/data/datasets.py` | 13 张底单的定义、row_key 规则、字段值域，**按角色锁列**的 `ROLE_LOCKED_FIELDS`，以及**只在建行时可写**的 `CREATE_ONLY_FIELDS` |
 | `board/data/spend.py` | 月度投入 → 项目支出的服务端加和（纯计算，不碰库，方便单测） |
 | `board/data/projects.py` | 新增 / 删除项目的纯逻辑：字段清洗、关联代码展开（拆分项目子代码的认领规则）；另有 `DERIVED_FROM_PROJECT`（派生列跟随规则）与 `SOURCE_CODE_ALIASES`（上游表代码 → 库内代码） |
 | `board/data/visibility.py` | **服务端可见范围过滤**（数据隔离的唯一防线）：按项目裁剪 + `restrict_org_wide()` 收口无项目号的表 + `derive_totals()` 现算汇总 |
@@ -66,9 +66,12 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | `board/scripts/render_probe*.js` | **整页装配探针**：真 board.html + 全部 bridge 文件，看页面真的渲染成什么、改一格真的往服务端发什么。抓的是单测的桩抓不到的那类问题（列名对不上、数据中心 HTML 结构变了接不进去） |
 | `board/scripts/e2e_edit.py` | 编辑保存回写的端到端脚本 |
 | `board/scripts/sync_derived_from_projects.py` | 派生列（owner/name/big/sub）对齐项目主数据。**不加参数就是体检**，列出所有漂移；加 `--commit` 才写 |
-| `board/scripts/load_priority.py` | 导入《化学药物研究所研发优先顺序表》→ 项目优先度五列 |
+| `board/scripts/load_priority.py` | 导入《化学药物研究所研发优先顺序表》→ 项目优先度两列（名次、排序类别）。名次认不出数字的汇总上报，不落库 |
 | `board/scripts/load_deviation.py` | 导入《年度计划偏离分析及纠编措施落实进度表》→ 纠偏措施底单 |
 | `board/scripts/migrate_node_keys.py` | 关键节点主键迁移：行序号 → `项目代码\|节点序号`（一次性） |
+| `board/scripts/migrate_drop_priority_cols.py` | 摘掉项目主数据的优先度三列 `prioRaw` / `prioCN` / `prioCNRaw`（一次性） |
+| `board/scripts/migrate_goal_key.py` | 年度目标：`--backfill` 用源表目标值回填目标名并对齐子类，`--rekey` 删该列并把主键换成 `项目代码\|年度目标`，同事务改写覆盖层与留痕（一次性） |
+| `board/scripts/migrate_achieve_key.py` | 年度目标类型主键迁移：行序号 → `年度目标\|项目大类`（一次性） |
 | `board/static/board.html` | **V6 看板副本**，业务代码一行未改 |
 | `board/static/bridge-core.js` | **桥接层核心**：共享状态（`window.__PMB__`）、预载、拦截写入、权限覆盖、启动顺序表 |
 | `board/static/bridge-ai.js` | AI 分析面板与 AI 助手抽屉 |
@@ -227,7 +230,7 @@ localStorage 键与接口的对应：
 |---|---|
 | `depts` | 只有本科室那一行。`deptList()` 靠它渲染筛选下拉，所以三个页面的「科室」下拉也跟着只剩本科室 |
 | `people` | 本科室的人 ∪ **可见项目团队里的外室成员**。后者的名字本来就在 `projects[].team` 里，不给他们的名册行只会让人员页的科室/岗位列空着 |
-| `achieve` | `planN` 按可见目标重算。看板的 `achieveNow()` 只从这张表取 `planN`，其余现算 |
+| `achieve` | `planN` 按可见目标重算。看板的 `achieveNow()` 只从这张表取 `planN` 与标签，其余现算 |
 | `meta` | 金额按可见项目重算：`yearBudget`/`namedBudget` = Σ`yrB`，`spendAll`/`spendProj` = Σ`yrS`；`otherBudget`（机动）与 `nonProj`（非项目归集）是所级池子，落不到科室头上，记 0；`directors` 只留本科室 |
 
 ### 展示的数字一律现算，不读快照
@@ -386,7 +389,8 @@ prompt 里在要点段之后再接一段 `【明细】`，一行一条原始记�
 |---|---|---|
 | 项目主数据 | 项目号\|名称\|科室\|负责人\|阶段\|**优先度**\|**排序类别**\|**大类**\|**子类**\|**申报市场**\|目标完成率%\|**立项总预算**\|**项目累计支出**\|立项预算使用率%\|年度预算使用率% | 76 行 |
 | 年度目标 | 项目号\|名称\|**优先度**\|科室\|负责人\|年度目标\|计划完成日\|实际完成日\|是否按期\|状态\|计入考核 | 96 行 |
-| 问题闭环 | 项目号\|类别\|优先级\|责任人\|责任科室\|状态\|**提出月**\|目标闭环月\|**完成进度%**\|问题描述（截 45 字） | 50 行 |
+| **年度目标类型** | 年度目标\|项目大类\|KPI分组\|计划数（现算） | 7 行 |
+| 问题闭环 | 项目号\|类别\|优先级\|责任人\|责任科室\|状态\|**提出月**\|目标闭环月\|**完成进度%**\|**纳入绩效考核**\|问题描述（截 45 字） | 50 行 |
 | **纠偏措施** | 项目号\|延迟时间\|原因大类\|优化责任部门\|措施责任人\|预计完成\|落实进度%\|落实情况 | 21 行 |
 | **进度计划** | 项目号\|里程碑\|工作内容\|责任人\|原计划完成\|最新计划完成\|完成时间\|是否按期\|状态\|推迟原因 | 134 行 |
 | **关键节点** | 项目号\|序号\|关键节点\|计划开始\|计划完成\|状态\|节点预算\|节点累计支出 | 265 行 |
@@ -487,9 +491,13 @@ resp: text/event-stream，事件 delta / error / done
 | `updated_by` / `updated_at` | | 最后写它的人和时间 |
 
 唯一键 `(dataset, row_key)`，另建 `(dataset, row_index)` 索引。
-`row_key` 规则在 `data/datasets.py`：`projects` 用 `code`，`goals` 用 `code|srcGoal`，
-`depts` 用 `dept`，其余没有业务主键的按行序号（`#0`、`#7`）；导入时若同一份数据里出现重复键，
-第二个起补 `#1`、`#2` 后缀。
+`row_key` 规则在 `data/datasets.py`：`projects` 用 `code`，`goals` 用 `code|goal`，
+`achieve` 用 `goal|big`，`depts` 用 `dept`，其余没有业务主键的按行序号（`#0`、`#7`）；
+导入时若同一份数据里出现重复键，第二个起补 `#1`、`#2` 后缀。
+
+`board_row_edits` 与 `board_row_history` 也按 `(dataset, row_key)` 寻址。**换主键的迁移必须把三张表
+放在同一个事务里改写**——只迁基线，覆盖层会变成孤儿（那几个人的改动在页面上凭空消失），
+留痕会失去锚点。见 `migrate_goal_key.py --rekey`。
 
 **`board_row_edits`** — 行编辑覆盖层，**历史遗留、不再写入**（见「一条记录只有一个当前值」）。
 下面记的是它当年的结构，读取时仍会合并作兜底。
@@ -674,7 +682,7 @@ cd 05-驾驶舱 && docker compose --env-file ../.env up -d --build
 | 底单 | 主键 | 唯一性（实测） |
 |---|---|---|
 | projects | `code` | 75/75 |
-| goals | `code+srcGoal` | 96/96 |
+| goals | `code+goal` | 96/96 |
 | tasks | `code+ms+work` | 134/134 |
 | cost | `code` | 201/201 |
 | depts | `dept` | 6/6 |
@@ -684,6 +692,7 @@ cd 05-驾驶舱 && docker compose --env-file ../.env up -d --build
 | monthly | `code+ym` | 214/214 |
 | nodes | `code+seq` | 265/265 |
 | deviation | `code` | 21/21 |
+| achieve | `goal+big` | 7/7 |
 
 空值不覆盖已有值（与看板项目主数据那条合并路径同口径）。代价是**没法用导入把某一格清空**，
 要清空请在页面上改。

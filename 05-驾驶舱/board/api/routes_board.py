@@ -29,10 +29,12 @@ from auth.session import Principal, auth_enabled
 from api.routes_state import DELETABLE_DATASETS, SHARED_DIRECTIVES
 from data.board_html import read_static, render_board
 from data.datasets import (
+    CREATE_ONLY_FIELDS,
     EDITABLE_FIELDS,
     FIELD_RULES,
     ROLE_LOCKED_FIELDS,
     ROLE_LOCKED_REASON,
+    creatable_fields_for,
     editable_fields_for,
 )
 from data import projects as project_rules
@@ -218,10 +220,21 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
                                for name, fields in project_rules.DERIVED_FROM_PROJECT.items()},
         "deletableDatasets": list(DELETABLE_DATASETS),
         # 新增一行时表单该出哪几个字段。projects 走的是专用接口 /api/projects，
-        # 它只认 CREATE_FIELDS 六项（多送一个字段直接 422，不静默丢弃），
-        # 所以新增表单不能照搬网格那 22 列。其余底单没有这层限制，留空表示「用可编辑列」。
-        "createFields": {"projects": list(project_rules.CREATE_FIELDS)},
-        "requiredFields": {"projects": list(project_rules.REQUIRED_FIELDS)},
+        # 它只认 CREATE_FIELDS 六项（多送一个字段直接 422，不静默丢弃）。
+        # 有建行专用列的底单按注册表现算——表单出的格子和服务端建行时收的字段
+        # 必须是同一份，两边各持一份就会出现「填得进去、保存说不接受」。
+        # 没登记建行专用列的底单不下发，前端照旧用网格那套列。
+        "createFields": {
+            "projects": list(project_rules.CREATE_FIELDS),
+            **{name: sorted(creatable_fields_for(name, with_locked=grant.can_edit_priority))
+               for name in CREATE_ONLY_FIELDS},
+        },
+        # 主键缺一半就会建出一条挂不上任何统计的行（row_key 变成 "P1|"），
+        # 页面上还看不出问题出在哪。
+        "requiredFields": {
+            "projects": list(project_rules.REQUIRED_FIELDS),
+            "goals": ["code", "goal"],
+        },
         # projects 的删除不在 DELETABLE_DATASETS 里：它是级联软删，走 /api/projects，
         # 按下之前还要先拉一次影响面。前端据此决定删除按钮走哪条路。
         "cascadeDeleteDatasets": ["projects"],

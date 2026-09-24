@@ -2,6 +2,8 @@
 """写回接口：每个写操作都必须独立校验权限位。"""
 from __future__ import annotations
 
+from urllib.parse import quote
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -150,7 +152,10 @@ def visible_rows(monkeypatch):
         "data": {"projects": [{"code": "P1"}, {"code": "P2"}]},
         "rowKeys": {
             "projects": ["P1", "P2"],
-            "goals": ["P1|获批"],
+            "goals": ["P1|获得批件"],
+            # achieve 不按项目隔离，但它现在是可编辑表，rowKeys 得有它，
+            # 否则写侧的 _check_row_visible 会把每一次改动都判成越权。
+            "achieve": ["获得批件|制剂"],
             "issues": ["#3", "#7"],
             "risks": ["#0"],
         },
@@ -185,9 +190,10 @@ def test_edits_are_written_per_row_with_the_session_actor(client, monkeypatch, f
 def test_edits_reject_unknown_or_non_editable_datasets(client, monkeypatch, fake_engine):
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     assert client.post("/api/edits", json={"changes": [{"dataset": "nope", "rowKey": "a", "patch": {}}]}).status_code == 422
-    # achieve 是达成汇总，全部现算，任何人都不该写它。people 从底单详情页那一版起
-    # 改成可编辑了，换这张表来守「非可编辑表一律 422」这条线。
-    assert client.post("/api/edits", json={"changes": [{"dataset": "achieve", "rowKey": "a", "patch": {}}]}).status_code == 422
+    # 守「非可编辑表一律 422」这条线的表换过两次：people 从底单详情页那一版起可编辑，
+    # achieve 从「年度目标类型开维护入口」那一版起可编辑。现在用成本底单——它的数
+    # 由月度投入加和写回，没有手改入口。
+    assert client.post("/api/edits", json={"changes": [{"dataset": "cost", "rowKey": "a", "patch": {}}]}).status_code == 422
     assert fake_engine.edits is None
 
 
@@ -216,8 +222,8 @@ def test_edits_reject_values_that_do_not_fit_the_field(client, monkeypatch, fake
 
 @pytest.mark.parametrize("dataset,row_key,patch,ok", [
     # 同名字段在不同底单里值域不一样，不能只按字段名判。
-    ("goals", "P1|获批", {"status": "滞后完成"}, True),
-    ("goals", "P1|获批", {"status": "已闭环"}, False),      # 那是问题闭环的状态
+    ("goals", "P1|获得批件", {"status": "滞后完成"}, True),
+    ("goals", "P1|获得批件", {"status": "已闭环"}, False),      # 那是问题闭环的状态
     ("issues", "#3", {"status": "进行中"}, True),
     ("issues", "#3", {"status": "已完成"}, False),          # 那是年度目标的状态
     ("issues", "#3", {"status": "持续跟进"}, False),        # 清洗掉的旧值，锁上之后不再收
@@ -302,7 +308,7 @@ def test_edits_accept_blank_values_so_a_cell_can_be_cleared(client, monkeypatch,
     """清空一个格子是正常操作：撤销完成日、删掉备注。空值不能被格式校验挡住。"""
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     response = client.post("/api/edits", json={"changes": [
-        {"dataset": "goals", "rowKey": "P1|获批", "patch": {"fin": None, "planLast": ""}}]})
+        {"dataset": "goals", "rowKey": "P1|获得批件", "patch": {"fin": None, "planLast": ""}}]})
     assert response.status_code == 200, response.text
     assert fake_engine.edits is not None
 
@@ -645,7 +651,7 @@ def test_the_natural_key_cannot_be_edited(client, monkeypatch, fake_engine):
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     for dataset, row_key, patch in (
         ("projects", "P1", {"code": "改成别的"}),
-        ("goals", "P1|获批", {"code": "改成别的"}),
+        ("goals", "P1|获得批件", {"code": "改成别的"}),
     ):
         response = client.post("/api/edits", json={
             "changes": [{"dataset": dataset, "rowKey": row_key, "patch": patch}]})
@@ -668,7 +674,7 @@ def test_the_forms_own_fields_still_go_through(client, monkeypatch, fake_engine)
             "team": ["张瑜1", "刘云龙", "刘丹"], "teamN": 3,
             "yrBelong": "项目年度预算"}},
         # saveGoal()
-        {"dataset": "goals", "rowKey": "P1|获批", "patch": {
+        {"dataset": "goals", "rowKey": "P1|获得批件", "patch": {
             "planLast": "2026-03-31", "fin": "2026-03-15", "status": "已完成", "ontime": "按期"}},
         # saveIssue() / saveFb()
         {"dataset": "issues", "rowKey": "#3", "patch": {
@@ -730,7 +736,7 @@ def test_new_rows_are_checked_too(client, monkeypatch, fake_engine):
 
 @pytest.mark.parametrize("dataset, payload", [
     ("nodes", {"seq": 1, "node": "PV"}),
-    ("goals", {"srcGoal": "获批"}),
+    ("goals", {"goal": "获得批件"}),
     ("monthly", {"ym": "2026-09", "amt": 10}),
 ])
 def test_composite_key_datasets_still_check_which_project_you_hang_it_on(
@@ -842,7 +848,7 @@ def test_monthly_import_writes_the_recomputed_spend_into_projects(client, monkey
 
 def test_importing_another_ledger_does_not_touch_project_spend(client, monkeypatch, fake_engine):
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
-    response = client.put("/api/datasets/goals", json={"rows": [{"code": "P1", "srcGoal": "甲"}]})
+    response = client.put("/api/datasets/goals", json={"rows": [{"code": "P1", "goal": "甲"}]})
     assert response.status_code == 200
     assert response.json()["spend"] is None
     assert fake_engine.merged == []
@@ -985,7 +991,7 @@ def test_everyone_else_is_refused_with_a_reason_they_can_act_on(
 
 
 def test_the_column_lock_does_not_spill_onto_ordinary_columns(client, monkeypatch, fake_engine):
-    """锁的是那五列，别的列谁都照改。裁白名单最容易裁多。"""
+    """锁的是优先度那两列，别的列谁都照改。裁白名单最容易裁多。"""
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role="项目负责人")
     assert client.post("/api/edits", json={"changes": [
         {"dataset": "projects", "rowKey": "P1", "patch": {"name": "改个名字"}}]}).status_code == 200
@@ -1171,3 +1177,144 @@ def test_hundreds_of_trailing_blank_rows_do_not_become_data(client, monkeypatch,
     body = client.post("/api/import/xlsx", json={"contentB64": _xlsx(
         [["问题描述"], ["真有一条"]] + [[] for _ in range(200)])}).json()
     assert body["csv"].strip().split("\n") == ["问题描述", "真有一条"]
+
+
+# ---- 年度目标类型（achieve）：全所口径的参照表，只有管理员能维护 ----
+#
+# 这张表原来整表不可写、也不在导入映射里，加一个目标类型只能直接改库。开放之后
+# 要守住三条：计划数写不进去（它是现算的）、非管理角色一个字都改不了、主键列
+# 建成之后锁死。
+
+def test_admins_can_maintain_the_goal_types(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role="Admin")
+    response = client.post("/api/rows", json={"dataset": "achieve", "payload": {
+        "goal": "启动中试(制剂)", "big": "制剂", "group": "启动中试"}})
+    assert response.status_code == 200, response.text
+    assert response.json()["rowKey"] == "启动中试(制剂)|制剂", response.text
+    assert fake_engine.rows[0][:2] == ("achieve", "启动中试(制剂)|制剂")
+
+
+def test_the_plan_count_cannot_be_written(client, monkeypatch, fake_engine):
+    """计划数由服务端按当前目标行现算。手填的值写得进去、读不出来——最难查的那种。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role="Admin")
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "achieve", "rowKey": "获得批件|制剂", "patch": {"planN": 99}}]})
+    assert response.status_code == 422, response.text
+    assert "planN" in response.json()["detail"], response.text
+    assert fake_engine.edits is None
+
+
+def test_the_goal_type_key_is_locked_once_the_row_exists(client, monkeypatch, fake_engine):
+    """改目标名等于换一行。放它过去，挂在旧名下的年度目标会集体退出达成明细。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role="Admin")
+    for patch in ({"goal": "换个名字"}, {"big": "原料药"}):
+        response = client.post("/api/edits", json={"changes": [
+            {"dataset": "achieve", "rowKey": "获得批件|制剂", "patch": patch}]})
+        assert response.status_code == 422, response.text
+    assert fake_engine.edits is None
+
+
+def test_the_kpi_group_is_the_one_column_that_stays_editable(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role="Admin")
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "achieve", "rowKey": "获得批件|制剂", "patch": {"group": "申报与发补"}}]})
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("board_role", ["项目负责人", "科室主任", "所长"])
+def test_everyone_else_cannot_touch_the_goal_types(client, monkeypatch, fake_engine, board_role):
+    """报的得是「这张表不归你改」，不能是「底单 achieve 不接受 group」。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role=board_role)
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "achieve", "rowKey": "获得批件|制剂", "patch": {"group": "申报与发补"}}]})
+    assert response.status_code == 403, response.text
+    assert "全所口径" in response.json()["detail"], response.text
+    response = client.post("/api/rows", json={"dataset": "achieve", "payload": {
+        "goal": "启动中试(制剂)", "big": "制剂", "group": "启动中试"}})
+    assert response.status_code == 403, response.text
+    assert fake_engine.rows == []
+
+
+def test_a_goal_type_can_be_removed(client, monkeypatch, fake_engine):
+    """误建一行会在所有科室的达成明细里多出一行，删不掉就只能靠改名遮盖。"""
+    called = {}
+
+    def soft_delete_row(dataset, row_key, actor, actor_name="", version=None):
+        called.update(dataset=dataset, row_key=row_key)
+
+    monkeypatch.setattr(fake_engine, "soft_delete_row", soft_delete_row, raising=False)
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role="Admin")
+    response = client.delete("/api/rows/achieve/" + quote("获得批件|制剂", safe=""))
+    assert response.status_code == 200, response.text
+    assert called == {"dataset": "achieve", "row_key": "获得批件|制剂"}
+
+
+# ---- 建行专用列：新增表单摆出来的格子，服务端得真的收 ----
+#
+# 2026-09-24 实测的洞：_check_fields(creating=True) 原来只额外放行自然主键列，
+# 而新增表单把整张表的列都摆出来。建一条年度目标时填了大类 / KPI分组 /
+# 是否纳入年度KPI 一律 422——建出来的行挂不上达成明细，也进不了 KPI 口径。
+
+def test_a_new_goal_can_carry_its_classification_and_kpi_flag(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    response = client.post("/api/rows", json={"dataset": "goals", "payload": {
+        "code": "P1", "goal": "获得批件", "name": "卡非佐米", "big": "制剂",
+        "sub": "复杂制剂", "dept": "化学研究一室", "owner": "张瑜",
+        "group": "获得批件", "inKpi": "是", "planFirst": "2026-06-30"}})
+    assert response.status_code == 200, response.text
+    assert response.json()["rowKey"] == "P1|获得批件", response.text
+
+
+@pytest.mark.parametrize("patch", [
+    {"big": "原料药"}, {"group": "申报与发补"}, {"inKpi": "否"}, {"dept": "化学研究二室"},
+])
+def test_create_only_columns_are_locked_once_the_row_exists(
+        client, monkeypatch, fake_engine, patch):
+    """建行时能填不等于建完还能改。大类是达成明细的配对键的一半，改了这条目标
+
+    就换了一张统计表；科室决定谁看得见它。两者都不该在行编辑里动。
+    """
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "goals", "rowKey": "P1|获得批件", "patch": patch}]})
+    assert response.status_code == 422, response.text
+    assert fake_engine.edits is None
+
+
+def test_a_field_outside_the_three_groups_is_still_refused_when_creating(
+        client, monkeypatch, fake_engine):
+    """放行的是「可写 ∪ 主键 ∪ 建行专用」这三类，不是「建行时什么都收」。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    response = client.post("/api/rows", json={"dataset": "goals", "payload": {
+        "code": "P1", "goal": "获得批件", "nonsense": "随便填"}})
+    assert response.status_code == 422, response.text
+    assert "nonsense" in response.json()["detail"], response.text
+    assert fake_engine.rows == []
+
+
+# ---- 问题闭环的「纳入绩效考核」 ----
+
+def test_the_performance_flag_is_writable_like_any_other_issue_column(
+        client, monkeypatch, fake_engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "issues", "rowKey": "#3", "patch": {"inPerf": "是"}}]})
+    assert response.status_code == 200, response.text
+
+
+def test_the_performance_flag_only_takes_yes_or_no(client, monkeypatch, fake_engine):
+    """值域不锁的话，这一列很快会混进「待定」「N/A」这类写法，筛选就再也筛不干净。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "issues", "rowKey": "#3", "patch": {"inPerf": "待定"}}]})
+    assert response.status_code == 422, response.text
+    assert "inPerf" in response.json()["detail"], response.text
+    assert fake_engine.edits is None
+
+
+def test_clearing_the_performance_flag_is_allowed(client, monkeypatch, fake_engine):
+    """空表示「还没定」，和「否」不是一回事——得能改回空。"""
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    response = client.post("/api/edits", json={"changes": [
+        {"dataset": "issues", "rowKey": "#3", "patch": {"inPerf": ""}}]})
+    assert response.status_code == 200, response.text

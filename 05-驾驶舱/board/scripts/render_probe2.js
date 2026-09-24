@@ -104,7 +104,7 @@ const BRIDGE_DATA = {
 };
 
 const BASE = { code: 'HY-2003-A', name: '去氧胆酸', dept: '化学研究四室', owner: '张峰', big: '原料药',
-  srcGoal: '完成PV', goal: '完成工艺验证(原料药)', inKpi: '是',
+  goal: '完成工艺验证(原料药)', inKpi: '是',
   planFirst: '2026-06-30', planLast: '2026-06-30', group: '工艺验证' };
 
 function cells(patch) {

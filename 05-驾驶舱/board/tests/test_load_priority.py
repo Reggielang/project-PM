@@ -15,6 +15,7 @@ from scripts.load_priority import (
     classify,
     diff,
     plan,
+    read_sheets,
     resolve,
 )
 
@@ -46,15 +47,51 @@ def test_sheets_that_are_not_one_of_the_four_are_skipped(title):
 
 @pytest.mark.parametrize("value, rank, raw", [
     (1, 1, ""), (23.0, 23, ""), ("7", 7, ""),
-    # A 列真出现过的文字写法：留原文，不猜名次
+    # A 列真出现过的文字写法：回原文交给上报，不猜名次
     ("待找到兴趣客户后再启动", None, "待找到兴趣客户后再启动"),
-    # D 列（中国市场排序）19 种取值里的文字那几种
     ("不推荐", None, "不推荐"), ("已获批", None, "已获批"),
     ("持续跟进和观察项目", None, "持续跟进和观察项目"), ("N/A", None, "N/A"),
     (None, None, ""), ("", None, ""), ("   ", None, ""),
 ])
 def test_text_ranks_keep_the_original_instead_of_guessing_a_number(value, rank, raw):
     assert as_rank(value) == (rank, raw)
+
+
+def _sheet(tmp_path, rows):
+    import openpyxl
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "制剂研发阶段-2"
+    sheet.append(["序号", "项目代码", "项目名称", "中国市场排序"])
+    for row in rows:
+        sheet.append(row)
+    path = tmp_path / "prio.xlsx"
+    workbook.save(path)
+    return path
+
+
+def test_a_text_rank_is_reported_and_never_lands_in_the_payload(tmp_path):
+    """prioRaw 删掉之后没有承接原文的列了。静默丢弃的话，这个项目在看板上就是
+
+    「没名次、也没有任何解释」——源表其实写了话，没人看得到。
+    """
+    path = _sheet(tmp_path, [
+        [1, "GO086", "戈舍瑞林", 3],
+        ["待找到兴趣客户后再启动", "HY-1030", "氟维司群", "不推荐"],
+    ])
+    parsed, _notes, _unknown, texted = read_sheets(path)
+    assert parsed["HY-1030"]["prio"] is None
+    assert set(parsed["HY-1030"]) == {"prio", "prioCat", "_sheet"}
+    assert texted == ["HY-1030（制剂研发阶段-2）：待找到兴趣客户后再启动"]
+
+
+def test_the_china_market_column_is_no_longer_read(tmp_path):
+    """D 列还在源表里，但本次起不读它——读了就得有地方存，而那两列已经删了。"""
+    path = _sheet(tmp_path, [[1, "GO086", "戈舍瑞林", "不推荐"]])
+    parsed, _notes, _unknown, texted = read_sheets(path)
+    assert parsed["GO086"] == {"prio": 1, "prioCat": "在研", "_sheet": "制剂研发阶段-2"}
+    assert texted == []
 
 
 def test_a_rank_with_a_note_is_not_silently_truncated_to_a_number():
@@ -93,9 +130,8 @@ def test_an_unknown_code_is_reported_not_guessed():
 
 # ---------- 4. 汇总 ----------
 
-def _src(code, prio, category="在研", cn=None, cn_raw="", raw=""):
-    return {code: {"prio": prio, "prioRaw": raw, "prioCat": category,
-                   "prioCN": cn, "prioCNRaw": cn_raw, "_sheet": "t"}}
+def _src(code, prio, category="在研"):
+    return {code: {"prio": prio, "prioCat": category, "_sheet": "t"}}
 
 
 def test_two_source_rows_hitting_one_merged_project_keep_the_better_rank():
@@ -122,7 +158,7 @@ def test_diff_only_reports_rows_whose_values_really_change():
     「谁最后改了这张表」就此失真。
     """
     wanted = {"LA114": {field: value for field, value in
-                        zip(PRIO_FIELDS, (2, "", "（待）已申报", 1, ""))}}
+                        zip(PRIO_FIELDS, (2, "（待）已申报"))}}
     same = {"LA114": dict(wanted["LA114"], name="醋酸兰瑞肽")}
     assert diff(wanted, same) == {}
     moved = {"LA114": dict(wanted["LA114"], prio=9)}
@@ -132,5 +168,5 @@ def test_diff_only_reports_rows_whose_values_really_change():
 def test_a_project_with_no_priority_yet_counts_as_a_change():
     """库里 14 个项目一个优先度都没有，第一次导入必须把它们算进去。"""
     wanted = {"LA114": {field: value for field, value in
-                        zip(PRIO_FIELDS, (2, "", "（待）已申报", 1, ""))}}
+                        zip(PRIO_FIELDS, (2, "（待）已申报"))}}
     assert diff(wanted, {"LA114": {"name": "醋酸兰瑞肽"}}) == wanted

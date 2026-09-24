@@ -186,6 +186,52 @@
     owner: { o: ['OWNER'] }, resp: { o: ['OWNER'] }, director: { o: ['OWNER'] }
   };
 
+  /* 选项由**同一行里另一格**决定的列。列定义是整张表一份，按行收窄放不进去，
+     所以这里存的是函数：网格里渲染每一格时现算，新增表单里依赖格一变就重算。
+
+     为什么不走 ENUM_RULES：那是服务端写死的静态值域，而年度目标类型是一张活底单，
+     写进去就等于每加一个目标类型要改一次代码、发一次版。
+     为什么不从本表数据采样：采样只给得出「已经有人填过的」，新登记的目标类型
+     永远选不到，而填错一个字这条目标就静默挂不上达成明细。
+
+     依赖格还没填时给全集，填了就收窄——先填项目代码再填大类是自然顺序，
+     但反过来填也不该卡住人。 */
+  function uniqSorted(list) {
+    var seen = {}, out = [];
+    list.forEach(function (v) {
+      var s = String(v == null ? '' : v).trim();
+      if (s && !seen[s]) { seen[s] = 1; out.push(s); }
+    });
+    return [''].concat(out.sort());
+  }
+
+  function achieveOpts(field, big) {
+    return uniqSorted(((window.D || {}).achieve || []).filter(function (a) {
+      return !big || a.big === big;
+    }).map(function (a) { return a[field]; }));
+  }
+
+  /* 项目主数据上的那一个值。挂不到项目（新增时还没选代码）就给全集。 */
+  function projOpts(code, field, fallback) {
+    var p = (typeof window.projOf === 'function' && code) ? window.projOf(code) : null;
+    var v = p ? String(p[field] == null ? '' : p[field]).trim() : '';
+    return v ? ['', v] : uniqSorted(fallback());
+  }
+
+  function subtypeAll() {
+    var meta = ((window.D || {}).meta || {}).subtypes || {};
+    return (meta['制剂'] || []).concat(meta['原料药'] || []);
+  }
+
+  var DEPENDENT = {
+    'goals.goal': { dep: 'big', opts: function (r) { return achieveOpts('goal', r.big); } },
+    'goals.group': { dep: '', opts: function () { return achieveOpts('group', ''); } },
+    'goals.big': { dep: 'code', opts: function (r) {
+      return projOpts(r.code, 'big', function () { return ['制剂', '原料药']; }); } },
+    'goals.sub': { dep: 'code', opts: function (r) {
+      return projOpts(r.code, 'sub', subtypeAll); } }
+  };
+
   /* 还没锁值域的低基数字段：选项从数据里采。锁了的走值域，见 colsOf。 */
   var SAMPLED = { status: 1, ontime: 1, cat: 1, prio: 1, level: 1, type: 1,
                   inKpi: 1, group: 1, pos: 1, ms: 1, mkt: 1, yrBelong: 1 };
@@ -228,6 +274,15 @@
       var spec = SPEC[dataset + '.' + k] || SPEC[k] || {};
       var rule = ruleFor(dataset, k);
       var col = { k: k, t: label, ro: writable.indexOf(k) < 0, kind: rule.kind, rule: rule };
+      var dep = DEPENDENT[dataset + '.' + k];
+      if (dep) {
+        /* col.o 给的是「依赖格还没填」时的那一份，fieldInput 靠它决定渲染成 select；
+           真正的选项在 optionsFor / refreshDeps 里按行现算。 */
+        col.dep = dep.dep;
+        col.opts = dep.opts;
+        col.o = dep.opts({});
+        return col;
+      }
       if (spec.o) col.o = spec.o;
       if (rule.kind === 'enum') {
         /* 值域锁住了，就照值域给下拉，不再从数据里采样——采样只能给出「已经有人填过的」，
@@ -262,9 +317,10 @@
     return v == null ? '' : String(v);
   }
 
-  function optionsFor(col, val) {
-    var opts = (col.o.length === 1 && window.optsFor && window.optsFor(col.o[0]))
-      ? window.optsFor(col.o[0]) : col.o.slice();
+  function optionsFor(col, val, row) {
+    var opts = col.opts ? col.opts(row || {})
+      : ((col.o.length === 1 && window.optsFor && window.optsFor(col.o[0]))
+        ? window.optsFor(col.o[0]) : col.o.slice());
     var text = String(val == null ? '' : val);
     // 现有值不在选项里也得留着，否则一打开网格就把它改没了。
     if (text && opts.indexOf(text) < 0) opts.push(text);
@@ -299,7 +355,7 @@
       (tip ? ' title="' + esc(tip) + '"' : '');
     var body;
     if (col.o) {
-      body = '<select' + at + '>' + optionsFor(col, v) + '</select>';
+      body = '<select' + at + '>' + optionsFor(col, v, row) + '</select>';
     } else if (isLong(col)) {
       /* 这三类值在一行输入框里根本看不全：多选的组合值（「发补阶段、已获批」）、
          顿号分隔的人员名单、以及 2000 字上限的描述类。换成 textarea——平时一行高，
@@ -678,17 +734,22 @@
   }
 
   function createCols(dataset) {
-    /* 新增表单出哪几列：projects 的专用接口只认 6 个字段，多送一个直接 422，
-       所以不能照搬网格那 22 列。其余底单没这层限制，用网格自己的列。 */
+    /* 新增表单出哪几列：服务端按注册表算出「建行时接受的列」下发（可写 ∪ 主键 ∪
+       建行专用），这里照网格列序过滤——下发的是一个集合，顺序该由底单自己的列序定。
+       没下发的底单用网格自己的列。
+
+       不这么做的后果实测过：表单把整张表的列都摆出来，而服务端只收其中一部分，
+       填了大半的格子提交时 422，人看不出是哪几格惹的祸。 */
     var only = CREATE_FIELDS[dataset];
     var cols = colsOf(dataset);
     if (!only) return cols;
-    return only.map(function (k) {
-      for (var i = 0; i < cols.length; i++) {
-        if (cols[i].k === k) return cols[i];
-      }
-      return { k: k, t: k, kind: 'text', rule: {} };
+    var out = cols.filter(function (c) { return only.indexOf(c.k) >= 0; });
+    /* 白名单里有、网格列里没有的（projects 的部分字段不在导入映射里）补在后面。 */
+    only.forEach(function (k) {
+      for (var i = 0; i < out.length; i++) { if (out[i].k === k) return; }
+      out.push({ k: k, t: k, kind: 'text', rule: {} });
     });
+    return out;
   }
 
   function repaint() {
@@ -727,10 +788,21 @@
     var lock = (opts && opts.lock) || {};
     var fill = (opts && opts.fill) || {};
     var cols = createCols(dataset);
+    /* 联动列的初始选项按已知的上下文算（从项目详情进来时项目代码是锁死的），
+       这样弹开的第一眼就是收窄后的，而不是先给全集、选完代码再跳一下。
+
+       只剩一个真选项时把它填回 seed：项目代码 → 大类 → 年度目标 是一条链，
+       不往前传的话，第二环收窄得了、第三环还是全集。 */
+    var seed = Object.assign({}, lock, fill);
+    cols.forEach(function (c) {
+      if (!c.opts) return;
+      c.o = c.opts(seed);
+      if (c.o.length === 2 && seed[c.k] == null) seed[c.k] = c.o[1];
+    });
     var required = REQUIRED_FIELDS[dataset] || [];
     var writable = EDITABLE[dataset] || [];
     // 建行时主键可写（服务端 _check_fields 的 creating 分支），之后就锁死了。
-    var keys = colsOf(dataset).filter(function (c) { return c.ro && writable.indexOf(c.k) < 0; });
+    var keys = cols.filter(function (c) { return c.ro && writable.indexOf(c.k) < 0; });
     var lockedDept = (dataset === 'projects' && BOOT.scope === 'dept') ? (BOOT.dept || '') : '';
 
     var body = '';
@@ -752,7 +824,8 @@
           'style="background:#eef2f6;color:#6b7c8f" title="' +
           esc((opts && opts.lockWhy) || '这一项由上下文决定，不能改') + '"></label>';
       }
-      var pre = Object.prototype.hasOwnProperty.call(fill, c.k) ? fill[c.k] : null;
+      var pre = Object.prototype.hasOwnProperty.call(fill, c.k) ? fill[c.k]
+        : (c.opts && seed[c.k] != null ? seed[c.k] : null);
       return '<label class="f"' + (c.li ? ' style="grid-column:span 2"' : '') + '>' + esc(c.t) + need +
         (window.fieldInput ? window.fieldInput('gn_' + c.k, c, pre) : '') + '</label>';
     }).join('') + '</div>';
@@ -764,6 +837,51 @@
       '<button class="btn" id="gNewGo" onclick="fire(\'' +
       window.reg(function () { submitRow(dataset); }) + '\')">新增</button>';
     window.modal((opts && opts.title) || ('新增 · ' + typeOf(dataset)), body, true);
+    bindCreateDeps(cols);
+  }
+
+  /* 新增表单里的联动：项目代码一选，大类子类跟着收窄；大类一定，年度目标跟着收窄。
+     列定义是整张表一份，算不进去，所以挂在表单上按当前填的值现算。 */
+  function bindCreateDeps(cols) {
+    var dependent = cols.filter(function (c) { return c.opts; });
+    if (!dependent.length) return;
+
+    function currentRow() {
+      var row = {};
+      cols.forEach(function (c) {
+        var el = document.getElementById('gn_' + c.k);
+        if (el) row[c.k] = el.value;
+      });
+      return row;
+    }
+
+    function refresh() {
+      dependent.forEach(function (c) {
+        /* 每一列现取一次：同一轮里前面的列刚被填上，后面依赖它的列要看得见
+           （项目代码 → 大类 → 年度目标）。 */
+        var row = currentRow();
+        var el = document.getElementById('gn_' + c.k);
+        if (!el || el.tagName !== 'SELECT') return;
+        var keep = el.value;
+        var list = c.opts(row);
+        /* 依赖变了之后旧值可能不在新选项里。只剩一个真选项的（大类子类按项目收窄
+           就是这种）直接替人选上；其余清空让人自己挑——留着一个和依赖对不上的值，
+           比空着更难发现。 */
+        var next = list.indexOf(keep) >= 0 ? keep : (list.length === 2 ? list[1] : '');
+        el.innerHTML = list.map(function (o) {
+          return '<option' + (String(next) === String(o) ? ' selected' : '') + '>' + esc(o) + '</option>';
+        }).join('');
+        el.value = next;
+      });
+    }
+
+    var deps = {};
+    dependent.forEach(function (c) { if (c.dep) deps[c.dep] = 1; });
+    Object.keys(deps).forEach(function (k) {
+      var el = document.getElementById('gn_' + k);
+      if (el) el.addEventListener('change', refresh);
+    });
+    refresh();
   }
 
   function submitRow(dataset) {

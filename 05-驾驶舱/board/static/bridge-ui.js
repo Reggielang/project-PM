@@ -731,10 +731,11 @@
   function multiIssues() {
     var I = visIssues();
     var fcat = msVal(S.f.cat), fst = msVal(S.f.ist), fdept = msVal(S.f.idept);
-    var fyear = msVal(S.f.iyear), fmonth = msVal(S.f.imonth);
+    var fyear = msVal(S.f.iyear), fmonth = msVal(S.f.imonth), fperf = msVal(S.f.iperf);
     var rows = I.filter(function (r) {
       return msEq(fcat, r.cat || '') && msEq(fst, r.status || '') && msSub(fdept, r.respDept || '') &&
-        msEq(fyear, yearOf(r.raiseYm)) && msEq(fmonth, monthOf(r.raiseYm));
+        msEq(fyear, yearOf(r.raiseYm)) && msEq(fmonth, monthOf(r.raiseYm)) &&
+        msEq(fperf, r.inPerf || '');
     });
     var closed = I.filter(function (r) { return r.status === '已闭环'; });
     var cur = ym(S.asOf);
@@ -763,10 +764,13 @@
       /* 按提出月筛。年和月各自独立：只勾 9月 就是看历年的 9 月。 */
       '<label>提出年 ' + msel('iyear', '全部年份', issueYears(I)) + '</label>' +
       '<label>提出月 ' + msel('imonth', '全部月份', ISSUE_MONTHS) + '</label>' +
+      /* 选项只给「是 / 否」，不从数据里采：存量 50 条这一列全是空的，采样会得到一个空下拉。
+         想找还没定的就清掉这个筛选看全量——空不是一个可选值，它是「这条还没人定」。 */
+      '<label>纳入绩效考核 ' + msel('iperf', '全部', ['是', '否']) + '</label>' +
       (canEdit() ? '<button class="btn" onclick="newIssue()">+ 新增问题</button>' : '') +
       '<span class="rs muted">筛选出 <b>' + rows.length + '</b> 条' +
-      ((fcat.length || fst.length || fdept.length || fyear.length || fmonth.length)
-        ? ' <a href="javascript:;" onclick="mselClear(\'cat\',\'ist\',\'idept\',\'iyear\',\'imonth\')">清除筛选</a>' : '') +
+      ((fcat.length || fst.length || fdept.length || fyear.length || fmonth.length || fperf.length)
+        ? ' <a href="javascript:;" onclick="mselClear(\'cat\',\'ist\',\'idept\',\'iyear\',\'imonth\',\'iperf\')">清除筛选</a>' : '') +
       '</span></div>';
 
     h += '<div class="grid2">' +

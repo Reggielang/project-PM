@@ -3,20 +3,21 @@
 
 源表四张 sheet，互斥，一个项目代码只出现在一张里：
 
-    制剂（待）已申报（整合）    → prioCat=（待）已申报，另有「中国市场排序」一列
-    制剂研发阶段                → prioCat=在研，另有「中国市场推荐排序」一列
+    制剂（待）已申报（整合）    → prioCat=（待）已申报
+    制剂研发阶段                → prioCat=在研
     原料药、辅料（待）已申报    → prioCat=（待）已申报
     原料药、辅料研发阶段        → prioCat=在研
 
-写入的五列：
+写入的两列：
 
     prio        名次（整数）。A 列写的是文字（「待找到兴趣客户后再启动」）时留空
-    prioRaw     A 列原文，只有在 prio 留空时才有值
     prioCat     排序类别，见上
-    prioCN      中国市场名次（整数），只有制剂两张表有
-    prioCNRaw   中国市场那一列的原文（不推荐 / 已获批 / 观察项目 / 已上市 …）
 
-**按字段合并，不是整表替换**：只碰这五列，项目的其余信息一个字不动。
+A 列认不出数字的那些**不落库**，在预检末尾汇总上报——2026-09-24 删掉 prioRaw
+之后没有承接原文的列了，静默丢弃等于那个项目在页面上「没名次也没解释」。
+源表 D 列（中国市场排序）本次起不再读取。
+
+**按字段合并，不是整表替换**：只碰这两列，项目的其余信息一个字不动。
 
 默认只看不写。确认无误后加 --commit，覆盖前自动存快照，回退用 restore_snapshot.py。
 
@@ -45,7 +46,7 @@ from data import projects as project_rules  # noqa: E402
 from db import engine  # noqa: E402
 
 DATASET = "projects"
-PRIO_FIELDS = ("prio", "prioRaw", "prioCat", "prioCN", "prioCNRaw")
+PRIO_FIELDS = ("prio", "prioCat")
 DEFAULT_FILE = (ROOT.parents[1] / "assets" /
                 "化学药物研究所研发优先顺序表-立项管理部-2026.9.20-发布群组.xlsx")
 
@@ -81,7 +82,10 @@ def first_data_row(ws) -> int:
 
 
 def as_rank(value) -> tuple[int | None, str]:
-    """A 列 / D 列 → (名次, 原文)。认不出数字就只留原文，不猜一个名次。"""
+    """A 列 → (名次, 原文)。认不出数字就只回原文，不猜一个名次。
+
+    原文不再落库，由调用方收进上报清单，见模块开头。
+    """
     if value is None:
         return None, ""
     text = str(value).strip()
@@ -113,14 +117,15 @@ def _better(existing: dict, incoming: dict) -> dict:
     return incoming
 
 
-def read_sheets(path: Path) -> tuple[dict[str, dict], list[str], list[str]]:
-    """读四张表 → {源表代码: 五列}，外加告警与未识别的表名。"""
+def read_sheets(path: Path) -> tuple[dict[str, dict], list[str], list[str], list[str]]:
+    """读四张表 → {源表代码: 两列}，外加告警、未识别的表名、名次是文字的那些。"""
     import openpyxl
 
     workbook = openpyxl.load_workbook(path, data_only=True)
     parsed: dict[str, dict] = {}
     notes: list[str] = []
     unknown: list[str] = []
+    texted: list[str] = []
     for sheet in workbook.worksheets:
         category = classify(sheet.title)
         if category is None:
@@ -133,12 +138,12 @@ def read_sheets(path: Path) -> tuple[dict[str, dict], list[str], list[str]]:
             if not code:
                 continue
             rank, rank_raw = as_rank(row[0] if row else None)
-            cn, cn_raw = as_rank(row[3] if len(row) > 3 else None)
-            parsed[code] = {"prio": rank, "prioRaw": rank_raw, "prioCat": category,
-                            "prioCN": cn, "prioCNRaw": cn_raw, "_sheet": sheet.title}
+            if rank is None and rank_raw:
+                texted.append(f"{code}（{sheet.title.strip()}）：{rank_raw}")
+            parsed[code] = {"prio": rank, "prioCat": category, "_sheet": sheet.title}
             count += 1
         notes.append(f"{sheet.title.strip()}：{count} 行（{category}，数据从第 {start} 行起）")
-    return parsed, notes, unknown
+    return parsed, notes, unknown, texted
 
 
 def plan(parsed: dict[str, dict], stored: dict[str, dict]) -> tuple[dict, list[str], list[str]]:
@@ -202,12 +207,18 @@ def main() -> None:
     if not path.exists():
         raise SystemExit(f"找不到优先顺序表：{path}")
 
-    parsed, sheet_notes, unknown = read_sheets(path)
+    parsed, sheet_notes, unknown, texted = read_sheets(path)
     print(f"源文件：{path.name}")
     for line in sheet_notes:
         print(f"  {line}")
     if unknown:
         print(f"  认不出类别、已跳过的表：{'、'.join(unknown)}")
+    if texted:
+        # 名次列写的是文字。不落库，但必须报出来——静默丢弃的话，这个项目在看板上
+        # 就是「没名次、也没有任何解释」，没人知道源表其实写了话。
+        print(f"  名次列写的是文字、本次不落库（{len(texted)} 个）：")
+        for line in texted:
+            print(f"    - {line}")
     if not parsed:
         raise SystemExit("一张表都没读出来。表名的关键词可能改了，见 classify()。")
 
@@ -232,12 +243,11 @@ def main() -> None:
         print(f"  其中 {len(stale)} 个身上还留着上一版的优先度，本次{action}：{'、'.join(stale)}")
 
     print("\n前 8 条将写入的值：")
-    print(f"  {'项目代码':<20}{'名次':>5}  {'类别':<12}{'中国市场':>8}  原文")
+    print(f"  {'项目代码':<20}{'名次':>5}  类别")
     for code in sorted(changed, key=lambda c: (changed[c]["prio"] is None, changed[c]["prio"] or 0))[:8]:
         patch = changed[code]
-        raw = "｜".join(x for x in (patch["prioRaw"], patch["prioCNRaw"]) if x)
         print(f"  {code:<20}{patch['prio'] if patch['prio'] is not None else '—':>5}  "
-              f"{patch['prioCat']:<12}{patch['prioCN'] if patch['prioCN'] is not None else '—':>8}  {raw}")
+              f"{patch['prioCat']}")
 
     updates = dict(changed)
     if args.clear_missing:
