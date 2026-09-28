@@ -1790,8 +1790,10 @@ test('台账定宽的下限够放得下问题描述', () => {
     fixed += Number(head.split('{width:')[1].split('px')[0]);
   });
   assert.ok(fixed > 0, '没解析到任何列宽');
-  assert.ok(floor - fixed >= 320,
-    '问题描述至少留 320px，现在只剩 ' + (floor - fixed) + '（下限 ' + floor + '、其余列合计 ' + fixed + '）');
+  const desc = Number(css.split('th.iw-desc{width:')[1].split('px')[0]);
+  assert.ok(desc >= 320, '问题描述至少 320px，现在是 ' + desc);
+  assert.ok(floor >= fixed,
+    '下限不能小于各列合计，否则固定布局会按比例把每列压窄（下限 ' + floor + '、合计 ' + fixed + '）');
 });
 
 test('描述里的尖括号照旧转义，换行改造不能顺手开个注入口', () => {
@@ -5674,6 +5676,50 @@ test('责任部门同样是勾选面板', () => {
                           html.indexOf('data-gk="respDept"') + 200);
   assert.ok(cell.indexOf('class="msel') >= 0, cell);
   assert.ok(html.indexOf('立项管理部、北美事业部') >= 0, '多值原样显示');
+});
+
+
+test('表头不跟着正文换行', () => {
+  /* 正文要换行（描述两千字），表头不能——「问题描述」断成「问题描 / 述」之后，
+     和同一页别的表头一比就是两个样子，弹窗里列更窄断得更难看。 */
+  const css = fs.readFileSync(path.join(__dirname, '..', 'static', 'bridge-ui.js'), 'utf8');
+  css.split('{white-space:normal').slice(0, -1).forEach((part) => {
+    const sel = part.slice(part.lastIndexOf("'") + 1);
+    assert.strictEqual(sel.indexOf('th.iw-'), -1, '换行规则不该带上表头：' + sel);
+  });
+});
+
+
+test('提示行与分页条带归属标记，弹窗里排序才删得掉旧的', () => {
+  /* tbl() 吐的是「表 + 分页 + 提示」三块，只有第一块在 .tw 里面。弹窗里点表头排序
+     会就地重建这张表——换掉 .tw 的同时又追加一份分页与提示，而旧的那份还在。
+     点一次排序多一行「单击行看详情」，点七次就是七行。 */
+  const env = makeEnv(clone(BASE));
+  env.sandbox.esc = (text) => String(text);
+  env.sandbox.canEdit = () => true;
+  env.sandbox.reg = () => 'r1';
+  env.sandbox.clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  env.sandbox.TBLREG = {};
+  env.sandbox.SORT = {};
+  env.sandbox.PAGE = {};
+  vm.runInContext(boardFn('pager'), env.context);
+  vm.runInContext(boardFn('tbl'), env.context);
+
+  const html = env.sandbox.tbl('drill_7', [{ k: 'k', t: '列' }],
+    [{ k: 'a' }, { k: 'b' }, { k: 'c' }], { pageSize: 2, onRow: () => {} });
+  assert.strictEqual(html.split('data-tbl-aux="drill_7"').length - 1, 2,
+    '分页条和提示行各要一个标记：' + html.slice(-300));
+  assert.ok(html.indexOf('单击行看详情') >= 0, '提示行本身还得在');
+});
+
+test('弹窗里排序先按标记清掉旧的分页与提示，再换表', () => {
+  const src = BOARD_HTML.slice(BOARD_HTML.indexOf("box.closest('#modal')"));
+  const body = src.slice(0, 900);
+  const cut = body.indexOf('data-tbl-aux');
+  const swap = body.indexOf('box.outerHTML');
+  assert.ok(cut > 0, '该按 data-tbl-aux 找旧的那两块：' + body.slice(0, 200));
+  assert.ok(swap > 0, '没找到换表那一句');
+  assert.ok(cut < swap, '得先删旧的再换表，反了就等于没删');
 });
 
 

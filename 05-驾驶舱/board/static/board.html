@@ -533,7 +533,10 @@ function tbl(id, cols, rows, o) {
   if (o.onRow) tip.push('单击行看详情');
   if (o.onEdit) tip.push(canEdit() ? '双击行可编辑' : '双击编辑需 PMO 或项目负责人角色');
   if (!o.pageSize && rows.length > lim) tip.push('显示前 ' + lim + ' 行，共 ' + rows.length + ' 行');
-  if (tip.length) h += '<div class="sm muted" style="padding:6px 2px">' + tip.join(' ｜ ') + '</div>';
+  /* data-tbl-aux：这两块是 tbl() 一起吐的、但落在 .tw 外面的兄弟节点。
+     弹窗里点表头排序会就地重建这张表，不标出来就没法把旧的那份删掉。 */
+  if (tip.length) h += '<div class="sm muted" data-tbl-aux="' + id + '" style="padding:6px 2px">' +
+    tip.join(' ｜ ') + '</div>';
   return h;
 }
 function pager(id, cur, pages, total) {
@@ -543,7 +546,7 @@ function pager(id, cur, pages, total) {
       (on ? ' onclick="fire(\'' + reg(function () { PAGE[id] = to; render(); }) + '\')"' : ' disabled') +
       '>' + label + '</button>';
   }
-  return '<div class="sm muted" style="padding:8px 2px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
+  return '<div class="sm muted" data-tbl-aux="' + id + '" style="padding:8px 2px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
     b('« 首页', 1) + b('‹ 上一页', cur - 1) +
     '<span>第 <b>' + cur + '</b> / ' + pages + ' 页　共 ' + total + ' 条</span>' +
     b('下一页 ›', cur + 1) + b('末页 »', pages) + '</div>';
@@ -557,6 +560,10 @@ document.addEventListener('click', function (e) {
   var box = th.closest ? th.closest('.tw') : null;
   if (box && box.closest && box.closest('#modal') && TBLREG[id]) {
     var r = TBLREG[id];   /* 弹窗里的表：就地重建这张表，不动弹窗其余内容 */
+    /* tbl() 吐的是「表 + 分页 + 提示」三块，box 只是第一块。直接换 box 会把后两块
+       又追加一份，旧的那份还在——点一次排序多一行「单击行看详情」，点七次七行。 */
+    var aux = box.parentNode ? box.parentNode.querySelectorAll('[data-tbl-aux="' + id + '"]') : [];
+    for (var i = 0; i < aux.length; i++) aux[i].remove();
     box.outerHTML = tbl(id, r.cols, r.rows, r.o);
   } else render();
 });
