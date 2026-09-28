@@ -5752,6 +5752,19 @@ test('责任人多选面板的选项按拼音排', () => {
   assert.deepStrictEqual(shown, sorted, '面板里的顺序该就是拼音序：' + shown.join(' '));
 });
 
+test('人名列表一律走 zhSort，弹窗里的也不例外', () => {
+  /* 拼音排序那轮只改了筛选框和多选面板，项目详情弹窗和科室下钻弹窗都漏了——
+     同一份数据有三个出口（页面列表、下钻弹窗、详情弹窗），各由不同函数渲染，
+     只改一处另两处会静默留在旧状态。这条扫全文，新加的人名列表漏排也会红。 */
+  const bad = [];
+  BOARD_HTML.split("join('、')").slice(0, -1).forEach((part) => {
+    const near = part.slice(-140);
+    const isPeople = ['.tech', '.qa', '.pharm', '.people'].some((k) => near.indexOf(k) >= 0);
+    if (isPeople && near.indexOf('zhSort') < 0) bad.push(near.slice(-90));
+  });
+  assert.strictEqual(bad.join(' ｜ '), '', '这些人名列表没排序： ' + bad.join(' ｜ '));
+});
+
 test('科室下拉不按拼音排，保持一室→二室→…的业务顺序', () => {
   /* sortDepts 有意把它排成化学研究一室 → 二室 → … → 药理室。
      按拼音排会打乱它：化学研究一室/二室/三室 的拼音首字母全是 h。 */

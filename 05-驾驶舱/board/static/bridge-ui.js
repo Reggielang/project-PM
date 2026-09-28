@@ -244,7 +244,7 @@
       'th.iw-detail{width:220px}',
       /* 描述列也要显式宽度。只有台账那张是固定布局，下钻弹窗里的表走的是自动布局——
          不给宽度，它的 min-content 被 word-break 拆成一个字，整列当场塌成一竖条。 */
-      'th.iw-desc{width:416px}',
+      'th.iw-desc{width:416px;min-width:320px}',
       /* 不给它宽度的话，它会和「问题描述」一起去分剩余空间，把描述挤成一列窄条。
          固定布局下没有显式宽度的列不管排第几都参与瓜分，挪到最后也不解决。 */
       'th.iw-inPerf{width:84px}'
