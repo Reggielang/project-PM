@@ -74,6 +74,11 @@ button{font-family:inherit}
 
 /* ---------- table ---------- */
 .tw{overflow:auto;max-height:520px;border:1px solid var(--line);border-radius:6px}
+/* 表头冻结：th 上的 position:sticky 老版 Chromium 对 border-collapse:collapse 的表不认，
+   钉钉内置浏览器正是这一类，滚一下表头就没了。底单网格 .gtbl 用的就是 separate，
+   它的表头一直钉得住，照抄。子选择器是为了避开弹窗里四边全框的 table.kv——
+   那种表靠 collapse 并边框，换 separate 会让每条线变成 2px。 */
+.tw>table{border-collapse:separate;border-spacing:0}
 table{border-collapse:collapse;width:100%;font-size:12px}
 th{background:var(--lblue);color:var(--blue);font-weight:700;text-align:left;padding:7px 9px;
    position:sticky;top:0;z-index:2;white-space:nowrap;cursor:pointer;user-select:none;border-bottom:1px solid #c3d8ee}
@@ -512,16 +517,9 @@ function tbl(id, cols, rows, o) {
     cur = clamp(PAGE[id] || 1, 1, pages); PAGE[id] = cur;
     shown = rows.slice((cur - 1) * o.pageSize, cur * o.pageSize);
   } else shown = rows.slice(0, lim);
-  /* 用户调过的列宽。桥接层接管后才有；没人调过这张表的话回 null，
-     下面一个字节都不多发——「没调过的表排版一个像素都不变」靠的就是这个。 */
-  var cw = (typeof window !== 'undefined' && window.colWidths) ? (window.colWidths(cols) || null) : null;
-  var h = '<div class="tw" data-tbl="' + id + '"' + (cw ? ' data-cw="1"' : '') + '><table' +
-    (cw ? ' style="table-layout:fixed"' : '') + '><thead><tr>' + cols.map(function (c) {
+  var h = '<div class="tw" data-tbl="' + id + '"><table><thead><tr>' + cols.map(function (c) {
     var on = st && st.k === c.k;
-    var w = cw && cw[c.k];
-    return '<th class="' + (c.cls || '') + (on ? ' srt' : '') + '" data-t="' + id + '" data-k="' + c.k + '"' +
-      (w ? ' style="width:' + w + 'px"' : '') + '>' +
-      ((typeof window !== 'undefined' && window.colwGrip) ? window.colwGrip(c.k) : '') + esc(c.t) +
+    return '<th class="' + (c.cls || '') + (on ? ' srt' : '') + '" data-t="' + id + '" data-k="' + c.k + '">' + esc(c.t) +
       '<span class="ar">' + (on ? (st.d ? '▼' : '▲') : '↕') + '</span></th>';
   }).join('') + '</tr></thead><tbody>' +
     shown.map(function (r) {
@@ -529,8 +527,7 @@ function tbl(id, cols, rows, o) {
       if (o.onRow) at = ' class="clk" onclick="fire(\'' + reg(function () { o.onRow(r); }) + '\')"';
       if (o.onEdit && canEdit()) at += ' ondblclick="fire(\'' + reg(function () { o.onEdit(r); }) + '\')"';
       return '<tr' + at + '>' + cols.map(function (c) { return '<td class="' + (c.cls || '') + '">' + (c.r ? c.r(r) : esc(r[c.k] == null ? '—' : r[c.k])) + '</td>'; }).join('') + '</tr>';
-    }).join('') + '</tbody></table>' +
-    ((cw && typeof window !== 'undefined' && window.colwReset) ? window.colwReset(cols) : '') + '</div>';
+    }).join('') + '</tbody></table></div>';
   if (o.pageSize) h += pager(id, cur, pages, rows.length);
   var tip = [];
   if (o.onRow) tip.push('单击行看详情');
@@ -553,9 +550,7 @@ function pager(id, cur, pages, total) {
 }
 document.addEventListener('click', function (e) {
   var th = e.target.closest ? e.target.closest('th[data-k]') : null;
-  /* 底单详情网格的表头也带 data-k（拖列宽要用），但它不归这儿排序——
-     不挡的话点一下表头就会 SORT[undefined] 然后整页重画。 */
-  if (!th || !th.dataset.t) return;
+  if (!th) return;
   var id = th.dataset.t, k = th.dataset.k, cur = SORT[id];
   SORT[id] = (cur && cur.k === k) ? { k: k, d: !cur.d } : { k: k, d: true };
   PAGE[id] = 1;   /* 换了排序还停在第 7 页，看到的是另一批行，等于换了个地方找 */
@@ -943,11 +938,22 @@ var PROJ_FIELDS = [
   { k: 'pharm', t: '药理人员（顿号分隔）', w: 2, li: 1 }
 ];
 
+/* 中文按拼音排。默认的 Array.sort() 是按字符编码排的，对读的人等于乱序——
+   148 个人名的下拉里找一个人只能一行行扫。
+   本身有业务顺序的列表（科室一室→二室→…）不走这儿，见 optsFor('DEPT')。 */
+function zhSort(list) {
+  var out = (list || []).slice();
+  try {
+    return out.sort(function (a, b) {
+      return String(a == null ? '' : a).localeCompare(String(b == null ? '' : b), 'zh-Hans-CN');
+    });
+  } catch (e) { return out; }   /* 取不到排序规则就原样回，别因为排序把列表弄丢 */
+}
 function optsFor(tok) {
   if (tok === 'SUB') return [''].concat(D.meta.subtypes['制剂'], D.meta.subtypes['原料药']);
   if (tok === 'DEPT') return [''].concat(D.depts.map(function (d) { return d.dept; }));
   if (tok === 'STAGE') return [''].concat(uniq(D.projects.map(function (p) { return p.stage; }).filter(Boolean)).sort());
-  if (tok === 'OWNER') return [''].concat(uniq(D.people.map(function (p) { return p.name; }).filter(Boolean)).sort());
+  if (tok === 'OWNER') return [''].concat(zhSort(uniq(D.people.map(function (p) { return p.name; }).filter(Boolean))));
   if (tok === 'CODE') return [''].concat(D.projects.map(function (p) { return p.code; }));
   return null;
 }
@@ -1592,7 +1598,7 @@ function pgIssues() {
         function () { issDrill('滞后问题', overdue); }) +
     '</div>';
 
-  var respDepts = uniq(I.map(function (r) { return (r.respDept || '').split('、')[0]; }).filter(Boolean)).sort();
+  var respDepts = zhSort(uniq(I.map(function (r) { return (r.respDept || '').split('、')[0]; }).filter(Boolean)));
   h += '<div class="flt">' +
     '<label>类别 <select onchange="setF(\'cat\',this.value)"><option value="">全部类别</option>' +
     D.meta.issueCats.map(function (c) { return '<option' + (cat === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></label>' +
@@ -2560,7 +2566,7 @@ function buildScope() {
       .map(function (d) { return '<option' + (S.dept === d.dept ? ' selected' : '') + '>' + esc(d.dept) + '</option>'; }).join('') + '</select>';
     $('#selDept').onchange = function () { S.dept = this.value; AICACHE = {}; render(); };
   } else if (S.role === '项目负责人') {
-    var owners = uniq(D.projects.map(function (p) { return p.owner; }).filter(Boolean)).sort();
+    var owners = zhSort(uniq(D.projects.map(function (p) { return p.owner; }).filter(Boolean)));
     w.innerHTML = '负责人 <select id="selPer"><option value="">请选择</option>' + owners
       .map(function (o) { return '<option' + (S.person === o ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') + '</select>';
     $('#selPer').onchange = function () { S.person = this.value; AICACHE = {}; render(); };

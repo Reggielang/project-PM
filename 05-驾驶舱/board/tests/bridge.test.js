@@ -1770,10 +1770,28 @@ test('定宽规则选得中 board.html 里真 tbl() 吐出来的那个容器', (
   const html = env.sandbox.tbl('iss', [{ k: 'desc', t: '问题描述' }], [{ desc: '有一行才画得出表' }]);
   const container = /<div class="tw"[^>]*>/.exec(html);
   assert.ok(container, 'tbl() 应该吐出 .tw 容器：' + html.slice(0, 120));
-  assert.ok(/\.tw\[data-tbl="iss"\] table\{table-layout:fixed\}/.test(issueStyle(env)),
+  assert.ok(issueStyle(env).indexOf('.tw[data-tbl="iss"] table{table-layout:fixed;min-width:') >= 0,
     '注入的定宽规则长这样');
   assert.ok(/^<div class="tw"[^>]*\sdata-tbl="iss"/.test(container[0]),
     '规则靠 data-tbl 命中，真 tbl() 必须带这个属性：' + container[0]);
+});
+
+test('台账定宽的下限够放得下问题描述', () => {
+  /* 固定布局下「问题描述」吃的是「容器宽 - 其余列合计」。钉钉内置浏览器左边多一条
+     侧栏，容器比桌面窄一百多像素，这一列当场被压成一个字宽，表头文字都挤没了。
+     下限就是为这个加的。以后加一列、或把哪一列调宽，这条会红——到时要么抬下限，
+     要么从别处收，不能让描述列再被挤没。 */
+  const css = fs.readFileSync(path.join(__dirname, '..', 'static', 'bridge-ui.js'), 'utf8');
+  const floor = Number(css.split('table-layout:fixed;min-width:')[1].split('px')[0]);
+  let fixed = 0;
+  css.split('th.iw-').slice(1).forEach((part) => {
+    const head = part.split('}')[0];
+    if (head.indexOf('{width:') < 0) return;   // 换行规则那几条不带宽度，跳过
+    fixed += Number(head.split('{width:')[1].split('px')[0]);
+  });
+  assert.ok(fixed > 0, '没解析到任何列宽');
+  assert.ok(floor - fixed >= 320,
+    '问题描述至少留 320px，现在只剩 ' + (floor - fixed) + '（下限 ' + floor + '、其余列合计 ' + fixed + '）');
 });
 
 test('描述里的尖括号照旧转义，换行改造不能顺手开个注入口', () => {
@@ -1846,7 +1864,7 @@ function boardVar(name) {
 /* 页面函数要用到的 board.html 小件：优先度的筛选排序、纠偏取数、问题的年月筛选。
    页面测试要的是真实现，不是替身——打了桩，看板改了口径这几页照样绿。 */
 const PAGE_FNS = ['projOf', 'devOf', 'prioSort', 'prioOfCode', 'gantSort', 'prioCell', 'prioRow',
-                  'prioHit', 'withCtx', 'yearOf', 'monthOf', 'issueYears'];
+                  'prioHit', 'withCtx', 'yearOf', 'monthOf', 'issueYears', 'zhSort'];
 const PAGE_VARS = ['PRIO_CATS', 'MKTS', 'PRIO_COL', 'DEV_COLS', 'ISSUE_MONTHS'];
 
 function withPages(env, extra) {
@@ -3498,7 +3516,7 @@ function withGrid(env, opts) {
   const s = env.sandbox;
   /* 这几个用真货：网格要靠它们判断「值有没有真的变」「数字该存成什么」，
      手抄一份桩的话，看板改了口径这里照样绿。 */
-  ['esc', 'num', 'logRaw', 'logVal', 'logField', 'reg', 'fire', 'fieldInput'].forEach((name) => {
+  ['esc', 'num', 'logRaw', 'logVal', 'logField', 'reg', 'fire', 'fieldInput', 'zhSort'].forEach((name) => {
     vm.runInContext(boardFn(name), env.context);
   });
   vm.runInContext('var REG = {}, REGN = 0;', env.context);
@@ -5659,143 +5677,134 @@ test('责任部门同样是勾选面板', () => {
 });
 
 
-/* ---- 列宽：按列集合归属、按人留存、没调过的表排版不变 ---- */
+/* ---- 中文选项按拼音排，不按字符编码 ---- */
 
-const CW_A = [{ k: 'code', t: '项目' }, { k: 'name', t: '名称' }, { k: 'dept', t: '科室' }];
-const CW_B = [{ k: 'code', t: '项目' }, { k: 'name', t: '名称' }, { k: 'dept', t: '科室' },
-              { k: 'more', t: '多一列' }];
+const ZH_NAMES = ['高岚', '严建军', '黄丽莎', '安丽', '龙成全', '蔡刚', '黎霖', '鲜丽', '张锋'];
 
-function colwEnv() {
+test('人名按拼音排，不是按字符编码', () => {
+  /* 默认的 Array.sort() 是按码点排的，对读的人等于乱序——
+     责任人那个面板里有 148 个名字，码点序下找一个人只能一行行扫。 */
+  const box = boardBox(['zhSort'], '');
+  const zhSort = vm.runInContext('zhSort', box);
+  const got = Array.from(zhSort(ZH_NAMES)).join(' ');
+  assert.strictEqual(got, '安丽 蔡刚 高岚 黄丽莎 黎霖 龙成全 鲜丽 严建军 张锋', got);
+  assert.notStrictEqual(got, ZH_NAMES.slice().sort().join(' '), '不能还是码点序');
+});
+
+test('排序拿不到规则时原样返回，不把列表弄丢', () => {
+  const box = boardBox(['zhSort'], '');
+  const zhSort = vm.runInContext('zhSort', box);
+  assert.strictEqual(Array.from(zhSort([])).length, 0);
+  assert.strictEqual(Array.from(zhSort(null)).length, 0, 'null 也得回一个空数组');
+});
+
+test('责任人多选面板的选项按拼音排', () => {
+  const s = multiEnv().s;
+  const picks = panelPicks(openPanel(s, 'resp'));
+  const shown = Object.keys(picks);
+  const sorted = shown.slice().sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
+  assert.deepStrictEqual(shown, sorted, '面板里的顺序该就是拼音序：' + shown.join(' '));
+});
+
+test('科室下拉不按拼音排，保持一室→二室→…的业务顺序', () => {
+  /* sortDepts 有意把它排成化学研究一室 → 二室 → … → 药理室。
+     按拼音排会打乱它：化学研究一室/二室/三室 的拼音首字母全是 h。 */
+  const src = BOARD_HTML.slice(BOARD_HTML.indexOf('function optsFor'));
+  const line = src.slice(0, 600).split(NEWLINE).filter((l) => l.indexOf("'DEPT'") >= 0)[0];
+  assert.ok(line, '没找到 DEPT 那一行');
+  assert.strictEqual(line.indexOf('zhSort'), -1, '科室这一行不该动：' + line.trim());
+  assert.strictEqual(line.indexOf('.sort('), -1, '它本来也没排序，走 D.depts 的既有顺序');
+});
+
+
+/* ---- 从项目详情进来的新增框要有回去的路 ---- */
+
+test('项目详情里的新增框有「返回项目详情」，点它不提交', async () => {
+  /* 弹窗只有一个 #modal，新增框把项目详情整个盖掉了。填完点新增会自动回去，
+     但中途改主意关掉就回不去——得重新找到那个项目再点开。 */
+  const { env, s } = popupEnv();
+  const modal = openAdd(s, 'nodes', 'IF145');
+  assert.ok(modal.body.indexOf('返回项目详情') >= 0, '该有返回按钮：' + modal.body.slice(-400));
+
+  s.__reopened.length = 0;
+  fireButton(s, modal.body, '返回项目详情');
+  await tick();
+  assert.deepStrictEqual(Array.from(s.__reopened), ['IF145'], '该重开这个项目的详情');
+  assert.strictEqual(env.calls.filter((c) => String(c.url).indexOf('/api/rows') === 0).length, 0,
+    '返回不该提交任何东西');
+});
+
+test('四个入口的新增框都有返回按钮', () => {
+  const { s } = popupEnv();
+  ['nodes', 'goals', 'issues'].forEach((name) => {
+    const modal = openAdd(s, name, 'IF145');
+    assert.ok(modal.body.indexOf('返回项目详情') >= 0, name + ' 的新增框该有返回按钮');
+  });
+});
+
+test('数据中心网格里的新增框没有返回按钮', () => {
+  /* 那儿本来就没有要返回的地方，多一个按钮只会让人以为点了会去哪儿。 */
+  const { s } = achieveEnv();
+  const grid = openGrid(s, '年度目标达成汇总底单');
+  fireButton(s, grid, '新增');
+  assert.strictEqual(s.__modal.body.indexOf('返回项目详情'), -1, s.__modal.body.slice(-300));
+});
+
+
+/* ---- 从项目详情点进去的编辑框也要有回去的路 ---- */
+
+function backEnv() {
   const env = makeEnv(clone(BASE));
   const s = env.sandbox;
-  vm.runInContext('var SORT = {}, PAGE = {}, TBLREG = {}, REG = {}, REGN = 0;', env.context);
-  vm.runInContext('function canEdit() { return false; }', env.context);
-  ['esc', 'clamp', 'reg', 'fire', 'tbl', 'pager'].forEach((n) => vm.runInContext(boardFn(n), env.context));
-  s.S = { f: {} };
-  s.__rendered = 0;
-  s.render = () => { s.__rendered += 1; };
-  s.save = () => { s.localStorage.setItem('pmc_state_v4', JSON.stringify(s.S)); };
-  return { env, s };
+  const bd = { children: [], appendChild(n) { this.children.push(n); } };
+  s.document.querySelector = (sel) => (sel === '#modal .bd' ? bd : null);
+  s.__opened = [];
+  s.modal = (title) => { s.__opened.push(title); };
+  s.__reopened = [];
+  s.projModal = (code) => { s.__reopened.push(code); s.modal('项目详情 · ' + code); };
+  s.editGoal = () => { s.modal('编辑年度目标进度'); };
+  s.editDev = () => { s.modal('编辑纠偏措施 · WT2206'); };
+  s.__PMB__.init.addBackToProject();
+  return { env, s, bd };
 }
 
-const CW_ROWS = [{ code: 'A', name: '甲', dept: '一室' }];
-
-test('列宽的键按列集合算，不按表的渲染序号', () => {
-  /* 全站 17 处 tbl() 里有 5 类表的 id 每次渲染重新生成（drill_7 下次就是 drill_19），
-     按 id 记的话这几张的调整永远留不住——而它们恰恰是列最多、最需要调的。 */
-  const { s } = colwEnv();
-  const key = s.__PMB__.colw.key;
-  assert.strictEqual(key(CW_A), key(CW_A.slice()), '同一套列同一个键');
-  assert.notStrictEqual(key(CW_A), key(CW_B), '加一列就换键');
-  assert.notStrictEqual(key(CW_A), key([CW_A[1], CW_A[0], CW_A[2]]), '换了列序也换键');
+test('从项目详情点编辑，编辑框上挂「返回项目详情」，点它回到那个项目', () => {
+  /* 弹窗只有一个 #modal，编辑框把项目详情整个盖掉了，关掉就得重新找那个项目。 */
+  const { s, bd } = backEnv();
+  s.projModal('WT2206');
+  s.editGoal({});
+  const btn = bd.children[bd.children.length - 1];
+  assert.ok(btn && String(btn.textContent).indexOf('返回项目详情') >= 0,
+    '该挂上返回按钮，实际挂了 ' + bd.children.length + ' 个');
+  s.__reopened.length = 0;
+  btn.onclick();
+  assert.deepStrictEqual(Array.from(s.__reopened), ['WT2206'], '该回到这个项目');
 });
 
-test('没调过的表：一个字节都不多发', () => {
-  /* 「引入调宽能力之后观感不变」全靠这一条——没记录就不切固定布局、不写行内宽度。 */
-  const { s } = colwEnv();
-  const html = s.tbl('t1', CW_A, CW_ROWS, {});
-  assert.strictEqual(html.indexOf('table-layout:fixed'), -1, html.slice(0, 200));
-  assert.strictEqual(html.indexOf('style="width:'), -1, html.slice(0, 200));
-  assert.strictEqual(html.indexOf('恢复默认列宽'), -1, '没调过就没有恢复入口');
-  assert.strictEqual(s.colWidths(CW_A), null);
+test('纠偏措施那条路同样有', () => {
+  const { s, bd } = backEnv();
+  s.projModal('LA114');
+  s.editDev('LA114');
+  const btn = bd.children[bd.children.length - 1];
+  assert.ok(btn && String(btn.textContent).indexOf('返回项目详情') >= 0);
+  btn.onclick();
+  assert.ok(Array.from(s.__reopened).indexOf('LA114') >= 0);
 });
 
-test('调过之后：切固定布局、逐列写宽度、出现恢复入口', () => {
-  const { s } = colwEnv();
-  s.__PMB__.colw.set(CW_A, { code: 120, name: 300, dept: 90 });
-  const html = s.tbl('t1', CW_A, CW_ROWS, {});
-  assert.ok(html.indexOf('table-layout:fixed') >= 0);
-  assert.ok(html.indexOf('data-k="name" style="width:300px"') >= 0, html.slice(0, 400));
-  assert.ok(html.indexOf('恢复默认列宽') >= 0);
-  /* 另一套列不受影响——键不同。 */
-  assert.strictEqual(s.tbl('t2', CW_B, [], {}).indexOf('table-layout:fixed'), -1);
+test('不是从项目详情点进去的，就不挂返回按钮', () => {
+  /* 年度目标也能从下钻弹窗里点开。那时候「返回项目详情」会把人带到一个他没进过的项目。 */
+  const { s, bd } = backEnv();
+  s.modal('已完成的年度目标');        // 先开一个下钻弹窗
+  s.editGoal({});
+  assert.strictEqual(bd.children.length, 0, '不该挂按钮：' + bd.children.length);
 });
 
-test('列宽随 save() 走已有的 user-state 通道', () => {
-  const { s } = colwEnv();
-  s.__PMB__.colw.set(CW_A, { code: 120 });
-  const saved = JSON.parse(s.localStorage.getItem('pmc_state_v4'));
-  const key = s.__PMB__.colw.key(CW_A);
-  assert.strictEqual(saved.colw[key].code, 120, JSON.stringify(saved.colw));
-});
-
-test('列宽有下限，拖不没', () => {
-  const { s } = colwEnv();
-  s.__PMB__.colw.set(CW_A, { code: 5, name: 0, dept: 80 });
-  const one = s.colWidths(CW_A);
-  assert.strictEqual(one.code, s.__PMB__.colw.min, '太窄的钳到下限');
-  assert.strictEqual(one.name, undefined, '0 当没调过，不占位');
-  assert.strictEqual(one.dept, 80);
-});
-
-test('留存的键有上限，超了丢最早用的那张表', () => {
-  /* S 是整份存进 board_user_state 的，不设上限会随表数和列数一直长。 */
-  const { s } = colwEnv();
-  const max = s.__PMB__.colw.maxKeys;
-  for (let i = 0; i < max + 3; i++) {
-    s.__PMB__.colw.set([{ k: 'c' + i, t: 'x' }, { k: 'd' + i, t: 'y' }], { ['c' + i]: 100 });
-  }
-  const all = s.__PMB__.colw.all();
-  assert.strictEqual(Object.keys(all).length, max, '键数该钳在上限');
-  assert.ok(!all[s.__PMB__.colw.key([{ k: 'c0', t: 'x' }, { k: 'd0', t: 'y' }])], '最早那张该被丢掉');
-});
-
-test('恢复默认：记录清掉，表回到原来的排版', () => {
-  const { s } = colwEnv();
-  s.__PMB__.colw.set(CW_A, { code: 120, name: 300, dept: 90 });
-  const html = s.tbl('t1', CW_A, CW_ROWS, {});
-  const hit = /fire\('(r\d+)'\)/.exec(html.slice(html.indexOf('恢复默认列宽') - 120));
-  assert.ok(hit, '恢复入口该是可点的：' + html.slice(-300));
-  s.fire(hit[1]);
-  assert.strictEqual(s.colWidths(CW_A), null, '记录该被清掉');
-  assert.ok(s.__rendered > 0, '清完要重画');
-  const after = s.tbl('t1', CW_A, CW_ROWS, {});
-  assert.strictEqual(after.indexOf('table-layout:fixed'), -1);
-  assert.strictEqual(after.indexOf('恢复默认列宽'), -1);
-});
-
-test('每个表头都带一个拖拽手柄，且不占位', () => {
-  const { s } = colwEnv();
-  const html = s.tbl('t1', CW_A, CW_ROWS, {});
-  assert.strictEqual((html.match(/class="cwg"/g) || []).length, 3, '三列三个手柄');
-  assert.ok(html.indexOf('data-cwk="name"') >= 0);
-});
-
-
-test('底单详情网格用的是同一套列宽机制', () => {
-  /* 两套渲染各写一套的话，日后「报表表格这么存、网格那么存」就分叉了。 */
-  const { s } = multiEnv();
-  const cols = [{ k: 'desc' }, { k: 'respDept' }, { k: 'resp' }];
-  let html = openGrid(s, '问题闭环底单');
-  assert.ok(html.indexOf('data-cwds="issues"') >= 0, '网格该带上按 dataset 反查的标记');
-  assert.strictEqual(html.indexOf('style="width:'), -1, '没调过就不写行内宽度');
-  assert.strictEqual(html.indexOf('恢复默认列宽'), -1, '没调过就没有恢复入口');
-  assert.ok((html.match(/class="cwg"/g) || []).length >= 3, '每个表头都该有手柄');
-
-  s.S = s.S || { f: {} };
-  s.__PMB__.colw.set(cols, { desc: 260, resp: 150 });
-  html = openGrid(s, '问题闭环底单');
-  assert.ok(html.indexOf('data-k="desc" style="width:260px"') >= 0, html.slice(0, 500));
-  assert.ok(html.indexOf('恢复默认列宽') >= 0, '调过就该有恢复入口');
-});
-
-
-test('网格表头带 data-k，但不该被报表表格的排序处理器抓走', () => {
-  /* 拖列宽要靠 data-k 认列。加上之后，board.html 那个全局的 th[data-k] 点击排序
-     会把网格表头也算进去——点一下就 SORT[undefined] 然后整页重画。 */
-  const src = BOARD_HTML.slice(BOARD_HTML.indexOf("closest('th[data-k]')"));
-  const guard = src.slice(0, 400);
-  assert.ok(/!th\s*\|\|\s*!th\.dataset\.t/.test(guard),
-    '排序处理器该挡掉没有 data-t 的表头：' + guard.slice(0, 200));
-});
-
-test('拖拽手柄按下时会吞掉随后那一下 click', () => {
-  /* 手柄在 th 里，mouseup 之后那一下 click 会冒泡到排序处理器。
-     拖完顺手把表重排一遍，是最容易让人以为「拖坏了」的那种。 */
-  const src = fs.readFileSync(path.join(__dirname, '..', 'static', 'bridge-ui.js'), 'utf8');
-  const at = src.indexOf('function dragColumnWidths');
-  assert.ok(at > 0, 'bridge-ui 里该有 dragColumnWidths');
-  const body = src.slice(at, at + 2600);
-  assert.ok(body.indexOf('stopPropagation') >= 0, '该拦下那一下 click');
-  assert.ok(body.indexOf('getBoundingClientRect') >= 0, '拖之前该先固化各列当前宽度');
+test('从项目详情回来之后再点别处的编辑，也不挂', () => {
+  const { s, bd } = backEnv();
+  s.projModal('WT2206');
+  s.editGoal({});                     // 这次该挂
+  assert.strictEqual(bd.children.length, 1);
+  s.modal('已完成的年度目标');        // 换成下钻弹窗
+  s.editGoal({});                     // 这次不该挂
+  assert.strictEqual(bd.children.length, 1, '记的是「上一个打开的弹窗是不是项目详情」');
 });
