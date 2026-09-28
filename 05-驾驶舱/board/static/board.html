@@ -670,9 +670,9 @@ function projModal(code) {
     row('产品类别', esc(p.cat)) + row('项目来源', esc(p.src)) +
     (p.budSrc ? '<tr><th class="k">预算数据来源</th><td><span class="sm" style="color:#1f7a50">' + esc(p.budSrc) + '</span></td></tr>' : '') +
     '</tbody></table></div>';
-  h += '<div class="pgrid3"><div><div class="ph">工艺人员（' + (p.tech || []).length + '）</div><div class="plist">' + ((p.tech || []).map(esc).join('、') || '<span class="todo">无</span>') + '</div></div>' +
-    '<div><div class="ph">质量人员（' + (p.qa || []).length + '）</div><div class="plist">' + ((p.qa || []).map(esc).join('、') || '<span class="todo">无</span>') + '</div></div>' +
-    '<div><div class="ph">药理人员（' + (p.pharm || []).length + '）</div><div class="plist">' + ((p.pharm || []).map(esc).join('、') || '<span class="todo">无</span>') + '</div></div></div>';
+  h += '<div class="pgrid3"><div><div class="ph">工艺人员（' + (p.tech || []).length + '）</div><div class="plist">' + (zhSort(p.tech || []).map(esc).join('、') || '<span class="todo">无</span>') + '</div></div>' +
+    '<div><div class="ph">质量人员（' + (p.qa || []).length + '）</div><div class="plist">' + (zhSort(p.qa || []).map(esc).join('、') || '<span class="todo">无</span>') + '</div></div>' +
+    '<div><div class="ph">药理人员（' + (p.pharm || []).length + '）</div><div class="plist">' + (zhSort(p.pharm || []).map(esc).join('、') || '<span class="todo">无</span>') + '</div></div></div>';
   /* 时间轴和节点表分两块各自带标题。原来「+ 新增关键节点」挂在时间轴标题上，
      中间隔着整张甘特图——人滚到节点表这里，看到的是一张没有任何入口的表。
      新增入口要挨着它作用的那张表，跟年度目标、相关问题一个样式。 */
@@ -1515,9 +1515,9 @@ function pgStaff() {
           drill(r.dept + ' · ' + st + '（' + c.n + ' 个项目 / ' + c.people.length + ' 人）', [
             { k: 'code', t: '项目代码' }, { k: 'name', t: '项目名称', r: function (x) { return '<span class="el">' + esc(x.name) + '</span>'; } },
             { k: 'owner', t: '负责人', cls: 'ctr' }, { k: 'teamN', t: '团队人数', cls: 'num' },
-            { k: 'tech', t: '工艺人员', r: function (x) { return '<span class="el2 sm">' + esc((x.tech || []).join('、')) + '</span>'; } },
-            { k: 'qa', t: '质量人员', r: function (x) { return '<span class="el2 sm">' + esc((x.qa || []).join('、')) + '</span>'; } }
-          ], c.projs, { head: '<div class="sumbar">投入人员共 <b>' + c.people.length + '</b> 人：' + esc(c.people.join('、')) + '</div>',
+            { k: 'tech', t: '工艺人员', r: function (x) { return '<span class="el2 sm">' + esc(zhSort(x.tech || []).join('、')) + '</span>'; } },
+            { k: 'qa', t: '质量人员', r: function (x) { return '<span class="el2 sm">' + esc(zhSort(x.qa || []).join('、')) + '</span>'; } }
+          ], c.projs, { head: '<div class="sumbar">投入人员共 <b>' + c.people.length + '</b> 人：' + esc(zhSort(c.people).join('、')) + '</div>',
                         onRow: function (x) { projModal(x.code); } });
         }) + '\')"><b>' + c.n + '</b> 个<br><span class="sm muted">' + c.people.length + ' 人</span></a>';
       }
