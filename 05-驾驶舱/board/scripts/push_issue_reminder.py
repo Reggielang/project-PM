@@ -10,11 +10,12 @@
 迁移写错了可以拿快照回滚，**消息发出去收不回**。所以先看名单再发，且不做成单一事务
 ——发到第 15 个人时挂了，前 14 条已经在人家手机上，回滚数据库只会让下次重复发。
 
-收件人规则（当事人定的口径）：
+收件人规则（当事人定的口径，2026-09-28 收紧）：
 
 *   责任人在**化学药物研究所**里 → 推给本人。
-*   不在、查不到、或者组织里同名多人 → 统一推给兜底收件人（邓敏、张飘飘）。
-*   问题没填责任人 → 同样进兜底，不静默丢弃。
+*   有责任人、且责任人不在所内（含查不到、同名多人）→ 汇总推给兜底收件人
+    （邓敏、张飘飘）代为跟进。**发出去的消息里不出现「兜底」字样**，只说「代为跟进」。
+*   没填责任人的问题不推送——只有有负责人且不在所内的才发；预演时单独报数。
 
 去重：同一周同一收件人只发一次，靠 ``board_push_log`` 的 ``once_key``。
 **只有成功才算发过**，失败行不占去重键，下次重跑会补发。
@@ -41,8 +42,12 @@ from dingtalk import roster as roster_mod  # noqa: E402
 from dingtalk.robot import WorkNotifier  # noqa: E402
 
 KIND = "issue-reminder"
+# 重定向测试单独记一种 kind：否则测试把 (周, 我) 这个去重键占掉，
+# 正式跑的时候我该收的那条会被当成「本周已发过」跳掉。
+KIND_TEST = "issue-reminder-test"
 CLOSED = "已闭环"
 NO_OWNER = "(未填责任人)"
+PRIO_RANK = {"高": 0, "中": 1, "低": 2}
 
 
 def text_of(value) -> str:
@@ -55,10 +60,20 @@ def week_id(today: dt.date | None = None) -> str:
     return f"{year}-W{week:02d}"
 
 
+def prog_done(prog) -> bool:
+    """进度到 100% 视为活儿已干完，不催。库里 prog 是数字（0/10/…/100），顺手兜住 '100%' 写法。"""
+    t = text_of(prog).rstrip("%").strip()
+    try:
+        return float(t) >= 100
+    except ValueError:
+        return False
+
+
 def open_issues() -> list[tuple[str, dict]]:
-    """未闭环 = 状态 ≠ 已闭环。状态为空的也算——状态都没填，正是该催的。"""
+    """未闭环 = 状态 ≠ 已闭环，且进度没到 100%。状态为空的也算——状态都没填，正是该催的。"""
     rows = engine.fetch_dataset_rows_with_keys(["issues"])["issues"]
-    return [(k, r) for k, r in rows if text_of(r.get("status")) != CLOSED]
+    return [(k, r) for k, r in rows
+            if text_of(r.get("status")) != CLOSED and not prog_done(r.get("prog"))]
 
 
 def group_by_owner(rows: list[tuple[str, dict]]) -> dict[str, list[tuple[str, dict]]]:
@@ -72,12 +87,14 @@ def group_by_owner(rows: list[tuple[str, dict]]) -> dict[str, list[tuple[str, di
 
 
 def route(owners: dict[str, list], roster) -> tuple[dict, list]:
-    """姓名 → 收件人。回 (直推 {姓名: (userid, 问题)}, 进兜底的 [(姓名, 原因, 问题)])。"""
+    """姓名 → 收件人。回 (直推 {姓名: (userid, 问题)}, 代转的 [(姓名, 原因, 问题)])。
+
+    没填责任人的问题不进任何清单（2026-09-28 口径：只有有负责人且不在所内的
+    才代转），条数由 main 单独报出来，不静默。"""
     direct: dict[str, tuple[str, list]] = {}
     fallback: list[tuple[str, str, list]] = []
     for name, issues in owners.items():
         if name == NO_OWNER:
-            fallback.append((name, "没填责任人", issues))
             continue
         status, user_id, _dept = roster.resolve(name)
         if status == roster_mod.AMBIGUOUS:
@@ -106,6 +123,8 @@ def issue_line(index: int, row: dict, with_owner: bool = False) -> str:
 
 
 def compose(title: str, lead: str, issues: list, with_owner: bool = False) -> tuple[str, str]:
+    # 高→中→低，没填优先级的殿后；同级的保持原顺序（sorted 本来就稳定）。
+    issues = sorted(issues, key=lambda kr: PRIO_RANK.get(text_of(kr[1].get("prio")), 3))
     body = [f"### {title}", "", lead, ""]
     for i, (_key, row) in enumerate(issues, 1):
         body.append(issue_line(i, row, with_owner))
@@ -115,18 +134,19 @@ def compose(title: str, lead: str, issues: list, with_owner: bool = False) -> tu
     return title, "\n".join(body)
 
 
-def already_sent(week: str) -> set[str]:
+def already_sent(week: str, kind: str = KIND) -> set[str]:
     conn = engine.get_conn()
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT `user_id` FROM `board_push_log` "
-                        "WHERE `week` = %s AND `kind` = %s AND `ok` = 1", (week, KIND))
+                        "WHERE `week` = %s AND `kind` = %s AND `ok` = 1", (week, kind))
             return {str(r["user_id"]) for r in cur.fetchall()}
     finally:
         conn.close()
 
 
-def record(week: str, user_id: str, name: str, row_keys: list[str], ok: bool, error: str | None) -> None:
+def record(week: str, kind: str, user_id: str, name: str,
+           row_keys: list[str], ok: bool, error: str | None) -> None:
     """一条一条地记。这里刻意不做批量——失败的那条也要留痕，且不能连累已成功的。"""
     conn = engine.get_conn()
     try:
@@ -134,7 +154,7 @@ def record(week: str, user_id: str, name: str, row_keys: list[str], ok: bool, er
             cur.execute(
                 "INSERT INTO `board_push_log`(`week`,`kind`,`user_id`,`recipient_name`,"
                 "`row_keys`,`ok`,`error`) VALUES(%s,%s,%s,%s,%s,%s,%s)",
-                (week, KIND, user_id, name[:64], json.dumps(row_keys, ensure_ascii=False),
+                (week, kind, user_id, name[:64], json.dumps(row_keys, ensure_ascii=False),
                  1 if ok else 0, (error or None) and error[:255]),
             )
         conn.commit()
@@ -151,6 +171,12 @@ def main() -> None:
     parser.add_argument("--refresh-roster", action="store_true", help="强制重拉花名册（约 3 分钟）")
     parser.add_argument("--week", default=None, help="覆盖周标识，默认取当前 ISO 周")
     parser.add_argument("--show-text", action="store_true", help="预演时打印消息正文全文")
+    parser.add_argument("--redirect", default=None, metavar="USERID",
+                        help="把所有消息改发给这一个人。名单照常算、正文照常出，"
+                             "只是收件人换掉——自己试的时候用，不打扰别人。"
+                             "走独立的 kind，不影响正式推送的按周去重")
+    parser.add_argument("--limit", type=int, default=0, metavar="N",
+                        help="只发前 N 条。配合 --redirect 用，免得一次收十几条")
     args = parser.parse_args()
 
     week = args.week or week_id()
@@ -175,9 +201,12 @@ def main() -> None:
     print(f"\n直推 {len(direct)} 人 / {sum(len(v[1]) for v in direct.values())} 条")
     for name, (user_id, issues) in sorted(direct.items()):
         print(f"  {name:<8}{user_id:<20}{len(issues)} 条")
-    print(f"兜底 {len(fallback)} 人 / {len(fb_issues)} 条（去重后）")
+    print(f"代转 {len(fallback)} 人 / {len(fb_issues)} 条（去重后）")
     for name, why, issues in sorted(fallback):
         print(f"  {name:<8}{len(issues)} 条  —— {why}")
+    no_owner = owners.get(NO_OWNER, [])
+    if no_owner:
+        print(f"另有 {len(no_owner)} 条没填责任人，按口径不推送")
 
     if not config.PUSH_FALLBACK_USER_IDS and fb_issues:
         raise SystemExit("\n没有配置兜底收件人（PUSH_FALLBACK_USER_IDS），"
@@ -195,16 +224,38 @@ def main() -> None:
             f"以下 **{len(fb_issues)}** 条问题的责任人不在化学药物研究所或无法定位，请代为跟进：",
             fb_issues, with_owner=True)
         for user_id in config.PUSH_FALLBACK_USER_IDS:
-            batches.append(([user_id], title, text, "兜底", [k for k, _ in fb_issues]))
+            batches.append(([user_id], title, text, "代转", [k for k, _ in fb_issues]))
 
     if args.show_text and batches:
         print("\n" + "=" * 60 + "\n消息正文样例（第一条）：\n" + "=" * 60)
         print(batches[0][2])
 
-    sent = already_sent(week)
-    todo = [b for b in batches if b[0][0] not in sent]
+    kind = KIND_TEST if args.redirect else KIND
+    if args.redirect:
+        # 收件人整体换掉，标题加前缀、正文首行点名原收件人——一口气收到十几条长得
+        # 差不多的消息时，看不出哪条本该发给谁就没法核对。
+        batches = [([args.redirect], f'【测试】{title}',
+                    f'> 本条原应发给：**{name}**\n\n{text}', f'测试·{name}', keys)
+                   for _ids, title, text, name, keys in batches]
+        # 兜底那条会按收件人复制成好几份，重定向之后就是同一条内容发我好几遍。
+        # 按正文去重，留一份——测试要看的是消息长什么样，不是收几遍。
+        unique, seen_text = [], set()
+        for item in batches:
+            if item[2] in seen_text:
+                continue
+            seen_text.add(item[2])
+            unique.append(item)
+        batches = unique
+    if args.limit > 0:
+        batches = batches[: args.limit]
+
+    sent = already_sent(week, kind)
+    # 重定向时收件人全是同一个人，按 userid 去重会只剩一条，那就没法逐条看了。
+    todo = batches if args.redirect else [b for b in batches if b[0][0] not in sent]
     skipped = len(batches) - len(todo)
     print(f"\n本周待发 {len(todo)} 条；{skipped} 条本周已成功发过，跳过")
+    if args.redirect:
+        print(f"** 重定向：全部改发给 {args.redirect}，kind={kind}，不影响正式去重 **")
 
     if not args.commit:
         print("\n预演结束，一条都没发。加 --commit 真发。")
@@ -219,12 +270,16 @@ def main() -> None:
         try:
             notifier.send_markdown(user_ids, title, text)
             ok_n += 1
-            record(week, user_ids[0], name, row_keys, True, None)
+            if not args.redirect:
+                # 重定向测试不记：收件人只有一个，去重键第一条之后必撞，
+                # 记了也只会刷一串假警报。去重记录是给正式推送用的。
+                record(week, kind, user_ids[0], name, row_keys, True, None)
             print(f"  ✓ {name} → {user_ids[0]}")
         except Exception as exc:      # 单条失败不能中断其余——已发的收不回来
             msg = f"{type(exc).__name__}: {exc}"
             bad.append((name, user_ids[0], msg))
-            record(week, user_ids[0], name, row_keys, False, msg)
+            if not args.redirect:
+                record(week, kind, user_ids[0], name, row_keys, False, msg)
             print(f"  ✗ {name} → {user_ids[0]}  {msg[:80]}")
 
     print(f"\n发送完成：成功 {ok_n} 条，失败 {len(bad)} 条")
