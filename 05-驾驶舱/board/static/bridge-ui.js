@@ -228,18 +228,23 @@
       /* min-width 是钉钉那边的解药。固定布局下 desc 吃的是「容器宽 - 其余列合计」，
          钉钉内置浏览器左边多一条侧栏，容器窄一百多像素，desc 当场被压成一个字宽，
          表头文字都挤没了。给表一个下限，窄屏就走 .tw 已有的横向滚动条，
-         而不是把某一列压死；宽屏时 desc 照样跟着容器一起长。
-         下限 1440 = 其余列合计 1104 + 留给描述的 336。 */
+         而不是把某一列压死；宽屏时固定布局会把富余按比例分给各列，desc 照样跟着长。
+         下限 1440 = 各列合计（其余 1024 + 描述 416）。 */
       '.tw[data-tbl="iss"] table{table-layout:fixed;min-width:1440px}',
-      'th.iw-desc,td.iw-desc,th.iw-detail,td.iw-detail{white-space:normal;word-break:break-word;line-height:1.55}',
-      'th.iw-respDept,td.iw-respDept,th.iw-resp,td.iw-resp{white-space:normal;word-break:break-word}',
+      /* 只给 td 换行。以前把 th 也算进来，表头「问题描述」跟着断成「问题描 / 述」，
+         和别的列表头一比就是两个样子——弹窗里列更窄，断得更难看。 */
+      'td.iw-desc,td.iw-detail{white-space:normal;word-break:break-word;line-height:1.55}',
+      'td.iw-respDept,td.iw-resp{white-space:normal;word-break:break-word}',
       /* 其余列一律收紧，省出来的都给问题描述和进度详情。 */
       'th.iw-prio{width:56px} th.iw-cat{width:72px} th.iw-code{width:72px}',
       'th.iw-respDept{width:116px} th.iw-resp{width:100px}',
       'th.iw-raiseYm{width:72px} th.iw-targetYm{width:76px}',
       'th.iw-prog{width:88px} th.iw-status{width:68px}',
       /* 详情列给个首选宽度，剩下的才留给问题描述那一列。 */
-      'th.iw-detail{width:300px}',
+      'th.iw-detail{width:220px}',
+      /* 描述列也要显式宽度。只有台账那张是固定布局，下钻弹窗里的表走的是自动布局——
+         不给宽度，它的 min-content 被 word-break 拆成一个字，整列当场塌成一竖条。 */
+      'th.iw-desc{width:416px}',
       /* 不给它宽度的话，它会和「问题描述」一起去分剩余空间，把描述挤成一列窄条。
          固定布局下没有显式宽度的列不管排第几都参与瓜分，挪到最后也不解决。 */
       'th.iw-inPerf{width:84px}'
