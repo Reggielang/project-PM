@@ -6,7 +6,7 @@
 
 ```bash
 cd 05-驾驶舱/board && node tests/bridge.test.js
-321 passed, 0 failed          # 本 change 开始时 310
+333 passed, 0 failed          # 本 change 开始时 310（含之后列宽那个 change 的用例）
 
 cd 05-驾驶舱/board && python <scratchpad>/runpytest.py tests/ -q
 580 passed, 1 warning
@@ -49,8 +49,12 @@ achieve 建行时接受的列 = ['big', 'goal', 'group']
 两边都做成纯下拉，新的目标类型就再也诞生不了——2026-09-24 想加「启动中试」时
 发现没地方建，就是这个问题的现场版。所以这里是 `input + datalist`。
 
-用例：选项里含 goals 与 achieve 两边的名字；**打一个选项里没有的全新名字照样提交得出去**，
-且 payload 里没有 `planN`。
+「KPI分组」同样改成可输入。它原来走低基数采样，只给得出库里已经有人用过的三个分组
+（工艺验证 / 申报与发补 / 获得批件）——新建一个目标类型时想给它一个新分组根本打不进去。
+这是第一版漏的：年度目标改成了可输入，分组没跟着改，结果「启动中试」建到一半卡在分组那一格。
+
+用例：选项里含 goals 与 achieve 两边的名字；KPI分组也是可输入的下拉且选项含现有分组；
+**打一个选项里没有的全新名字与全新分组照样提交得出去**，且 payload 里没有 `planN`。
 
 ## 三、责任人 / 责任部门改成勾选面板
 

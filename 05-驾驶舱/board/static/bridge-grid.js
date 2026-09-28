@@ -233,6 +233,12 @@
       var D = window.D || {};
       return uniqSorted((D.goals || []).map(function (g) { return g.goal; })
         .concat((D.achieve || []).map(function (a) { return a.goal; }))).filter(Boolean);
+    },
+    /* KPI分组同理。它原来走 SAMPLED 采样，只给得出「已经有人用过的」三个分组——
+       新建一个目标类型时想给它一个新分组，根本打不进去。 */
+    'achieve.group': function () {
+      return uniqSorted(((window.D || {}).achieve || [])
+        .map(function (a) { return a.group; })).filter(Boolean);
     }
   };
 
