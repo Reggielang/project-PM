@@ -10,7 +10,7 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 系统「必须做到什么」以 [`openspec/specs/`](openspec/specs/) 下的 16 份 spec 为准，
 它们是可校验的 Requirement / Scenario，改行为要先改 spec。
 本文件保留 spec 不承载的部分：**为什么这么做**、实测数据、字段与接口清单、以及运维操作。
-两边冲突时以 spec 为准。
+两边冲突时以 spec 为准。当前 17 份 spec。
 
 | spec | 对应本文章节 |
 |---|---|
@@ -29,6 +29,7 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | [`projects/derived-fields`](openspec/specs/projects/derived-fields/spec.md) | 月度支出：每月导当月投入，服务端加和 |
 | [`projects/priority`](openspec/specs/projects/priority/spec.md) | 见 `openspec/references/history/版本迭代.md` 的 2026-09-22 批次 |
 | [`km-ledger`](openspec/specs/km-ledger/spec.md) | 关键指标台账（V8） |
+| [`notify/issue-reminder`](openspec/specs/notify/issue-reminder/spec.md) | 每周一钉钉推送问题闭环待办；默认预演，见「问题闭环周提醒」一节 |
 | [`ai/insight`](openspec/specs/ai/insight/spec.md) | AI：两条互不干扰的路 |
 
 ## 目录
@@ -766,7 +767,7 @@ python scripts/restore_snapshot.py --id 4 --apply
 ## 问题闭环周提醒（钉钉机器人推送）
 
 每周一上午给未闭环问题的责任人推一条钉钉工作通知，催更新「进度」与「进度详情」，直至问题闭环。
-行为契约见 change `add-issue-reminder-push`（归档后在 `openspec/specs/notify/issue-reminder/`）。
+行为契约见 [`notify/issue-reminder`](openspec/specs/notify/issue-reminder/spec.md)。
 
 ### 怎么跑
 
@@ -807,8 +808,8 @@ kind（`issue-reminder-test`），自己试多少遍都不会占掉正式推送�
 
 ### 服务器定时
 
-cron / 计划任务每周一 09:00（`0 9 * * 1`）调一次 `--commit`，排障见 change 目录里的
-`deploy.md`。花名册缓存 7 天有效，过期自动重拉；重拉失败时退回未过期的旧缓存，
+cron / 计划任务每周一 09:00（`0 9 * * 1`）调一次 `--commit`，排障见
+[`archive/2026-09-28-add-issue-reminder-push/deploy.md`](openspec/changes/archive/2026-09-28-add-issue-reminder-push/deploy.md)。花名册缓存 7 天有效，过期自动重拉；重拉失败时退回未过期的旧缓存，
 两者都没有就报错退出——绝不悄悄按「全员所外」把问题全冲进代转。
 
 ### 配置与依赖
