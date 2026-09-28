@@ -5519,19 +5519,33 @@ test('年度目标那一格是可输入的下拉：给选项，但不锁死', ()
   });
 });
 
+test('KPI分组那一格也是可输入的：能打一个全新的分组', () => {
+  /* 它原来走 SAMPLED 采样，只给得出库里已经有人用过的三个分组
+     （工艺验证 / 申报与发补 / 获得批件）——新建目标类型时想给它一个新分组打不进去。 */
+  const { s } = achieveEnv();
+  const grid = openGrid(s, '年度目标达成汇总底单');
+  fireButton(s, grid, '新增');
+  const body = s.__modal.body;
+  assert.ok(/<input id="gn_group"[^>]*list="dl_group"/.test(body),
+    'KPI分组该是可输入的下拉，不是锁死的 select：' + body.slice(0, 500));
+  const dl = body.slice(body.indexOf('<datalist id="dl_group">'));
+  assert.ok(dl.indexOf('value="获得批件"') >= 0, '现有分组该在选项里：' + dl.slice(0, 200));
+});
+
 test('在年度目标里打一个全新的名字，照样提交得出去', async () => {
   const { env, s } = achieveEnv();
   const grid = openGrid(s, '年度目标达成汇总底单');
   fireButton(s, grid, '新增');
   s.__elements.gn_goal = { value: '启动中试(制剂)' };
   s.__elements.gn_big = { value: '制剂' };
-  s.__elements.gn_group = { value: '启动中试' };
+  s.__elements.gn_group = { value: '启动中试' };      // 选项里没有的新分组
   fireButton(s, s.__modal.body, '新增');
   await tick();
   const call = env.calls.filter((c) => String(c.url).indexOf('/api/rows') === 0)[0];
   assert.ok(call, '没发出新增请求：' + JSON.stringify(env.calls.map((c) => c.url)));
   assert.strictEqual(call.body.dataset, 'achieve');
   assert.strictEqual(call.body.payload.goal, '启动中试(制剂)', '选项里没有的名字也得送上去');
+  assert.strictEqual(call.body.payload.group, '启动中试', '新分组同样要送上去');
   assert.strictEqual(call.body.payload.planN, undefined, '计划数是现算的，不该出现在 payload 里');
 });
 
