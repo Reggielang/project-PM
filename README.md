@@ -43,6 +43,8 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | `board/yida/client.py` | 宜搭 OpenAPI 客户端 |
 | `board/ai/client.py` | 私有化大模型调用（**仅服务端**，前端拿不到模型地址）：`chat()` 一问一答、`stream_chat()` 流式 |
 | `board/dingtalk/directory.py` | 钉钉部门路径 → 「化学研究X室」 |
+| `board/dingtalk/roster.py` | 全公司通讯录 → 「姓名 → userid」索引（周提醒推送用；同名多人整组作废）。缓存 `.dingtalk_roster.json` 已 gitignore |
+| `board/dingtalk/robot.py` | 钉钉工作通知客户端（机器人周推送用），transport 可注入方便打桩 |
 | `board/data/datasets.py` | 13 张底单的定义、row_key 规则、字段值域，**按角色锁列**的 `ROLE_LOCKED_FIELDS`，以及**只在建行时可写**的 `CREATE_ONLY_FIELDS` |
 | `board/data/spend.py` | 月度投入 → 项目支出的服务端加和（纯计算，不碰库，方便单测） |
 | `board/data/projects.py` | 新增 / 删除项目的纯逻辑：字段清洗、关联代码展开（拆分项目子代码的认领规则）；另有 `DERIVED_FROM_PROJECT`（派生列跟随规则）与 `SOURCE_CODE_ALIASES`（上游表代码 → 库内代码） |
@@ -73,6 +75,7 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | `board/scripts/migrate_drop_priority_cols.py` | 摘掉项目主数据的优先度三列 `prioRaw` / `prioCN` / `prioCNRaw`（一次性） |
 | `board/scripts/migrate_goal_key.py` | 年度目标：`--backfill` 用源表目标值回填目标名并对齐子类，`--rekey` 删该列并把主键换成 `项目代码\|年度目标`，同事务改写覆盖层与留痕（一次性） |
 | `board/scripts/migrate_achieve_key.py` | 年度目标类型主键迁移：行序号 → `年度目标\|项目大类`（一次性） |
+| `board/scripts/push_issue_reminder.py` | 问题闭环周提醒的钉钉推送：**默认预演**，`--commit` 真发，`--redirect` 发给自己测试。用法见「问题闭环周提醒」一节 |
 | `board/static/board.html` | **V6 看板副本**，业务代码一行未改 |
 | `board/static/bridge-core.js` | **桥接层核心**：共享状态（`window.__PMB__`）、预载、拦截写入、权限覆盖、启动顺序表 |
 | `board/static/bridge-ai.js` | AI 分析面板与 AI 助手抽屉 |
@@ -462,7 +465,7 @@ resp: text/event-stream，事件 delta / error / done
 
 ## 数据库表
 
-库和账号取自 `.env` 的 `PM_MYSQL_*`。看板用下面 8 张公共 `board_*` 表，外加 14 张
+库和账号取自 `.env` 的 `PM_MYSQL_*`。看板用下面 9 张公共 `board_*` 表，外加 14 张
 `board_km_*` 关键指标台账表（一个专项一张，列由 `db/km_schema.py` 从 `data/km.py` 的字段
 定义生成）。全部由 `db/engine.py` 的 `ensure_schema()` 幂等创建（`CREATE TABLE IF NOT EXISTS`
 ＋需要时显式补列；台账表走 `ensure_km_schema()` 的自动补列，后加的列不必手写 DDL），
@@ -478,6 +481,7 @@ resp: text/event-stream，事件 delta / error / done
 | `board_files` | 导入 / 导出原文、覆盖前快照 | 导入、导出、`restore_snapshot.py` |
 | `board_shared_state` | 批示、AI 结论缓存这类全体共用的小块状态 | 批示、AI 分析 |
 | `board_ai_call_log` | 每次模型调用的台账：谁、哪页、耗时、token、两条 prompt 与回答全文 | `/api/ai/analyze`、`/api/ai/chat` |
+| `board_push_log` | 周提醒推送台账：哪周、哪种消息（`kind`）、发给谁、哪些问题、成败与错误 | `scripts/push_issue_reminder.py` |
 | `board_km_*`（14 张） | 关键指标各专项台账，按 `project_code` 索引 | `/api/km/*`；删项目时连带软删 |
 
 ### 各表结构
@@ -643,7 +647,7 @@ cd 05-驾驶舱 && docker compose --env-file ../.env up -d --build
 `main.py` 里那句 `logging.basicConfig` 是必需的——删掉之后全项目的 `LOGGER.info` 会静默消失，
 不报错、也没有任何提示，AI 调用记录会跟着一起没了。
 
-数据库账号需要建表权限（首次会 `CREATE TABLE` 8 张 `board_*` 表，之后每次部署只做幂等加列）。
+数据库账号需要建表权限（首次会 `CREATE TABLE` 9 张 `board_*` 表，之后每次部署只做幂等加列）。
 权限不足时 `deploy.sh` 的第 4 步会直接报错停下，不会带着半套表继续启动。
 
 ## 接口
@@ -758,3 +762,60 @@ python scripts/restore_snapshot.py --list       # 列出可用快照
 python scripts/restore_snapshot.py --id 4       # 预检
 python scripts/restore_snapshot.py --id 4 --apply
 ```
+
+## 问题闭环周提醒（钉钉机器人推送）
+
+每周一上午给未闭环问题的责任人推一条钉钉工作通知，催更新「进度」与「进度详情」，直至问题闭环。
+行为契约见 change `add-issue-reminder-push`（归档后在 `openspec/specs/notify/issue-reminder/`）。
+
+### 怎么跑
+
+```bash
+cd 05-驾驶舱/board
+python scripts/push_issue_reminder.py                                # 预演：列名单、报条数，一条不发
+python scripts/push_issue_reminder.py --show-text                    # 预演，另打印消息正文样例
+python scripts/push_issue_reminder.py --commit                       # 真发
+python scripts/push_issue_reminder.py --redirect <你的userid> --commit      # 全部改发给自己，试样式
+python scripts/push_issue_reminder.py --redirect <你的userid> --commit --limit 3   # 只发前 3 条
+python scripts/push_issue_reminder.py --refresh-roster               # 强制重拉全公司花名册（约 3 分钟）
+```
+
+**默认不发**——消息发出去收不回，所以先看名单再 `--commit`。`--redirect` 走独立的
+kind（`issue-reminder-test`），自己试多少遍都不会占掉正式推送的按周去重名额。
+
+| 参数 | 干什么 |
+|---|---|
+| `--commit` | 实际发送；不加永远是预演 |
+| `--show-text` | 预演时打印消息正文样例 |
+| `--redirect USERID` | 所有消息改发给这个人（自测用） |
+| `--limit N` | 只发前 N 条，配合 `--redirect` 免得一次收十几条 |
+| `--week` | 覆盖周标识，默认当前 ISO 周 |
+| `--refresh-roster` | 强制重拉花名册 |
+
+### 推送口径（2026-09-28 定）
+
+| 情形 | 处理 |
+|---|---|
+| 责任人在化学药物研究所 | 推给本人 |
+| 有责任人、不在所内（含查不到、同名多人） | 汇总一条发给兜底收件人代转（邓敏、张飘飘、罗洪浪）；文案不出现「兜底」字样 |
+| 没填责任人 | 不推送，预演时单独报数 |
+| 进度已 100% | 不推送——活干完了，哪怕状态还没改「已闭环」 |
+
+一名收件人一条汇总：名下问题按 高→中→低 排序（没填优先级殿后），列出描述、目标闭环月、
+当前状态与进度，末尾带驾驶舱链接。同一周同一收件人只发一次，**只有成功才算发过**，
+失败的下次重跑补发（去重靠 `board_push_log` 的 `once_key` 生成列，只对成功行非空）。
+
+### 服务器定时
+
+cron / 计划任务每周一 09:00（`0 9 * * 1`）调一次 `--commit`，排障见 change 目录里的
+`deploy.md`。花名册缓存 7 天有效，过期自动重拉；重拉失败时退回未过期的旧缓存，
+两者都没有就报错退出——绝不悄悄按「全员所外」把问题全冲进代转。
+
+### 配置与依赖
+
+| 项 | 说明 |
+|---|---|
+| `DINGTALK_AGENT_ID` | 发通知用的应用 AgentId（SSO 应用 `dinghm…`，`4946145885`）。**宜搭应用发不了工作通知，两者别混** |
+| `PUSH_FALLBACK_USER_IDS` | 兜底收件人 userid，逗号分隔 |
+| `PUSH_INSTITUTE_DEPT_ID` | 化学药物研究所根部门 id，默认 `70254028` |
+| `PUSH_BOARD_URL` | 消息里「打开驾驶舱」的链接 |
