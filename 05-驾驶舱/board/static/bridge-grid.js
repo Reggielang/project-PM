@@ -202,7 +202,7 @@
       var s = String(v == null ? '' : v).trim();
       if (s && !seen[s]) { seen[s] = 1; out.push(s); }
     });
-    return [''].concat(out.sort());
+    return [''].concat(window.zhSort ? window.zhSort(out) : out.sort());
   }
 
   function achieveOpts(field, big) {
@@ -301,7 +301,7 @@
       if (!seen[t]) { seen[t] = 1; out.push(t); }
       if (out.length > 12) return null;      // 基数太高，当自由文本
     }
-    return out.length ? [''].concat(out.sort()) : null;
+    return out.length ? [''].concat(window.zhSort ? window.zhSort(out) : out.sort()) : null;
   }
 
   function monthOpts(dataset, field) {
@@ -760,17 +760,10 @@
     if (G.page > pages) G.page = pages;
     var shown = rows.slice((G.page - 1) * PAGE_SIZE, G.page * PAGE_SIZE);
 
-    /* 列宽与报表表格共用一套：同一个键算法、同一份留存、同一个恢复入口。
-       网格本来就是固定布局，所以「没调过不改观感」在这边退化成「没调过就不写行内 width」。 */
-    var cw = (window.colWidths && window.colWidths(cols)) || null;
-    var h = '<div class="gwrap tw" data-cwds="' + esc(dataset) + '"' + (cw ? ' data-cw="1"' : '') +
-      '><table class="gtbl"><thead><tr><th class="gidx">#</th>' +
+    var h = '<div class="gwrap"><table class="gtbl"><thead><tr><th class="gidx">#</th>' +
       cols.map(function (c) {
-        var w = cw && cw[c.k];
-        return '<th class="' + (c.ro ? 'gro' : '') + '" data-k="' + esc(c.k) + '"' +
-          (w ? ' style="width:' + w + 'px"' : '') + ' title="' +
-          esc(c.ro ? '只读列' : hintOf(c)) + '">' +
-          (window.colwGrip ? window.colwGrip(c.k) : '') + esc(c.t) + '</th>';
+        return '<th class="' + (c.ro ? 'gro' : '') + '" title="' +
+          esc(c.ro ? '只读列' : hintOf(c)) + '">' + esc(c.t) + '</th>';
       }).join('') +
       (canDelete(dataset) ? '<th class="gidx">操作</th>' : '') +
       '</tr></thead><tbody>';
@@ -793,8 +786,7 @@
           : '') +
         '</tr>';
     });
-    h += '</tbody></table>' +
-      ((cw && window.colwReset) ? window.colwReset(cols) : '') + '</div>';
+    h += '</tbody></table></div>';
 
     if (pages > 1) {
       h += '<div class="gpage">' +
@@ -836,12 +828,6 @@
     if (CASCADE_DELETE.indexOf(dataset) >= 0) return !!FLAGS.projectAdmin;
     return DELETABLE.indexOf(dataset) >= 0;
   }
-
-  /* 拖拽处理器在 bridge-ui 里，它按 .tw 上的 data-tbl 去 TBLREG 反查列定义。
-     网格不是 tbl() 画的，没有 TBLREG 记录，所以另给一条按 dataset 反查的路。 */
-  window.colwColsOf = function (dataset) {
-    return dataset ? colsOf(dataset) : null;
-  };
 
   function canCreate(dataset) {
     if (!canWrite()) return false;
@@ -964,7 +950,16 @@
         '）只有新增这一次能填，建好之后不可改。') +
       '新增会立即写入数据库。</div>' +
       '<button class="btn" id="gNewGo" onclick="fire(\'' +
-      window.reg(function () { submitRow(dataset); }) + '\')">新增</button>';
+      window.reg(function () { submitRow(dataset); }) + '\')">新增</button>' +
+      /* 弹窗只有一个 #modal，新增框把项目详情整个盖掉了。填完点新增会自动回去，
+         但中途改主意关掉就回不去——得重新找到那个项目再点开。给一条明路。
+         数据中心网格里的新增没有 done，也就没有要返回的地方。 */
+      ((opts && opts.done) ? ' <button class="btn gh" onclick="fire(\'' +
+        window.reg(function () {
+          var ctx = NEW_CTX;
+          NEW_CTX = null;
+          if (ctx && ctx.done) ctx.done(null);
+        }) + '\')">← 返回项目详情</button>' : '');
     window.modal((opts && opts.title) || ('新增 · ' + typeOf(dataset)), body, true);
     bindCreateDeps(cols);
   }

@@ -64,6 +64,52 @@
     box.appendChild(button);
   }
 
+  /* ---------- 8c. 从项目详情点进去的弹窗，给一条回去的路 ---------- */
+
+  /* 弹窗只有一个 #modal。在项目详情里点「编辑」，编辑框把详情整个盖掉了，
+     关掉就回不去——得重新找到那个项目再点开。新增那条已经在 bridge-grid 的 addRow 里
+     给了按钮（四个入口共用一处）；编辑这几个是 board.html 的函数，拿不到「我从哪儿来」，
+     所以在这儿记一笔：项目详情打开时把项目号记下来，编辑框盖上去之前再取出来。 */
+  var LAST_PROJECT = '';
+  var PROJ_TITLE = /^项目详情 · (.+)$/;
+
+  function trackProjectModal() {
+    var nativeModal = window.modal;
+    if (!nativeModal) return;
+    window.modal = function (title) {
+      var hit = PROJ_TITLE.exec(String(title == null ? '' : title));
+      LAST_PROJECT = hit ? hit[1] : '';
+      return nativeModal.apply(this, arguments);
+    };
+  }
+
+  function injectBack(code) {
+    var box = document.querySelector('#modal .bd');
+    if (!box) return;
+    var button = document.createElement('button');
+    button.className = 'btn gh';
+    button.type = 'button';
+    button.textContent = '← 返回项目详情';
+    button.style.cssText = 'margin-left:8px';
+    button.onclick = function () { if (window.projModal) window.projModal(code); };
+    box.appendChild(button);
+  }
+
+  function addBackToProject() {
+    trackProjectModal();
+    ['editGoal', 'editIssue', 'editDev', 'editRisk'].forEach(function (name) {
+      var native = window[name];
+      if (!native) return;
+      window[name] = function () {
+        /* 先取再调：native 里那次 modal() 会把 LAST_PROJECT 清掉。 */
+        var from = LAST_PROJECT;
+        var result = native.apply(this, arguments);
+        if (from) injectBack(from);
+        return result;
+      };
+    });
+  }
+
   /* ---------- 8b. 项目主数据：新增与删除 ---------- */
 
   /* 建项目原本只有一条路：下载模板 → 填一行 → 整表导入。导入走的是「按主键增改」，
@@ -166,6 +212,7 @@
   }
 
   PMB.init.addDeleteButton = addDeleteButton;
+  PMB.init.addBackToProject = addBackToProject;
   /* 网格页的项目删除按钮借这条流程用：影响面要先摊开再确认，抄第二份迟早漂。 */
   PMB.deleteProjectFlow = deleteProjectFlow;
 })(window.__PMB__);

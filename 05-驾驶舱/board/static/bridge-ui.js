@@ -225,18 +225,24 @@
       /* 选 tbl() 自己吐的 data-tbl，不另外打标记：这条以前是在包装 tbl() 时用
          html.replace('<div class="tw">', …) 挂类名，后来 tbl() 给 div 加了 data-tbl
          属性，替换就再也匹配不上——不报错、测试也绿，定宽静默失效了两天。 */
-      '.tw[data-tbl="iss"] table{table-layout:fixed}',
+      /* min-width 是钉钉那边的解药。固定布局下 desc 吃的是「容器宽 - 其余列合计」，
+         钉钉内置浏览器左边多一条侧栏，容器窄一百多像素，desc 当场被压成一个字宽，
+         表头文字都挤没了。给表一个下限，窄屏就走 .tw 已有的横向滚动条，
+         而不是把某一列压死；宽屏时 desc 照样跟着容器一起长。
+         下限 1440 = 其余列合计 1104 + 留给描述的 336。 */
+      '.tw[data-tbl="iss"] table{table-layout:fixed;min-width:1440px}',
       'th.iw-desc,td.iw-desc,th.iw-detail,td.iw-detail{white-space:normal;word-break:break-word;line-height:1.55}',
       'th.iw-respDept,td.iw-respDept,th.iw-resp,td.iw-resp{white-space:normal;word-break:break-word}',
-      'th.iw-prio{width:62px} th.iw-cat{width:74px} th.iw-code{width:76px}',
-      'th.iw-respDept{width:132px} th.iw-resp{width:104px}',
-      'th.iw-raiseYm{width:78px} th.iw-targetYm{width:84px}',
-      'th.iw-prog{width:96px} th.iw-status{width:74px}',
+      /* 其余列一律收紧，省出来的都给问题描述和进度详情。 */
+      'th.iw-prio{width:56px} th.iw-cat{width:72px} th.iw-code{width:72px}',
+      'th.iw-respDept{width:116px} th.iw-resp{width:100px}',
+      'th.iw-raiseYm{width:72px} th.iw-targetYm{width:76px}',
+      'th.iw-prog{width:88px} th.iw-status{width:68px}',
       /* 详情列给个首选宽度，剩下的才留给问题描述那一列。 */
-      'th.iw-detail{width:240px}',
+      'th.iw-detail{width:300px}',
       /* 不给它宽度的话，它会和「问题描述」一起去分剩余空间，把描述挤成一列窄条。
          固定布局下没有显式宽度的列不管排第几都参与瓜分，挪到最后也不解决。 */
-      'th.iw-inPerf{width:96px}'
+      'th.iw-inPerf{width:84px}'
     ].join('\n');
     document.head.appendChild(style);
   }
@@ -756,7 +762,7 @@
           function () { issDrill('滞后问题', overdue); }) +
       '</div>';
 
-    var respDepts = uniq(I.map(function (r) { return (r.respDept || '').split('、')[0]; }).filter(Boolean)).sort();
+    var respDepts = zhSort(uniq(I.map(function (r) { return (r.respDept || '').split('、')[0]; }).filter(Boolean)));
     /* 状态取值照底单里实际写着的取。看板原来写死 ['进行中','已闭环']，底单里还有
        「持续跟进」这种自造的值，写死的话它们在这一页筛都筛不出来。 */
     var statuses = uniq(I.map(function (r) { return r.status; }).filter(Boolean));
@@ -967,140 +973,6 @@
 
   PMB.init.fixGoalCompletion = fixGoalCompletion;
 
-  /* ---------- 列宽：用户可拖，按人留存 ---------- */
-
-  var COLW_MIN = 40;          // 再窄就点不着了
-  var COLW_MAX_KEYS = 20;     // S 是整份存进 board_user_state 的，不设上限会一直长
-
-  /* 列宽记在「列集合」上，不记在表的渲染序号上。
-
-     全站 17 处 tbl() 里有 5 类表的 id 每次渲染重新生成（drill_7 下次就是 drill_19，
-     还有 pm_g{n} pm_i{n} pm_r{n} nd{n}），按 id 记的话这几张的调整永远留不住——
-     而它们恰恰是列最多、最需要调的那几张（下钻清单、项目详情里的年度目标/问题/风险/关键节点）。
-
-     顺带解决另一件事：同一张表在页面上和在下钻弹窗里本来就该一样宽。
-     代价是列集合一变（加一列）旧记录失效、回到默认——这正是想要的，列都不一样了，
-     把旧宽度按位置套上去只会错位。 */
-  function colwKey(cols) {
-    var keys = cols.map(function (c) { return c.k; });
-    var s = keys.join('|'), h = 5381;
-    for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
-    /* 键里带上列数与首末列名：纯哈希撞一次，就是两张列结构不同的表共享宽度。 */
-    return keys.length + '.' + keys[0] + '.' + keys[keys.length - 1] + '.' + h.toString(36);
-  }
-
-  function colwAll() {
-    var S = window.S || {};
-    if (!S.colw || typeof S.colw !== 'object') S.colw = {};
-    return S.colw;
-  }
-
-  /* 这张表有没有用户调过的宽度。没有就回 null——tbl() 据此决定「一个字节都不多发」，
-     「没调过的表排版一个像素都不变」全靠这一句。 */
-  window.colWidths = function (cols) {
-    if (!cols || !cols.length) return null;
-    var got = colwAll()[colwKey(cols)];
-    return (got && Object.keys(got).length) ? got : null;
-  };
-
-  window.colwGrip = function (field) {
-    return '<span class="cwg" data-cwk="' + window.esc(field) + '"></span>';
-  };
-
-  window.colwReset = function (cols) {
-    var key = colwKey(cols);
-    return '<a class="cwrst" onclick="fire(\'' + window.reg(function () {
-      delete colwAll()[key];
-      if (window.save) window.save();
-      if (window.render) window.render();
-    }) + '\')">恢复默认列宽</a>';
-  };
-
-  /* 写回一张表的列宽。只写这张表被调过的那些列——没调过的表在 S.colw 里连个键都没有。 */
-  function colwSet(cols, widths) {
-    var all = colwAll();
-    var key = colwKey(cols);
-    delete all[key];                       // 删了再加：键顺序即最近使用顺序
-    var one = {};
-    Object.keys(widths).forEach(function (k) {
-      var px = Math.round(widths[k]);
-      if (px > 0) one[k] = Math.max(COLW_MIN, px);
-    });
-    all[key] = one;
-    var keys = Object.keys(all);
-    while (keys.length > COLW_MAX_KEYS) delete all[keys.shift()];
-    if (window.save) window.save();
-  }
-
-  PMB.colw = { key: colwKey, set: colwSet, all: colwAll, min: COLW_MIN, maxKeys: COLW_MAX_KEYS };
-
-  function injectColwCss() {
-    var style = document.createElement('style');
-    style.textContent = [
-      /* 手柄绝对定位：它不占位，所以没调过的表排版一个像素都不变。 */
-      '.tw th{position:relative}',
-      '.cwg{position:absolute;top:0;right:0;width:5px;height:100%;cursor:col-resize;z-index:2}',
-      '.cwg:hover{background:var(--blue3)}',
-      '.tw[data-cw] .cwrst{display:inline-block;margin:4px 2px 0;font-size:11px;color:var(--mut);cursor:pointer}',
-      '.tw[data-cw] .cwrst:hover{color:var(--blue3);text-decoration:underline}'
-    ].join('');
-    document.head.appendChild(style);
-  }
-
-  function dragColumnWidths() {
-    injectColwCss();
-    document.addEventListener('mousedown', function (e) {
-      var grip = (e.target && e.target.closest) ? e.target.closest('.cwg') : null;
-      if (!grip) return;
-      var th = grip.closest('th');
-      var box = grip.closest('.tw');
-      if (!th || !box) return;
-      var reg = (window.TBLREG || {})[box.getAttribute('data-tbl')];
-      var cols = reg && reg.cols;
-      /* 底单详情网格不是 tbl() 画的，TBLREG 里没有它，按 dataset 反查。 */
-      if (!cols && window.colwColsOf) cols = window.colwColsOf(box.getAttribute('data-cwds'));
-      if (!cols || !cols.length) return;
-      if (e.preventDefault) e.preventDefault();
-
-      /* 先把当前各列的实际宽度固化下来。从自动布局切到固定布局的那一刻，
-         只给被拖的那一列写 width 的话，其余列会按固定布局重新分配，整张表当场跳一下。 */
-      var ths = Array.prototype.slice.call(th.parentNode.children);
-      ths.forEach(function (x) {
-        if (!x.style.width) x.style.width = Math.round(x.getBoundingClientRect().width) + 'px';
-      });
-      /* 手柄在 th 里，mouseup 之后那一下 click 会冒泡到表头的排序处理器上。
-         拖完顺手把表重排一遍，是最容易让人以为「拖坏了」的那种。按下就先拦一次 click。 */
-      document.addEventListener('click', function swallow(ev) {
-        document.removeEventListener('click', swallow, true);
-        ev.stopPropagation();
-        if (ev.preventDefault) ev.preventDefault();
-      }, true);
-
-      var startX = e.clientX;
-      var startW = th.getBoundingClientRect().width;
-      var moved = false;
-
-      function move(ev) {
-        moved = true;
-        th.style.width = Math.max(COLW_MIN, Math.round(startW + ev.clientX - startX)) + 'px';
-      }
-      function up() {
-        document.removeEventListener('mousemove', move);
-        document.removeEventListener('mouseup', up);
-        if (!moved) return;                 // 只是点了一下，别把整表宽度钉死
-        var widths = {};
-        ths.forEach(function (x) {
-          var k = x.getAttribute('data-k');
-          if (k) widths[k] = parseFloat(x.style.width) || 0;
-        });
-        colwSet(cols, widths);
-        if (window.render) window.render();
-      }
-      document.addEventListener('mousemove', move);
-      document.addEventListener('mouseup', up);
-    });
-  }
-
   PMB.init.normalizeIssueData = normalizeIssueData;
   PMB.init.fixStaleHints = fixStaleHints;
   PMB.init.fixScopeDeadEnd = fixScopeDeadEnd;
@@ -1112,5 +984,4 @@
   PMB.init.lockRoleSelector = lockRoleSelector;
   PMB.init.addLogout = addLogout;
   PMB.init.syncFromProjects = syncFromProjects;
-  PMB.init.dragColumnWidths = dragColumnWidths;
 })(window.__PMB__);
