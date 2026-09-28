@@ -62,6 +62,13 @@ def test_状态为空的问题算未闭环():
     assert kept == ["k2", "k3"]
 
 
+def test_进度到100的问题不推送():
+    """活干完了只是没改状态，再催反而冤枉人。数字 100 和 '100%' 都算完，没填进度不算完。"""
+    assert push.prog_done(100) and push.prog_done("100%")
+    for v in (0, 95, "95%", None, ""):
+        assert not push.prog_done(v)
+
+
 def test_多个责任人各自收到同一条问题():
     got = push.group_by_owner([("k1", {"resp": "甲、乙、丙"})])
     assert sorted(got) == ["丙", "乙", "甲"]
@@ -84,16 +91,23 @@ def test_所内推本人所外进兜底():
     assert [n for n, _, _ in fallback] == ["所外人"]
 
 
-def test_三种进兜底的原因各自说得清():
+def test_代转的三种原因各自说得清():
     r = make_roster(重名=(["a", "b"], True), 所外=(["c"], False))
     _direct, fallback = push.route(
         {"重名": [("k1", {})], "所外": [("k2", {})],
-         "查无": [("k3", {})], push.NO_OWNER: [("k4", {})]}, r)
+         "查无": [("k3", {})]}, r)
     why = {n: w for n, w, _ in fallback}
     assert "同名" in why["重名"]
     assert "研究所" in why["所外"]
     assert "查不到" in why["查无"]
-    assert "没填" in why[push.NO_OWNER]
+
+
+def test_没填责任人的问题不进代转():
+    """2026-09-28 口径：只有「有负责人且不在所内」才代转。没填的连代转都不进——
+    让邓敏每周替一堆连责任人都没有的问题背锅没有意义。预演单独报数，不算静默丢。"""
+    direct, fallback = push.route(
+        {push.NO_OWNER: [("k1", {}), ("k2", {})]}, make_roster())
+    assert not direct and not fallback
 
 
 def test_所内但同名照样进兜底():
@@ -149,3 +163,41 @@ def test_正文列出每条问题且长描述截断():
     assert "**1. [高]" in text and "**2. [—]" in text
     assert "描" * 61 not in text, "超长描述该截断，否则一条消息刷屏"
     assert "未定" in text and "未填状态" in text, "空字段要有占位，不能显示成空白"
+
+
+def test_消息里的问题按高中低排序():
+    """责任人先看到最急的。没填优先级的殿后，同级的保持原顺序。"""
+    _t, text = push.compose("标题", "开头", [
+        ("k1", {"prio": "低", "desc": "甲事"}),
+        ("k2", {"prio": "高", "desc": "乙事"}),
+        ("k3", {"desc": "丁事"}),
+        ("k4", {"prio": "中", "desc": "丙事"}),
+    ])
+    assert "**1. [高] 乙事**" in text
+    assert "**2. [中] 丙事**" in text
+    assert "**3. [低] 甲事**" in text
+    assert "**4. [—] 丁事**" in text
+
+
+# ---------- 去重的 kind 隔离 ----------
+
+def test_测试kind不会挡住正式推送():
+    """重定向测试写的是 issue-reminder-test。要是 already_sent 不按 kind 过滤，
+    自己试一遍之后，正式那一轮会把真正该收的人当成「本周已发过」全跳掉。"""
+    engine = pytest.importorskip("db.engine", reason="需要数据库")
+    import json as _json
+    week = "9999-W99"          # week 列是 VARCHAR(8)，和真实 ISO 周同宽
+    conn = engine.get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO `board_push_log`(`week`,`kind`,`user_id`,`row_keys`,`ok`) "
+                "VALUES(%s,%s,%s,%s,1)", (week, push.KIND_TEST, "u-x", _json.dumps([])))
+        conn.commit()
+        assert push.already_sent(week, push.KIND) == set(), "测试记录不该算进正式推送"
+        assert push.already_sent(week, push.KIND_TEST) == {"u-x"}
+    finally:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM `board_push_log` WHERE `week` = %s", (week,))
+        conn.commit()
+        conn.close()
