@@ -19,3 +19,7 @@ process_term_data/
 # Python runtime artifacts
 __pycache__/
 *.py[cod]
+
+# 全公司花名册缓存，含组织架构，不进版本库
+.dingtalk_roster.json
+**/.dingtalk_roster.json

@@ -139,6 +139,27 @@ SCHEMA_STATEMENTS = (
       KEY `idx_board_ai_log_ok` (`ok`, `id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI 调用台账，每次调模型一行'
     """,
+    """
+    CREATE TABLE IF NOT EXISTS `board_push_log` (
+      `id` BIGINT NOT NULL AUTO_INCREMENT,
+      `week` VARCHAR(8) NOT NULL,
+      `kind` VARCHAR(32) NOT NULL,
+      `user_id` VARCHAR(64) NOT NULL,
+      `recipient_name` VARCHAR(64) NULL,
+      `row_keys` JSON NOT NULL,
+      `ok` TINYINT(1) NOT NULL DEFAULT 0,
+      `error` VARCHAR(255) NULL,
+      `sent_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      -- 只有成功的行才参与去重：失败行这一列是 NULL，而 MySQL 的唯一索引把 NULL
+      -- 当作互不相同，所以同一人同一周可以失败任意多次、每次都留痕，下次重跑照样补发。
+      -- 不能直接把 ok 放进唯一键——那样第二次失败就插不进去，等于把重试路堵死。
+      `once_key` VARCHAR(160) GENERATED ALWAYS AS
+        (IF(`ok` = 1, CONCAT(`week`, '|', `kind`, '|', `user_id`), NULL)) STORED,
+      PRIMARY KEY (`id`),
+      UNIQUE KEY `uk_board_push_once` (`once_key`),
+      KEY `idx_board_push_time` (`sent_at`, `id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='对外推送记录，按周去重'
+    """,
 )
 
 

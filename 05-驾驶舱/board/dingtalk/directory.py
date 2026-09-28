@@ -94,6 +94,28 @@ class DingTalkDirectoryClient:
         self._access_token = token
         return token
 
+    def access_token(self) -> str:
+        """公开取 token。发消息要把它拼进 URL，不能只靠本类的 get/post 包装。"""
+        return self._token()
+
+    def get_json(self, path: str, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """GET 一个 legacy 接口。给同包的 roster 用，免得它去碰私有方法。"""
+        query = dict(params or {})
+        query["access_token"] = self._token()
+        request = Request(f"{LEGACY_API_BASE}{path}?{urlencode(query)}", method="GET")
+        try:
+            with urlopen(request, timeout=20) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except (HTTPError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise DingTalkDirectoryError("DingTalk directory API request failed.") from exc
+        if not isinstance(payload, dict) or payload.get("errcode") not in (None, 0):
+            raise DingTalkDirectoryError("DingTalk directory API request was rejected.")
+        return payload
+
+    def post_json(self, path: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        """``_post`` 的公开名字。同上。"""
+        return self._post(path, body)
+
     def _post(self, path: str, body: Mapping[str, Any]) -> dict[str, Any]:
         request = Request(
             f"{LEGACY_API_BASE}{path}?{urlencode({'access_token': self._token()})}",

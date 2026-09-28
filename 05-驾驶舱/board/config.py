@@ -55,6 +55,21 @@ DINGTALK_SSO_REDIRECT_URI = os.environ.get("DINGTALK_SSO_REDIRECT_URI", "").stri
 DINGTALK_SSO_APP_KEY = os.environ.get("DINGTALK_SSO_APP_KEY", "").strip() or APP_KEY
 DINGTALK_SSO_APP_SECRET = os.environ.get("DINGTALK_SSO_APP_SECRET", "").strip() or APP_SECRET
 
+# ---- 对外推送（问题闭环周提醒）----
+# 用的是单点登录那个应用：它的通讯录授权范围是全公司（592 个部门 / 1549 人），
+# 而宜搭那个应用只授权了五个研究室。反过来 SSO 应用没有宜搭 API 权限，两者不能互换。
+DINGTALK_AGENT_ID = os.environ.get("DINGTALK_AGENT_ID", "").strip()
+# 「所内」= 化学药物研究所这棵子树。所内责任人推给本人，其余统一推给兜底收件人。
+PUSH_INSTITUTE_DEPT_ID = os.environ.get("PUSH_INSTITUTE_DEPT_ID", "70254028").strip()
+# 兜底收件人的 userid，逗号分隔。解析不到就没人兜底，脚本会拒绝发送而不是静默丢弃。
+PUSH_FALLBACK_USER_IDS = tuple(
+    x.strip() for x in os.environ.get("PUSH_FALLBACK_USER_IDS", "").split(",") if x.strip()
+)
+# 消息里回驾驶舱的链接。
+PUSH_BOARD_URL = os.environ.get("PUSH_BOARD_URL", "").strip()
+ROSTER_CACHE_FILE = os.environ.get("ROSTER_CACHE_FILE", str(ROOT / ".dingtalk_roster.json"))
+ROSTER_CACHE_TTL = float(os.environ.get("ROSTER_CACHE_TTL", 7 * 24 * 3600))
+
 # ---- 浏览器会话 ----
 # Set false only for local HTTP development. Production must use HTTPS.
 BOARD_AUTH_ENABLED = os.environ.get(
