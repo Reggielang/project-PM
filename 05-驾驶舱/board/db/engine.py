@@ -786,6 +786,8 @@ def apply_row_edits(changes: list[dict[str, Any]], actor: str, actor_name: str =
                     if isinstance(stale, dict):
                         before = {**before, **stale}
                 after = {**before, **patch}
+                if dataset == "projects":
+                    after = projects_data.with_team(after)
                 cur.execute(
                     "UPDATE `board_dataset_rows` SET `payload` = %s, `updated_by` = %s, "
                     "`version` = `version` + 1 WHERE `dataset` = %s AND `row_key` = %s",
