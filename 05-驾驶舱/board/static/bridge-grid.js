@@ -1478,7 +1478,7 @@
       'max-width:280px;overflow:hidden;text-overflow:ellipsis}' +
       '.gtbl td.gidx{padding:6px 8px;color:#9aa8b5;text-align:center;white-space:nowrap}' +
       '.gtbl td.gempty{padding:20px;text-align:center;color:#8a99a8}' +
-      '.gtbl td.ged{position:relative}' +
+      '.gtbl td.ged:not(:nth-child(2)){position:relative}' +
       '.gtbl td.ged input,.gtbl td.ged select,.gtbl td.ged textarea{width:100%;min-width:90px;' +
       'box-sizing:border-box;border:1px solid transparent;background:transparent;' +
       'padding:4px 6px;font-size:12px;font-family:inherit;border-radius:3px}' +
