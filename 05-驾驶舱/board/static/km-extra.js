@@ -138,7 +138,9 @@
   function input(field, label, value, attr, long, type) {
     return '<label class="kmx-field"><span>' + esc(label) + '</span>' +
       (long ? '<textarea ' + attr + ' rows="2">' + esc(value) + '</textarea>' :
-        '<input type="' + (type || 'text') + '" ' + attr + ' value="' + esc(value) + '">') + '</label>';
+        '<input type="' + (type || 'text') + '" ' + attr +
+        (type === 'date' && !value ? ' class="km-date-empty"' : '') +
+        ' value="' + esc(value) + '">') + '</label>';
   }
   function select(options, value, attr) {
     return '<select ' + attr + '><option value="">请选择</option>' + options.map(function (option) {
@@ -338,7 +340,10 @@
     var p=data('fda',ctx.code).fda;
     if (!p) return;
     Array.prototype.forEach.call(document.querySelectorAll('[data-fda]'),function (el) {
-      el.oninput=el.onchange=function () { p[el.dataset.fda]=el.value; };
+      el.oninput=el.onchange=function () {
+        p[el.dataset.fda]=el.value;
+        if (el.type==='date') el.classList.toggle('km-date-empty',!el.value);
+      };
     });
     var save=document.getElementById('kmxSaveFda');
     if (save) save.onclick=function () {

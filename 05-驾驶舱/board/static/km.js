@@ -24,6 +24,7 @@
   var ALERTS = { alerts: [], counts: {} };
   var ROWS = {};            // "模块|项目代码" → 行数组，按需拉来就缓存
   var ST = { proj: '', mod: 'ref', loading: false, err: '', showGray: false };
+  var BELL = { scope: 'all', level: 'all', search: '', open: Object.create(null) };
   var EDIT = null;          // 详情弹窗里正在编辑的那一行
 
   function $(s) { return document.querySelector(s); }
@@ -84,6 +85,7 @@
     return api('/api/km/meta').then(function (data) {
       META = data;
       if (!ST.proj && data.projects && data.projects.length) ST.proj = data.projects[0].code;
+      drawBell();
       return data;
     });
   }
@@ -352,11 +354,14 @@
         h += '<textarea data-f="' + f.key + '" rows="3">' + esc(row[f.key] || '') + '</textarea>';
       } else if (f.key === m.chainGateField) {
         /* 这个值就是卡点那一步的完成日期，由服务端同步，不让人手填两遍。 */
-        h += '<input type="date" data-derived="1" value="' + esc(row[f.key] || '') +
+        h += '<input type="date" data-derived="1"' + (row[f.key] ? '' : ' class="km-date-empty"') +
+             ' value="' + esc(row[f.key] || '') +
              '" readonly>';
       } else {
         var type = f.kind === 'date' ? 'date' : (f.kind === 'month' ? 'month' : 'text');
-        h += '<input type="' + type + '" data-f="' + f.key + '" value="' + esc(row[f.key] || '') + '">';
+        h += '<input type="' + type + '" data-f="' + f.key + '"' +
+             ((type === 'date' || type === 'month') && !row[f.key] ? ' class="km-date-empty"' : '') +
+             ' value="' + esc(row[f.key] || '') + '">';
       }
       h += '</div>';
     });
@@ -384,7 +389,10 @@
     var del = document.getElementById('kmDel');
     if (del) del.onclick = deleteRow;
     $$('#modal [data-f]').forEach(function (el) {
-      el.oninput = el.onchange = function () { EDIT.row[el.dataset.f] = el.value; };
+      el.oninput = el.onchange = function () {
+        EDIT.row[el.dataset.f] = el.value;
+        if (el.type === 'date' || el.type === 'month') el.classList.toggle('km-date-empty', !el.value);
+      };
     });
     if (window.__KM_EXTRA__) window.__KM_EXTRA__.bindRow(m.key, ST.proj, row.rowKey || '', !!FLAGS.edit);
   }
@@ -401,7 +409,8 @@
       return '<div class="kmstp' + (day ? ' done' : '') + (i === m.chainGate ? ' gate' : '') + '">' +
         '<b><span class="mk">' + (day ? '✓' : '') + '</span>' + ('0' + (i + 1)).slice(-2) + '</b>' +
         '<span>' + esc(t) + '</span>' +
-        '<input type="date" class="kmdate" data-s="' + i + '" value="' + esc(day) +
+        '<input type="date" class="kmdate' + (day ? '' : ' km-date-empty') +
+          '" data-s="' + i + '" value="' + esc(day) +
           '"' + (FLAGS.edit ? '' : ' readonly') + '>' +
         (FLAGS.edit
           ? '<button type="button" class="kmnow" data-s="' + i + '">' +
@@ -413,6 +422,7 @@
     Array.prototype.forEach.call(box.querySelectorAll('.kmdate'), function (input) {
       input.oninput = function () {
         EDIT.row[ck][Number(input.dataset.s)] = input.value.trim();
+        input.classList.toggle('km-date-empty', !input.value);
         syncDerived();
       };
       input.onchange = function () { drawChain(); };   // 重画只为刷新对勾与按钮文案
@@ -434,7 +444,10 @@
     var day = (EDIT.row[ck] || [])[m.chainGate] || '';
     EDIT.row[m.chainGateField] = day;
     var input = document.querySelector('#modal [data-derived]');
-    if (input) input.value = day;
+    if (input) {
+      input.value = day;
+      input.classList.toggle('km-date-empty', !day);
+    }
   }
 
   function submitRow() {
@@ -488,6 +501,7 @@
       '<button id="kmBell" type="button" aria-expanded="false">🔔 到期预警 <span class="cnt" id="kmBellCnt">·</span></button>' +
       '<div id="kmPanel" hidden><div class="ph">到期与超期事项<span style="flex:1"></span>' +
       '<button class="x" type="button" id="kmPanelX" aria-label="关闭">×</button></div>' +
+      '<div id="kmAlertFilters" class="kmaf"></div>' +
       '<div class="pb" id="kmPanelBody"></div>' +
       '<div class="pf">规则由服务端按各台账的日期锚点计算，只列当前可见范围内的事项。</div></div>';
     /* 插在「批示意见」之前，和原有三个按钮排在一起。 */
@@ -497,6 +511,47 @@
     document.getElementById('kmBell').onclick = function (e) { e.stopPropagation(); togglePanel(); };
     document.getElementById('kmPanelX').onclick = function () { togglePanel(false); };
     document.getElementById('kmPanel').addEventListener('click', function (e) { e.stopPropagation(); });
+    document.getElementById('kmAlertFilters').onclick = function (e) {
+      var button = e.target.closest('button[data-scope],button[data-level]');
+      if (!button) return;
+      if (button.dataset.scope) {
+        BELL.scope = button.dataset.scope;
+        BELL.search = '';
+        BELL.open = Object.create(null);
+      } else BELL.level = button.dataset.level;
+      ST.showGray = false;
+      drawBell();
+    };
+    document.getElementById('kmAlertFilters').oninput = function (e) {
+      if (e.target.id !== 'kmAlertSearch') return;
+      BELL.search = e.target.value.trim().toLowerCase();
+      BELL.open = Object.create(null);
+      drawBellList();
+    };
+    document.getElementById('kmPanelBody').onclick = function (e) {
+      var group = e.target.closest('.kmag');
+      if (group) {
+        BELL.open[group.dataset.code] = !BELL.open[group.dataset.code];
+        drawBellList();
+        return;
+      }
+      if (e.target.closest('#kmGrayToggle')) {
+        ST.showGray = !ST.showGray;
+        drawBellList();
+        return;
+      }
+      var button = e.target.closest('.kmal[data-a]');
+      if (!button) return;
+      var a = ALERTS.alerts[Number(button.dataset.a)];
+      if (!a) return;
+      ST.proj = a.code; ST.mod = a.module;
+      togglePanel(false);
+      window.S.page = PAGE;
+      loadRows(a.module, a.code).then(paint);
+      window.render();
+      window.scrollTo(0, 0);
+      toast('已跳到 ' + a.code + ' 的「' + a.moduleTitle + '」台账');
+    };
     document.addEventListener('click', function () { togglePanel(false); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') togglePanel(false); });
   }
@@ -505,6 +560,12 @@
     var p = document.getElementById('kmPanel');
     if (!p) return;
     var open = (force === undefined) ? p.hidden : force;
+    if (open && p.hidden) {
+      BELL.scope = window.S && window.S.page === PAGE && ST.proj ? 'current' : 'all';
+      BELL.level = 'all'; BELL.search = ''; BELL.open = Object.create(null);
+      ST.showGray = false;
+      drawBell();
+    }
     p.hidden = !open;
     document.getElementById('kmBell').setAttribute('aria-expanded', open ? 'true' : 'false');
   }
@@ -515,7 +576,38 @@
     var badge = (ALERTS.counts && ALERTS.counts.badge) || 0;
     cnt.textContent = badge;
     document.getElementById('kmBell').classList.toggle('quiet', badge === 0);
+    var filters = document.getElementById('kmAlertFilters');
+    var live = ALERTS.alerts.filter(function (a) { return a.level !== 'gray'; });
+    var current = live.filter(function (a) { return a.code === ST.proj; });
+    var scope = BELL.scope === 'current' ? current : live;
+    var matched = scope.filter(function (a) { return alertProjectMatches(a.code, BELL.search); });
+    var bad = matched.filter(function (a) { return a.level === 'bad'; }).length;
+    var warn = matched.filter(function (a) { return a.level === 'warn'; }).length;
+    filters.innerHTML = '<div class="kmaf-scope">' +
+      (window.S && window.S.page === PAGE && ST.proj
+        ? '<button type="button" data-scope="current" aria-pressed="' + (BELL.scope === 'current') +
+          '">本项目 ' + current.length + '</button>' : '') +
+      '<button type="button" data-scope="all" aria-pressed="' + (BELL.scope === 'all') +
+      '">全部项目 ' + live.length + '</button></div>' +
+      (BELL.scope === 'all' ? '<input id="kmAlertSearch" type="search" autocomplete="off"' +
+        ' aria-label="搜索项目" placeholder="搜索项目代码或名称" value="' + esc(BELL.search) + '">' : '') +
+      '<div class="kmaf-level">' +
+      '<button type="button" data-level="all" aria-pressed="' + (BELL.level === 'all') +
+      '">全部 ' + matched.length + '</button>' +
+      '<button type="button" data-level="bad" aria-pressed="' + (BELL.level === 'bad') +
+      '">已逾期 ' + bad + '</button>' +
+      '<button type="button" data-level="warn" aria-pressed="' + (BELL.level === 'warn') +
+      '">临期 ' + warn + '</button></div>';
+    drawBellList();
+  }
 
+  function alertProjectMatches(code, search) {
+    if (!search) return true;
+    var project = ((META && META.projects) || []).filter(function (p) { return p.code === code; })[0];
+    return (project ? projLabel(project) : code).toLowerCase().indexOf(search) >= 0;
+  }
+
+  function drawBellList() {
     var body = document.getElementById('kmPanelBody');
     if (!ALERTS.alerts.length) {
       body.innerHTML = '<div class="empty" style="padding:18px">当前可见范围内没有到期事项 🎉</div>';
@@ -523,20 +615,58 @@
     }
     /* 真实数据里「缺日期锚点」的行很多（迁移后一度 54 条），全铺出来会把
      * 真正要处置的红黄条淹掉。默认收起，点一下再展开。 */
-    var live = ALERTS.alerts.filter(function (a) { return a.level !== 'gray'; });
-    var gray = ALERTS.alerts.filter(function (a) { return a.level === 'gray'; });
+    var scoped = ALERTS.alerts.filter(function (a) {
+      return (BELL.scope !== 'current' || a.code === ST.proj) &&
+        alertProjectMatches(a.code, BELL.search);
+    });
+    var matched = scoped.filter(function (a) { return a.level !== 'gray'; });
+    document.querySelector('#kmAlertFilters [data-level="all"]').textContent = '全部 ' + matched.length;
+    document.querySelector('#kmAlertFilters [data-level="bad"]').textContent = '已逾期 ' +
+      matched.filter(function (a) { return a.level === 'bad'; }).length;
+    document.querySelector('#kmAlertFilters [data-level="warn"]').textContent = '临期 ' +
+      matched.filter(function (a) { return a.level === 'warn'; }).length;
+    var live = scoped.filter(function (a) {
+      return a.level !== 'gray' && (BELL.level === 'all' || a.level === BELL.level);
+    });
+    var gray = BELL.level === 'all' ? scoped.filter(function (a) { return a.level === 'gray'; }) : [];
     var shown = ST.showGray ? live.concat(gray) : live;
-    function card(a) {
+    function card(a, grouped) {
       var i = ALERTS.alerts.indexOf(a);
       var col = a.level === 'bad' ? 'var(--bad)' : (a.level === 'warn' ? 'var(--warn)' : 'var(--gray)');
-      return '<button type="button" class="kmal" data-a="' + i + '">' +
+      return '<button type="button" class="kmal' + (grouped ? ' kmagitem' : '') + '" data-a="' + i + '">' +
         '<span class="dot" style="background:' + col + '"></span>' +
         '<span class="tx"><span class="t1">' + esc(a.title) + '</span>' +
         '<span class="t2">' + esc(a.detail) + '</span>' +
         '<span class="t3">' + a.icon + ' ' + esc(a.moduleTitle) + ' · ' + esc(a.code) + '</span></span></button>';
     }
-    body.innerHTML = (shown.length ? shown.map(card).join('')
-                      : '<div class="empty" style="padding:18px">没有要处置的到期事项 🎉</div>') +
+    var html = '';
+    if (BELL.scope === 'current') html = shown.map(card).join('');
+    else {
+      var groups = [], byCode = Object.create(null);
+      shown.forEach(function (a) {
+        if (!byCode[a.code]) {
+          byCode[a.code] = { code: a.code, alerts: [], bad: 0, warn: 0 };
+          groups.push(byCode[a.code]);
+        }
+        var g = byCode[a.code];
+        g.alerts.push(a);
+        if (a.level === 'bad') g.bad++;
+        if (a.level === 'warn') g.warn++;
+      });
+      groups.sort(function (a, b) {
+        return b.bad - a.bad || b.warn - a.warn || a.code.localeCompare(b.code);
+      });
+      html = groups.map(function (g) {
+        var project = ((META && META.projects) || []).filter(function (p) { return p.code === g.code; })[0];
+        var expanded = !!BELL.open[g.code];
+        return '<button type="button" class="kmag" data-code="' + esc(g.code) +
+          '" aria-expanded="' + expanded + '"><span>' + esc(project ? projLabel(project) : g.code) +
+          '</span><small>已逾期 ' + g.bad + ' · 临期 ' + g.warn +
+          '</small><span aria-hidden="true">' + (expanded ? '⌃' : '⌄') + '</span></button>' +
+          (expanded ? g.alerts.map(function (a) { return card(a, true); }).join('') : '');
+      }).join('');
+    }
+    body.innerHTML = (html || '<div class="empty" style="padding:18px">当前筛选下没有到期事项</div>') +
       (gray.length
         ? '<button type="button" class="kmal kmgray" id="kmGrayToggle">' +
           '<span class="dot" style="background:var(--gray)"></span>' +
@@ -545,25 +675,6 @@
           (ST.showGray ? '（点此收起）' : '（点此展开）') + '</span></span></button>'
         : '');
 
-    /* 汇总行也带 .kmal 类，但它不是一条预警——这里要排掉，
-     * 否则下面这轮绑定会把展开/收起的处理器覆盖掉。 */
-    body.querySelectorAll('.kmal:not(.kmgray)').forEach(function (b) {
-      b.onclick = function () {
-        var a = ALERTS.alerts[Number(b.dataset.a)];
-        if (!a) return;
-        ST.proj = a.code; ST.mod = a.module;
-        togglePanel(false);
-        window.S.page = PAGE;
-        loadRows(a.module, a.code).then(paint);
-        window.render();
-        window.scrollTo(0, 0);
-        toast('已跳到 ' + a.code + ' 的「' + a.moduleTitle + '」台账');
-      };
-    });
-    var toggle = document.getElementById('kmGrayToggle');
-    if (toggle) toggle.onclick = function (e) {
-      e.stopPropagation(); ST.showGray = !ST.showGray; drawBell();
-    };
   }
 
   /* ---------- 事件绑定 ---------- */
@@ -726,6 +837,7 @@
       '.kmdate{font:11px inherit;padding:3px 5px;margin-top:4px;border:1px solid var(--line);',
       'border-radius:4px;width:100%;min-width:0;box-sizing:border-box;outline:none;color:var(--txt);background:#fff}',
       '.kmdate:focus{border-color:var(--blue3)}',
+      '.km-date-empty::-webkit-datetime-edit{opacity:0}',
       '.kmnow{margin-top:3px;font:10.5px inherit;padding:2px 6px;border:1px solid var(--line);',
       'border-radius:4px;background:#fff;color:var(--blue2);cursor:pointer}',
       '.kmnow:hover{background:var(--xlblue)}',
@@ -757,12 +869,29 @@
       '#kmPanel .ph{padding:9px 13px;border-bottom:1px solid var(--line);font-size:12.5px;',
       'font-weight:700;color:var(--blue);display:flex;align-items:center;gap:8px}',
       '#kmPanel .ph .x{cursor:pointer;color:var(--mut);font-size:17px;line-height:1;background:none;border:0}',
+      '.kmaf{padding:9px 12px;border-bottom:1px solid var(--line);display:grid;gap:7px}',
+      '.kmaf-scope,.kmaf-level{display:flex;gap:6px;flex-wrap:wrap}',
+      '.kmaf button{padding:4px 9px;border:1px solid var(--line);border-radius:5px;',
+      'background:#fff;color:var(--mut);font:11.5px inherit;cursor:pointer}',
+      '.kmaf button[aria-pressed="true"]{background:var(--xlblue);border-color:var(--blue3);',
+      'color:var(--blue);font-weight:700}',
+      '#kmAlertSearch{width:100%;box-sizing:border-box;border:1px solid var(--line);',
+      'border-radius:5px;padding:6px 9px;font:12px inherit;color:var(--txt)}',
+      '#kmAlertSearch:focus{outline:1px solid var(--blue3)}',
       '#kmPanel .pb{max-height:min(420px,60vh);overflow:auto}',
       '#kmPanel .pf{padding:8px 13px;background:#fafcfe;border-top:1px solid var(--line);',
       'font-size:11px;color:var(--mut)}',
       '.kmal{display:flex;gap:9px;padding:9px 13px;border:0;border-bottom:1px solid #eef4fa;',
       'cursor:pointer;text-align:left;width:100%;background:none;font:inherit;color:inherit}',
       '.kmal:hover{background:var(--xlblue)}.kmal:last-child{border-bottom:0}',
+      '.kmag{display:flex;align-items:center;gap:7px;width:100%;padding:10px 12px;',
+      'border:0;border-bottom:1px solid var(--line);background:#fff;text-align:left;',
+      'font:12px inherit;color:var(--txt);cursor:pointer}',
+      '.kmag:hover{background:var(--xlblue)}',
+      '.kmag>span:first-child{flex:1;min-width:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.kmag small{color:var(--mut);white-space:nowrap}',
+      '.kmag[aria-expanded="true"]{background:#f4f8fc}',
+      '.kmal.kmagitem{padding-left:24px}',
       '.kmgray{background:#fafcfe}.kmgray .t1{color:var(--mut);font-weight:600}',
       '.kmal .dot{width:8px;height:8px;border-radius:50%;margin-top:6px;flex:0 0 auto}',
       '.kmal .tx{flex:1;min-width:0}',
