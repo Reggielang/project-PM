@@ -818,30 +818,18 @@ kind（`issue-reminder-test`），自己试多少遍都不会占掉正式推送�
 
 Postman 测试时，直接设置请求头 `X-API-Key: <PM_API_KEY>`；不需要计算额外令牌。
 
-新版镜像启动后，以 `hy` 用户把已有 `PM_API_KEY` 写入仅自己可读的 curl 配置文件。首次设置以及 `PM_API_KEY` 变更后都要重新生成：
+以下命令每次从项目根目录 `.env` 读取 `PM_API_KEY`，通过标准输入交给 curl 作为请求头，不另存密钥文件。先直接请求一次刷新接口和推送预演接口（两次都不会发通知）：
 
 ```bash
-cd "$HOME/project-server/project-PM/05-驾驶舱"
-mkdir -p "$HOME/.config"
-chmod 700 "$HOME/.config"
-KEY="$(docker compose --env-file ../.env exec -T board-web python3 -c 'import config; print(config.PM_API_KEY)')"
-umask 077
-printf 'header = "X-API-Key: %s"\n' "$KEY" > "$HOME/.config/pm-board.curl"
-unset KEY
-```
-
-先直接请求一次刷新接口和推送预演接口（两次都不会发通知）：
-
-```bash
-/usr/bin/curl -fsS --max-time 900 --config "$HOME/.config/pm-board.curl" -X POST http://127.0.0.1:8000/internal/roster/refresh
-/usr/bin/curl -fsS --max-time 930 --config "$HOME/.config/pm-board.curl" -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:8000/internal/issue-reminders
+/usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 900 --config - -X POST http://127.0.0.1:8000/internal/roster/refresh
+/usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 930 --config - -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:8000/internal/issue-reminders
 ```
 
 以 `hy` 用户运行 `crontab -e`，删掉旧推送行，再加入以下两行。这里以 `BOARD_PORT=8000` 为例；如服务器端口不同，替换 URL 中的端口：
 
 ```cron
-0 2 * * * /usr/bin/curl -fsS --max-time 900 --config "$HOME/.config/pm-board.curl" -X POST http://127.0.0.1:8000/internal/roster/refresh >> "$HOME/board_roster.log" 2>&1
-0 9 * * 1 /usr/bin/curl -fsS --max-time 930 --config "$HOME/.config/pm-board.curl" -H 'Content-Type: application/json' --data '{"commit":true}' http://127.0.0.1:8000/internal/issue-reminders >> "$HOME/board_push.log" 2>&1
+0 2 * * * ( /usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 900 --config - -X POST http://127.0.0.1:8000/internal/roster/refresh ) >> "$HOME/board_roster.log" 2>&1
+0 9 * * 1 ( /usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 930 --config - -H 'Content-Type: application/json' --data '{"commit":true}' http://127.0.0.1:8000/internal/issue-reminders ) >> "$HOME/board_push.log" 2>&1
 ```
 
 日志写到 `hy` 用户可写的家目录。原有 `/var/log/board_push.log` 对该用户不可写；仓库改动不会自动修改服务器的 crontab。
