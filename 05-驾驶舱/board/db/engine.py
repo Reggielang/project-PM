@@ -160,6 +160,18 @@ SCHEMA_STATEMENTS = (
       KEY `idx_board_push_time` (`sent_at`, `id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='对外推送记录，按周去重'
     """,
+    """
+    CREATE TABLE IF NOT EXISTS `board_roster_members` (
+      `user_id` VARCHAR(191) NOT NULL,
+      `display_name` VARCHAR(191) NOT NULL,
+      `department_id` BIGINT NOT NULL,
+      `department_name` VARCHAR(255) NOT NULL,
+      `inside_institute` TINYINT(1) NOT NULL,
+      `snapshot_at` DATETIME(6) NOT NULL,
+      PRIMARY KEY (`user_id`, `department_id`),
+      KEY `idx_board_roster_name` (`display_name`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='钉钉花名册，每行一个账号的部门归属'
+    """,
 )
 
 

@@ -44,7 +44,7 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | `board/yida/client.py` | 宜搭 OpenAPI 客户端 |
 | `board/ai/client.py` | 私有化大模型调用（**仅服务端**，前端拿不到模型地址）：`chat()` 一问一答、`stream_chat()` 流式 |
 | `board/dingtalk/directory.py` | 钉钉部门路径 → 「化学研究X室」 |
-| `board/dingtalk/roster.py` | 全公司通讯录 → 「姓名 → userid」索引（周提醒推送用；同名多人整组作废）。缓存 `.dingtalk_roster.json` 已 gitignore |
+| `board/dingtalk/roster.py` | 全公司通讯录 → 「姓名 → userid」索引（周提醒推送用；同名多人整组作废）。部门归属保存在 MySQL 结构化表 `board_roster_members` |
 | `board/dingtalk/robot.py` | 钉钉工作通知客户端（机器人周推送用），transport 可注入方便打桩 |
 | `board/data/datasets.py` | 13 张底单的定义、row_key 规则、字段值域，**按角色锁列**的 `ROLE_LOCKED_FIELDS`，以及**只在建行时可写**的 `CREATE_ONLY_FIELDS` |
 | `board/data/spend.py` | 月度投入 → 项目支出的服务端加和（纯计算，不碰库，方便单测） |
@@ -779,6 +779,9 @@ python scripts/push_issue_reminder.py --commit                       # 真发
 python scripts/push_issue_reminder.py --redirect <你的userid> --commit      # 全部改发给自己，试样式
 python scripts/push_issue_reminder.py --redirect <你的userid> --commit --limit 3   # 只发前 3 条
 python scripts/push_issue_reminder.py --refresh-roster               # 强制重拉全公司花名册（约 3 分钟）
+python scripts/refresh_dingtalk_roster.py                          # 独立刷新花名册，不发送消息
+python scripts/request_issue_reminder.py                            # 请求内部推送接口，默认预演
+python scripts/request_issue_reminder.py --commit                   # 请求内部推送接口，实际发送
 ```
 
 **默认不发**——消息发出去收不回，所以先看名单再 `--commit`。`--redirect` 走独立的
@@ -808,9 +811,29 @@ kind（`issue-reminder-test`），自己试多少遍都不会占掉正式推送�
 
 ### 服务器定时
 
-cron / 计划任务每周一 09:00（`0 9 * * 1`）调一次 `--commit`，排障见
-[`archive/2026-09-28-add-issue-reminder-push/deploy.md`](openspec/changes/archive/2026-09-28-add-issue-reminder-push/deploy.md)。花名册缓存 7 天有效，过期自动重拉；重拉失败时退回未过期的旧缓存，
-两者都没有就报错退出——绝不悄悄按「全员所外」把问题全冲进代转。
+花名册由每日 02:00 的任务刷新到 MySQL 结构化表 `board_roster_members`，每行记录账号、姓名、部门 ID/名称、是否所内和快照时间。刷新成功后在一笔事务内替换旧行；刷新失败保留旧快照。周提醒从 PM 内部接口读取已保存的花名册，不在推送时拉钉钉通讯录。表中没有快照时接口返回 503，推送停止。内部接口使用从 `BOARD_SESSION_SECRET` 派生的凭证；不提供给外部系统。
+
+| 内部接口 | 行为 |
+|---|---|
+| `GET /internal/roster` | 只读已保存的花名册，不触发刷新 |
+| `POST /internal/issue-reminders` | `{}` 或 `{"week":"2026-W41"}` 只预演；显式传 `{"commit":true}` 才发送；成功发送按周、按收件人去重 |
+
+新版镜像启动后，先在服务器执行一次初始化（不会发通知）：
+
+```bash
+cd /实际绝对路径/05-驾驶舱
+docker compose exec -T board-web python3 scripts/refresh_dingtalk_roster.py
+docker compose exec -T board-web python3 scripts/request_issue_reminder.py
+```
+
+以 `hy` 用户运行 `crontab -e`，把旧推送行替换为以下两行。路径依据当前服务器提示符 `~/project-server/project-PM/05-驾驶舱/board`；安装前在 `05-驾驶舱` 目录执行 `pwd -P` 核对：
+
+```cron
+0 2 * * * (cd "$HOME/project-server/project-PM/05-驾驶舱" && /usr/bin/docker compose exec -T board-web python3 scripts/refresh_dingtalk_roster.py) >> "$HOME/board_roster.log" 2>&1
+0 9 * * 1 (cd "$HOME/project-server/project-PM/05-驾驶舱" && /usr/bin/docker compose exec -T board-web python3 scripts/request_issue_reminder.py --commit) >> "$HOME/board_push.log" 2>&1
+```
+
+日志写到 `hy` 用户可写的家目录。原有 `/var/log/board_push.log` 对该用户不可写；仓库改动不会自动修改服务器的 crontab。
 
 ### 配置与依赖
 

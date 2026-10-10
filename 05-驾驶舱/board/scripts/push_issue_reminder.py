@@ -27,6 +27,7 @@ import datetime as dt
 import io
 import json
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +40,7 @@ if __name__ == "__main__":
 import config  # noqa: E402
 from db import engine  # noqa: E402
 from dingtalk import roster as roster_mod  # noqa: E402
+from dingtalk import roster_http  # noqa: E402
 from dingtalk.robot import WorkNotifier  # noqa: E402
 
 KIND = "issue-reminder"
@@ -48,6 +50,30 @@ KIND_TEST = "issue-reminder-test"
 CLOSED = "已闭环"
 NO_OWNER = "(未填责任人)"
 PRIO_RANK = {"高": 0, "中": 1, "低": 2}
+
+
+class PushBusy(RuntimeError):
+    """同一周的推送正在执行。"""
+
+
+@contextmanager
+def push_lock(week: str):
+    """跨 CLI 与 HTTP 调用串行，锁住查询已发送记录至最后一条发完。"""
+    lock_name = f"pm_board_issue_reminder:{week}"
+    conn = engine.get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT GET_LOCK(%s, 0) AS `ok`", (lock_name,))
+            acquired = cur.fetchone()["ok"] == 1
+        if not acquired:
+            raise PushBusy(f"{week} 的周提醒正在推送，请稍后重试。")
+        try:
+            yield
+        finally:
+            with conn.cursor() as cur:
+                cur.execute("SELECT RELEASE_LOCK(%s)", (lock_name,))
+    finally:
+        conn.close()
 
 
 def text_of(value) -> str:
@@ -180,12 +206,23 @@ def main() -> None:
     args = parser.parse_args()
 
     week = args.week or week_id()
+    if args.commit:
+        with push_lock(week):
+            _run(args, week)
+    else:
+        _run(args, week)
+
+
+def _run(args, week: str) -> None:
     rows = open_issues()
     owners = group_by_owner(rows)
     print(f"周次 {week}｜未闭环 {len(rows)} 条，涉及责任人 {len(owners)} 个")
 
-    print("取花名册…")
-    roster = roster_mod.get(refresh=args.refresh_roster)
+    if args.refresh_roster:
+        print("强制刷新花名册…")
+        roster_mod.save_snapshot(roster_mod.build())
+    print("从内部接口读取花名册…")
+    roster = roster_http.fetch()
     age_h = (dt.datetime.now().timestamp() - roster.built_at) / 3600
     print(f"  {len(roster)} 个姓名，建于 {age_h:.1f} 小时前，重名 {len(roster.ambiguous_names)} 个")
 
@@ -287,7 +324,12 @@ def main() -> None:
         print("失败清单（下次重跑会补发）：")
         for name, user_id, msg in bad:
             print(f"  - {name} {user_id}  {msg[:120]}")
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except PushBusy as exc:
+        print(exc, file=sys.stderr)
+        raise SystemExit(75) from exc

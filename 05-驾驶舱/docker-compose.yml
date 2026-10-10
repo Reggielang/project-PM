@@ -10,6 +10,7 @@ services:
       TZ: Asia/Shanghai
       # 容器内 config.py 推算出的项目根是 /，token 缓存不该写在那里。
       DINGTALK_TOKEN_FILE: /app/.dingtalk_token.json
+      BOARD_INTERNAL_URL: http://board-web:8000
     ports:
       # 默认 8000 必须与 .env 里 DINGTALK_SSO_REDIRECT_URI 的端口一致，否则钉钉回调打不回来。
       # 注意：compose 的 ${} 插值只读 shell 环境或本目录的 .env，不读上面 env_file 指定的文件；
