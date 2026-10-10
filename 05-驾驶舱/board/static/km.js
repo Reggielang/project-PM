@@ -352,12 +352,11 @@
         h += '<textarea data-f="' + f.key + '" rows="3">' + esc(row[f.key] || '') + '</textarea>';
       } else if (f.key === m.chainGateField) {
         /* 这个值就是卡点那一步的完成日期，由服务端同步，不让人手填两遍。 */
-        h += '<input data-derived="1" value="' + esc(row[f.key] || '') +
-             '" placeholder="填下方第 ' + (m.chainGate + 1) + ' 步即自动带出" readonly>';
+        h += '<input type="date" data-derived="1" value="' + esc(row[f.key] || '') +
+             '" readonly>';
       } else {
-        var ph = f.kind === 'date' ? 'YYYY-MM-DD' : (f.kind === 'month' ? 'YYYY-MM' : '');
-        h += '<input data-f="' + f.key + '" value="' + esc(row[f.key] || '') + '"' +
-             (ph ? ' placeholder="' + ph + '"' : '') + '>';
+        var type = f.kind === 'date' ? 'date' : (f.kind === 'month' ? 'month' : 'text');
+        h += '<input type="' + type + '" data-f="' + f.key + '" value="' + esc(row[f.key] || '') + '">';
       }
       h += '</div>';
     });
@@ -402,8 +401,8 @@
       return '<div class="kmstp' + (day ? ' done' : '') + (i === m.chainGate ? ' gate' : '') + '">' +
         '<b><span class="mk">' + (day ? '✓' : '') + '</span>' + ('0' + (i + 1)).slice(-2) + '</b>' +
         '<span>' + esc(t) + '</span>' +
-        '<input class="kmdate" data-s="' + i + '" value="' + esc(day) +
-          '" placeholder="YYYY-MM-DD"' + (FLAGS.edit ? '' : ' readonly') + '>' +
+        '<input type="date" class="kmdate" data-s="' + i + '" value="' + esc(day) +
+          '"' + (FLAGS.edit ? '' : ' readonly') + '>' +
         (FLAGS.edit
           ? '<button type="button" class="kmnow" data-s="' + i + '">' +
             (day ? '清除' : '今天') + '</button>'
@@ -711,7 +710,7 @@
       'border-top:1px dashed var(--line);line-height:1.55}',
       '.kmc .an b{color:var(--txt);font-weight:600}',
       /* 进度链 */
-      '.kmchain{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:6px}',
+      '.kmchain{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:6px}',
       '.kmstp{border:1px solid var(--line);border-radius:6px;padding:7px 8px 8px;background:#fff;',
       'cursor:pointer;display:flex;flex-direction:column;gap:2px;text-align:left;font:inherit;color:inherit}',
       '.kmstp:hover{border-color:var(--blue3)}.kmstp[disabled]{cursor:default;opacity:.7}',
@@ -725,7 +724,7 @@
       '.kmstp.done .mk{background:var(--ok);border-color:var(--ok)}',
       '.kmstp{cursor:default}',
       '.kmdate{font:11px inherit;padding:3px 5px;margin-top:4px;border:1px solid var(--line);',
-      'border-radius:4px;width:100%;outline:none;color:var(--txt);background:#fff}',
+      'border-radius:4px;width:100%;min-width:0;box-sizing:border-box;outline:none;color:var(--txt);background:#fff}',
       '.kmdate:focus{border-color:var(--blue3)}',
       '.kmnow{margin-top:3px;font:10.5px inherit;padding:2px 6px;border:1px solid var(--line);',
       'border-radius:4px;background:#fff;color:var(--blue2);cursor:pointer}',
