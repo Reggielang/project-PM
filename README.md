@@ -779,9 +779,6 @@ python scripts/push_issue_reminder.py --commit                       # 真发
 python scripts/push_issue_reminder.py --redirect <你的userid> --commit      # 全部改发给自己，试样式
 python scripts/push_issue_reminder.py --redirect <你的userid> --commit --limit 3   # 只发前 3 条
 python scripts/push_issue_reminder.py --refresh-roster               # 强制重拉全公司花名册（约 3 分钟）
-python scripts/refresh_dingtalk_roster.py                          # 独立刷新花名册，不发送消息
-python scripts/request_issue_reminder.py                            # 请求内部推送接口，默认预演
-python scripts/request_issue_reminder.py --commit                   # 请求内部推送接口，实际发送
 ```
 
 **默认不发**——消息发出去收不回，所以先看名单再 `--commit`。`--redirect` 走独立的
@@ -816,21 +813,33 @@ kind（`issue-reminder-test`），自己试多少遍都不会占掉正式推送�
 | 内部接口 | 行为 |
 |---|---|
 | `GET /internal/roster` | 只读已保存的花名册，不触发刷新 |
+| `POST /internal/roster/refresh` | 拉取钉钉通讯录并在一笔事务内更新结构化表，不发送通知 |
 | `POST /internal/issue-reminders` | `{}` 或 `{"week":"2026-W41"}` 只预演；显式传 `{"commit":true}` 才发送；成功发送按周、按收件人去重 |
 
-新版镜像启动后，先在服务器执行一次初始化（不会发通知）：
+新版镜像启动后，以 `hy` 用户生成仅供内部接口使用的 curl 凭证文件。首次设置以及 `BOARD_SESSION_SECRET` 变更后都要重新生成：
 
 ```bash
-cd /实际绝对路径/05-驾驶舱
-docker compose exec -T board-web python3 scripts/refresh_dingtalk_roster.py
-docker compose exec -T board-web python3 scripts/request_issue_reminder.py
+cd "$HOME/project-server/project-PM/05-驾驶舱"
+mkdir -p "$HOME/.config"
+chmod 700 "$HOME/.config"
+TOKEN="$(docker compose --env-file ../.env exec -T board-web python3 -c 'import config; from dingtalk.roster_http import internal_token; print(internal_token(config.BOARD_SESSION_SECRET))')"
+umask 077
+printf 'header = "X-Board-Internal-Token: %s"\n' "$TOKEN" > "$HOME/.config/pm-board.curl"
+unset TOKEN
 ```
 
-以 `hy` 用户运行 `crontab -e`，把旧推送行替换为以下两行。路径依据当前服务器提示符 `~/project-server/project-PM/05-驾驶舱/board`；安装前在 `05-驾驶舱` 目录执行 `pwd -P` 核对：
+先直接请求一次刷新接口和推送预演接口（两次都不会发通知）：
+
+```bash
+/usr/bin/curl -fsS --max-time 900 --config "$HOME/.config/pm-board.curl" -X POST http://127.0.0.1:8000/internal/roster/refresh
+/usr/bin/curl -fsS --max-time 930 --config "$HOME/.config/pm-board.curl" -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:8000/internal/issue-reminders
+```
+
+以 `hy` 用户运行 `crontab -e`，删掉旧推送行，再加入以下两行。这里以 `BOARD_PORT=8000` 为例；如服务器端口不同，替换 URL 中的端口：
 
 ```cron
-0 2 * * * (cd "$HOME/project-server/project-PM/05-驾驶舱" && /usr/bin/docker compose exec -T board-web python3 scripts/refresh_dingtalk_roster.py) >> "$HOME/board_roster.log" 2>&1
-0 9 * * 1 (cd "$HOME/project-server/project-PM/05-驾驶舱" && /usr/bin/docker compose exec -T board-web python3 scripts/request_issue_reminder.py --commit) >> "$HOME/board_push.log" 2>&1
+0 2 * * * /usr/bin/curl -fsS --max-time 900 --config "$HOME/.config/pm-board.curl" -X POST http://127.0.0.1:8000/internal/roster/refresh >> "$HOME/board_roster.log" 2>&1
+0 9 * * 1 /usr/bin/curl -fsS --max-time 930 --config "$HOME/.config/pm-board.curl" -H 'Content-Type: application/json' --data '{"commit":true}' http://127.0.0.1:8000/internal/issue-reminders >> "$HOME/board_push.log" 2>&1
 ```
 
 日志写到 `hy` 用户可写的家目录。原有 `/var/log/board_push.log` 对该用户不可写；仓库改动不会自动修改服务器的 crontab。

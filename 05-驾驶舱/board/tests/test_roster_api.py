@@ -110,6 +110,46 @@ def test_快照缺失时接口报错且不现拉(monkeypatch):
     assert response.status_code == 503
 
 
+def test_刷新接口要求内部凭证并写入结构化表(monkeypatch):
+    db = FakeRosterDb()
+    monkeypatch.setattr(roster.engine, "get_conn", db.connect)
+    calls = []
+
+    def fake_build():
+        calls.append(True)
+        return roster.Roster(
+            {"李四": {"ids": ["u2"], "depts": ["研究所"], "inside": True}},
+            2.0, [("u2", "李四", 2, "研究所", True)],
+        )
+
+    monkeypatch.setattr(roster, "build", fake_build)
+    client = TestClient(app)
+    assert client.post("/internal/roster/refresh").status_code == 403
+    assert calls == []
+
+    token = roster_http.internal_token(config.BOARD_SESSION_SECRET)
+    response = client.post("/internal/roster/refresh",
+                           headers={"X-Board-Internal-Token": token})
+    assert response.status_code == 200
+    assert response.json() == {"builtAt": 2.0, "names": 1, "memberships": 1}
+    assert len(calls) == 1
+    assert db.rows[0]["display_name"] == "李四"
+
+
+def test_刷新接口拉取失败保留数据库旧快照(monkeypatch):
+    _stored_roster(monkeypatch)
+
+    def fail_build():
+        raise DingTalkDirectoryError("第二个部门失败")
+
+    monkeypatch.setattr(roster, "build", fail_build)
+    token = roster_http.internal_token(config.BOARD_SESSION_SECRET)
+    response = TestClient(app).post("/internal/roster/refresh",
+                                    headers={"X-Board-Internal-Token": token})
+    assert response.status_code == 503
+    assert roster.load_snapshot(ttl=-1).resolve("张三")[1] == "u1"
+
+
 def test_周推送客户端只请求接口一次(monkeypatch):
     requests = []
 

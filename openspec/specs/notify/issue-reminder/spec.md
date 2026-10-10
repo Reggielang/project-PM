@@ -112,7 +112,7 @@ SHALL 单独记录；其中一个失败 MUST NOT 阻止其余收件人的发送�
 
 ### Requirement: 花名册由定时任务刷新并持久保存
 
-系统 SHALL 将花名册按账号和部门归属逐行保存于 MySQL 结构化表，不以 JSON 字段保存。定时刷新 SHALL 独立于周提醒推送执行；完整拉取后 SHALL 在一笔事务内替换旧行，刷新失败或数据库写入失败时 MUST 保留上一次完整快照。周提醒 MUST 只请求内部花名册接口读取快照，MUST NOT 在常规推送时重新遍历钉钉通讯录。快照不存在时 MUST 停止推送。
+系统 SHALL 将花名册按账号和部门归属逐行保存于 MySQL 结构化表，不以 JSON 字段保存。受内部凭证保护的 `POST /internal/roster/refresh` SHALL 完整拉取钉钉通讯录并在一笔事务内替换旧行；服务器 cron SHALL 直接请求此接口。刷新失败或数据库写入失败时 MUST 保留上一次完整快照。周提醒 MUST 只请求内部花名册接口读取快照，MUST NOT 在常规推送时重新遍历钉钉通讯录。快照不存在时 MUST 停止推送。
 
 #### Scenario: 周提醒读取现有花名册
 
@@ -124,9 +124,14 @@ SHALL 单独记录；其中一个失败 MUST NOT 阻止其余收件人的发送�
 - **WHEN** 某个部门或人员接口请求失败
 - **THEN** 刷新任务报错，已保存的上一版花名册保持可读
 
+#### Scenario: cron 请求刷新接口
+
+- **WHEN** 服务器每日定时向 `POST /internal/roster/refresh` 发送带内部凭证的请求
+- **THEN** 接口更新数据库花名册并返回快照统计，不发送钉钉通知
+
 ### Requirement: 内部推送接口默认预演
 
-系统 SHALL 提供受内部凭证保护的 `POST /internal/issue-reminders`。不带 `commit=true` 时 MUST 只预演；显式传入 `commit=true` 时 SHALL 按现有周提醒规则发送。相同周的正式发送 SHALL 串行执行，并继续按已成功发送的收件人去重。
+系统 SHALL 提供受内部凭证保护的 `POST /internal/issue-reminders`，服务器 cron SHALL 直接请求此接口。不带 `commit=true` 时 MUST 只预演；显式传入 `commit=true` 时 SHALL 按现有周提醒规则发送。相同周的正式发送 SHALL 串行执行，并继续按已成功发送的收件人去重。
 
 #### Scenario: 只请求推送接口
 
