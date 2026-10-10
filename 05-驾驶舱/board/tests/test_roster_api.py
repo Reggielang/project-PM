@@ -1,0 +1,192 @@
+# -*- coding: utf-8 -*-
+"""内部花名册接口只读数据库快照，刷新失败不破坏旧数据。"""
+import datetime as dt
+import io
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+import config
+from api.main import app
+from dingtalk import roster, roster_http
+from dingtalk.directory import DingTalkDirectoryError
+
+
+class FakeRosterDb:
+    def __init__(self):
+        self.rows = []
+        self.fail_insert = False
+
+    def connect(self):
+        return FakeConn(self)
+
+
+class FakeConn:
+    def __init__(self, db):
+        self.db = db
+        self.pending = None
+        self.result = None
+
+    def cursor(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        pass
+
+    def execute(self, sql):
+        if "GET_LOCK" in sql:
+            self.result = {"acquired": 1}
+        elif "RELEASE_LOCK" in sql:
+            self.result = None
+        elif sql.startswith("DELETE"):
+            self.pending = []
+        elif sql.startswith("SELECT MAX"):
+            self.result = {"snapshot_at": self.db.rows[0]["snapshot_at"] if self.db.rows else None}
+        elif sql.startswith("SELECT `user_id`"):
+            self.result = list(self.db.rows)
+        else:
+            raise AssertionError(sql)
+
+    def executemany(self, sql, records):
+        assert sql.startswith("INSERT INTO `board_roster_members`")
+        if self.db.fail_insert:
+            raise RuntimeError("写入中断")
+        self.pending = [{
+            "user_id": uid, "display_name": name, "department_id": dept_id,
+            "department_name": dept_name, "inside_institute": inside,
+            "snapshot_at": snapshot_at,
+        } for uid, name, dept_id, dept_name, inside, snapshot_at in records]
+
+    def fetchone(self):
+        return self.result
+
+    def fetchall(self):
+        return self.result
+
+    def commit(self):
+        self.db.rows = self.pending
+
+    def rollback(self):
+        self.pending = None
+
+    def close(self):
+        pass
+
+
+def _stored_roster(monkeypatch):
+    db = FakeRosterDb()
+    monkeypatch.setattr(roster.engine, "get_conn", db.connect)
+    saved = roster.Roster(
+        {"张三": {"ids": ["u1"], "depts": ["研究所"], "inside": True}},
+        1.0, [("u1", "张三", 1, "研究所", True)],
+    )
+    roster.save_snapshot(saved)
+    return db
+
+
+def test_内部接口拒绝无凭证请求且只读已有快照(monkeypatch):
+    _stored_roster(monkeypatch)
+    monkeypatch.setattr(roster, "build", lambda client=None: pytest.fail("读取接口不应请求钉钉"))
+    client = TestClient(app)
+    assert client.get("/internal/roster").status_code == 403
+    assert client.get("/internal/roster", headers={"X-Board-Internal-Token": "wrong"}).status_code == 403
+
+    token = roster_http.internal_token(config.BOARD_SESSION_SECRET)
+    response = client.get("/internal/roster", headers={"X-Board-Internal-Token": token})
+    assert response.status_code == 200
+    assert response.json()["builtAt"] == 1.0  # 旧快照也不由周推送现场刷新
+    assert response.json()["people"]["张三"]["ids"] == ["u1"]
+
+
+def test_快照缺失时接口报错且不现拉(monkeypatch):
+    monkeypatch.setattr(roster.engine, "get_conn", FakeRosterDb().connect)
+    monkeypatch.setattr(roster, "build", lambda client=None: pytest.fail("不应请求钉钉"))
+    token = roster_http.internal_token(config.BOARD_SESSION_SECRET)
+    response = TestClient(app).get("/internal/roster", headers={"X-Board-Internal-Token": token})
+    assert response.status_code == 503
+
+
+def test_周推送客户端只请求接口一次(monkeypatch):
+    requests = []
+
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            self.close()
+
+    def fake_urlopen(request, timeout):
+        requests.append((request, timeout))
+        return Response(json.dumps({"builtAt": 2.0, "people": {
+            "张三": {"ids": ["u1"], "depts": ["研究所"], "inside": True},
+        }}).encode("utf-8"))
+
+    monkeypatch.setattr(roster_http, "urlopen", fake_urlopen)
+    resolved = roster_http.fetch()
+    assert resolved.resolve("张三")[1] == "u1"
+    assert len(requests) == 1
+    assert requests[0][0].get_header("X-board-internal-token") == roster_http.internal_token(config.BOARD_SESSION_SECRET)
+
+
+def test_刷新途中部门接口失败保留旧快照(monkeypatch):
+    _stored_roster(monkeypatch)
+
+    class PartialClient:
+        configured = True
+
+        def get_json(self, _path):
+            return {"auth_org_scopes": {"authed_dept": [1]}}
+
+        def post_json(self, path, data):
+            dept = data["dept_id"]
+            if path.endswith("department/get"):
+                return {"result": {"name": str(dept), "parent_id": 0}}
+            if path.endswith("department/listsub"):
+                return {"result": [{"dept_id": 2}] if dept == 1 else []}
+            if dept == 1:
+                return {"result": {"list": [{"name": "新人", "userid": "new"}], "has_more": False}}
+            raise DingTalkDirectoryError("第二个部门失败")
+
+    monkeypatch.setattr(roster, "PUSH_INSTITUTE_DEPT_ID", "1")
+    with pytest.raises(DingTalkDirectoryError, match="第二个部门"):
+        fresh = roster.build(PartialClient())
+        roster.save_snapshot(fresh)
+    assert roster.load_snapshot(ttl=-1).resolve("张三")[1] == "u1"
+
+
+def test_数据库写入失败旧快照仍可读(monkeypatch):
+    db = _stored_roster(monkeypatch)
+    db.fail_insert = True
+    with pytest.raises(RuntimeError, match="写入中断"):
+        roster.save_snapshot(roster.Roster({}, 2.0, [("new", "新人", 2, "新部门", False)]))
+    assert roster.load_snapshot(ttl=-1).resolve("张三")[1] == "u1"
+    assert roster.load_snapshot(ttl=-1).resolve("新人")[0] == roster.UNKNOWN
+
+
+def test_旧刷新不能覆盖较新的数据库快照(monkeypatch):
+    _stored_roster(monkeypatch)
+    with pytest.raises(roster.RosterError, match="更新的花名册"):
+        roster.save_snapshot(roster.Roster({}, 0.0, [("old", "旧人", 2, "旧部门", False)]))
+    assert roster.load_snapshot(ttl=-1).resolve("张三")[1] == "u1"
+
+
+def test_结构化行可还原跨部门与重名索引(monkeypatch):
+    db = FakeRosterDb()
+    monkeypatch.setattr(roster.engine, "get_conn", db.connect)
+    roster.save_snapshot(roster.Roster({}, 2.0, [
+        ("u1", "张三", 1, "研究所", True),
+        ("u1", "张三", 2, "生产部", False),
+        ("u2", "张三", 3, "注册部", False),
+        ("u3", "李四", 2, "生产部", False),
+    ]))
+    saved = roster.load_snapshot(ttl=-1)
+    assert saved.resolve("张三")[0] == roster.AMBIGUOUS
+    assert saved.inside("张三") is True
+    assert saved.resolve("李四") == (roster.RESOLVED, "u3", "生产部")
+    assert saved.inside("李四") is False
+    assert db.rows[0]["snapshot_at"] == dt.datetime(1970, 1, 1, 0, 0, 2)

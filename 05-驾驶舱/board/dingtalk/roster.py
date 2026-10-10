@@ -16,18 +16,17 @@ as an identity key」——那条约束在这里依然成立，本模块的处�
 """
 from __future__ import annotations
 
-import json
+import datetime as dt
 import time
-from pathlib import Path
 from typing import Any, Iterable
 
 from config import (
     DINGTALK_SSO_APP_KEY,
     DINGTALK_SSO_APP_SECRET,
     PUSH_INSTITUTE_DEPT_ID,
-    ROSTER_CACHE_FILE,
     ROSTER_CACHE_TTL,
 )
+from db import engine
 from dingtalk.directory import DingTalkDirectoryClient, DingTalkDirectoryError
 
 
@@ -45,9 +44,11 @@ UNKNOWN = "unknown"
 class Roster:
     """一份{姓名 → 账号}索引的快照。"""
 
-    def __init__(self, people: dict[str, dict[str, Any]], built_at: float):
+    def __init__(self, people: dict[str, dict[str, Any]], built_at: float,
+                 memberships: list[tuple[str, str, int, str, bool]] | None = None):
         self.people = people
         self.built_at = built_at
+        self.memberships = memberships
 
     def __len__(self) -> int:
         return len(self.people)
@@ -92,19 +93,13 @@ def _walk_departments(client: DingTalkDirectoryClient, roots: Iterable[int]) -> 
         dept_id, parent = queue.pop(0)
         if dept_id in out:
             continue
-        try:
-            detail = client.post_json("/topapi/v2/department/get", {"dept_id": dept_id})
-        except DingTalkDirectoryError:
-            continue
+        detail = client.post_json("/topapi/v2/department/get", {"dept_id": dept_id})
         result = detail.get("result") or {}
         out[dept_id] = {
             "name": str(result.get("name") or ""),
             "parent": int(result.get("parent_id")) if result.get("parent_id") is not None else parent,
         }
-        try:
-            subs = client.post_json("/topapi/v2/department/listsub", {"dept_id": dept_id})
-        except DingTalkDirectoryError:
-            continue
+        subs = client.post_json("/topapi/v2/department/listsub", {"dept_id": dept_id})
         for sub in (subs.get("result") or []):
             sub_id = sub.get("dept_id")
             if sub_id is not None and int(sub_id) not in out:
@@ -132,24 +127,27 @@ def _walk_members(
     client: DingTalkDirectoryClient,
     departments: dict[int, dict],
     inside_ids: set[int],
-) -> dict[str, dict]:
+) -> tuple[dict[str, dict], list[tuple[str, str, int, str, bool]]]:
     people: dict[str, dict] = {}
+    memberships: list[tuple[str, str, int, str, bool]] = []
+    seen_memberships: set[tuple[str, int]] = set()
     for dept_id, info in departments.items():
         dept_name = info.get("name") or ""
         cursor: int | None = 0
         while cursor is not None:
-            try:
-                page = client.post_json(
-                    "/topapi/v2/user/list",
-                    {"dept_id": dept_id, "cursor": cursor, "size": 100},
-                ).get("result") or {}
-            except DingTalkDirectoryError:
-                break
+            page = client.post_json(
+                "/topapi/v2/user/list",
+                {"dept_id": dept_id, "cursor": cursor, "size": 100},
+            ).get("result") or {}
             for user in (page.get("list") or []):
                 name = str(user.get("name") or "").strip()
                 user_id = str(user.get("userid") or "").strip()
                 if not name or not user_id:
                     continue
+                membership_key = (user_id, dept_id)
+                if membership_key not in seen_memberships:
+                    seen_memberships.add(membership_key)
+                    memberships.append((user_id, name, dept_id, dept_name, dept_id in inside_ids))
                 entry = people.setdefault(name, {"ids": [], "depts": [], "inside": False})
                 if user_id not in entry["ids"]:
                     entry["ids"].append(user_id)
@@ -159,7 +157,7 @@ def _walk_members(
                 if dept_id in inside_ids:
                     entry["inside"] = True
             cursor = page.get("next_cursor") if page.get("has_more") else None
-    return people
+    return people, memberships
 
 
 def build(client: DingTalkDirectoryClient | None = None) -> Roster:
@@ -173,64 +171,101 @@ def build(client: DingTalkDirectoryClient | None = None) -> Roster:
         raise RosterError(
             f"配置的研究所部门 {PUSH_INSTITUTE_DEPT_ID} 不在可见的部门树里，"
             "「所内」会判成空集、所有人涌向兜底。拒绝继续。")
-    people = _walk_members(client, departments, inside_ids)
+    people, memberships = _walk_members(client, departments, inside_ids)
     if not people:
         # 空索引比拉取失败更危险：所有人都会被判成「查不到」而涌向兜底收件人，
         # 一条消息里塞进全部未闭环问题。宁可报错不发。
         raise RosterError("花名册是空的，拒绝按「全员查不到」继续。")
-    return Roster(people, time.time())
+    return Roster(people, time.time(), memberships)
 
 
-def _cache_path() -> Path:
-    return Path(ROSTER_CACHE_FILE)
-
-
-def load_cached(ttl: float | None = None) -> Roster | None:
-    """读缓存。没有、读不动、或者过期都回 None。"""
+def load_snapshot(ttl: float | None = None) -> Roster | None:
+    """从数据库读取上一份完整花名册；无数据或过期返回 None。"""
     ttl = ROSTER_CACHE_TTL if ttl is None else ttl
-    path = _cache_path()
+    conn = engine.get_conn()
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT `user_id`, `display_name`, `department_id`, `department_name`, "
+                "`inside_institute`, `snapshot_at` FROM `board_roster_members` "
+                "ORDER BY `department_id`, `user_id`"
+            )
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+    if not rows:
         return None
-    built_at = float(payload.get("built_at") or 0)
+    built_at = rows[0]["snapshot_at"].replace(tzinfo=dt.timezone.utc).timestamp()
     if ttl >= 0 and (time.time() - built_at) > ttl:
         return None
-    people = payload.get("people")
-    if not isinstance(people, dict) or not people:
-        return None
+    people: dict[str, dict] = {}
+    for row in rows:
+        name = row["display_name"]
+        entry = people.setdefault(name, {"ids": [], "depts": [], "inside": False})
+        if row["user_id"] not in entry["ids"]:
+            entry["ids"].append(row["user_id"])
+        dept_name = row["department_name"]
+        if dept_name and dept_name not in entry["depts"]:
+            entry["depts"].append(dept_name)
+        if row["inside_institute"]:
+            entry["inside"] = True
     return Roster(people, built_at)
 
 
-def save_cache(roster: Roster) -> None:
-    path = _cache_path()
+def save_snapshot(roster: Roster) -> None:
+    """在一笔事务内替换全部部门归属，失败时旧快照仍可读。"""
+    if not roster.memberships:
+        raise RosterError("花名册没有部门归属记录，拒绝替换已保存的快照。")
+    snapshot_at = dt.datetime.fromtimestamp(roster.built_at, dt.timezone.utc).replace(tzinfo=None)
+    conn = engine.get_conn()
+    locked = False
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps({"built_at": roster.built_at, "people": roster.people}, ensure_ascii=False),
-            encoding="utf-8",
-        )
-    except OSError:
-        # 缓存写不进去不该让推送失败——大不了下次再拉一趟。
-        pass
+        with conn.cursor() as cur:
+            cur.execute("SELECT GET_LOCK('board_roster_refresh', 0) AS acquired")
+            locked = cur.fetchone()["acquired"] == 1
+            if not locked:
+                raise RosterError("已有花名册刷新正在写入，请稍后重试。")
+            cur.execute("SELECT MAX(`snapshot_at`) AS snapshot_at FROM `board_roster_members`")
+            latest = cur.fetchone()["snapshot_at"]
+            if latest is not None and latest > snapshot_at:
+                raise RosterError("数据库里已有更新的花名册快照，拒绝用旧快照覆盖。")
+            cur.execute("DELETE FROM `board_roster_members`")
+            cur.executemany(
+                "INSERT INTO `board_roster_members` "
+                "(`user_id`, `display_name`, `department_id`, `department_name`, "
+                "`inside_institute`, `snapshot_at`) VALUES (%s, %s, %s, %s, %s, %s)",
+                [(user_id, name, dept_id, dept_name, int(inside), snapshot_at)
+                 for user_id, name, dept_id, dept_name, inside in roster.memberships],
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        try:
+            if locked:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT RELEASE_LOCK('board_roster_refresh')")
+        finally:
+            conn.close()
 
 
 def get(refresh: bool = False, client: DingTalkDirectoryClient | None = None) -> Roster:
-    """拿一份可用的花名册：优先缓存，过期就重拉。
+    """拿一份可用的花名册：优先数据库快照，过期就重拉。
 
-    重拉失败而缓存还在（只是过期了）时用旧的——一份两天前的花名册，
+    重拉失败而快照还在（只是过期了）时用旧的——一份两天前的花名册，
     远好过因为拉不到而把所有人推给兜底。
     """
     if not refresh:
-        cached = load_cached()
+        cached = load_snapshot()
         if cached is not None:
             return cached
     try:
         roster = build(client)
     except (RosterError, DingTalkDirectoryError):
-        stale = load_cached(ttl=-1)
+        stale = load_snapshot(ttl=-1)
         if stale is not None:
             return stale
         raise
-    save_cache(roster)
+    save_snapshot(roster)
     return roster

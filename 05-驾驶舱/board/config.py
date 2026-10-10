@@ -67,8 +67,8 @@ PUSH_FALLBACK_USER_IDS = tuple(
 )
 # 消息里回驾驶舱的链接。
 PUSH_BOARD_URL = os.environ.get("PUSH_BOARD_URL", "").strip()
-ROSTER_CACHE_FILE = os.environ.get("ROSTER_CACHE_FILE", str(ROOT / ".dingtalk_roster.json"))
 ROSTER_CACHE_TTL = float(os.environ.get("ROSTER_CACHE_TTL", 7 * 24 * 3600))
+BOARD_INTERNAL_URL = os.environ.get("BOARD_INTERNAL_URL", "http://127.0.0.1:8000")
 
 # ---- 浏览器会话 ----
 # Set false only for local HTTP development. Production must use HTTPS.

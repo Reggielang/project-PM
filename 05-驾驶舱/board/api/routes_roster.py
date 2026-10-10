@@ -1,0 +1,20 @@
+"""只供 PM 内部周提醒读取已保存的花名册。"""
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException, Request, Response
+
+from api.internal_auth import require_internal
+from dingtalk import roster
+
+
+router = APIRouter()
+
+
+@router.get("/internal/roster", include_in_schema=False)
+def stored_roster(request: Request, response: Response):
+    require_internal(request)
+    snapshot = roster.load_snapshot(ttl=-1)
+    if snapshot is None:
+        raise HTTPException(status_code=503, detail="Roster snapshot is unavailable.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"builtAt": snapshot.built_at, "people": snapshot.people}
