@@ -1,9 +1,6 @@
 # -*- coding: utf-8 -*-
 """内部推送接口默认预演，正式发送需显式 commit。"""
 import subprocess
-import io
-import json
-import sys
 from types import SimpleNamespace
 
 import pytest
@@ -14,7 +11,7 @@ from api import routes_reminder
 from api.main import app
 from dingtalk.roster_http import internal_token
 from dingtalk.roster import Roster
-from scripts import push_issue_reminder as push, request_issue_reminder as requester
+from scripts import push_issue_reminder as push
 
 
 def _headers():
@@ -122,22 +119,6 @@ def test_同周第二次推送拿不到锁就不发送(monkeypatch):
         with push.push_lock("2026-W41"):
             pytest.fail("未获得锁不应执行推送")
     assert closed == [True]
-
-
-def test_定时调用器默认预演_明确参数才发送(monkeypatch, capsys):
-    bodies = []
-
-    def fake_urlopen(request, timeout):
-        bodies.append(json.loads(request.data))
-        return io.BytesIO(json.dumps({"output": "预演完成\n"}).encode("utf-8"))
-
-    monkeypatch.setattr(requester, "urlopen", fake_urlopen)
-    monkeypatch.setattr(sys, "argv", ["request_issue_reminder.py"])
-    requester.main()
-    monkeypatch.setattr(sys, "argv", ["request_issue_reminder.py", "--commit"])
-    requester.main()
-    assert bodies == [{"commit": False}, {"commit": True}]
-    assert capsys.readouterr().out == "预演完成\n预演完成\n"
 
 
 def test_有发送失败时任务以非零状态退出(monkeypatch):

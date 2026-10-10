@@ -1,4 +1,4 @@
-"""周提醒与 Web 服务之间的内部花名册接口。"""
+"""周提醒读取 Web 服务保存的花名册，并生成内部任务凭证。"""
 from __future__ import annotations
 
 import hashlib
@@ -12,9 +12,9 @@ from dingtalk.roster import Roster, RosterError
 
 
 def internal_token(secret: str) -> str:
-    """从已有会话密钥派生仅用于花名册接口的凭证。"""
+    """从已有会话密钥派生内部任务接口凭证。"""
     if not secret:
-        raise RosterError("BOARD_SESSION_SECRET 未配置，不能访问花名册接口。")
+        raise RosterError("BOARD_SESSION_SECRET 未配置，不能访问内部任务接口。")
     return hmac.new(secret.encode("utf-8"), b"pm-board-roster-v1", hashlib.sha256).hexdigest()
 
 
