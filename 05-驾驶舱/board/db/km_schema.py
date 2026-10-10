@@ -27,6 +27,133 @@ from data import km
 
 TABLE_PREFIX = "board_km_"
 
+
+EXTENSION_STATEMENTS = (
+    """CREATE TABLE IF NOT EXISTS `board_km_formula_profile` (
+      `project_code` VARCHAR(64) NOT NULL PRIMARY KEY,
+      `form_type` VARCHAR(16) NULL,
+      `synthesis_route` LONGTEXT NULL,
+      `formulation` JSON NULL,
+      `issues` JSON NULL,
+      `updated_by` VARCHAR(64) NULL,
+      `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
+    """CREATE TABLE IF NOT EXISTS `board_km_formula_step` (
+      `id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      `row_key` VARCHAR(64) NOT NULL,
+      `project_code` VARCHAR(64) NOT NULL,
+      `position` INT NOT NULL,
+      `equation` LONGTEXT NULL,
+      `mechanism` LONGTEXT NULL,
+      `process` LONGTEXT NULL,
+      `control_method` LONGTEXT NULL,
+      `risk` LONGTEXT NULL,
+      `updated_by` VARCHAR(64) NULL,
+      `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      `deleted_at` DATETIME NULL,
+      UNIQUE KEY `uk_km_formula_step_row` (`row_key`),
+      KEY `idx_km_formula_step_project` (`project_code`, `position`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
+    """CREATE TABLE IF NOT EXISTS `board_km_stability_limit` (
+      `id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      `project_code` VARCHAR(64) NOT NULL,
+      `metric` VARCHAR(255) NOT NULL,
+      `unit` VARCHAR(64) NULL,
+      `warning_lower` DECIMAL(18,6) NULL,
+      `warning_upper` DECIMAL(18,6) NULL,
+      `shelf_lower` DECIMAL(18,6) NULL,
+      `shelf_upper` DECIMAL(18,6) NULL,
+      `basis` TEXT NULL,
+      `updated_by` VARCHAR(64) NULL,
+      `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY `uk_km_stability_limit` (`project_code`, `metric`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
+    """CREATE TABLE IF NOT EXISTS `board_km_stability_point` (
+      `id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      `project_code` VARCHAR(64) NOT NULL,
+      `condition_key` VARCHAR(64) NOT NULL,
+      `batch` VARCHAR(128) NOT NULL,
+      `metric` VARCHAR(255) NOT NULL,
+      `month` DECIMAL(8,2) NOT NULL,
+      `value` DECIMAL(18,6) NOT NULL,
+      `unit` VARCHAR(64) NULL,
+      `standard_lower` DECIMAL(18,6) NULL,
+      `standard_upper` DECIMAL(18,6) NULL,
+      `updated_by` VARCHAR(64) NULL,
+      `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY `uk_km_stability_point` (`project_code`, `condition_key`, `batch`, `metric`, `month`),
+      KEY `idx_km_stability_point_project` (`project_code`, `condition_key`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
+    """CREATE TABLE IF NOT EXISTS `board_km_stability_analysis` (
+      `id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      `project_code` VARCHAR(64) NOT NULL,
+      `condition_key` VARCHAR(64) NOT NULL,
+      `batch` VARCHAR(128) NOT NULL,
+      `metric` VARCHAR(255) NOT NULL,
+      `anomaly` TEXT NULL,
+      `cause` TEXT NULL,
+      `action` TEXT NULL,
+      `updated_by` VARCHAR(64) NULL,
+      `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY `uk_km_stability_analysis` (`project_code`, `condition_key`, `batch`, `metric`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
+    """CREATE TABLE IF NOT EXISTS `board_km_fda_info` (
+      `project_code` VARCHAR(64) NOT NULL PRIMARY KEY,
+      `inspection_type` VARCHAR(64) NULL,
+      `status` VARCHAR(64) NULL,
+      `notify_date` DATE NULL,
+      `insp_date` DATE NULL,
+      `actual_date` DATE NULL,
+      `inspector` TEXT NULL,
+      `contact` VARCHAR(255) NULL,
+      `scope` TEXT NULL,
+      `note` LONGTEXT NULL,
+      `updated_by` VARCHAR(64) NULL,
+      `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
+    """CREATE TABLE IF NOT EXISTS `board_km_attachment` (
+      `id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      `project_code` VARCHAR(64) NOT NULL,
+      `module_key` VARCHAR(16) NOT NULL,
+      `row_key` VARCHAR(64) NULL,
+      `section_key` VARCHAR(128) NULL,
+      `filename` VARCHAR(255) NOT NULL,
+      `mime_type` VARCHAR(128) NOT NULL,
+      `byte_size` INT NOT NULL,
+      `sha256` CHAR(64) NOT NULL,
+      `content` LONGBLOB NOT NULL,
+      `uploaded_by` VARCHAR(64) NOT NULL,
+      `uploaded_by_name` VARCHAR(64) NULL,
+      `uploaded_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      `deleted_at` DATETIME NULL,
+      `deleted_by` VARCHAR(64) NULL,
+      KEY `idx_km_attachment_scope` (`project_code`, `module_key`, `row_key`, `section_key`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
+    """CREATE TABLE IF NOT EXISTS `board_km_template_scope` (
+      `project_code` VARCHAR(64) NOT NULL,
+      `module_key` VARCHAR(16) NOT NULL,
+      `scope_key` VARCHAR(32) NOT NULL DEFAULT '',
+      `revision` BIGINT NOT NULL DEFAULT 0,
+      PRIMARY KEY (`project_code`, `module_key`, `scope_key`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
+    """CREATE TABLE IF NOT EXISTS `board_km_template_batch` (
+      `id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      `project_code` VARCHAR(64) NOT NULL,
+      `module_key` VARCHAR(16) NOT NULL,
+      `scope_key` VARCHAR(32) NOT NULL DEFAULT '',
+      `template_version` VARCHAR(32) NOT NULL,
+      `before_rows` JSON NOT NULL,
+      `new_row_keys` JSON NOT NULL,
+      `before_digest` CHAR(64) NOT NULL,
+      `after_digest` CHAR(64) NOT NULL,
+      `actor` VARCHAR(64) NOT NULL,
+      `actor_name` VARCHAR(64) NULL,
+      `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      `restored_at` DATETIME NULL,
+      KEY `idx_km_template_batch_scope` (`project_code`, `module_key`, `scope_key`, `id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
+)
+
 # 软删除标记列。读路径一律带 `deleted_at IS NULL`，写路径只置时间戳不真删。
 DELETED_COLUMN = "deleted_at"
 

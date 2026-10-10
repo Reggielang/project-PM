@@ -24,6 +24,8 @@ from data import alerts as alert_rules
 from data import km
 from data.visibility import filter_km_pairs, km_code_allowed, visible_km_codes
 from db import engine
+from db import km_template_service
+from db import km_specialty
 
 
 router = APIRouter()
@@ -40,6 +42,18 @@ class KmRowBody(BaseModel):
 
     code: str = Field(min_length=1, max_length=64)
     values: dict = Field(default_factory=dict)
+
+
+class KmTemplateBody(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    module: str
+    market: str = ""
+    form: str = ""
+    etag: str
+
+
+class KmRestoreBody(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
 
 
 # ---------------------------------------------------------------------------
@@ -137,6 +151,81 @@ def _check_required(module: km.Module, row: dict) -> None:
 # ---------------------------------------------------------------------------
 # 读
 # ---------------------------------------------------------------------------
+def _template_args(module_key: str, code: str, market: str, form: str) -> dict:
+    if module_key not in km_template_service.TEMPLATE_MODULES:
+        raise HTTPException(status_code=422, detail="该专项没有标准清单。")
+    if module_key == "frm" and form not in ("简单制剂", "复杂制剂"):
+        raise HTTPException(status_code=422, detail="请选择简单制剂或复杂制剂。")
+    if module_key == "dos" and market not in ("中国", "美国", "欧洲"):
+        raise HTTPException(status_code=422, detail="请选择中国、美国或欧洲市场。")
+    paths = engine.fetch_km_rows(("km_pathway",), (code,)).get("km_pathway", [])
+    dates = {row.get("market"): row.get("submit_plan") or "" for _key, row in paths}
+    markets = tuple(name for name in ("中国", "美国", "欧洲") if name in dates)
+    due = dates.get(market, "") if module_key == "dos" else ""
+    if module_key == "fda":
+        due = km_specialty.fetch_fda_info(code).get("insp_date", "")
+    return dict(market=market, form=form, due=due, markets=markets)
+
+
+@router.get("/api/km/templates/preview")
+def km_template_preview(request: Request, module: str, code: str, market: str = "", form: str = ""):
+    _principal, _grant, _identity, allowed, _projects = _scope_for(request)
+    code = code.strip()
+    _require_code_visible(code, allowed)
+    args = _template_args(module, code, market, form)
+    try:
+        return km_template_service.preview(module, code, **args)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/api/km/templates/batches")
+def km_template_batches(request: Request, module: str, code: str, market: str = ""):
+    _principal, _grant, _identity, allowed, _projects = _scope_for(request)
+    _require_code_visible(code, allowed)
+    try:
+        return {"batches": km_template_service.list_batches(module, code, market=market)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/api/km/templates/generate")
+def km_template_generate(request: Request, body: KmTemplateBody):
+    principal, grant = require_permission(request, PERM_EDIT_EXPORT)
+    _p, _g, _identity, allowed, _projects = _scope_for(request)
+    code = body.code.strip()
+    _require_code_visible(code, allowed)
+    args = _template_args(body.module, code, body.market, body.form)
+    try:
+        return km_template_service.replace(body.module, code, etag=body.etag,
+                                           actor=principal.user_id, actor_name=grant.display_name, **args)
+    except km_template_service.TemplateConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        LOGGER.error("km_template_generate_failed module=%s error_type=%s", body.module, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="生成失败，原清单保持不变。") from exc
+
+
+@router.post("/api/km/templates/restore/{batch_id}")
+def km_template_restore(request: Request, batch_id: int, body: KmRestoreBody):
+    principal, grant = require_permission(request, PERM_EDIT_EXPORT)
+    _p, _g, _identity, allowed, _projects = _scope_for(request)
+    code = body.code.strip()
+    _require_code_visible(code, allowed)
+    try:
+        return km_template_service.restore(batch_id, code, actor=principal.user_id,
+                                           actor_name=grant.display_name)
+    except km_template_service.TemplateConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        LOGGER.error("km_template_restore_failed batch=%s error_type=%s", batch_id, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="恢复失败，清单保持不变。") from exc
+
+
 @router.get("/api/km/meta")
 def km_meta(request: Request):
     """模块定义与可见项目清单。前端据此画专项矩阵与详情表单。"""
@@ -196,11 +285,14 @@ def km_rows(request: Request, module_key: str, code: str = ""):
 @router.get("/api/alerts")
 def api_alerts(request: Request):
     """到期预警清单，按当前登录人的可见范围计算。"""
-    _principal, _grant, _identity, allowed, _projects = _scope_for(request)
+    _principal, _grant, _identity, allowed, projects = _scope_for(request)
     datasets = [m.dataset for m in km.MODULES if m.key in alert_rules.RULES]
     grouped = engine.fetch_km_rows(datasets, None if allowed is None else sorted(allowed))
     grouped = filter_km_pairs(grouped, allowed)
     items = alert_rules.build_alerts(grouped)
+    codes = km.expand_codes(row.get("code") for row in projects
+                            if row.get("code") and (allowed is None or km_code_allowed(row["code"], allowed)))
+    items.extend(km_specialty.fetch_stability_alerts(codes))
     return {"alerts": items, "counts": alert_rules.counts(items)}
 
 
