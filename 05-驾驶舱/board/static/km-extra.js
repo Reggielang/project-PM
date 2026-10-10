@@ -216,8 +216,8 @@
     }).join('');
     return '<div class="kmx-panel"><h4>' + titles[module] + '</h4>' +
       (module === 'dos' ? '<label>申报市场 ' + select(['中国','美国','欧洲'],d.market,'id="kmxMarket"') + '</label> ' : '') +
-      (canEdit ? '<button type="button" class="btn" id="kmxGenerate">按原系统模板替换现有记录</button>' : '') +
-      '<div class="sm muted">点击后先预览旧/新条数，再确认替换。部署和打开页面不会自动生成。</div>' +
+      (canEdit ? '<button type="button" class="btn" id="kmxGenerate">生成标准清单</button>' : '') +
+      '<div class="sm muted">生成前会确认条目数量；确认后将替换当前清单中的已有记录。</div>' +
       '<div id="kmxBatches">' + batches + '</div></div>';
   }
   function formulaSection(code, canEdit) {
@@ -311,7 +311,7 @@
       (canEdit?'<button type="button" class="btn gh" id="kmxAddLimit">＋ 维护指标</button>':'')+
       '<h4>稳定性检测数据与趋势</h4>'+
       (canEdit?'<button type="button" class="btn gh" id="kmxAddPoint">＋ 录入检测点</button> '+
-        '<label class="kmx-upload">导入原系统八列 Excel<input id="kmxImport" type="file" accept=".xlsx" hidden></label>':'')+
+        '<label class="kmx-upload">导入检测数据（Excel）<input id="kmxImport" type="file" accept=".xlsx" hidden></label>':'')+
       (curves.length?'<label>条件 / 批号 / 指标 <select id="kmxCurve">'+options+'</select></label>'+chart(selected)+
         '<div class="sm">判定：'+levelText(selected.level)+'；警戒线含等号，货架期限度超出才算超限。</div>'+
         '<div class="sm">异常：'+esc(analysis && analysis.anomaly || '未记录')+'；原因：'+esc(analysis && analysis.cause || '未记录')+
@@ -348,7 +348,7 @@
       if (ctx.module==='frm' && !form) { notify('请先选择并保存制剂类型'); return; }
       var args = {module:ctx.module,code:ctx.code,market:ctx.module==='dos'?d.market:'',form:form};
       request('/api/km/templates/preview?' + params(args)).then(function (preview) {
-        if (!window.confirm('将按原系统模板替换当前范围的 '+preview.existing+' 条记录，生成 '+preview.new+' 条。继续？')) return null;
+        if (!window.confirm('将生成 '+preview.new+' 条标准清单条目，并替换当前的 '+preview.existing+' 条记录。是否继续？')) return null;
         return request('/api/km/templates/generate',{method:'POST',body:JSON.stringify(Object.assign({},args,{etag:preview.etag}))});
       }).then(function (result) {
         if (!result) return;
