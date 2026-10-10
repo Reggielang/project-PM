@@ -167,9 +167,8 @@ def main():
             assert page.locator('[data-step="0"][data-step-field="equation"]').input_value() == "A→B"
             page.locator('#kmxGenerate').click()
             page.wait_for_function("document.querySelectorAll('#kmLedger .kmrow').length === 10")
-            page.locator('[data-restore]').first.click()
-            page.wait_for_function("document.querySelectorAll('#kmLedger .kmrow').length === 0")
-            steps.append("处方档案、反应步骤及章节附件刷新读回；10 项生成和恢复")
+            assert page.locator('[data-restore]').count() == 0
+            steps.append("处方档案、反应步骤及章节附件刷新读回；10 项生成且不显示恢复入口")
 
             page.locator('#kmMatrix .kmc[data-k="stb"]').click()
             page.locator('#kmAdd').click()

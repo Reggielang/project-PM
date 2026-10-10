@@ -211,7 +211,7 @@
     var batches = (d.batches || []).map(function (item) {
       return '<div class="sm muted">批次 ' + item.batchId + ' · ' + esc(item.createdAt) +
         ' · 旧 ' + item.existing + ' → 新 ' + item.new + ' · ' + esc(item.actor) +
-        (item.restored ? ' · 已恢复' : (canEdit ? ' · <button type="button" class="kmx-link" data-restore="' + item.batchId + '">恢复旧清单</button>' : '')) +
+        (item.restored ? ' · 已恢复' : '') +
         '</div>';
     }).join('');
     return '<div class="kmx-panel"><h4>' + titles[module] + '</h4>' +
@@ -356,14 +356,6 @@
         return ctx.refresh();
       }).catch(function (error) { notify(error.message); });
     };
-    Array.prototype.forEach.call(document.querySelectorAll('[data-restore]'),function (button) {
-      button.onclick = function () {
-        if (!window.confirm('恢复批次 '+button.dataset.restore+' 替换前的旧清单？')) return;
-        request('/api/km/templates/restore/'+button.dataset.restore,{method:'POST',body:JSON.stringify({code:ctx.code})})
-          .then(function () { notify('旧清单已恢复'); return ctx.refresh(); })
-          .catch(function (error) { notify(error.message); });
-      };
-    });
   }
   function bindFormula(ctx) {
     var p = data('frm',ctx.code).formula;
