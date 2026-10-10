@@ -325,6 +325,7 @@
     var m = mod(ST.mod);
     var rows = ROWS[cacheKey(m.key, ST.proj)] || [];
     EDIT = { module: m, index: index, row: Object.assign({}, index < 0 ? blankRow(m) : rows[index]) };
+    if (window.__KM_EXTRA__) window.__KM_EXTRA__.resetPendingRowFiles();
     drawModal();
   }
 
@@ -375,12 +376,13 @@
     body += window.__KM_EXTRA__
       ? window.__KM_EXTRA__.rowSection(m.key, ST.proj, row.rowKey || '', !!FLAGS.edit)
       : '';
-    body += '<div class="kmbar">' +
+    body += (FLAGS.edit ? '<div id="kmUploadError" class="hint" hidden></div>' : '') +
+      '<div class="kmbar">' +
       (FLAGS.edit ? '<button class="btn" id="kmSave">保存</button>' : '') +
       (FLAGS.edit && !isNew ? '<button class="btn gh" id="kmDel">删除本行</button>' : '') +
       '<span class="sp" style="flex:1"></span>' +
-      '<span class="sm muted">' + (FLAGS.edit ? '保存即写入服务器并留痕' : '只读：缺少「编辑/导出」权限') +
-      '</span></div>';
+      (FLAGS.edit ? '' : '<span class="sm muted">只读：缺少「编辑/导出」权限</span>') +
+      '</div>';
 
     window.modal((isNew ? '新增 · ' : '') + m.icon + ' ' + m.title + ' · ' + ST.proj, body, true);
     if (m.chain.length) drawChain();
@@ -451,23 +453,51 @@
   }
 
   function submitRow() {
-    var m = EDIT.module, isNew = EDIT.index < 0;
+    var edit = EDIT, m = edit.module, isNew = edit.index < 0, code = ST.proj;
+    var save = document.getElementById('kmSave');
+    var pendingBox = document.querySelector('#modal .kmx-att-pending');
+    var pending = window.__KM_EXTRA__ ? window.__KM_EXTRA__.pendingRowFiles() : [];
+    var rowSaved = false;
+    save.disabled = true;
+    if (pendingBox) pendingBox.style.pointerEvents = 'none';
+    var uploadError = document.getElementById('kmUploadError');
+    if (uploadError) uploadError.hidden = true;
     var values = {};
     m.fields.forEach(function (f) {
       if (f.kind === 'attach') return;                 // P2 之前不提交附件
       if (f.key === m.chainGateField) return;          // 服务端从进度链算，不接受前端另填
       values[f.key] = f.kind === 'chain'
-        ? normChain(EDIT.row[f.key], m.chain.length)
-        : (EDIT.row[f.key] || '');
+        ? normChain(edit.row[f.key], m.chain.length)
+        : (edit.row[f.key] || '');
     });
-    var url = '/api/km/' + encodeURIComponent(m.key) + (isNew ? '' : '/' + encodeURIComponent(EDIT.row.rowKey));
-    api(url, { method: isNew ? 'POST' : 'PATCH', body: JSON.stringify({ code: ST.proj, values: values }) })
+    var url = '/api/km/' + encodeURIComponent(m.key) + (isNew ? '' : '/' + encodeURIComponent(edit.row.rowKey));
+    api(url, { method: isNew ? 'POST' : 'PATCH', body: JSON.stringify({ code: code, values: values }) })
+      .then(function (result) {
+        rowSaved = true;
+        if (isNew) { edit.row.rowKey = result.rowKey; edit.index = 0; }
+        return window.__KM_EXTRA__
+          ? window.__KM_EXTRA__.uploadPendingRowFiles(code, m.key, edit.row.rowKey, pending)
+          : Promise.resolve();
+      })
       .then(function () {
-        if (window.closeModal) window.closeModal(); else $('#mask').classList.remove('on');
+        if (EDIT === edit) {
+          if (window.closeModal) window.closeModal(); else $('#mask').classList.remove('on');
+        }
         toast(isNew ? '已新增' : '已保存');
         return refreshAfterWrite(m);
       })
-      .catch(function (e) { toast(e.message); });
+      .catch(function (e) {
+        if (EDIT === edit) {
+          save.disabled = false;
+          if (pendingBox) pendingBox.style.pointerEvents = '';
+          if (rowSaved && uploadError) {
+            uploadError.textContent = '本行已保存，附件上传失败。点击保存重试：' + e.message;
+            uploadError.hidden = false;
+          }
+        }
+        toast(rowSaved ? '本行已保存，附件上传失败：' + e.message : e.message);
+        if (rowSaved && isNew) refreshAfterWrite(m);
+      });
   }
 
   function deleteRow() {

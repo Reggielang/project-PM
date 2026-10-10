@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   var CACHE = {};
+  var PENDING_ROW_FILES = [];
   var FORM_FIELDS = ['拟定处方组成', '参比处方组成', '专利申请与规避', '工艺路线示图', '拟考察项目', '批准批量'];
   var STEP_FIELDS = [
     ['equation', '化学反应方程式'], ['mechanism', '反应机理'], ['process', '工艺描述'],
@@ -129,10 +130,66 @@
   }
   function rowSection(module, code, rowKey, canEdit) {
     return '<div class="kmsh">本行附件</div>' +
-      (rowKey ? fileBox(code,module,rowKey,'',[],canEdit) : '<div class="sm muted">保存本行后可上传附件。</div>');
+      (rowKey ? fileBox(code,module,rowKey,'',[],canEdit) :
+        '<div class="kmx-att-pending"><div id="kmxPendingFiles" class="kmx-file-list">暂无附件</div>' +
+        (canEdit ? '<label class="kmx-upload">上传图片/文件<input type="file" multiple hidden></label>' : '') +
+        '</div>');
+  }
+  function showPendingRowFiles() {
+    var list = document.getElementById('kmxPendingFiles');
+    if (!list) return;
+    list.innerHTML = PENDING_ROW_FILES.length ? PENDING_ROW_FILES.map(function (file, index) {
+      return '<div class="kmx-file">📎 ' + esc(file.name) + ' <span class="sm muted">' +
+        Math.ceil(file.size / 1024) + ' KB</span> <button type="button" class="kmx-link"' +
+        ' data-pending-remove="' + index + '">移除</button></div>';
+    }).join('') : '<span class="sm muted">暂无附件</span>';
+  }
+  function resetPendingRowFiles() { PENDING_ROW_FILES = []; }
+  function pendingRowFiles() { return PENDING_ROW_FILES; }
+  function uploadPendingRowFiles(code, module, rowKey, pending) {
+    function next() {
+      var file = pending[0];
+      if (!file) return Promise.resolve();
+      return new Promise(function (resolve, reject) {
+        var reader = new FileReader();
+        reader.onerror = function () { reject(new Error('无法读取附件：' + file.name)); };
+        reader.onload = function () {
+          request('/api/km-attachments', {method:'POST',body:JSON.stringify({
+            code:code, module:module, rowKey:rowKey, sectionKey:'',
+            filename:file.name, mime:file.type, content:String(reader.result).split(',')[1]
+          })}).then(resolve).catch(reject);
+        };
+        reader.readAsDataURL(file);
+      }).catch(function (error) { throw new Error(file.name + '：' + error.message); })
+      .then(function () {
+        pending.shift();
+        if (pending === PENDING_ROW_FILES) showPendingRowFiles();
+        return next();
+      });
+    }
+    return next();
   }
   function bindRow(module, code, rowKey, canEdit) {
-    if (rowKey) bindFiles(document.getElementById('modal') || document, canEdit);
+    if (rowKey) { bindFiles(document.getElementById('modal') || document, canEdit); return; }
+    if (!canEdit) return;
+    var box = document.querySelector('#modal .kmx-att-pending');
+    if (!box) return;
+    var input = box.querySelector('input[type=file]');
+    input.onchange = function () {
+      var files = Array.prototype.slice.call(input.files || []);
+      if (files.some(function (file) { return file.size > 20 * 1024 * 1024; })) {
+        notify('单个文件不能超过 20 MB'); input.value = ''; return;
+      }
+      PENDING_ROW_FILES = files;
+      input.value = '';
+      showPendingRowFiles();
+    };
+    box.onclick = function (event) {
+      var button = event.target.closest('[data-pending-remove]');
+      if (!button) return;
+      PENDING_ROW_FILES.splice(Number(button.dataset.pendingRemove), 1);
+      showPendingRowFiles();
+    };
   }
 
   function input(field, label, value, attr, long, type) {
@@ -440,7 +497,9 @@
   }
 
   var style=document.createElement('style');
-  style.textContent='.kmx-panel{border-top:1px solid #dce3e8;padding:16px 0;margin-top:14px}.kmx-panel h4{margin:8px 0 12px;font-size:15px}.kmx-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}.kmx-field{display:flex;flex-direction:column;gap:4px;margin:7px 0;font-size:13px}.kmx-field input,.kmx-field textarea,.kmx-field select{padding:7px;border:1px solid #cbd5df;border-radius:4px;max-width:100%;font:inherit}.kmx-att{padding:8px;border:1px dashed #cbd5df;border-radius:5px;margin:8px 0}.kmx-file{padding:4px 0;overflow-wrap:anywhere}.kmx-upload{display:inline-block;padding:5px 9px;border:1px solid #91a8bb;border-radius:4px;cursor:pointer;margin:6px 0}.kmx-link{border:0;background:none;color:#296d9e;text-decoration:underline;cursor:pointer;padding:0;font:inherit}.kmx-step{border:1px solid #dce3e8;border-radius:5px;padding:10px;margin:10px 0}.kmx-chart{display:block;width:100%;max-width:650px;margin:12px 0}';
+  style.textContent='.kmx-panel{border-top:1px solid #dce3e8;padding:16px 0;margin-top:14px}.kmx-panel h4{margin:8px 0 12px;font-size:15px}.kmx-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}.kmx-field{display:flex;flex-direction:column;gap:4px;margin:7px 0;font-size:13px}.kmx-field input,.kmx-field textarea,.kmx-field select{padding:7px;border:1px solid #cbd5df;border-radius:4px;max-width:100%;font:inherit}.kmx-att,.kmx-att-pending{padding:8px;border:1px dashed #cbd5df;border-radius:5px;margin:8px 0}.kmx-file{padding:4px 0;overflow-wrap:anywhere}.kmx-upload{display:inline-block;padding:5px 9px;border:1px solid #91a8bb;border-radius:4px;cursor:pointer;margin:6px 0}.kmx-link{border:0;background:none;color:#296d9e;text-decoration:underline;cursor:pointer;padding:0;font:inherit}.kmx-step{border:1px solid #dce3e8;border-radius:5px;padding:10px;margin:10px 0}.kmx-chart{display:block;width:100%;max-width:650px;margin:12px 0}';
   document.head.appendChild(style);
-  window.__KM_EXTRA__={load:load,section:section,bind:bind,rowSection:rowSection,bindRow:bindRow};
+  window.__KM_EXTRA__={load:load,section:section,bind:bind,rowSection:rowSection,bindRow:bindRow,
+    resetPendingRowFiles:resetPendingRowFiles,pendingRowFiles:pendingRowFiles,
+    uploadPendingRowFiles:uploadPendingRowFiles};
 })();
