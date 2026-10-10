@@ -135,10 +135,10 @@
     if (rowKey) bindFiles(document.getElementById('modal') || document, canEdit);
   }
 
-  function input(field, label, value, attr, long) {
+  function input(field, label, value, attr, long, type) {
     return '<label class="kmx-field"><span>' + esc(label) + '</span>' +
       (long ? '<textarea ' + attr + ' rows="2">' + esc(value) + '</textarea>' :
-        '<input ' + attr + ' value="' + esc(value) + '">') + '</label>';
+        '<input type="' + (type || 'text') + '" ' + attr + ' value="' + esc(value) + '">') + '</label>';
   }
   function select(options, value, attr) {
     return '<select ' + attr + '><option value="">请选择</option>' + options.map(function (option) {
@@ -194,7 +194,8 @@
       '<label class="kmx-field"><span>检查类型</span>' + select(FDA_TYPES,p.inspection_type,'data-fda="inspection_type"') + '</label>' +
       '<label class="kmx-field"><span>当前状态</span>' + select(FDA_STATES,p.status,'data-fda="status"') + '</label>' +
       FDA_FIELDS.map(function (pair) {
-        return input(pair[0],pair[1],p[pair[0]],'data-fda="' + pair[0] + '"',pair[0] === 'note');
+        return input(pair[0],pair[1],p[pair[0]],'data-fda="' + pair[0] + '"',
+          pair[0] === 'note', /_date$/.test(pair[0]) ? 'date' : 'text');
       }).join('') + '</div>' +
       '<div class="sm muted">FDA 来函与陪同材料附件</div>' + fileBox(code,'fda','','info',[],canEdit) +
       (canEdit ? '<button type="button" class="btn" id="kmxSaveFda">保存检查信息</button>' : '') +

@@ -92,6 +92,22 @@ def main():
                 assert page.locator('#kmLedger .kmx-att[data-row-key=""][data-section-key=""] input[type=file]').count() == 1
             steps.append("14 个专项空台账均显示公共附件")
 
+            page.locator('#kmMatrix .kmc[data-k="eq"]').click()
+            page.locator('#kmAdd').click()
+            chain_dates = page.locator('#modal #kmChain input.kmdate')
+            assert chain_dates.count() == 12
+            assert all(chain_dates.nth(i).get_attribute('type') == 'date' for i in range(12))
+            assert page.locator('#modal [data-f="need_date"]').get_attribute('type') == 'date'
+            assert page.locator('#modal [data-f="promise_date"]').get_attribute('type') == 'date'
+            chain_dates.first.fill('2026-10-10')
+            assert chain_dates.first.input_value() == '2026-10-10'
+            page.evaluate("window.closeModal()")
+            page.locator('#kmMatrix .kmc[data-k="ref"]').click()
+            page.locator('#kmAdd').click()
+            assert page.locator('#modal [data-derived="1"]').get_attribute('type') == 'date'
+            page.evaluate("window.closeModal()")
+            steps.append("采购进度链及台账日期为日期选择框")
+
             page.locator('#kmMatrix .kmc[data-k="nc"]').click()
             public = page.locator('#kmLedger .kmx-att[data-row-key=""][data-section-key=""]').first
             content = b"%PDF-1.4\nBrowser fixture"
@@ -196,15 +212,32 @@ def main():
                         "name":"row.pdf", "mimeType":"application/pdf", "buffer":content})
                     rowbox.get_by_text("row.pdf").wait_for()
                     page.evaluate("window.closeModal()")
+                if module == "dev":
+                    page.locator('#kmLedger .kmrow').first.click()
+                    for field in ('plan', 'actual'):
+                        assert page.locator('#modal [data-f="' + field + '"]').get_attribute('type') == 'date'
+                    page.locator('#modal [data-f="plan"]').fill('2026-12-01')
+                    page.locator('#modal [data-f="actual"]').fill('2026-12-02')
+                    page.locator('#kmSave').click()
+                    page.locator('#kmLedger .kmrow').first.click()
+                    assert page.locator('#modal [data-f="plan"]').input_value() == '2026-12-01'
+                    assert page.locator('#modal [data-f="actual"]').input_value() == '2026-12-02'
+                    page.evaluate("window.closeModal()")
                 steps.append(module + " 标准清单 " + str(count) + " 项")
 
             page.locator('#kmMatrix .kmc[data-k="fda"]').click()
+            for field in ('notify_date', 'insp_date', 'actual_date'):
+                assert page.locator('[data-fda="' + field + '"]').get_attribute('type') == 'date'
             page.locator('[data-fda="inspection_type"]').select_option(label="PAI 批准前检查")
             page.locator('[data-fda="status"]').select_option(label="准备中")
             page.locator('[data-fda="notify_date"]').fill("2026-10-09")
             page.locator('[data-fda="insp_date"]').fill("2026-11-01")
+            page.locator('[data-fda="actual_date"]').fill("2026-11-03")
             page.locator('#kmxSaveFda').click()
             page.get_by_text("检查信息已保存").wait_for()
+            assert [page.locator('[data-fda="' + field + '"]').input_value()
+                    for field in ('notify_date', 'insp_date', 'actual_date')] == [
+                        '2026-10-09', '2026-11-01', '2026-11-03']
             page.locator('#kmxGenerate').click()
             page.wait_for_function("document.querySelectorAll('#kmLedger .kmrow').length === 15")
             assert page.locator('[data-fda="inspection_type"]').input_value() == "PAI 批准前检查"
