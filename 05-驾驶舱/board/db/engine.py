@@ -518,6 +518,8 @@ def ensure_km_schema() -> None:
                         cur.execute(
                             "ALTER TABLE `%s` ADD COLUMN `%s` %s NULL" % (table, name, kind)
                         )
+            for statement in km_schema.EXTENSION_STATEMENTS:
+                cur.execute(statement)
         conn.commit()
     finally:
         conn.close()
@@ -584,6 +586,21 @@ def fetch_km_row(dataset: str, row_key: str) -> dict[str, Any] | None:
     return km_schema.columns_to_row(module, record) if record else None
 
 
+def _lock_km_template_scopes(cur, module, rows: list[dict]) -> None:
+    """普通行编辑与清单替换锁同一范围，避免生成期间插入或改动。"""
+    if module.key not in ("frm", "dos", "dev", "fda"):
+        return
+    targets = sorted({(str(row.get("code") or ""), module.key,
+                       str(row.get("market") or "") if module.key == "dos" else "")
+                      for row in rows if row and row.get("code")})
+    for target in targets:
+        cur.execute("INSERT IGNORE INTO `board_km_template_scope` "
+                    "(`project_code`, `module_key`, `scope_key`) VALUES (%s, %s, %s)", target)
+        cur.execute("SELECT `revision` FROM `board_km_template_scope` WHERE "
+                    "`project_code` = %s AND `module_key` = %s AND `scope_key` = %s FOR UPDATE", target)
+        cur.fetchone()
+
+
 def save_km_row(
     dataset: str,
     row_key: str,
@@ -601,8 +618,19 @@ def save_km_row(
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            cur.execute(_km_select(module) + " WHERE `row_key` = %s FOR UPDATE", (row_key,))
+            previous_scope = None
+            if module.key in ("frm", "dos", "dev", "fda"):
+                cur.execute(_km_select(module) + " WHERE `row_key` = %s", (row_key,))
+                seen = cur.fetchone()
+                previous_scope = km_schema.columns_to_row(module, seen) if seen else None
+                _lock_km_template_scopes(cur, module, [previous_scope, payload])
+            cur.execute(_km_select(module) + " WHERE `row_key` = %s AND `deleted_at` IS NULL FOR UPDATE", (row_key,))
             current = cur.fetchone()
+            if previous_scope is not None and current is None:
+                raise RowVersionConflict(dataset, row_key)
+            if previous_scope is not None and current is not None and \
+                    km_schema.columns_to_row(module, current) != previous_scope:
+                raise RowVersionConflict(dataset, row_key)
             before = km_schema.columns_to_row(module, current) if current else None
             if current is None:
                 cur.execute(
@@ -657,6 +685,11 @@ def delete_km_row(dataset: str, row_key: str, actor: str, actor_name: str = "") 
     conn = get_conn()
     try:
         with conn.cursor() as cur:
+            if module.key in ("frm", "dos", "dev", "fda"):
+                cur.execute(_km_select(module) + " WHERE `row_key` = %s AND `deleted_at` IS NULL", (row_key,))
+                seen = cur.fetchone()
+                _lock_km_template_scopes(cur, module,
+                                         [km_schema.columns_to_row(module, seen)] if seen else [])
             cur.execute(
                 _km_select(module) + " WHERE `row_key` = %s AND `deleted_at` IS NULL FOR UPDATE",
                 (row_key,),

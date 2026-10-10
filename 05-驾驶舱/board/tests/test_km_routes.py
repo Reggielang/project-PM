@@ -85,6 +85,7 @@ def client():
 def engine(monkeypatch):
     fake = FakeEngine()
     monkeypatch.setattr(routes_km, "engine", fake)
+    monkeypatch.setattr(routes_km.km_specialty, "fetch_stability_alerts", lambda codes: [])
     return fake
 
 

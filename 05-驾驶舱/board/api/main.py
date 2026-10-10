@@ -10,7 +10,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Request, Response
 
 import config
-from api import routes_ai, routes_auth, routes_board, routes_km, routes_projects, routes_state
+from api import routes_ai, routes_auth, routes_board, routes_km, routes_km_attachments, routes_km_extra, routes_projects, routes_state
 from db import engine
 from db.engine import DatabaseNotConfigured
 
@@ -91,5 +91,7 @@ app.include_router(routes_state.router)
 app.include_router(routes_ai.router)
 # V8：关键指标模块（按需拉取 + 到期预警）
 app.include_router(routes_km.router)
+app.include_router(routes_km_extra.router)
+app.include_router(routes_km_attachments.router)
 # 项目主数据的新增与级联删除，权限位与整表导入同级
 app.include_router(routes_projects.router)

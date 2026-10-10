@@ -79,7 +79,7 @@ def render_board(data: dict[str, Any], bridge: dict[str, Any]) -> str:
     # 监听器按注册顺序执行，必须晚于 bridge-core.js 里跑 INIT_ORDER 的那个监听器。
     scripts = "".join(
         f'<script src="/static/{name}"></script>\n'
-        for name in BRIDGE_SCRIPTS + ("km.js",)
+        for name in BRIDGE_SCRIPTS + ("km.js", "km-extra.js")
     )
     return (
         f"{head}"
@@ -92,7 +92,7 @@ def render_board(data: dict[str, Any], bridge: dict[str, Any]) -> str:
 
 def read_static(name: str) -> tuple[str, str] | None:
     """返回白名单内的静态资源内容与媒体类型。"""
-    allowed = {name: "text/javascript" for name in BRIDGE_SCRIPTS + ("km.js",)}
+    allowed = {name: "text/javascript" for name in BRIDGE_SCRIPTS + ("km.js", "km-extra.js")}
     media_type = allowed.get(name)
     if media_type is None:
         return None

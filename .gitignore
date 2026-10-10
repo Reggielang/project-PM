@@ -15,6 +15,7 @@ process_term_data/
 #   二是 DLP 透明加密下 git 读到的是密文（提交后是 Bin，不是文本），
 #      换台机器 clone 出来打不开，/opsx:* 会全部失效。
 .claude/
+项目管理预警系统/
 
 # Python runtime artifacts
 __pycache__/

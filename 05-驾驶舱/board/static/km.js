@@ -100,7 +100,12 @@
     ST.loading = true; paint();
     return api('/api/km/' + encodeURIComponent(moduleKey) + '?code=' + encodeURIComponent(code))
       .then(function (data) {
-        ROWS[key] = data.rows || []; ST.loading = false; ST.err = '';
+        ROWS[key] = data.rows || [];
+        return window.__KM_EXTRA__
+          ? window.__KM_EXTRA__.load(moduleKey, code, !!force)
+          : null;
+      }).then(function () {
+        ST.loading = false; ST.err = '';
         return ROWS[key];
       })
       .catch(function (e) { ST.loading = false; ST.err = e.message; return []; });
@@ -259,12 +264,13 @@
         '。点行打开详情逐步勾选。<b>' + esc(labelOf(m, m.anchorField)) + '</b>驱动预警：' +
         esc(m.anchorLabel) + '</div>';
     }
+    var more = window.__KM_EXTRA__ ? window.__KM_EXTRA__.section(m.key, ST.proj, !!FLAGS.edit, rows) : '';
     if (!rows.length) {
       return head + body + '<div class="empty">本项目还没有这个专项的记录。' +
         (FLAGS.edit ? '<br><span class="sm">点右上角「新增一行」开始填报。</span>' : '') +
-        '</div></div></div>';
+        '</div>' + more + '</div></div>';
     }
-    var cols = m.fields.filter(function (f) { return f.kind !== 'longtext' || f.key === 'desc'; });
+    var cols = m.fields.filter(function (f) { return f.kind !== 'longtext' || f.key === 'desc' || (m.key === 'nc' && f.key === 'note'); });
     body += '<div class="tw"><table><thead><tr>' +
       cols.map(function (f) { return '<th>' + esc(f.label) + '</th>'; }).join('') +
       '</tr></thead><tbody>' +
@@ -274,7 +280,7 @@
         '</tr>';
       }).join('') + '</tbody></table></div>' +
       '<div class="sm muted" style="margin-top:8px">点任意一行打开详情编辑。共 ' + rows.length + ' 行。</div>';
-    return head + body + '</div></div>';
+    return head + body + more + '</div></div>';
   }
 
   function labelOf(m, key) {
@@ -362,12 +368,9 @@
               '<div class="hint">预警靠这些日期算「停滞多久」「有没有跳步」，所以完成一步就把日期补上。点「今天」可快速填入。</div>' +
               '<div class="kmchain" id="kmChain"></div>';
     }
-    var att = m.fields.filter(function (f) { return f.kind === 'attach'; })[0];
-    if (att) {
-      body += '<div class="kmsh">' + esc(att.label) + '</div>' +
-        '<div class="hint">附件上传是 V8 唯一要新建的基础能力（需加 python-multipart 依赖、' +
-        '加存储卷、服务端压缩）。计划 P2 交付，此处先留位置。</div>';
-    }
+    body += window.__KM_EXTRA__
+      ? window.__KM_EXTRA__.rowSection(m.key, ST.proj, row.rowKey || '', !!FLAGS.edit)
+      : '';
     body += '<div class="kmbar">' +
       (FLAGS.edit ? '<button class="btn" id="kmSave">保存</button>' : '') +
       (FLAGS.edit && !isNew ? '<button class="btn gh" id="kmDel">删除本行</button>' : '') +
@@ -384,6 +387,7 @@
     $$('#modal [data-f]').forEach(function (el) {
       el.oninput = el.onchange = function () { EDIT.row[el.dataset.f] = el.value; };
     });
+    if (window.__KM_EXTRA__) window.__KM_EXTRA__.bindRow(m.key, ST.proj, row.rowKey || '', !!FLAGS.edit);
   }
 
   function drawChain() {
@@ -626,6 +630,12 @@
     };
     var add = document.getElementById('kmAdd');
     if (add) add.onclick = function () { openRow(-1); };
+    if (window.__KM_EXTRA__) window.__KM_EXTRA__.bind({
+      module: ST.mod, code: ST.proj, canEdit: !!FLAGS.edit,
+      rows: ROWS[cacheKey(ST.mod, ST.proj)] || [],
+      refresh: function () { return loadRows(ST.mod, ST.proj, true).then(loadAlerts).then(paint); },
+      paint: paint
+    });
   }
 
   /* ---------- 安装 ---------- */
