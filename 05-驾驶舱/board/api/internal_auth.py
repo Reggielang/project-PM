@@ -4,13 +4,11 @@ import hmac
 from fastapi import HTTPException, Request
 
 import config
-from dingtalk.roster_http import internal_token
 
 
 def require_internal(request: Request) -> None:
-    if not config.BOARD_SESSION_SECRET:
+    if not config.PM_API_KEY:
         raise HTTPException(status_code=503, detail="Internal task access is not configured.")
-    expected = internal_token(config.BOARD_SESSION_SECRET)
-    supplied = request.headers.get("X-Board-Internal-Token", "")
-    if not hmac.compare_digest(supplied, expected):
+    supplied = request.headers.get("X-API-Key", "")
+    if not hmac.compare_digest(supplied, config.PM_API_KEY):
         raise HTTPException(status_code=403, detail="Internal task access denied.")

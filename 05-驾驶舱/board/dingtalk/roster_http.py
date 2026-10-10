@@ -1,8 +1,6 @@
-"""周提醒读取 Web 服务保存的花名册，并生成内部任务凭证。"""
+"""周提醒通过 PM 内部接口读取已保存的花名册。"""
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -11,17 +9,12 @@ import config
 from dingtalk.roster import Roster, RosterError
 
 
-def internal_token(secret: str) -> str:
-    """从已有会话密钥派生内部任务接口凭证。"""
-    if not secret:
-        raise RosterError("BOARD_SESSION_SECRET 未配置，不能访问内部任务接口。")
-    return hmac.new(secret.encode("utf-8"), b"pm-board-roster-v1", hashlib.sha256).hexdigest()
-
-
 def fetch() -> Roster:
+    if not config.PM_API_KEY:
+        raise RosterError("PM_API_KEY 未配置，不能访问内部花名册接口。")
     request = Request(
         config.BOARD_INTERNAL_URL.rstrip("/") + "/internal/roster",
-        headers={"X-Board-Internal-Token": internal_token(config.BOARD_SESSION_SECRET)},
+        headers={"X-API-Key": config.PM_API_KEY},
     )
     try:
         with urlopen(request, timeout=15) as response:

@@ -93,10 +93,9 @@ def test_内部接口拒绝无凭证请求且只读已有快照(monkeypatch):
     monkeypatch.setattr(roster, "build", lambda client=None: pytest.fail("读取接口不应请求钉钉"))
     client = TestClient(app)
     assert client.get("/internal/roster").status_code == 403
-    assert client.get("/internal/roster", headers={"X-Board-Internal-Token": "wrong"}).status_code == 403
+    assert client.get("/internal/roster", headers={"X-API-Key": "wrong"}).status_code == 403
 
-    token = roster_http.internal_token(config.BOARD_SESSION_SECRET)
-    response = client.get("/internal/roster", headers={"X-Board-Internal-Token": token})
+    response = client.get("/internal/roster", headers={"X-API-Key": config.PM_API_KEY})
     assert response.status_code == 200
     assert response.json()["builtAt"] == 1.0  # 旧快照也不由周推送现场刷新
     assert response.json()["people"]["张三"]["ids"] == ["u1"]
@@ -105,9 +104,19 @@ def test_内部接口拒绝无凭证请求且只读已有快照(monkeypatch):
 def test_快照缺失时接口报错且不现拉(monkeypatch):
     monkeypatch.setattr(roster.engine, "get_conn", FakeRosterDb().connect)
     monkeypatch.setattr(roster, "build", lambda client=None: pytest.fail("不应请求钉钉"))
-    token = roster_http.internal_token(config.BOARD_SESSION_SECRET)
-    response = TestClient(app).get("/internal/roster", headers={"X-Board-Internal-Token": token})
+    response = TestClient(app).get("/internal/roster", headers={"X-API-Key": config.PM_API_KEY})
     assert response.status_code == 503
+
+
+def test_内部接口只依赖现有PM密钥(monkeypatch):
+    _stored_roster(monkeypatch)
+    monkeypatch.setattr(config, "BOARD_SESSION_SECRET", "")
+    client = TestClient(app)
+    assert client.get("/internal/roster", headers={"X-API-Key": config.PM_API_KEY}).status_code == 200
+    assert client.get("/internal/roster",
+                      headers={"X-Board-Internal-Token": "old-token"}).status_code == 403
+    monkeypatch.setattr(config, "PM_API_KEY", "")
+    assert client.get("/internal/roster", headers={"X-API-Key": "any"}).status_code == 503
 
 
 def test_刷新接口要求内部凭证并写入结构化表(monkeypatch):
@@ -127,9 +136,8 @@ def test_刷新接口要求内部凭证并写入结构化表(monkeypatch):
     assert client.post("/internal/roster/refresh").status_code == 403
     assert calls == []
 
-    token = roster_http.internal_token(config.BOARD_SESSION_SECRET)
     response = client.post("/internal/roster/refresh",
-                           headers={"X-Board-Internal-Token": token})
+                           headers={"X-API-Key": config.PM_API_KEY})
     assert response.status_code == 200
     assert response.json() == {"builtAt": 2.0, "names": 1, "memberships": 1}
     assert len(calls) == 1
@@ -143,9 +151,8 @@ def test_刷新接口拉取失败保留数据库旧快照(monkeypatch):
         raise DingTalkDirectoryError("第二个部门失败")
 
     monkeypatch.setattr(roster, "build", fail_build)
-    token = roster_http.internal_token(config.BOARD_SESSION_SECRET)
     response = TestClient(app).post("/internal/roster/refresh",
-                                    headers={"X-Board-Internal-Token": token})
+                                    headers={"X-API-Key": config.PM_API_KEY})
     assert response.status_code == 503
     assert roster.load_snapshot(ttl=-1).resolve("张三")[1] == "u1"
 
@@ -170,7 +177,7 @@ def test_周推送客户端只请求接口一次(monkeypatch):
     resolved = roster_http.fetch()
     assert resolved.resolve("张三")[1] == "u1"
     assert len(requests) == 1
-    assert requests[0][0].get_header("X-board-internal-token") == roster_http.internal_token(config.BOARD_SESSION_SECRET)
+    assert requests[0][0].get_header("X-api-key") == config.PM_API_KEY
 
 
 def test_刷新途中部门接口失败保留旧快照(monkeypatch):

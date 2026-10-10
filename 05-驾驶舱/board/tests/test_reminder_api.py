@@ -9,13 +9,12 @@ from fastapi.testclient import TestClient
 import config
 from api import routes_reminder
 from api.main import app
-from dingtalk.roster_http import internal_token
 from dingtalk.roster import Roster
 from scripts import push_issue_reminder as push
 
 
 def _headers():
-    return {"X-Board-Internal-Token": internal_token(config.BOARD_SESSION_SECRET)}
+    return {"X-API-Key": config.PM_API_KEY}
 
 
 def test_推送接口需要内部凭证且默认预演(monkeypatch):
