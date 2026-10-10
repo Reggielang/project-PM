@@ -14,6 +14,7 @@ TEST_SECRET = "test-secret"
 def base_config(monkeypatch):
     monkeypatch.setattr(config, "BOARD_AUTH_ENABLED", True)
     monkeypatch.setattr(config, "BOARD_SESSION_SECRET", TEST_SECRET)
+    monkeypatch.setattr(config, "PM_API_KEY", "test-pm-api-key")
     monkeypatch.setattr(config, "BOARD_SESSION_SECURE", False)
     monkeypatch.setattr(config, "BOARD_SESSION_MAX_AGE_SECONDS", 3600)
     monkeypatch.setattr(config, "DINGTALK_SSO_APP_KEY", "test-client")

@@ -808,7 +808,7 @@ kind（`issue-reminder-test`），自己试多少遍都不会占掉正式推送�
 
 ### 服务器定时
 
-花名册由每日 02:00 的任务刷新到 MySQL 结构化表 `board_roster_members`，每行记录账号、姓名、部门 ID/名称、是否所内和快照时间。刷新成功后在一笔事务内替换旧行；刷新失败保留旧快照。周提醒从 PM 内部接口读取已保存的花名册，不在推送时拉钉钉通讯录。表中没有快照时接口返回 503，推送停止。内部接口使用从 `BOARD_SESSION_SECRET` 派生的凭证；不提供给外部系统。
+花名册由每日 02:00 的任务刷新到 MySQL 结构化表 `board_roster_members`，每行记录账号、姓名、部门 ID/名称、是否所内和快照时间。刷新成功后在一笔事务内替换旧行；刷新失败保留旧快照。周提醒从 PM 内部接口读取已保存的花名册，不在推送时拉钉钉通讯录。表中没有快照时接口返回 503，推送停止。内部接口沿用项目根目录 `.env` 的 `PM_API_KEY`，请求头为 `X-API-Key`。
 
 | 内部接口 | 行为 |
 |---|---|
@@ -816,16 +816,18 @@ kind（`issue-reminder-test`），自己试多少遍都不会占掉正式推送�
 | `POST /internal/roster/refresh` | 拉取钉钉通讯录并在一笔事务内更新结构化表，不发送通知 |
 | `POST /internal/issue-reminders` | `{}` 或 `{"week":"2026-W41"}` 只预演；显式传 `{"commit":true}` 才发送；成功发送按周、按收件人去重 |
 
-新版镜像启动后，以 `hy` 用户生成仅供内部接口使用的 curl 凭证文件。首次设置以及 `BOARD_SESSION_SECRET` 变更后都要重新生成：
+Postman 测试时，直接设置请求头 `X-API-Key: <PM_API_KEY>`；不需要计算额外令牌。
+
+新版镜像启动后，以 `hy` 用户把已有 `PM_API_KEY` 写入仅自己可读的 curl 配置文件。首次设置以及 `PM_API_KEY` 变更后都要重新生成：
 
 ```bash
 cd "$HOME/project-server/project-PM/05-驾驶舱"
 mkdir -p "$HOME/.config"
 chmod 700 "$HOME/.config"
-TOKEN="$(docker compose --env-file ../.env exec -T board-web python3 -c 'import config; from dingtalk.roster_http import internal_token; print(internal_token(config.BOARD_SESSION_SECRET))')"
+KEY="$(docker compose --env-file ../.env exec -T board-web python3 -c 'import config; print(config.PM_API_KEY)')"
 umask 077
-printf 'header = "X-Board-Internal-Token: %s"\n' "$TOKEN" > "$HOME/.config/pm-board.curl"
-unset TOKEN
+printf 'header = "X-API-Key: %s"\n' "$KEY" > "$HOME/.config/pm-board.curl"
+unset KEY
 ```
 
 先直接请求一次刷新接口和推送预演接口（两次都不会发通知）：
@@ -852,3 +854,4 @@ unset TOKEN
 | `PUSH_FALLBACK_USER_IDS` | 兜底收件人 userid，逗号分隔 |
 | `PUSH_INSTITUTE_DEPT_ID` | 化学药物研究所根部门 id，默认 `70254028` |
 | `PUSH_BOARD_URL` | 消息里「打开驾驶舱」的链接 |
+| `PM_API_KEY` | 内部花名册与周推送接口沿用的密钥，请求头为 `X-API-Key` |
