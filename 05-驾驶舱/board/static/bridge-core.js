@@ -385,6 +385,14 @@
     window.isAll = function () { return !!FLAGS.viewAll; };
     window.canEdit = function () { return !!FLAGS.edit; };
     window.canDirect = function () { return !!FLAGS.direct; };
+    if (BOOT.issueAllProjects) {
+      window.visIssues = function () { return D.issues; };
+      window.projModal = function () { notify('IT 部仅可查看问题闭环。'); };
+      if (S.f && S.f.cat && D.meta.issueCats.indexOf(S.f.cat) < 0) {
+        S.f.cat = '';
+        save();
+      }
+    }
 
     window.resetImport = function () {
       /* 看板原版会清掉全部导入覆盖层和编辑然后整页重载。在服务端版里这个动作本来就

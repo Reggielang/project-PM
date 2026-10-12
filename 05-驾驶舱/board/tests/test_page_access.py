@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
 """九个页面的固定顺序、角色交集与底单依赖。"""
 import pytest
+from types import SimpleNamespace
 
 from auth.page_access import (PAGE_DATASETS, PAGE_ORDER, datasets_for_pages,
                               meta_for_pages, visible_pages)
+from auth.permissions import BoardGrant
 from data.datasets import DATASET_NAMES
 from data import payload as payload_module
+from api.routes_ai import _cache_key
 
 
 @pytest.mark.parametrize("page", PAGE_ORDER)
@@ -18,6 +21,13 @@ def test_日志仍需角色且无项目范围不放行():
     assert visible_pages({"log"}, "项目负责人", "own") == ()
     assert visible_pages(PAGE_ORDER, "Admin", "none") == ()
     assert visible_pages({"risk", "overview"}, "Admin", "all") == ("overview", "risk")
+
+
+def test_IT部跨项目问题只在问题页获准时生效():
+    base = dict(user_id="it", display_name="IT甲", role="IT部", board_role="项目负责人",
+                permissions=frozenset({"查看本人项目"}))
+    assert BoardGrant(**base, allowed_pages=frozenset({"issues"})).issue_all_projects
+    assert not BoardGrant(**base, allowed_pages=frozenset({"overview"})).issue_all_projects
 
 
 def test_页面底单依赖覆盖全部已登记底单():
@@ -53,6 +63,38 @@ def test_首屏底单连同行键版本和令牌按页面裁剪(monkeypatch):
     assert "cost" not in result["edits"]
 
 
+def test_问题类别与本人项目交集连同行键和元数据一起裁剪(monkeypatch):
+    rows = {
+        "projects": [("P1", {"code": "P1", "owner": "小李"}, 1),
+                     ("P2", {"code": "P2", "owner": "其他人"}, 1)],
+        "issues": [("I1", {"code": "P1", "cat": "IT"}, 2),
+                   ("I2", {"code": "P1", "cat": "质量管理"}, 3),
+                   ("I3", {"code": "P2", "cat": "AI相关"}, 4),
+                   ("I4", {"code": "", "cat": "AI相关"}, 5),
+                   ("I5", {"code": "P1", "cat": "AI相关"}, 6)],
+        "meta": [("meta", {"issueCats": ["IT", "AI相关", "质量管理"]}, 1)],
+    }
+    monkeypatch.setattr(payload_module.engine, "fetch_dataset_rows_with_versions",
+                        lambda names: {name: rows.get(name, []) for name in names})
+    monkeypatch.setattr(payload_module.engine, "fetch_row_edits", lambda: {})
+    monkeypatch.setattr(payload_module.engine, "dataset_tokens", lambda names: {})
+    result = payload_module.build_board_payload(
+        "own", None, "小李", datasets_for_pages(("issues",)), frozenset({"IT", "AI相关"}))
+    assert [row["cat"] for row in result["data"]["issues"]] == ["IT", "AI相关"]
+    assert result["rowKeys"]["issues"] == ["I1", "I5"]
+    assert result["rowVersions"]["issues"] == [2, 6]
+    assert result["data"]["meta"]["issueCats"] == ["IT", "AI相关"]
+
+    all_issues = payload_module.build_board_payload(
+        "own", None, "小李", datasets_for_pages(("issues",)),
+        frozenset({"IT", "AI相关"}), issue_all_projects=True)
+    assert all_issues["rowKeys"]["issues"] == ["I1", "I3", "I4", "I5"]
+    assert all_issues["rowVersions"]["issues"] == [2, 4, 5, 6]
+    assert all_issues["data"]["projects"] == [{"code": "P1"}, {"code": "P2"}]
+    assert all_issues["rowKeys"]["projects"] == []
+    assert all_issues["data"]["meta"]["issueCats"] == ["IT", "AI相关"]
+
+
 def test_隐藏成本页后汇总金额被清空而共享元数据仍可用():
     meta = {"asOf": "2026-08", "yearBudget": 100, "spendAll": 42,
             "msName": {"1": "立项"}, "subtypes": {"制剂": ["口服"], "原料药": []}}
@@ -63,3 +105,14 @@ def test_隐藏成本页后汇总金额被清空而共享元数据仍可用():
     assert progress["subtypes"]["制剂"] == ["口服"]
     assert meta_for_pages(meta, ("log",))["subtypes"]["制剂"] == []
     assert meta_for_pages(meta, ("cost",))["yearBudget"] == 100
+
+
+def test_问题分析缓存按类别权限隔离且旧键失效():
+    identity = SimpleNamespace(scope="own", department=None, person="小李")
+    restricted = _cache_key("issues", "2026-08", "", identity, frozenset({"IT", "AI相关"}))
+    other = _cache_key("issues", "2026-08", "", identity, frozenset({"IT"}))
+    unrestricted = _cache_key("issues", "2026-08", "", identity)
+    assert len({restricted, other, unrestricted}) == 3
+    assert _cache_key(None, None, "同一提问", identity, frozenset({"IT"})) != \
+           _cache_key(None, None, "同一提问", identity)
+    assert _cache_key("issues", "2026-08", "", identity, frozenset({"IT"}), True) != other

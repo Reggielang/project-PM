@@ -68,6 +68,7 @@ def build_bootstrap(principal: Principal, grant: BoardGrant) -> dict:
         "role": identity.board_role,
         "configuredRole": grant.role,
         "scope": identity.scope,
+        "issueAllProjects": grant.issue_all_projects,
         "dept": identity.department,
         "person": identity.person,
         "directoryStatus": identity.directory_status,
@@ -121,8 +122,14 @@ def _board_data(grant: BoardGrant, principal: Principal) -> dict:
     """
     identity = board_identity(principal, grant)
     try:
-        data = build_merged_board_data(identity.scope, identity.department, identity.person,
-                                       datasets_for_pages(grant.effective_pages))
+        allowed_datasets = datasets_for_pages(grant.effective_pages)
+        if grant.issue_categories is None and not grant.issue_all_projects:
+            data = build_merged_board_data(identity.scope, identity.department, identity.person,
+                                           allowed_datasets)
+        else:
+            data = build_merged_board_data(identity.scope, identity.department, identity.person,
+                                           allowed_datasets, grant.issue_categories,
+                                           grant.issue_all_projects)
         data["meta"] = meta_for_pages(data.get("meta") or {}, grant.effective_pages)
         return data
     except DatabaseNotConfigured as exc:
@@ -186,8 +193,14 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
     try:
         allowed_datasets = datasets_for_pages(grant.effective_pages)
         needs_log_names = "log" in grant.effective_pages and identity.scope == SCOPE_DEPT
-        payload = build_board_payload(identity.scope, identity.department, identity.person,
-                                      allowed_datasets | ({"people"} if needs_log_names else set()))
+        required_datasets = allowed_datasets | ({"people"} if needs_log_names else set())
+        if grant.issue_categories is None and not grant.issue_all_projects:
+            payload = build_board_payload(identity.scope, identity.department, identity.person,
+                                          required_datasets)
+        else:
+            payload = build_board_payload(identity.scope, identity.department, identity.person,
+                                          required_datasets, grant.issue_categories,
+                                          grant.issue_all_projects)
         user_state = engine.fetch_user_state(principal.user_id) or {}
         # 日志一律服务端收口：看不到这一页的人，连数据都不下发——只藏页签的话，
         # 打开开发者工具看 __BRIDGE__ 就能把别人的登录记录和 IP 全读出来。

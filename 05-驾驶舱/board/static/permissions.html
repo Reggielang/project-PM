@@ -36,8 +36,12 @@
         <h2 id="role-title"></h2><p id="role-count" class="muted"></p>
         <h3>角色权限</h3>
         <label for="scope">项目范围</label><select id="scope"><option value="none">无项目权限</option><option value="own">本人项目</option><option value="dept">本科室项目</option><option value="all">全部项目</option></select>
+        <p id="issue-scope-note" class="muted" hidden>IT 部获准访问问题闭环时，可查看全部项目的所选类别；上方项目范围仅用于其他页面和底单。</p>
         <label>操作权限</label><div id="operations" class="options"></div>
         <label>可见业务页面（系统日志仅 Admin/PMO 生效）</label><div id="pages" class="options"></div>
+        <label>问题闭环类别数据权限</label>
+        <label class="check"><input id="all-issue-categories" type="checkbox">不限类别</label>
+        <div id="issue-categories" class="options"></div>
         <div class="actions"><button id="save-role" class="action" type="button">保存角色权限</button><span id="impact" class="muted"></span></div>
         <hr class="divider"><h3>角色成员</h3><div id="members" class="members" aria-live="polite"></div>
         <label for="search">从花名册搜索人员，加入或转移到当前角色</label><input id="search" type="text" placeholder="搜索姓名或 userId" aria-label="搜索人员">
@@ -100,8 +104,14 @@
     el('role-count').textContent='当前 '+role.memberCount+' 名成员 · 同一角色使用同一份权限';
     el('impact').textContent='将影响 '+role.memberCount+' 名成员';
     el('scope').value=initialScope;
+    el('issue-scope-note').hidden=role.role!=='IT部';
     document.querySelectorAll('input[name="operation"]').forEach(function(box){box.checked=role.permissions.indexOf(box.value)>=0});
     document.querySelectorAll('input[name="page"]').forEach(function(box){box.checked=role.allowedPages.indexOf(box.value)>=0});
+    el('all-issue-categories').checked=role.issueCategories===null;
+    document.querySelectorAll('input[name="issue-category"]').forEach(function(box){
+      box.checked=role.issueCategories!==null&&role.issueCategories.indexOf(box.value)>=0;
+      box.disabled=role.issueCategories===null;
+    });
     el('role-detail').hidden=false;await refreshMembers();status('');
   }
   async function refreshMembers(){
@@ -126,7 +136,8 @@
     el('save-role').disabled=true;status('正在保存角色权限…');
     try{
       await api('/api/admin/roles/'+encodeURIComponent(selectedRole),{method:'PUT',body:JSON.stringify({
-        expectedVersion:role.version,permissions:permissionsForSave(),allowedPages:selectedChecks('page')
+        expectedVersion:role.version,permissions:permissionsForSave(),allowedPages:selectedChecks('page'),
+        issueCategories:el('all-issue-categories').checked?null:selectedChecks('issue-category')
       })});
       await openRole(selectedRole);status('角色权限已保存，全部成员已生效。');
     }catch(error){status(error.message)}finally{el('save-role').disabled=false}
@@ -177,11 +188,16 @@
   }
   api('/api/admin/permissions/meta').then(async function(meta){
     checks(el('operations'),operationCodes,'operation');checks(el('pages'),meta.pages,'page');
+    checks(el('issue-categories'),meta.issueCategories,'issue-category');
     meta.roles.forEach(function(role){var option=document.createElement('option');option.value=role;option.textContent=role;el('member-role').append(option)});
     await refreshRoles();if(roles.length)await openRole(roles[0].role);
   }).catch(function(error){status(error.message)});
   var timer;el('search').addEventListener('input',function(){clearTimeout(timer);timer=setTimeout(function(){search().catch(function(error){status(error.message)})},250)});
   el('save-role').onclick=saveRole;el('save-member').onclick=saveMember;el('revoke').onclick=revoke;
+  el('all-issue-categories').onchange=function(){
+    var disabled=this.checked;
+    document.querySelectorAll('input[name="issue-category"]').forEach(function(box){box.disabled=disabled});
+  };
   el('cancel').onclick=function(){selectedPerson=null;el('member-editor').hidden=true};
 })();
 </script>

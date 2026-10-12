@@ -83,10 +83,16 @@ class BoardGrant:
     board_role: str                # V6 看板使用的角色名
     permissions: frozenset[str]
     allowed_pages: frozenset[str] = frozenset(PAGE_ORDER)
+    issue_categories: frozenset[str] | None = None
 
     @property
     def effective_pages(self) -> tuple[str, ...]:
         return visible_pages(self.allowed_pages, self.board_role, self.scope)
+
+    @property
+    def issue_all_projects(self) -> bool:
+        """IT部的问题范围跨全部项目，其它底单仍使用角色的项目范围。"""
+        return self.role == "IT部" and "issues" in self.effective_pages
 
     def has(self, permission: str) -> bool:
         return permission in self.permissions
@@ -164,6 +170,8 @@ def grant_from_row(row: dict) -> BoardGrant:
         raise ValueError("授权角色无效")
     permissions = frozenset(_json_list(row["permissions"])) & frozenset(ALL_PERMISSIONS)
     pages = frozenset(_json_list(row["allowed_pages"])) & frozenset(PAGE_ORDER)
+    categories = (None if row.get("issue_categories") is None else
+                  frozenset(_json_list(row["issue_categories"])))
     return BoardGrant(
         user_id=str(row["user_id"]),
         display_name=str(row["board_person_name"]),
@@ -171,6 +179,7 @@ def grant_from_row(row: dict) -> BoardGrant:
         board_role=ROLE_TO_BOARD_ROLE[role],
         permissions=permissions,
         allowed_pages=pages,
+        issue_categories=categories,
     )
 
 
@@ -187,7 +196,8 @@ class PermissionDirectory:
                 with conn.cursor() as cur:
                     cur.execute(
                         "SELECT g.`user_id`, g.`board_person_name`, g.`role`, "
-                        "p.`permissions`, p.`allowed_pages` FROM `board_access_grants` g "
+                        "p.`permissions`, p.`allowed_pages`, p.`issue_categories` "
+                        "FROM `board_access_grants` g "
                         "JOIN `board_role_policies` p ON p.`role` = g.`role` "
                         "WHERE g.`user_id` = %s",
                         (user_id,),
@@ -206,7 +216,8 @@ class PermissionDirectory:
                 with conn.cursor() as cur:
                     cur.execute(
                         "SELECT g.`user_id`, g.`board_person_name`, g.`role`, "
-                        "p.`permissions`, p.`allowed_pages` FROM `board_access_grants` g "
+                        "p.`permissions`, p.`allowed_pages`, p.`issue_categories` "
+                        "FROM `board_access_grants` g "
                         "JOIN `board_role_policies` p ON p.`role` = g.`role`"
                     )
                     rows = cur.fetchall()
