@@ -456,6 +456,14 @@ def replace_dataset(
                 current = _token_of(cur, dataset)
                 if current != expect_token:
                     raise DatasetChanged(dataset, *_last_writer(cur, dataset))
+            # 整表导入也属于项目更新。留痕必须和替换在同一事务里，否则提醒会
+            # 把导入当成“整月没动”；财务和自动重算仍不写这份历史。
+            previous = {}
+            if dataset in projects_data.UPDATE_TRACKED_DATASETS:
+                cur.execute(
+                    "SELECT `row_key`, `payload` FROM `board_dataset_rows` "
+                    "WHERE `dataset` = %s AND `deleted_at` IS NULL", (dataset,))
+                previous = {row["row_key"]: row["payload"] for row in cur.fetchall()}
             cur.execute("DELETE FROM `board_dataset_rows` WHERE `dataset` = %s", (dataset,))
             cur.execute("DELETE FROM `board_row_edits` WHERE `dataset` = %s", (dataset,))
             if payload_rows:
@@ -465,6 +473,20 @@ def replace_dataset(
                     "VALUES (%s, %s, %s, %s, %s)",
                     payload_rows,
                 )
+            if dataset in projects_data.UPDATE_TRACKED_DATASETS:
+                incoming = {row_key: payload for _name, row_key, _index, payload, _actor in payload_rows}
+                history = []
+                for row_key in sorted(previous.keys() | incoming.keys()):
+                    before = previous.get(row_key)
+                    if isinstance(before, dict):
+                        before = json.dumps(before, ensure_ascii=False)
+                    history.append((dataset, row_key, before, incoming.get(row_key),
+                                    updated_by or "import"))
+                if history:
+                    cur.executemany(
+                        "INSERT INTO `board_row_history` "
+                        "(`dataset`, `row_key`, `patch_before`, `patch_after`, `actor`) "
+                        "VALUES (%s, %s, %s, %s, %s)", history)
         conn.commit()
     except Exception:
         conn.rollback()

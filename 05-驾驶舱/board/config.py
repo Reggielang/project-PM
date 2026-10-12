@@ -55,7 +55,7 @@ DINGTALK_SSO_REDIRECT_URI = os.environ.get("DINGTALK_SSO_REDIRECT_URI", "").stri
 DINGTALK_SSO_APP_KEY = os.environ.get("DINGTALK_SSO_APP_KEY", "").strip()
 DINGTALK_SSO_APP_SECRET = os.environ.get("DINGTALK_SSO_APP_SECRET", "").strip()
 
-# ---- 对外推送（问题闭环周提醒）----
+# ---- 对外推送（问题闭环周提醒、项目未更新月提醒）----
 # 用的是单点登录那个应用：它的通讯录授权范围是全公司（592 个部门 / 1549 人），
 # 而宜搭那个应用只授权了五个研究室。反过来 SSO 应用没有宜搭 API 权限，两者不能互换。
 DINGTALK_AGENT_ID = os.environ.get("DINGTALK_AGENT_ID", "").strip()

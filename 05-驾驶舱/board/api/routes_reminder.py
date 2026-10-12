@@ -1,4 +1,4 @@
-"""PM 内部周提醒推送入口；沿用现有 CLI 的分组、发送与去重。"""
+"""PM 内部提醒推送入口；由独立 CLI 完成分组、发送与去重。"""
 from __future__ import annotations
 
 import subprocess
@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from api.internal_auth import require_internal
 from scripts.push_issue_reminder import week_id
+from scripts.push_project_inactivity import previous_month
 
 
 router = APIRouter()
@@ -39,3 +40,28 @@ def push_reminders(request: Request, response: Response, body: PushRequest):
         raise HTTPException(status_code=500, detail={"output": result.stdout, "error": result.stderr})
     response.headers["Cache-Control"] = "no-store"
     return {"week": week, "committed": body.commit, "output": result.stdout}
+
+
+class MonthlyPushRequest(BaseModel):
+    commit: bool = False
+    month: str | None = Field(default=None, pattern=r"^\d{4}-(?:0[1-9]|1[0-2])$")
+
+
+@router.post("/internal/project-inactivity-reminders", include_in_schema=False)
+def push_project_inactivity(request: Request, response: Response, body: MonthlyPushRequest):
+    require_internal(request)
+    month = body.month or previous_month()
+    command = [sys.executable, "scripts/push_project_inactivity.py", "--month", month]
+    if body.commit:
+        command.append("--commit")
+    try:
+        result = subprocess.run(command, cwd=BOARD_ROOT, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=900, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(status_code=504, detail="Reminder task timed out.") from exc
+    if result.returncode == 75:
+        raise HTTPException(status_code=409, detail="Reminder task is already running.")
+    if result.returncode != 0:
+        raise HTTPException(status_code=500, detail={"output": result.stdout, "error": result.stderr})
+    response.headers["Cache-Control"] = "no-store"
+    return {"month": month, "committed": body.commit, "output": result.stdout}

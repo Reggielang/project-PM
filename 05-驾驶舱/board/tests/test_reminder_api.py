@@ -139,3 +139,38 @@ def test_有发送失败时任务以非零状态退出(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         push._run(args, "2026-W41")
     assert exc.value.code == 1
+
+
+def test_月度提醒接口默认预演且需内部凭证(monkeypatch):
+    commands = []
+
+    def fake_run(command, **kwargs):
+        commands.append((command, kwargs))
+        return subprocess.CompletedProcess(command, 0, "预演结束，一条都没发。", "")
+
+    monkeypatch.setattr(routes_reminder.subprocess, "run", fake_run)
+    client = TestClient(app)
+    assert client.post("/internal/project-inactivity-reminders", json={}).status_code == 403
+    response = client.post("/internal/project-inactivity-reminders",
+                           json={"month": "2026-09"}, headers=_headers())
+    assert response.status_code == 200
+    assert response.json()["committed"] is False
+    assert commands[0][0][-2:] == ["--month", "2026-09"]
+    assert "--commit" not in commands[0][0]
+
+
+def test_月度提醒仅显式commit发送_拒绝无效月份(monkeypatch):
+    commands = []
+
+    def fake_run(command, **_kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, "发送完成", "")
+
+    monkeypatch.setattr(routes_reminder.subprocess, "run", fake_run)
+    client = TestClient(app)
+    assert client.post("/internal/project-inactivity-reminders",
+                       json={"month": "2026-13"}, headers=_headers()).status_code == 422
+    response = client.post("/internal/project-inactivity-reminders",
+                           json={"month": "2026-09", "commit": True}, headers=_headers())
+    assert response.status_code == 200
+    assert commands[0][-1] == "--commit"

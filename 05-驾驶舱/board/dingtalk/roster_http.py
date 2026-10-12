@@ -1,4 +1,4 @@
-"""周提醒通过 PM 内部接口读取已保存的花名册。"""
+"""定时提醒通过 PM 内部接口读取已保存的花名册。"""
 from __future__ import annotations
 
 import json
