@@ -22,6 +22,9 @@
     .person:last-child{border-bottom:0}.person small{display:block;color:#607990}.search-results{max-height:170px;overflow:auto;margin-top:6px;border:1px solid #e3ebf3;border-radius:5px}.search-results:empty{display:none}
     .member-editor{margin-top:16px;padding:16px;border:1px solid #c9dbea;border-radius:7px;background:#f8fbfe}.member-editor h3{margin-top:0}.muted{color:#71879b}.empty{padding:16px;color:#71879b}
     #status{min-height:24px;margin:12px 0 0;color:#a3452a}.divider{border:0;border-top:1px solid #e3ebf3;margin:24px 0}
+    .save-dialog{width:min(420px,calc(100% - 32px));max-width:none;padding:28px;border:0;border-radius:14px;box-shadow:0 22px 64px #173c5e3d;color:#18324f;text-align:center}
+    .save-dialog::backdrop{background:#173c5e80}.save-icon{display:grid;place-items:center;width:52px;height:52px;margin:auto;border-radius:50%;background:#e4f5ed;color:#23845a;font-size:28px;font-weight:700}
+    .save-dialog h2{font-size:20px;margin:14px 0 8px}.save-dialog p{margin:0 0 22px;color:#607990}.save-dialog form{margin:0}.save-dialog button{min-width:120px}
     @media(max-width:800px){.layout{display:block}.sidebar{width:100%;padding:14px}.sub{margin-bottom:10px}.nav{display:inline-block}.grid{grid-template-columns:1fr}main{padding:18px}.options{grid-template-columns:1fr}}
   </style>
 </head>
@@ -56,6 +59,12 @@
       </div><p id="status" role="status" aria-live="polite"></p></section></div>
   </main>
 </div>
+<dialog id="save-role-dialog" class="save-dialog" aria-labelledby="save-role-dialog-title" aria-describedby="save-role-dialog-message">
+  <div class="save-icon" aria-hidden="true">✓</div>
+  <h2 id="save-role-dialog-title">角色权限已保存</h2>
+  <p id="save-role-dialog-message"></p>
+  <form method="dialog"><button class="action" type="submit" autofocus>知道了</button></form>
+</dialog>
 <script>
 (function(){
   'use strict';
@@ -132,14 +141,17 @@
   }
   async function saveRole(){
     if(!selectedRole)return;
-    var role=roleRecord(selectedRole);
+    var roleName=selectedRole,role=roleRecord(roleName);
     el('save-role').disabled=true;status('正在保存角色权限…');
     try{
-      await api('/api/admin/roles/'+encodeURIComponent(selectedRole),{method:'PUT',body:JSON.stringify({
+      await api('/api/admin/roles/'+encodeURIComponent(roleName),{method:'PUT',body:JSON.stringify({
         expectedVersion:role.version,permissions:permissionsForSave(),allowedPages:selectedChecks('page'),
         issueCategories:el('all-issue-categories').checked?null:selectedChecks('issue-category')
       })});
-      await openRole(selectedRole);status('角色权限已保存，全部成员已生效。');
+      await openRole(roleName);
+      var count=roleRecord(roleName).memberCount;
+      el('save-role-dialog-message').textContent='“'+roleName+'”的权限已更新。'+(count?count+' 名成员已生效。':'当前暂无成员，之后加入的成员将使用新权限。');
+      el('save-role-dialog').showModal();
     }catch(error){status(error.message)}finally{el('save-role').disabled=false}
   }
   async function search(){
