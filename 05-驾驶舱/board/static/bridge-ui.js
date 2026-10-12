@@ -319,8 +319,8 @@
       var label = document.createElement('span');
       label.id = 'selRole';
       label.className = 'role-static';
-      label.textContent = BOOT.role || '未授权';
-      label.title = '角色由宜搭「FZ-权限配置表维护」决定';
+      label.textContent = BOOT.configuredRole || BOOT.role || '未授权';
+      label.title = '角色由驾驶舱权限管理配置';
       label.style.cssText = 'display:inline-block;padding:3px 10px;border:1px solid #cddcec;' +
         'border-radius:6px;background:#f2f7fd;color:#28476f;font-weight:600';
       select.parentNode.replaceChild(label, select);

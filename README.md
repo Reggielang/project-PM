@@ -91,11 +91,11 @@ V6 看板的服务端版本：钉钉登录、MySQL 管授权与底单、单容�
 
 ## MySQL 授权与钉钉身份
 
-运行时授权唯一来源是 `board_access_grants`，按钉钉企业 userId 查一人一条记录。会话只保存身份；每次受保护请求重查当前角色、权限位、项目范围及九页集合。无授权返回 403，授权库故障返回 503。只有 Admin 可以进入 `/admin/permissions`；保存和撤权带版本号、事务审计与最后有效 Admin 保护。花名册只用于搜索和展示，不持有授权，也不随刷新删除离册授权。
+运行时授权由 `board_access_grants` 的人员角色归属与 `board_role_policies` 的角色统一策略共同决定。按钉钉企业 userId 查一人一条成员记录；同角色人员使用相同项目范围、操作权限和九页集合。会话只保存身份，每次受保护请求重查角色策略；无授权返回 403，授权库故障返回 503。只有 Admin 可以进入 `/admin/permissions`，按角色查看成员和权限、加入或转移成员；保存与撤权带版本号、事务审计和最后有效 Admin 保护。花名册只用于搜索和展示，不持有授权，也不随刷新删除离册授权。
 
 钉钉免登仍先换取用户级身份，再把 unionId 映射为企业 userId；授权匹配只使用企业 userId，不使用 unionId/openId 作为兜底。看板匹配姓名单独存于授权表，迁移时保留原宜搭 EmployeeField 展示名，避免本人项目过滤变化。科室查询改用 `DINGTALK_SSO_APP_KEY` / `DINGTALK_SSO_APP_SECRET`，不借用宜搭应用凭据。
 
-旧宜搭「FZ-权限配置表维护」仍可供一次性只读导出。多行同人按旧规则合并为角色优先级和权限并集；迁移脚本保存原始实例及 SHA-256，逐人核对角色、权限、范围、姓名和日志资格。迁移命令、验收门槛与回退见 [驾驶舱权限迁移与回退](05-驾驶舱/权限迁移与回退.md)。
+旧宜搭「FZ-权限配置表维护」仅供首次迁移的历史只读导出。角色化迁移把原 4 名仅获准“问题闭环”的项目负责人成员归入“IT部”；IT部初始策略为本人项目、可编辑/导出、仅可进入问题闭环。IT部可读取问题页所需的共享项目详情，但只能写入和导出问题底单。迁移命令、验收门槛与回退见 [驾驶舱权限迁移与回退](05-驾驶舱/权限迁移与回退.md)。
 
 九个页面 key 为 `overview`、`progress`、`cost`、`staff`、`issues`、`risk`、`km`、`data`、`log`。系统日志还要求 Admin/PMO 角色。首屏、`/api/datasets`、关键指标、AI、导入文件与通用写入接口继续叠加原有项目范围和操作权限。
 
@@ -630,7 +630,7 @@ cd 05-驾驶舱 && docker compose --env-file ../.env up -d --build
 `main.py` 里那句 `logging.basicConfig` 是必需的——删掉之后全项目的 `LOGGER.info` 会静默消失，
 不报错、也没有任何提示，AI 调用记录会跟着一起没了。
 
-数据库账号需要建表权限；本次新增独立的 `board_access_grants`，部署时仍执行幂等建表与现有加列迁移。
+数据库账号需要建表权限；成员表 `board_access_grants` 与角色策略表 `board_role_policies` 均由服务启动时幂等建表，角色策略必须在切换前装载。
 权限不足时 `deploy.sh` 的第 4 步会直接报错停下，不会带着半套表继续启动。
 
 ## 接口
@@ -641,7 +641,7 @@ cd 05-驾驶舱 && docker compose --env-file ../.env up -d --build
 | `GET /whoami` | 权限自检页，排查权限问题用 | 同上 |
 | `GET /api/bootstrap` | 当前登录人的角色、权限位、可见范围 | 同上 |
 | `GET /api/datasets` | 底单数据，按页面依赖及项目范围裁剪 | 至少一个业务页面 |
-| `GET /admin/permissions`、`/api/admin/permissions/*` | 逐人管理角色、范围、操作权限与九页 | Admin 角色 |
+| `GET /admin/permissions`、`/api/admin/roles*`、`/api/admin/permissions/*` | 按角色管理统一权限与成员归属 | Admin 角色 |
 | `GET /api/permissions/summary` | 按角色汇总 MySQL 当前授权及页面 | 当前有效授权 |
 | `POST /api/edits` | 行编辑（增量，patch 为空表示撤销） | 编辑/导出 |
 | `POST /api/rows` | 新增一行底单 | 编辑/导出 |

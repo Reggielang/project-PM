@@ -129,6 +129,12 @@ def check_dataset_page(grant: BoardGrant, dataset: str) -> None:
         raise HTTPException(status_code=403, detail="当前人员不能访问该底单。")
 
 
+def check_dataset_write(grant: BoardGrant, dataset: str) -> None:
+    check_dataset_page(grant, dataset)
+    if grant.role == "IT部" and dataset != "issues":
+        raise HTTPException(status_code=403, detail="IT部仅可编辑问题闭环底单。")
+
+
 def board_identity(principal: Principal, grant: BoardGrant) -> BoardIdentity:
     return resolve_board_identity(principal, grant, DEPARTMENTS)
 

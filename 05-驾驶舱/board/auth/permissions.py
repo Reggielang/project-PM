@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""驾驶舱权限：每次按企业 userId 读取 MySQL 中的一条有效授权。"""
+"""驾驶舱权限：每次按企业 userId 读取成员归属与角色策略。"""
 from __future__ import annotations
 
 import json
@@ -37,6 +37,7 @@ ROLE_TO_BOARD_ROLE = {
     "PMO": "项目管理员(PMO)",
     "科室主任": "科室主任",
     "项目负责人": "项目负责人",
+    "IT部": "项目负责人",  # V6 原版看板按此角色计算本人项目
 }
 
 # 一人出现在多行时的取舍顺序，靠前者胜出。
@@ -174,7 +175,7 @@ def grant_from_row(row: dict) -> BoardGrant:
 
 
 class PermissionDirectory:
-    """当前 MySQL 授权，不缓存；管理员保存后下一次请求立即生效。"""
+    """当前 MySQL 角色授权，不缓存；管理员保存后下一次请求立即生效。"""
 
     def __init__(self, conn_factory: Callable | None = None):
         self.conn_factory = conn_factory or engine.get_conn
@@ -185,7 +186,10 @@ class PermissionDirectory:
             try:
                 with conn.cursor() as cur:
                     cur.execute(
-                        "SELECT * FROM `board_access_grants` WHERE `user_id` = %s",
+                        "SELECT g.`user_id`, g.`board_person_name`, g.`role`, "
+                        "p.`permissions`, p.`allowed_pages` FROM `board_access_grants` g "
+                        "JOIN `board_role_policies` p ON p.`role` = g.`role` "
+                        "WHERE g.`user_id` = %s",
                         (user_id,),
                     )
                     row = cur.fetchone()
@@ -200,7 +204,11 @@ class PermissionDirectory:
             conn = self.conn_factory()
             try:
                 with conn.cursor() as cur:
-                    cur.execute("SELECT * FROM `board_access_grants`")
+                    cur.execute(
+                        "SELECT g.`user_id`, g.`board_person_name`, g.`role`, "
+                        "p.`permissions`, p.`allowed_pages` FROM `board_access_grants` g "
+                        "JOIN `board_role_policies` p ON p.`role` = g.`role`"
+                    )
                     rows = cur.fetchall()
             finally:
                 conn.close()

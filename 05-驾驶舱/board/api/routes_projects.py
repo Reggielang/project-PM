@@ -21,7 +21,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from api.deps import board_identity, check_dataset_page, require_permission
+from api.deps import board_identity, check_dataset_page, check_dataset_write, require_permission
 from api.routes_state import refresh_project_spend
 from auth.permissions import PERM_EDIT_EXPORT
 from data import projects as project_rules
@@ -91,6 +91,7 @@ def _code_param(code: str) -> str:
 def create_project(request: Request, body: NewProject):
     """新建一个项目。代码撞车回 409，落不进可见范围回 422。"""
     principal, grant, identity, rows = _context(request)
+    check_dataset_write(grant, DATASET)
     try:
         row = project_rules.clean_new_project(body.payload)
     except project_rules.ProjectInputError as exc:
