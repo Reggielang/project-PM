@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 
 import config
 from api import routes_ai, routes_auth, routes_board, routes_km, routes_km_attachments, routes_km_extra, routes_permissions, routes_projects, routes_reminder, routes_roster, routes_state
+from auth.permissions import ROLE_TO_BOARD_ROLE
 from db import engine
 from db.engine import DatabaseNotConfigured
 
@@ -83,8 +84,16 @@ def readyz():
         try:
             with engine.get_conn() as conn:
                 with conn.cursor() as cur:
-                    cur.execute("SELECT 1 FROM `board_access_grants` LIMIT 1")
-                    if cur.fetchone() is None:
+                    cur.execute("SELECT COUNT(*) AS n FROM `board_role_policies`")
+                    if cur.fetchone()["n"] != len(ROLE_TO_BOARD_ROLE):
+                        raise HTTPException(status_code=503, detail="Authorization data is not ready.")
+                    cur.execute(
+                        "SELECT COUNT(*) AS total, COUNT(p.`role`) AS configured "
+                        "FROM `board_access_grants` g LEFT JOIN `board_role_policies` p "
+                        "ON p.`role` = g.`role`"
+                    )
+                    counts = cur.fetchone()
+                    if counts["total"] == 0 or counts["total"] != counts["configured"]:
                         raise HTTPException(status_code=503, detail="Authorization data is not ready.")
         except HTTPException:
             raise

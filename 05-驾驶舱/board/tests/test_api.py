@@ -86,7 +86,11 @@ def test_health_and_ready_need_no_login(client, monkeypatch):
 
     monkeypatch.setattr(config, "DINGTALK_SSO_APP_SECRET", "s")
     conn = MagicMock()
-    conn.__enter__.return_value.cursor.return_value.__enter__.return_value.fetchone.return_value = {"1": 1}
+    cursor = conn.__enter__.return_value.cursor.return_value.__enter__.return_value
+    cursor.fetchone.side_effect = [
+        {"n": len(main.ROLE_TO_BOARD_ROLE)},
+        {"total": 1, "configured": 1},
+    ]
     monkeypatch.setattr(main.engine, "get_conn", lambda: conn)
     assert client.get("/healthz").json() == {"status": "ok"}
     assert client.get("/readyz").json() == {"status": "ready"}

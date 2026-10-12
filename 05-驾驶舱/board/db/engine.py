@@ -186,6 +186,18 @@ SCHEMA_STATEMENTS = (
       PRIMARY KEY (`user_id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='驾驶舱逐人有效授权，与花名册快照独立'
     """,
+    """
+    CREATE TABLE IF NOT EXISTS `board_role_policies` (
+      `role` VARCHAR(32) NOT NULL,
+      `permissions` JSON NOT NULL,
+      `allowed_pages` JSON NOT NULL,
+      `version` INT NOT NULL DEFAULT 1,
+      `updated_by` VARCHAR(191) NULL,
+      `updated_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+        ON UPDATE CURRENT_TIMESTAMP(6),
+      PRIMARY KEY (`role`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='驾驶舱角色统一权限策略'
+    """,
 )
 
 

@@ -14,7 +14,7 @@ from auth.permissions import PermissionDirectory, PermissionSourceError
 
 
 @pytest.mark.skipif(not os.environ.get("PM_ACCESS_TEST_PORT"), reason="未配置隔离 MySQL")
-def test_授权表幂等建表且花名册刷新不删除授权(monkeypatch):
+def test_角色表幂等建表且花名册刷新不删除成员和策略(monkeypatch):
     def connect():
         return pymysql.connect(
             host=os.environ.get("PM_ACCESS_TEST_HOST", "127.0.0.1"),
@@ -35,6 +35,12 @@ def test_授权表幂等建表且花名册刷新不删除授权(monkeypatch):
     try:
         with conn.cursor() as cur:
             cur.execute("DELETE FROM `board_access_grants` WHERE `user_id` = %s", ("access-test-u1",))
+            cur.execute("DELETE FROM `board_role_policies` WHERE `role` = 'Admin'")
+            cur.execute(
+                "INSERT INTO `board_role_policies` (`role`, `permissions`, `allowed_pages`) "
+                "VALUES ('Admin', %s, %s)",
+                (json.dumps(["查看全部项目"], ensure_ascii=False), json.dumps(["overview"])),
+            )
             cur.execute(
                 "INSERT INTO `board_access_grants` "
                 "(`user_id`, `board_person_name`, `role`, `permissions`, `allowed_pages`, `updated_by`) "
@@ -58,6 +64,8 @@ def test_授权表幂等建表且花名册刷新不删除授权(monkeypatch):
             assert grant["board_person_name"] == "张三1"
             assert grant["role"] == "Admin"
             assert grant["version"] == 1
+            cur.execute("SELECT `role` FROM `board_role_policies` WHERE `role` = 'Admin'")
+            assert cur.fetchone()["role"] == "Admin"
             cur.execute("SELECT `user_id` FROM `board_roster_members`")
             assert [row["user_id"] for row in cur.fetchall()] == ["access-test-u2"]
     finally:
@@ -65,7 +73,7 @@ def test_授权表幂等建表且花名册刷新不删除授权(monkeypatch):
 
 
 @pytest.mark.skipif(not os.environ.get("PM_ACCESS_TEST_PORT"), reason="未配置隔离 MySQL")
-def test_授权读取不缓存且只按企业账号匹配():
+def test_角色授权读取不缓存且忽略旧逐人权限(monkeypatch):
     def connect():
         return pymysql.connect(
             host=os.environ.get("PM_ACCESS_TEST_HOST", "127.0.0.1"),
@@ -75,17 +83,23 @@ def test_授权读取不缓存且只按企业账号匹配():
             cursorclass=DictCursor, autocommit=False,
         )
 
+    monkeypatch.setattr(engine, "get_conn", connect)
+    engine.ensure_schema()
     conn = connect()
     try:
         with conn.cursor() as cur:
             cur.execute("DELETE FROM `board_access_grants` WHERE `user_id` IN (%s, %s)",
                         ("access-test-enterprise", "access-test-union"))
+            cur.execute("DELETE FROM `board_role_policies` WHERE `role` = '项目负责人'")
+            cur.execute("INSERT INTO `board_role_policies` (`role`, `permissions`, `allowed_pages`) "
+                        "VALUES ('项目负责人', %s, %s)",
+                        (json.dumps(["查看本人项目"], ensure_ascii=False), json.dumps(["progress"])))
             cur.execute(
                 "INSERT INTO `board_access_grants` "
                 "(`user_id`, `board_person_name`, `role`, `permissions`, `allowed_pages`) "
                 "VALUES (%s, %s, %s, %s, %s)",
                 ("access-test-enterprise", "张三1", "项目负责人",
-                 json.dumps(["查看本人项目"]), json.dumps(["progress"])),
+                 json.dumps(["查看全部项目"]), json.dumps(["overview"])),
             )
         conn.commit()
     finally:
@@ -98,13 +112,21 @@ def test_授权读取不缓存且只按企业账号匹配():
     conn = connect()
     try:
         with conn.cursor() as cur:
-            cur.execute("UPDATE `board_access_grants` SET `allowed_pages` = %s "
-                        "WHERE `user_id` = %s",
-                        (json.dumps(["issues"]), "access-test-enterprise"))
+            cur.execute("UPDATE `board_role_policies` SET `allowed_pages` = %s "
+                        "WHERE `role` = '项目负责人'", (json.dumps(["issues"]),))
         conn.commit()
     finally:
         conn.close()
     assert directory.grant_for("access-test-enterprise").effective_pages == ("issues",)
+
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM `board_role_policies` WHERE `role` = '项目负责人'")
+        conn.commit()
+    finally:
+        conn.close()
+    assert directory.grant_for("access-test-enterprise") is None
 
     broken = PermissionDirectory(conn_factory=lambda: (_ for _ in ()).throw(RuntimeError("down")))
     with pytest.raises(PermissionSourceError):

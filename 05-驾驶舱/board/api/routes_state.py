@@ -17,7 +17,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from api.deps import (board_identity, check_dataset_page, check_page, require_grant,
+from api.deps import (board_identity, check_dataset_page, check_dataset_write, check_page, require_grant,
                       require_permission)
 from auth.page_access import DIRECTIVE_PAGES, datasets_for_pages
 from auth.permissions import (
@@ -222,7 +222,7 @@ def save_edits(request: Request, body: RowEditBatch):
     scope = _writable(principal, grant)
     for change in body.changes:
         _check_dataset(change.dataset, editable_only=True)
-        check_dataset_page(grant, change.dataset)
+        check_dataset_write(grant, change.dataset)
         _check_row_visible(change.dataset, change.row_key, scope)
         _check_fields(change.dataset, change.patch, with_locked=grant.can_edit_priority)
         if change.patch and "code" in change.patch:
@@ -279,7 +279,7 @@ def create_row(request: Request, body: NewRow):
     """新增一行底单（V6 的新增问题、批示转问题）。"""
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _check_dataset(body.dataset, editable_only=True)
-    check_dataset_page(grant, body.dataset)
+    check_dataset_write(grant, body.dataset)
     _check_fields(body.dataset, body.payload, creating=True,
                   with_locked=grant.can_edit_priority)
     # 新增行还没有 row_key 可校验，能卡的是它挂在哪个项目上。
@@ -326,7 +326,7 @@ def delete_row(request: Request, dataset: str, row_key: str, version: int | None
     """标记删除一行。误增的一条问题原本永远去不掉，只能靠改描述遮盖。"""
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _check_dataset(dataset, editable_only=True)
-    check_dataset_page(grant, dataset)
+    check_dataset_write(grant, dataset)
     if dataset not in DELETABLE_DATASETS:
         raise HTTPException(
             status_code=422,
@@ -638,7 +638,12 @@ def archive_export(request: Request, body: FileArchive):
     """导出留档：内容由浏览器送来，服务端存原文并另存 xlsx。"""
     permission = PERM_EXPORT_MONTHLY if body.category == "report" else PERM_EDIT_EXPORT
     principal, grant = require_permission(request, permission)
-    check_page(grant, None if body.category == "report" else "data")
+    if grant.role == "IT部":
+        if body.category != "dataset" or body.dataset != "issues":
+            raise HTTPException(status_code=403, detail="IT部仅可导出问题闭环底单。")
+        check_page(grant, "issues")
+    else:
+        check_page(grant, None if body.category == "report" else "data")
     if body.dataset:
         check_dataset_page(grant, body.dataset)
     try:

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Admin 专用的逐人授权接口。"""
+"""Admin 专用的角色策略与成员接口。"""
 from __future__ import annotations
 
 import logging
@@ -21,13 +21,19 @@ PERMISSIONS_PAGE = Path(__file__).resolve().parent.parent / "static" / "permissi
 
 
 class GrantSave(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     expected_version: int = Field(alias="expectedVersion", ge=0)
     role: str
+    board_person_name: str = Field(alias="boardPersonName", min_length=1, max_length=191)
+
+
+class RoleSave(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    expected_version: int = Field(alias="expectedVersion", ge=1)
     permissions: list[str]
     allowed_pages: list[str] = Field(alias="allowedPages")
-    board_person_name: str = Field(alias="boardPersonName", min_length=1, max_length=191)
 
 
 def _admin(request: Request):
@@ -59,6 +65,46 @@ def permission_meta(request: Request):
     }
 
 
+@router.get("/api/admin/roles")
+def permission_roles(request: Request):
+    _admin(request)
+    try:
+        return {"roles": access.list_roles()}
+    except Exception as exc:
+        _store_error(exc)
+
+
+@router.get("/api/admin/roles/{role}/members")
+def permission_role_members(request: Request, role: str):
+    _admin(request)
+    try:
+        return {"members": access.list_members(role)}
+    except access.GrantInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        _store_error(exc)
+
+
+@router.put("/api/admin/roles/{role}")
+def permission_role_save(request: Request, role: str, body: RoleSave):
+    actor = _admin(request)
+    try:
+        result = access.change_role_policy(
+            actor.user_id, role, body.expected_version,
+            permissions=body.permissions, allowed_pages=body.allowed_pages,
+            actor_name=actor.display_name, ip=client_ip(request),
+        )
+    except access.GrantInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (access.GrantConflict, access.LastAdminError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except Exception as exc:
+        _store_error(exc)
+    return {"role": result}
+
+
 @router.get("/api/admin/permissions")
 def permission_people(request: Request, q: str = Query("", max_length=191)):
     _admin(request)
@@ -86,8 +132,7 @@ def permission_save(request: Request, user_id: str, body: GrantSave):
     try:
         result = access.change_grant(
             actor.user_id, user_id, body.expected_version,
-            role=body.role, permissions=body.permissions,
-            allowed_pages=body.allowed_pages, board_person_name=body.board_person_name,
+            role=body.role, board_person_name=body.board_person_name,
             actor_name=actor.display_name, ip=client_ip(request),
         )
     except access.GrantInputError as exc:

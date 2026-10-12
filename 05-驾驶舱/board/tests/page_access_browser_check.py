@@ -19,17 +19,17 @@ def main():
         database="pm_access_test", autocommit=False,
     )
     with conn.cursor() as cur:
-        cur.execute("SELECT `user_id`, `allowed_pages` FROM `board_access_grants` "
-                    "WHERE `user_id` IN ('admin-a', 'pmo')")
-        old_pages = {uid: pages for uid, pages in cur.fetchall()}
-        assert set(old_pages) == {"admin-a", "pmo"}
+        cur.execute("SELECT `role`, `allowed_pages` FROM `board_role_policies` "
+                    "WHERE `role` IN ('Admin', 'PMO', '项目负责人')")
+        old_pages = {role: pages for role, pages in cur.fetchall()}
+        assert set(old_pages) == {"Admin", "PMO", "项目负责人"}
         cur.execute("SELECT 1 FROM `board_access_grants` WHERE `user_id` = 'browser-ordinary'")
         assert cur.fetchone() is None
         cur.execute("INSERT INTO `board_access_grants` "
                     "(`user_id`, `board_person_name`, `role`, `permissions`, "
                     "`allowed_pages`, `updated_by`) VALUES (%s, %s, %s, %s, %s, %s)",
                     ("browser-ordinary", "Browser Ordinary", "项目负责人",
-                     '["查看全部项目"]', '["log"]', "browser-test"))
+                     '["查看本人项目"]', '["log"]', "browser-test"))
         cur.execute("SELECT `payload` FROM `board_dataset_rows` "
                     "WHERE `dataset` = 'meta' AND `row_key` = 'meta'")
         old_meta_row = cur.fetchone()
@@ -47,10 +47,10 @@ def main():
                     (json.dumps(meta, ensure_ascii=False),))
     conn.commit()
 
-    def set_pages(user_id, pages):
+    def set_pages(role, pages):
         with conn.cursor() as cur:
-            cur.execute("UPDATE `board_access_grants` SET `allowed_pages` = %s "
-                        "WHERE `user_id` = %s", (json.dumps(pages), user_id))
+            cur.execute("UPDATE `board_role_policies` SET `allowed_pages` = %s "
+                        "WHERE `role` = %s", (json.dumps(pages), role))
         conn.commit()
 
     try:
@@ -58,7 +58,7 @@ def main():
             browser = playwright.chromium.launch(channel="msedge", headless=True)
             try:
                 for key in PAGE_ORDER:
-                    set_pages("admin-a", [key])
+                    set_pages("Admin", [key])
                     context = browser.new_context()
                     context.add_cookies([cookie("admin-a")])
                     page = context.new_page()
@@ -77,13 +77,13 @@ def main():
                     assert not errors, (key, errors)
                     context.close()
 
-                set_pages("admin-a", ["overview", "cost"])
+                set_pages("Admin", ["overview", "cost"])
                 context = browser.new_context()
                 context.add_cookies([cookie("admin-a")])
                 response = context.request.put(BASE + "/api/user-state",
                                                data={"state": {"page": "cost"}})
                 assert response.status == 200, response.text()
-                set_pages("admin-a", ["overview"])
+                set_pages("Admin", ["overview"])
                 page = context.new_page()
                 errors = []
                 page.on("pageerror", lambda exc: errors.append(str(exc)))
@@ -92,7 +92,8 @@ def main():
                 assert not errors, errors
                 context.close()
 
-                set_pages("pmo", ["log"])
+                set_pages("PMO", ["log"])
+                set_pages("项目负责人", ["log"])
                 context = browser.new_context()
                 context.add_cookies([cookie("pmo")])
                 page = context.new_page()

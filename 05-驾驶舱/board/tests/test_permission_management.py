@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""隔离 MySQL 中验证逐人授权、并发与审计。"""
+"""隔离 MySQL 中验证角色统一授权、成员操作、并发和审计。"""
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -31,13 +31,26 @@ def _cookie(user_id):
     return encode_session(Principal(user_id, user_id), secret=TEST_SECRET, max_age=3600)
 
 
-def _seed(cur, user_id, name, role, permissions, pages=None):
+def _client(user_id):
+    client = TestClient(app)
+    client.cookies.set(SESSION_COOKIE_NAME, _cookie(user_id))
+    return client
+
+
+def _seed_policy(cur, role, permissions, pages):
+    cur.execute(
+        "INSERT INTO `board_role_policies` (`role`, `permissions`, `allowed_pages`) VALUES (%s, %s, %s)",
+        (role, json.dumps(permissions, ensure_ascii=False), json.dumps(pages, ensure_ascii=False)),
+    )
+
+
+def _seed_member(cur, user_id, name, role, permissions, pages):
     cur.execute(
         "INSERT INTO `board_access_grants` "
         "(`user_id`, `board_person_name`, `role`, `permissions`, `allowed_pages`) "
         "VALUES (%s, %s, %s, %s, %s)",
         (user_id, name, role, json.dumps(permissions, ensure_ascii=False),
-         json.dumps(pages or [], ensure_ascii=False)),
+         json.dumps(pages, ensure_ascii=False)),
     )
 
 
@@ -53,97 +66,120 @@ def access_db(monkeypatch):
         with conn.cursor() as cur:
             cur.execute("DELETE FROM `board_action_log`")
             cur.execute("DELETE FROM `board_access_grants`")
+            cur.execute("DELETE FROM `board_role_policies`")
             cur.execute("DELETE FROM `board_roster_members`")
             for uid, name in (("admin-a", "管理员甲"), ("admin-b", "管理员乙"),
-                              ("pmo", "项目管理员"), ("same-1", "同名"), ("same-2", "同名")):
+                              ("pmo", "项目管理员"), ("same-1", "同名"), ("same-2", "同名"),
+                              ("extra", "新同事")):
                 cur.execute(
                     "INSERT INTO `board_roster_members` "
                     "(`user_id`, `display_name`, `department_id`, `department_name`, "
                     "`inside_institute`, `snapshot_at`) VALUES (%s, %s, 1, '研究所', 1, NOW(6))",
                     (uid, name),
                 )
-            _seed(cur, "admin-a", "管理员甲", "Admin", ["查看全部项目"])
-            _seed(cur, "admin-b", "管理员乙", "Admin", ["查看全部项目"])
-            _seed(cur, "pmo", "项目管理员", "PMO", ["查看全部项目"])
+            _seed_policy(cur, "Admin", ["查看全部项目"], ["overview", "log"])
+            _seed_policy(cur, "PMO", ["查看全部项目"], ["overview", "log"])
+            _seed_policy(cur, "项目负责人", ["查看本人项目"], ["overview", "progress"])
+            _seed_policy(cur, "IT部", ["查看本人项目", "编辑/导出"], ["issues"])
+            for uid, name in (("admin-a", "管理员甲"), ("admin-b", "管理员乙")):
+                _seed_member(cur, uid, name, "Admin", ["查看全部项目"], ["overview", "log"])
+            _seed_member(cur, "pmo", "项目管理员", "PMO", ["查看全部项目"], ["overview", "log"])
+            for uid in ("same-1", "same-2"):
+                _seed_member(cur, uid, "同名", "项目负责人", ["查看本人项目"], ["overview", "progress"])
         conn.commit()
     finally:
         conn.close()
     return _connect
 
 
-def test_管理接口仅Admin且同名账号独立(access_db):
-    admin = TestClient(app)
-    admin.cookies.set(SESSION_COOKIE_NAME, _cookie("admin-a"))
-    pmo = TestClient(app)
-    pmo.cookies.set(SESSION_COOKIE_NAME, _cookie("pmo"))
-    ordinary = TestClient(app)
-    ordinary.cookies.set(SESSION_COOKIE_NAME, _cookie("same-2"))
+def test_只有Admin可按角色查看成员与权限(access_db):
+    admin = _client("admin-a")
+    pmo = _client("pmo")
     assert admin.get("/admin/permissions").status_code == 200
-    assert "权限管理" in admin.get("/admin/permissions").text
+    assert "角色权限管理" in admin.get("/admin/permissions").text
     assert pmo.get("/admin/permissions").status_code == 403
-    assert pmo.get("/api/admin/permissions?q=同名").status_code == 403
-    assert ordinary.get("/api/admin/permissions?q=同名").status_code == 403
-    assert pmo.put("/api/admin/permissions/same-1", json={
-        "expectedVersion": 0, "role": "项目负责人", "permissions": ["查看本人项目"],
-        "allowedPages": ["progress"], "boardPersonName": "同名",
-    }).status_code == 403
-    found = admin.get("/api/admin/permissions?q=同名").json()["people"]
-    assert {item["userId"] for item in found} == {"same-1", "same-2"}
+    assert pmo.get("/api/admin/roles").status_code == 403
+    assert pmo.get("/api/admin/roles/项目负责人/members").status_code == 403
+    roles = admin.get("/api/admin/roles").json()["roles"]
+    owner = next(item for item in roles if item["role"] == "项目负责人")
+    assert owner["memberCount"] == 2
+    members = admin.get("/api/admin/roles/项目负责人/members").json()["members"]
+    assert {person["userId"] for person in members} == {"same-1", "same-2"}
+    assert admin.get("/api/admin/permissions?q=同名").status_code == 200
+
+
+def test_角色策略修改立即影响全部成员且拒绝逐人权限字段(access_db):
+    admin = _client("admin-a")
+    before = PermissionDirectory(conn_factory=access_db)
+    assert before.grant_for("same-1").effective_pages == ("overview", "progress")
+    result = admin.put("/api/admin/roles/项目负责人", json={
+        "expectedVersion": 1, "permissions": ["查看本人项目", "编辑/导出"],
+        "allowedPages": ["issues"],
+    })
+    assert result.status_code == 200, result.text
+    for uid in ("same-1", "same-2"):
+        grant = before.grant_for(uid)
+        assert grant.effective_pages == ("issues",)
+        assert grant.can_edit
+    assert admin.put("/api/admin/roles/项目负责人", json={
+        "expectedVersion": 1, "permissions": ["查看本人项目"],
+        "allowedPages": ["progress"],
+    }).status_code == 409
+    assert admin.put("/api/admin/roles/项目负责人", json={
+        "expectedVersion": 2, "permissions": ["未知权限"], "allowedPages": ["issues"],
+    }).status_code == 422
     assert admin.put("/api/admin/permissions/same-1", json={
-        "expectedVersion": 0, "role": "项目负责人", "permissions": ["查看本人项目"],
-        "allowedPages": ["progress"], "boardPersonName": "同名1",
+        "expectedVersion": 1, "role": "IT部", "boardPersonName": "同名",
+        "allowedPages": ["overview"],
+    }).status_code == 422
+
+
+def test_人员加入转移撤权并保留同名账号独立(access_db):
+    admin = _client("admin-a")
+    assert admin.put("/api/admin/permissions/extra", json={
+        "expectedVersion": 0, "role": "IT部", "boardPersonName": "新同事",
     }).status_code == 200
-    assert admin.get("/api/admin/permissions/same-1").json()["grant"]["allowedPages"] == ["progress"]
-    assert admin.get("/api/admin/permissions/same-2").json()["grant"] is None
-    assert admin.put("/api/admin/permissions/same-2", json={
-        "expectedVersion": 0, "role": "项目负责人", "permissions": ["未知权限"],
-        "allowedPages": ["progress"], "boardPersonName": "同名",
-    }).status_code == 422
-    assert admin.put("/api/admin/permissions/same-2", json={
-        "expectedVersion": 0, "role": "项目负责人", "permissions": ["查看本人项目"],
-        "allowedPages": ["unknown"], "boardPersonName": "同名",
-    }).status_code == 422
-    assert admin.put("/api/admin/permissions/same-2", json={
-        "expectedVersion": 0, "role": "外部顾问", "permissions": ["查看本人项目"],
-        "allowedPages": ["progress"], "boardPersonName": "同名",
-    }).status_code == 422
-    assert admin.get("/api/admin/permissions/same-2").json()["grant"] is None
-
-    conn = access_db()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM `board_roster_members` WHERE `user_id` = 'same-1'")
-        conn.commit()
-    finally:
-        conn.close()
-    orphan = admin.get("/api/admin/permissions/same-1").json()
-    assert orphan["inRoster"] is False
-    assert orphan["grant"]["boardPersonName"] == "同名1"
+    directory = PermissionDirectory(conn_factory=access_db)
+    assert directory.grant_for("extra").effective_pages == ("issues",)
+    assert directory.grant_for("extra").can_edit
+    assert admin.put("/api/admin/permissions/same-1", json={
+        "expectedVersion": 1, "role": "IT部", "boardPersonName": "同名1",
+    }).status_code == 200
+    assert directory.grant_for("same-1").role == "IT部"
+    assert directory.grant_for("same-2").role == "项目负责人"
+    members = admin.get("/api/admin/roles/IT部/members").json()["members"]
+    assert {person["userId"] for person in members} == {"extra", "same-1"}
+    assert admin.delete("/api/admin/permissions/same-1?expectedVersion=2").status_code == 200
+    assert directory.grant_for("same-1") is None
+    assert admin.delete("/api/admin/permissions/same-1?expectedVersion=2").status_code == 409
 
 
-def test_版本冲突和最后Admin保护(access_db):
-    admin = TestClient(app)
-    admin.cookies.set(SESSION_COOKIE_NAME, _cookie("admin-a"))
-    body = {"expectedVersion": 0, "role": "项目负责人",
-            "permissions": ["查看本人项目"], "allowedPages": ["issues"],
-            "boardPersonName": "同名"}
-    assert admin.put("/api/admin/permissions/same-1", json=body).status_code == 200
-    assert admin.put("/api/admin/permissions/same-1", json=body).status_code == 409
+def test_IT部只能写问题底单并可导出问题(access_db):
+    access.change_grant("admin-a", "same-1", 1, role="IT部", board_person_name="同名")
+    it = _client("same-1")
+    assert it.post("/api/rows", json={"dataset": "risks", "payload": {"code": "P1"}}).status_code == 403
+    assert it.post("/api/projects", json={"payload": {"code": "P1"}}).status_code == 403
+    assert it.post("/api/files", json={
+        "category": "dataset", "dataset": "risks", "filename": "risks.csv", "content": "a,b",
+    }).status_code == 403
+    result = it.post("/api/files", json={
+        "category": "dataset", "dataset": "issues", "filename": "issues.csv", "content": "a,b\n1,2",
+    })
+    assert result.status_code == 200, result.text
+    assert result.json()["fileId"] > 0
+
+
+def test_最后Admin与过期版本保护(access_db):
+    admin = _client("admin-a")
     assert admin.delete("/api/admin/permissions/admin-b?expectedVersion=1").status_code == 200
     assert admin.delete("/api/admin/permissions/admin-a?expectedVersion=1").status_code == 409
     assert admin.put("/api/admin/permissions/admin-a", json={
-        "expectedVersion": 1, "role": "Admin", "permissions": [],
-        "allowedPages": [], "boardPersonName": "管理员甲",
+        "expectedVersion": 1, "role": "IT部", "boardPersonName": "管理员甲",
     }).status_code == 409
-    conn = access_db()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) AS n FROM `board_action_log` WHERE `action` LIKE '权限%' ")
-            assert cur.fetchone()["n"] == 2
-            cur.execute("SELECT `role` FROM `board_access_grants` WHERE `user_id` = 'admin-a'")
-            assert cur.fetchone()["role"] == "Admin"
-    finally:
-        conn.close()
+    assert admin.put("/api/admin/roles/Admin", json={
+        "expectedVersion": 1, "permissions": [], "allowedPages": [],
+    }).status_code == 409
+    assert admin.get("/api/admin/permissions/admin-a").json()["grant"]["role"] == "Admin"
 
 
 def test_两个Admin并发互撤不会一起成功(access_db):
@@ -155,37 +191,26 @@ def test_两个Admin并发互撤不会一起成功(access_db):
             return "denied"
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(revoke, "admin-a", "admin-b")
-        second = pool.submit(revoke, "admin-b", "admin-a")
-    assert sorted((first.result(), second.result())) == ["denied", "ok"]
-    conn = access_db()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) AS n FROM `board_access_grants` WHERE `role` = 'Admin'")
-            assert cur.fetchone()["n"] == 1
-    finally:
-        conn.close()
+        results = [pool.submit(revoke, "admin-a", "admin-b"),
+                   pool.submit(revoke, "admin-b", "admin-a")]
+    assert sorted(result.result() for result in results) == ["denied", "ok"]
 
 
-def test_同一授权并发保存只接受一个版本(access_db):
+def test_同角色策略并发保存只接受一个版本(access_db):
     def save(page):
         try:
-            access.change_grant(
-                "admin-a", "same-1", 0, role="项目负责人",
-                permissions=["查看本人项目"], allowed_pages=[page],
-                board_person_name="同名",
-            )
+            access.change_role_policy("admin-a", "项目负责人", 1,
+                                      permissions=["查看本人项目"], allowed_pages=[page])
             return "ok"
         except access.GrantConflict:
             return "conflict"
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(save, "issues")
-        second = pool.submit(save, "progress")
-    assert sorted((first.result(), second.result())) == ["conflict", "ok"]
+        results = [pool.submit(save, "issues"), pool.submit(save, "progress")]
+    assert sorted(result.result() for result in results) == ["conflict", "ok"]
 
 
-def test_审计插入失败时授权回滚(access_db, monkeypatch):
+def test_审计失败使角色策略与成员副本一起回滚(access_db, monkeypatch):
     real_connect = access_db
 
     class FailingCursor:
@@ -228,17 +253,17 @@ def test_审计插入失败时授权回滚(access_db, monkeypatch):
 
     monkeypatch.setattr(access.engine, "get_conn", FailingConnection)
     with pytest.raises(RuntimeError, match="audit failed"):
-        access.change_grant(
-            "admin-a", "same-1", 0, role="项目负责人",
-            permissions=["查看本人项目"], allowed_pages=["issues"],
-            board_person_name="同名",
-        )
+        access.change_role_policy("admin-a", "项目负责人", 1,
+                                  permissions=["查看本人项目"], allowed_pages=["issues"])
     conn = real_connect()
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT * FROM `board_access_grants` WHERE `user_id` = 'same-1'")
-            assert cur.fetchone() is None
-            cur.execute("SELECT COUNT(*) AS n FROM `board_action_log` WHERE `action` = '权限保存'")
-            assert cur.fetchone()["n"] == 0
+            cur.execute("SELECT `version`, `allowed_pages` FROM `board_role_policies` "
+                        "WHERE `role` = '项目负责人'")
+            row = cur.fetchone()
+            assert row["version"] == 1
+            assert json.loads(row["allowed_pages"]) == ["overview", "progress"]
+            cur.execute("SELECT `allowed_pages` FROM `board_access_grants` WHERE `user_id` = 'same-1'")
+            assert json.loads(cur.fetchone()["allowed_pages"]) == ["overview", "progress"]
     finally:
         conn.close()

@@ -2,7 +2,7 @@ schema: spec-driven
 
 context: |
   项目：药物研究院「项目管理驾驶舱」。V6 单机版看板的服务端化改造——
-  钉钉登录、宜搭管权限、MySQL 管底单、单容器部署。
+  钉钉登录、MySQL 角色策略与成员归属管权限、MySQL 管底单、单容器部署。
 
   技术栈：FastAPI + MySQL + 原生 JS 桥接层（不改看板页面源码，外挂接管其本地持久化）+
   Docker 单容器。测试：pytest（服务端）+ node 跑 tests/bridge.test.js（桥接层）。
