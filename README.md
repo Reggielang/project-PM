@@ -464,7 +464,7 @@ resp: text/event-stream，事件 delta / error / done
 | `board_files` | 导入 / 导出原文、覆盖前快照 | 导入、导出、`restore_snapshot.py` |
 | `board_shared_state` | 批示、AI 结论缓存这类全体共用的小块状态 | 批示、AI 分析 |
 | `board_ai_call_log` | 每次模型调用的台账：谁、哪页、耗时、token、两条 prompt 与回答全文 | `/api/ai/analyze`、`/api/ai/chat` |
-| `board_push_log` | 周提醒推送台账：哪周、哪种消息（`kind`）、发给谁、哪些问题、成败与错误 | `scripts/push_issue_reminder.py` |
+| `board_push_log` | 推送台账：周次或月份、消息类型（`kind`）、收件人、涉及行、成败与错误 | `scripts/push_issue_reminder.py`、`scripts/push_project_inactivity.py` |
 | `board_km_*`（14 张） | 关键指标各专项台账，按 `project_code` 索引 | `/api/km/*`；删项目时连带软删 |
 
 ### 各表结构
@@ -816,6 +816,22 @@ Postman 测试时，直接设置请求头 `X-API-Key: <PM_API_KEY>`；不需要�
 ```
 
 日志写到 `hy` 用户可写的家目录。原有 `/var/log/board_push.log` 对该用户不可写；仓库改动不会自动修改服务器的 crontab。
+
+## 项目月度未更新提醒
+
+每月 1 日检查上一个自然月。逐项目判断：项目总览、进度计划、年度目标、关键节点、问题、风险、偏离分析及关键指标专项台账在整月没有写入记录时，列入提醒；整表导入算写入，财务底单和系统自动重算不算。按项目负责人汇总，一人一条钉钉工作通知。同名多人或花名册找不到时，汇总代为跟进；未填负责人的项目只列在预演输出。成功发送按月份与收件人去重，失败可以重跑补发。使用现有 `board_row_history` 和 `board_push_log`，不改表结构。
+
+```bash
+cd 05-驾驶舱/board
+python scripts/push_project_inactivity.py --month 2026-09 --show-text  # 预演，不发送
+python scripts/push_project_inactivity.py --commit                      # 发送上月提醒
+```
+
+内部接口 `POST /internal/project-inactivity-reminders` 沿用 `X-API-Key`；`{}` 默认预演，`{"commit":true}` 发送上月提醒，`{"month":"2026-09"}` 可指定月份。服务器 `hy` 用户的 crontab 增加以下行，在每月 1 日 09:00 触发；部署仓库代码不会自动安装这条 cron：
+
+```cron
+0 9 1 * * ( /usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 930 --config - -H 'Content-Type: application/json' --data '{"commit":true}' http://127.0.0.1:8000/internal/project-inactivity-reminders ) >> "$HOME/board_project_inactivity.log" 2>&1
+```
 
 ### 配置与依赖
 

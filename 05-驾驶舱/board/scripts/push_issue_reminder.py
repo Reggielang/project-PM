@@ -53,7 +53,7 @@ PRIO_RANK = {"高": 0, "中": 1, "低": 2}
 
 
 class PushBusy(RuntimeError):
-    """同一周的推送正在执行。"""
+    """同一周期的推送正在执行。"""
 
 
 @contextmanager
@@ -66,7 +66,7 @@ def push_lock(week: str):
             cur.execute("SELECT GET_LOCK(%s, 0) AS `ok`", (lock_name,))
             acquired = cur.fetchone()["ok"] == 1
         if not acquired:
-            raise PushBusy(f"{week} 的周提醒正在推送，请稍后重试。")
+            raise PushBusy(f"{week} 的提醒正在推送，请稍后重试。")
         try:
             yield
         finally:

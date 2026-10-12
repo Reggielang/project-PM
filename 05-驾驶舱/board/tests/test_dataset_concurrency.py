@@ -29,11 +29,15 @@ class FakeCursor:
             self.state["rows"] = [self.state["fingerprints"].pop(0)]
         elif "updated_by" in sql and "ORDER BY" in sql:
             self.state["rows"] = [{"updated_by": "uid-9", "updated_at": "2026-09-18 15:49:12"}]
+        elif "SELECT `row_key`, `payload`" in sql:
+            self.state["rows"] = self.state.get("previous", [])
         else:
             self.state["rows"] = []
 
     def executemany(self, sql, rows):
         self.state["sql"].append((sql, list(rows)))
+        if "board_row_history" in sql and self.state.get("fail_history"):
+            raise RuntimeError("history insert failed")
 
     def fetchone(self):
         return self.state["rows"][0] if self.state["rows"] else None
@@ -112,7 +116,8 @@ def test_writes_through_when_the_token_still_matches(monkeypatch):
 
     assert written == 1
     assert state["committed"] is True
-    assert len(_writes(state)) == 3, "两条 DELETE 加一条 INSERT"
+    assert len(_writes(state)) == 4, "两条 DELETE、底单 INSERT 和导入历史 INSERT"
+    assert "board_row_history" in _writes(state)[-1]
 
 
 def test_refuses_and_writes_nothing_when_someone_else_changed_it(monkeypatch):
@@ -174,3 +179,25 @@ def test_scripts_without_a_token_still_overwrite_unconditionally(monkeypatch):
     assert written == 1
     assert state["committed"] is True
     assert not any("GET_LOCK" in sql for sql, _p in state["sql"]), "不带指纹就不该去拿锁"
+
+
+def test_整表导入在同一事务留每个受影响项目的历史(monkeypatch):
+    state = _state([])
+    state["previous"] = [{"row_key": "k0", "payload": {"code": "P0"}},
+                         {"row_key": "k1", "payload": {"code": "P1"}}]
+    monkeypatch.setattr(engine, "get_conn", lambda: FakeConn(state))
+    engine.replace_dataset("issues", [("k1", {"code": "P1"}), ("k2", {"code": "P2"})], "uid-1")
+    history = [rows for sql, rows in state["sql"] if "INSERT INTO `board_row_history`" in sql][0]
+    assert {row[1] for row in history} == {"k0", "k1", "k2"}
+    assert next(row for row in history if row[1] == "k0")[3] is None
+    assert next(row for row in history if row[1] == "k2")[2] is None
+    assert state["committed"]
+
+
+def test_导入历史写不进去时整次替换回滚(monkeypatch):
+    state = _state([])
+    state["fail_history"] = True
+    monkeypatch.setattr(engine, "get_conn", lambda: FakeConn(state))
+    with pytest.raises(RuntimeError, match="history insert failed"):
+        engine.replace_dataset("issues", [("k1", {"code": "P1"})], "uid-1")
+    assert state["rolled_back"] and not state["committed"]
