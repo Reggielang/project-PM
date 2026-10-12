@@ -139,7 +139,12 @@ def _writable(principal, grant) -> dict:
     """
     identity = board_identity(principal, grant)
     try:
-        payload = build_board_payload(identity.scope, identity.department, identity.person)
+        if grant.issue_categories is None and not grant.issue_all_projects:
+            payload = build_board_payload(identity.scope, identity.department, identity.person)
+        else:
+            payload = build_board_payload(identity.scope, identity.department, identity.person,
+                                          issue_categories=grant.issue_categories,
+                                          issue_all_projects=grant.issue_all_projects)
     except Exception as exc:  # noqa: BLE001 - 读不到可见集合时必须拒绝，不能放行
         LOGGER.error("board_scope_unavailable error_type=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="暂时无法确认你的可见范围，请稍后重试。") from exc
@@ -225,6 +230,14 @@ def save_edits(request: Request, body: RowEditBatch):
         check_dataset_write(grant, change.dataset)
         _check_row_visible(change.dataset, change.row_key, scope)
         _check_fields(change.dataset, change.patch, with_locked=grant.can_edit_priority)
+        if (change.dataset == "issues" and grant.issue_categories is not None and
+                change.patch and "cat" in change.patch and
+                change.patch["cat"] not in grant.issue_categories):
+            raise HTTPException(status_code=403, detail="不能将问题改为无权查看的类别。")
+        if (change.dataset == "issues" and grant.issue_categories is not None and
+                grant.scope != SCOPE_ALL and not grant.issue_all_projects and change.patch and
+                "code" in change.patch and not str(change.patch["code"] or "").strip()):
+            raise HTTPException(status_code=403, detail="当前问题类别权限要求关联本人可见项目。")
         if change.patch and "code" in change.patch:
             _check_code_visible(change.dataset, change.patch["code"], scope)
     changes = [
@@ -250,9 +263,14 @@ def save_edits(request: Request, body: RowEditBatch):
     if body.with_payload:
         # 必须重算一次，不能复用开头那份 scope 快照——那是写入**之前**的数据。
         identity = board_identity(principal, grant)
-        result["payload"] = build_board_payload(
-            identity.scope, identity.department, identity.person,
-            datasets_for_pages(grant.effective_pages))
+        allowed_datasets = datasets_for_pages(grant.effective_pages)
+        if grant.issue_categories is None and not grant.issue_all_projects:
+            result["payload"] = build_board_payload(
+                identity.scope, identity.department, identity.person, allowed_datasets)
+        else:
+            result["payload"] = build_board_payload(
+                identity.scope, identity.department, identity.person,
+                allowed_datasets, grant.issue_categories, grant.issue_all_projects)
     return result
 
 
@@ -282,6 +300,13 @@ def create_row(request: Request, body: NewRow):
     check_dataset_write(grant, body.dataset)
     _check_fields(body.dataset, body.payload, creating=True,
                   with_locked=grant.can_edit_priority)
+    if (body.dataset == "issues" and grant.issue_categories is not None and
+            body.payload.get("cat") not in grant.issue_categories):
+        raise HTTPException(status_code=403, detail="不能新增无权查看类别的问题。")
+    if (body.dataset == "issues" and grant.issue_categories is not None and
+            grant.scope != SCOPE_ALL and not grant.issue_all_projects and
+            not str(body.payload.get("code") or "").strip()):
+        raise HTTPException(status_code=403, detail="当前问题类别权限要求关联本人可见项目。")
     # 新增行还没有 row_key 可校验，能卡的是它挂在哪个项目上。
     _check_code_visible(body.dataset, body.payload.get("code"), _writable(principal, grant))
     dataset = DATASETS_BY_NAME[body.dataset]
@@ -516,11 +541,12 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
     # 整表导入是「先删后插」。发起人只看得见自己范围内的行，浏览器推上来的也只有那些——
     # 落库等于把看不见的那些一起删了，不报错、不留痕，只有等别人发现自己的填报没了。
     # 按项目范围过滤的底单一律要求「查看全部项目」；不过滤的（科室编制、人员名册）不受限。
-    if dataset.scoped and grant.scope != SCOPE_ALL:
+    if (dataset.scoped and grant.scope != SCOPE_ALL) or (
+            name == "issues" and grant.issue_categories is not None):
         raise HTTPException(
             status_code=403,
             detail=(f"整表导入会用这份文件替换整张「{name}」底单，而你只看得到其中一部分行——"
-                    "导进去会把看不到的那些删掉。整表导入需要「查看全部项目」权限；"
+                    "导进去会把看不到的那些删掉。整表导入需要全部项目及全部问题类别权限；"
                     "只改自己范围内的行，请在底单详情页里逐行改。"),
         )
     prepared: list[tuple[str, dict]] = []

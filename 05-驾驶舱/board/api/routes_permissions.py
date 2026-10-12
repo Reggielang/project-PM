@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from api.deps import client_ip, require_grant
 from auth.page_access import PAGE_ORDER
 from auth.permissions import ALL_PERMISSIONS, ROLE_TO_BOARD_ROLE
+from data.datasets import ENUM_RULES
 from db import access
 
 
@@ -34,6 +35,7 @@ class RoleSave(BaseModel):
     expected_version: int = Field(alias="expectedVersion", ge=1)
     permissions: list[str]
     allowed_pages: list[str] = Field(alias="allowedPages")
+    issue_categories: list[str] | None = Field(alias="issueCategories")
 
 
 def _admin(request: Request):
@@ -62,6 +64,7 @@ def permission_meta(request: Request):
         "roles": list(ROLE_TO_BOARD_ROLE),
         "permissions": list(ALL_PERMISSIONS),
         "pages": list(PAGE_ORDER),
+        "issueCategories": list(ENUM_RULES["issues.cat"]["values"]),
     }
 
 
@@ -92,6 +95,7 @@ def permission_role_save(request: Request, role: str, body: RoleSave):
         result = access.change_role_policy(
             actor.user_id, role, body.expected_version,
             permissions=body.permissions, allowed_pages=body.allowed_pages,
+            issue_categories=body.issue_categories,
             actor_name=actor.display_name, ip=client_ip(request),
         )
     except access.GrantInputError as exc:

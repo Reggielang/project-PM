@@ -6,6 +6,7 @@ import json
 
 from auth.page_access import PAGE_ORDER
 from auth.permissions import ALL_PERMISSIONS, ROLE_TO_BOARD_ROLE, grant_from_row
+from data.datasets import ENUM_RULES
 from db import engine
 
 
@@ -13,7 +14,8 @@ LOCK_NAME = "board_access_grants_write"
 VIEW_PERMISSIONS = frozenset(("查看全部项目", "查看本科室项目", "查看本人项目"))
 MEMBER_SELECT = (
     "SELECT g.`user_id`, g.`board_person_name`, g.`role`, g.`version`, "
-    "g.`updated_by`, g.`updated_at`, p.`permissions`, p.`allowed_pages` "
+    "g.`updated_by`, g.`updated_at`, p.`permissions`, p.`allowed_pages`, "
+    "p.`issue_categories` "
     "FROM `board_access_grants` g LEFT JOIN `board_role_policies` p "
     "ON p.`role` = g.`role`"
 )
@@ -47,6 +49,7 @@ def _grant_record(row):
             "userId": row["user_id"], "boardPersonName": row["board_person_name"],
             "role": row["role"], "boardRole": ROLE_TO_BOARD_ROLE.get(row["role"]),
             "permissions": [], "allowedPages": [], "effectivePages": [],
+            "issueCategories": None,
             "scope": "none", "version": row["version"], "validPolicy": False,
         }
     grant = grant_from_row(row)
@@ -57,6 +60,8 @@ def _grant_record(row):
         "boardRole": grant.board_role,
         "permissions": sorted(grant.permissions),
         "allowedPages": [page for page in PAGE_ORDER if page in grant.allowed_pages],
+        "issueCategories": (None if grant.issue_categories is None else
+                            sorted(grant.issue_categories)),
         "effectivePages": list(grant.effective_pages),
         "scope": grant.scope,
         "version": row["version"],
@@ -73,6 +78,7 @@ def _policy_record(row, member_count=0):
         "role": row["role"], "boardRole": ROLE_TO_BOARD_ROLE[row["role"]],
         "permissions": _list(row["permissions"]),
         "allowedPages": [page for page in PAGE_ORDER if page in _list(row["allowed_pages"])],
+        "issueCategories": _list(row["issue_categories"]),
         "version": row["version"], "memberCount": member_count,
         "updatedBy": row["updated_by"], "updatedAt": str(row["updated_at"]),
     }
@@ -188,13 +194,17 @@ def _validate(user_id: str, role: str, name: str):
         raise GrantInputError("看板匹配姓名无效。")
 
 
-def _validate_policy(role: str, permissions: list[str], pages: list[str]):
+def _validate_policy(role: str, permissions: list[str], pages: list[str],
+                     issue_categories: list[str] | None):
     if role not in ROLE_TO_BOARD_ROLE:
         raise GrantInputError("角色无效。")
     if len(permissions) != len(set(permissions)) or set(permissions) - set(ALL_PERMISSIONS):
         raise GrantInputError("权限代码无效。")
     if len(pages) != len(set(pages)) or set(pages) - set(PAGE_ORDER):
         raise GrantInputError("页面代码无效。")
+    if issue_categories is not None and (len(issue_categories) != len(set(issue_categories)) or
+                                         set(issue_categories) - set(ENUM_RULES["issues.cat"]["values"])):
+        raise GrantInputError("问题类别无效。")
 
 
 def _effective_admin_exists(cur) -> bool:
@@ -305,12 +315,13 @@ def change_grant(
 
 def change_role_policy(
     actor_id: str, role: str, expected_version: int, *,
-    permissions: list[str], allowed_pages: list[str], actor_name: str = "", ip: str = "",
+    permissions: list[str], allowed_pages: list[str], issue_categories: list[str] | None = None,
+    actor_name: str = "", ip: str = "",
 ) -> dict:
     """保存一份角色策略，立即覆盖该角色全部成员的有效授权。"""
     if expected_version < 1:
         raise GrantInputError("角色策略版本无效。")
-    _validate_policy(role, permissions, allowed_pages)
+    _validate_policy(role, permissions, allowed_pages, issue_categories)
     conn = engine.get_conn()
     locked = False
     try:
@@ -329,10 +340,15 @@ def change_role_policy(
             before = _policy_record(before_row)
             normalized_permissions = [code for code in ALL_PERMISSIONS if code in permissions]
             normalized_pages = [page for page in PAGE_ORDER if page in allowed_pages]
+            normalized_categories = (None if issue_categories is None else
+                                     [cat for cat in ENUM_RULES["issues.cat"]["values"]
+                                      if cat in issue_categories])
             cur.execute(
                 "UPDATE `board_role_policies` SET `permissions` = %s, `allowed_pages` = %s, "
-                "`version` = `version` + 1, `updated_by` = %s WHERE `role` = %s",
-                (_json(normalized_permissions), _json(normalized_pages), actor_id, role),
+                "`issue_categories` = %s, `version` = `version` + 1, "
+                "`updated_by` = %s WHERE `role` = %s",
+                (_json(normalized_permissions), _json(normalized_pages),
+                 None if normalized_categories is None else _json(normalized_categories), actor_id, role),
             )
             cur.execute(
                 "UPDATE `board_access_grants` SET `permissions` = %s, `allowed_pages` = %s "

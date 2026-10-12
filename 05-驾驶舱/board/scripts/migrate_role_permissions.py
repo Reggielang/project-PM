@@ -19,6 +19,7 @@ BACKUP_DIR = Path(__file__).resolve().parents[1] / "_work" / "permissions"
 IT_EDIT = frozenset(("查看本人项目", "编辑/导出", "导出月度报告"))
 IT_READ = frozenset(("查看本人项目",))
 IT_POLICY = (frozenset(("查看本人项目", "编辑/导出")), frozenset(("issues",)))
+IT_ISSUE_CATEGORIES = frozenset(("IT", "AI相关"))
 
 
 def _list(value):
@@ -133,9 +134,10 @@ def apply(conn_factory=engine.get_conn, backup_dir=BACKUP_DIR):
                 permissions, pages = _normalized(profile)
                 cur.execute(
                     "INSERT INTO `board_role_policies` "
-                    "(`role`, `permissions`, `allowed_pages`, `updated_by`) "
-                    "VALUES (%s, %s, %s, 'role-migration')",
-                    (role, _json(permissions), _json(pages)),
+                    "(`role`, `permissions`, `allowed_pages`, `issue_categories`, `updated_by`) "
+                    "VALUES (%s, %s, %s, %s, 'role-migration')",
+                    (role, _json(permissions), _json(pages),
+                     _json(["IT", "AI相关"]) if role == "IT部" else None),
                 )
             cur.execute(
                 "UPDATE `board_access_grants` SET `role` = 'IT部' "
@@ -150,7 +152,8 @@ def apply(conn_factory=engine.get_conn, backup_dir=BACKUP_DIR):
                 )
             cur.execute(
                 "SELECT g.`user_id`, g.`board_person_name`, g.`role`, "
-                "p.`permissions`, p.`allowed_pages` FROM `board_access_grants` g "
+                "p.`permissions`, p.`allowed_pages`, p.`issue_categories` "
+                "FROM `board_access_grants` g "
                 "JOIN `board_role_policies` p ON p.`role` = g.`role`"
             )
             after = {row["user_id"]: grant_from_row(row) for row in cur.fetchall()}
@@ -163,7 +166,8 @@ def apply(conn_factory=engine.get_conn, backup_dir=BACKUP_DIR):
                 expected_role = "IT部" if row["user_id"] in it_users else before.role
                 expected_profile = IT_POLICY if row["user_id"] in it_users else _profile(row)
                 if (actual.role != expected_role or actual.display_name != before.display_name or
-                        (actual.permissions, actual.allowed_pages) != expected_profile):
+                        (actual.permissions, actual.allowed_pages) != expected_profile or
+                        actual.issue_categories != (IT_ISSUE_CATEGORIES if row["user_id"] in it_users else None)):
                     raise RuntimeError("迁移后有效权限与计划不一致。")
                 changed += actual != before
             if changed != 4:

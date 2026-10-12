@@ -191,6 +191,7 @@ SCHEMA_STATEMENTS = (
       `role` VARCHAR(32) NOT NULL,
       `permissions` JSON NOT NULL,
       `allowed_pages` JSON NOT NULL,
+      `issue_categories` JSON NULL,
       `version` INT NOT NULL DEFAULT 1,
       `updated_by` VARCHAR(191) NULL,
       `updated_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
@@ -260,6 +261,9 @@ def ensure_schema() -> None:
         with conn.cursor() as cur:
             for statement in SCHEMA_STATEMENTS:
                 cur.execute(statement)
+            cur.execute("SHOW COLUMNS FROM `board_role_policies`")
+            if "issue_categories" not in {row["Field"] for row in cur.fetchall()}:
+                cur.execute("ALTER TABLE `board_role_policies` ADD COLUMN `issue_categories` JSON NULL")
             # CREATE TABLE IF NOT EXISTS 不给已存在的表补列，所以显式做一次可重复执行的加列。
             cur.execute("SHOW COLUMNS FROM `board_files`")
             if "content_hash" not in {row["Field"] for row in cur.fetchall()}:

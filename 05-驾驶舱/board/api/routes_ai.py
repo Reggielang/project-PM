@@ -52,7 +52,9 @@ class AnalyzeRequest(BaseModel):
     as_of: str | None = Field(default=None, alias="asOf", max_length=16)
 
 
-def _cache_key(page: str | None, as_of: str | None, prompt: str, identity) -> str:
+def _cache_key(page: str | None, as_of: str | None, prompt: str, identity,
+               issue_categories: frozenset[str] | None = None,
+               issue_all_projects: bool = False) -> str:
     """键里只有「页签 + 截止月 + 可见范围」，不含数据——数据改了不换键，
     所以切页面读到的是上次那份结论，只有「重新分析」才会重算。"""
     if page:
@@ -64,9 +66,17 @@ def _cache_key(page: str | None, as_of: str | None, prompt: str, identity) -> st
             identity.department or "",
             identity.person or "",
         ])
+        if page == "issues":
+            seed += "\nissue-categories:" + (
+                "*" if issue_categories is None else json.dumps(sorted(issue_categories), ensure_ascii=False))
+            seed += "\nissue-all-projects:" + str(issue_all_projects)
     else:
         # 没带页签的调用（早期前端、手工调试）退回按 prompt 摘要缓存。
-        seed = config.AI_MODEL + "\n" + prompt
+        seed = "\n".join((config.AI_MODEL, prompt, identity.scope or "",
+                          identity.department or "", identity.person or "",
+                          "*" if issue_categories is None else
+                          json.dumps(sorted(issue_categories), ensure_ascii=False),
+                          str(issue_all_projects)))
     return CACHE_PREFIX + hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
 
 
@@ -134,7 +144,8 @@ def cached_analysis(request: Request, page: str, asOf: str = ""):  # noqa: N803 
     """
     principal, grant = require_grant(request)
     check_page(grant, page)
-    key = _cache_key(page, asOf, "", board_identity(principal, grant))
+    key = _cache_key(page, asOf, "", board_identity(principal, grant),
+                     grant.issue_categories, grant.issue_all_projects)
     cached = _cached(key)
     if not cached:
         return {"content": None, "at": None}
@@ -154,7 +165,8 @@ def analyze(request: Request, body: AnalyzeRequest):
         )
 
     identity = board_identity(principal, grant)
-    key = _cache_key(body.page, body.as_of, body.prompt, identity)
+    key = _cache_key(body.page, body.as_of, body.prompt, identity,
+                     grant.issue_categories, grant.issue_all_projects)
     if not body.refresh:
         cached = _cached(key)
         if cached:

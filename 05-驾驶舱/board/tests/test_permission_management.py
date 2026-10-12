@@ -3,6 +3,7 @@
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pymysql
 import pytest
@@ -14,6 +15,7 @@ from api.main import app
 from auth.permissions import PermissionDirectory
 from auth.session import Principal, SESSION_COOKIE_NAME, encode_session
 from db import access, engine
+from scripts import activate_it_issue_categories
 from tests.conftest import TEST_SECRET
 
 
@@ -37,10 +39,12 @@ def _client(user_id):
     return client
 
 
-def _seed_policy(cur, role, permissions, pages):
+def _seed_policy(cur, role, permissions, pages, issue_categories=None):
     cur.execute(
-        "INSERT INTO `board_role_policies` (`role`, `permissions`, `allowed_pages`) VALUES (%s, %s, %s)",
-        (role, json.dumps(permissions, ensure_ascii=False), json.dumps(pages, ensure_ascii=False)),
+        "INSERT INTO `board_role_policies` (`role`, `permissions`, `allowed_pages`, `issue_categories`) "
+        "VALUES (%s, %s, %s, %s)",
+        (role, json.dumps(permissions, ensure_ascii=False), json.dumps(pages, ensure_ascii=False),
+         None if issue_categories is None else json.dumps(issue_categories, ensure_ascii=False)),
     )
 
 
@@ -80,7 +84,8 @@ def access_db(monkeypatch):
             _seed_policy(cur, "Admin", ["查看全部项目"], ["overview", "log"])
             _seed_policy(cur, "PMO", ["查看全部项目"], ["overview", "log"])
             _seed_policy(cur, "项目负责人", ["查看本人项目"], ["overview", "progress"])
-            _seed_policy(cur, "IT部", ["查看本人项目", "编辑/导出"], ["issues"])
+            _seed_policy(cur, "IT部", ["查看本人项目", "编辑/导出"], ["issues"],
+                         ["IT", "AI相关"])
             for uid, name in (("admin-a", "管理员甲"), ("admin-b", "管理员乙")):
                 _seed_member(cur, uid, name, "Admin", ["查看全部项目"], ["overview", "log"])
             _seed_member(cur, "pmo", "项目管理员", "PMO", ["查看全部项目"], ["overview", "log"])
@@ -114,7 +119,7 @@ def test_角色策略修改立即影响全部成员且拒绝逐人权限字段(a
     assert before.grant_for("same-1").effective_pages == ("overview", "progress")
     result = admin.put("/api/admin/roles/项目负责人", json={
         "expectedVersion": 1, "permissions": ["查看本人项目", "编辑/导出"],
-        "allowedPages": ["issues"],
+        "allowedPages": ["issues"], "issueCategories": None,
     })
     assert result.status_code == 200, result.text
     for uid in ("same-1", "same-2"):
@@ -123,10 +128,11 @@ def test_角色策略修改立即影响全部成员且拒绝逐人权限字段(a
         assert grant.can_edit
     assert admin.put("/api/admin/roles/项目负责人", json={
         "expectedVersion": 1, "permissions": ["查看本人项目"],
-        "allowedPages": ["progress"],
+        "allowedPages": ["progress"], "issueCategories": None,
     }).status_code == 409
     assert admin.put("/api/admin/roles/项目负责人", json={
         "expectedVersion": 2, "permissions": ["未知权限"], "allowedPages": ["issues"],
+        "issueCategories": None,
     }).status_code == 422
     assert admin.put("/api/admin/permissions/same-1", json={
         "expectedVersion": 1, "role": "IT部", "boardPersonName": "同名",
@@ -142,6 +148,7 @@ def test_人员加入转移撤权并保留同名账号独立(access_db):
     directory = PermissionDirectory(conn_factory=access_db)
     assert directory.grant_for("extra").effective_pages == ("issues",)
     assert directory.grant_for("extra").can_edit
+    assert directory.grant_for("extra").issue_categories == frozenset({"IT", "AI相关"})
     assert admin.put("/api/admin/permissions/same-1", json={
         "expectedVersion": 1, "role": "IT部", "boardPersonName": "同名1",
     }).status_code == 200
@@ -169,6 +176,130 @@ def test_IT部只能写问题底单并可导出问题(access_db):
     assert result.json()["fileId"] > 0
 
 
+def test_IT部问题类别在读取和写入时统一生效(access_db):
+    access.change_grant("admin-a", "same-1", 1, role="IT部", board_person_name="同名")
+    conn = access_db()
+    created_keys = []
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM `board_dataset_rows` WHERE `row_key` LIKE 'issue-acl-%'")
+            rows = [
+                ("projects", "issue-acl-project-1", {"code": "issue-acl-P1", "owner": "同名", "team": []}),
+                ("projects", "issue-acl-project-2", {"code": "issue-acl-P2", "owner": "其他人", "team": []}),
+                ("issues", "issue-acl-it", {"code": "issue-acl-P1", "cat": "IT", "desc": "issue-acl-visible-it"}),
+                ("issues", "issue-acl-ai", {"code": "issue-acl-P1", "cat": "AI相关", "desc": "issue-acl-visible-ai"}),
+                ("issues", "issue-acl-other-cat", {"code": "issue-acl-P1", "cat": "质量管理", "desc": "issue-acl-hidden-cat"}),
+                ("issues", "issue-acl-other-project", {"code": "issue-acl-P2", "cat": "IT", "desc": "issue-acl-other-project"}),
+                ("issues", "issue-acl-no-project", {"code": "", "cat": "IT", "desc": "issue-acl-no-project"}),
+            ]
+            for dataset, key, payload in rows:
+                cur.execute("INSERT INTO `board_dataset_rows` (`dataset`, `row_key`, `row_index`, `payload`) "
+                            "VALUES (%s, %s, 0, %s)",
+                            (dataset, key, json.dumps(payload, ensure_ascii=False)))
+        conn.commit()
+        it = _client("same-1")
+        response = it.get("/api/datasets")
+        assert response.status_code == 200, response.text
+        issues = response.json()["issues"]
+        descriptions = {row.get("desc") for row in issues}
+        assert {"issue-acl-visible-it", "issue-acl-visible-ai", "issue-acl-other-project",
+                "issue-acl-no-project"} <= descriptions
+        assert "issue-acl-hidden-cat" not in descriptions
+        assert {"code"} == set(next(row for row in response.json()["projects"]
+                                if row["code"] == "issue-acl-P2"))
+        assert response.json()["goals"] == []
+        page = it.get("/")
+        assert page.status_code == 200
+        assert "issue-acl-visible-it" in page.text
+        assert "issue-acl-other-project" in page.text
+        assert "issue-acl-hidden-cat" not in page.text
+        assert it.post("/api/rows", json={"dataset": "issues", "payload": {
+            "code": "issue-acl-P1", "cat": "质量管理", "desc": "blocked"}}).status_code == 403
+        assert it.post("/api/edits", json={"changes": [{
+            "dataset": "issues", "rowKey": "issue-acl-it", "patch": {"cat": "质量管理"}}]}).status_code == 403
+        assert it.post("/api/edits", json={"changes": [{
+            "dataset": "issues", "rowKey": "issue-acl-other-project",
+            "patch": {"desc": "issue-acl-cross-project-edited"}}]}).status_code == 200
+        assert it.post("/api/edits", json={"changes": [{
+            "dataset": "issues", "rowKey": "issue-acl-no-project",
+            "patch": {"desc": "issue-acl-no-project-edited"}}]}).status_code == 200
+        assert it.post("/api/edits", json={"changes": [{
+            "dataset": "issues", "rowKey": "issue-acl-other-cat", "patch": {"desc": "blocked"}}]}).status_code == 403
+        assert it.delete("/api/rows/issues/issue-acl-other-cat").status_code == 403
+        assert it.post("/api/rows", json={"dataset": "issues", "payload": {
+            "code": "issue-acl-missing", "cat": "IT", "desc": "blocked"}}).status_code == 403
+        allowed = it.post("/api/rows", json={"dataset": "issues", "payload": {
+            "code": "issue-acl-P2", "cat": "IT", "desc": "issue-acl-created"}})
+        assert allowed.status_code == 200, allowed.text
+        created_key = allowed.json()["rowKey"]
+        created_keys.append(created_key)
+        no_project = it.post("/api/rows", json={"dataset": "issues", "payload": {
+            "code": "", "cat": "AI相关", "desc": "issue-acl-created-no-project"}})
+        assert no_project.status_code == 200, no_project.text
+        created_keys.append(no_project.json()["rowKey"])
+        changed = it.post("/api/edits", json={"changes": [{
+            "dataset": "issues", "rowKey": created_key, "patch": {"desc": "issue-acl-edited"}}]})
+        assert changed.status_code == 200, changed.text
+        assert it.delete(f"/api/rows/issues/{created_key}").status_code == 200
+        assert it.delete(f"/api/rows/issues/{created_keys[1]}").status_code == 200
+        role = next(item for item in _client("admin-a").get("/api/admin/roles").json()["roles"]
+                    if item["role"] == "IT部")
+        assert role["issueCategories"] == ["IT", "AI相关"]
+    finally:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM `board_dataset_rows` WHERE `row_key` LIKE 'issue-acl-%'")
+            for created_key in created_keys:
+                cur.execute("DELETE FROM `board_dataset_rows` WHERE `dataset` = 'issues' "
+                            "AND `row_key` = %s", (created_key,))
+        conn.commit()
+        conn.close()
+
+
+def test_角色类别配置版本控制和非法类别(access_db):
+    admin = _client("admin-a")
+    access.change_grant("admin-a", "same-1", 1, role="IT部", board_person_name="同名")
+    request = {"expectedVersion": 1, "permissions": ["查看本人项目", "编辑/导出"],
+               "allowedPages": ["issues"], "issueCategories": ["IT"]}
+    result = admin.put("/api/admin/roles/IT部", json=request)
+    assert result.status_code == 200, result.text
+    assert PermissionDirectory(conn_factory=access_db).grant_for("same-1").issue_categories == frozenset({"IT"})
+    assert result.json()["role"]["issueCategories"] == ["IT"]
+    assert admin.put("/api/admin/roles/IT部", json=request).status_code == 409
+    request["expectedVersion"] = 2
+    request["issueCategories"] = ["未知类别"]
+    assert admin.put("/api/admin/roles/IT部", json=request).status_code == 422
+
+
+def test_类别受限即使有全部项目范围也不能整表覆盖问题(access_db):
+    access.change_grant("admin-a", "same-1", 1, role="IT部", board_person_name="同名")
+    access.change_role_policy("admin-a", "IT部", 1,
+                              permissions=["查看全部项目", "编辑/导出"],
+                              allowed_pages=["issues", "data"], issue_categories=["IT"])
+    response = _client("same-1").put("/api/datasets/issues", json={"rows": []})
+    assert response.status_code == 403
+
+
+def test_IT部类别迁移先备份再启用且重复运行不改写(access_db, tmp_path):
+    conn = access_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE `board_role_policies` SET `issue_categories` = NULL WHERE `role` = 'IT部'")
+            for index in range(4):
+                _seed_member(cur, f"it-migration-{index}", f"IT{index}", "IT部",
+                             ["查看本人项目", "编辑/导出"], ["issues"])
+        conn.commit()
+    finally:
+        conn.close()
+    assert activate_it_issue_categories.inspect(access_db)["state"] == "ready"
+    first = activate_it_issue_categories.apply(access_db, tmp_path)
+    assert first["state"] == "active"
+    assert first["issueCategories"] == ["IT", "AI相关"]
+    assert first["policyVersion"] == 2
+    assert Path(first["backup"]).exists()
+    second = activate_it_issue_categories.apply(access_db, tmp_path)
+    assert second["policyVersion"] == 2
+
+
 def test_最后Admin与过期版本保护(access_db):
     admin = _client("admin-a")
     assert admin.delete("/api/admin/permissions/admin-b?expectedVersion=1").status_code == 200
@@ -178,6 +309,7 @@ def test_最后Admin与过期版本保护(access_db):
     }).status_code == 409
     assert admin.put("/api/admin/roles/Admin", json={
         "expectedVersion": 1, "permissions": [], "allowedPages": [],
+        "issueCategories": None,
     }).status_code == 409
     assert admin.get("/api/admin/permissions/admin-a").json()["grant"]["role"] == "Admin"
 

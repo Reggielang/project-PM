@@ -23,7 +23,9 @@ EDITABLE_DATASETS = ("projects", "goals", "issues", "risks",
 
 
 def build_board_payload(scope: str, department: str | None, person: str | None,
-                        allowed_datasets: frozenset[str] | None = None) -> dict[str, Any]:
+                        allowed_datasets: frozenset[str] | None = None,
+                        issue_categories: frozenset[str] | None = None,
+                        issue_all_projects: bool = False) -> dict[str, Any]:
     """返回看板启动所需的三件套：数据、下标↔主键映射、编辑覆盖层。
 
     ``data`` 里已经是**当前值**——一条记录一个值，不再由前端合并。
@@ -40,6 +42,8 @@ def build_board_payload(scope: str, department: str | None, person: str | None,
     # pairs 上而不是只落在 data 上：rowKeys 由 pairs 生成，而写侧校验只认 rowKeys，
     # 光裁 data 的话科室主任照样能改别的科室的编制和名册。
     visible = restrict_org_wide_pairs(visible, scope, department)
+    if issue_all_projects:
+        visible["issues"] = list(pairs["issues"])
 
     data: dict[str, Any] = {name: [row for _key, row in visible.get(name, [])] for name in DATASET_NAMES}
     meta_pairs = grouped.get(META_DATASET) or []
@@ -52,6 +56,16 @@ def build_board_payload(scope: str, department: str | None, person: str | None,
     # 这里兜住——宁可多合并一次，也不能让谁的编辑凭空消失。
     _apply_residual_overlay(data, row_keys)
 
+    if issue_categories is not None:
+        issue_pairs = [(row, key) for row, key in zip(data["issues"], row_keys["issues"])
+                       if row.get("cat") in issue_categories and
+                       (scope == "all" or issue_all_projects or row.get("code"))]
+        data["issues"] = [row for row, _key in issue_pairs]
+        row_keys["issues"] = [key for _row, key in issue_pairs]
+        data["meta"] = dict(data["meta"])
+        data["meta"]["issueCats"] = [cat for cat in data["meta"].get("issueCats", [])
+                                     if cat in issue_categories]
+
     # 汇总类字段（已明确到项目的预算、年度目标计划数）一律按底单行现算，不读 meta
     # 里存着的快照——那份是首次装载写死的，项目与目标天天在改，早就漂了。
     derive_totals(data)
@@ -59,6 +73,11 @@ def build_board_payload(scope: str, department: str | None, person: str | None,
     # depts / people / achieve / meta 上没有项目号，按可见项目裁剪够不着它们。
     # 不收口就等于把全所名册、各科室编制、全所预算盘子发给只该看本科室的人。
     restrict_org_wide(data, scope, department)
+    if issue_all_projects and issue_categories != frozenset():
+        # 问题页新建/改挂项目需要代码清单；项目的其它字段及关联底单仍按原范围收口。
+        data["projects"] = [{"code": row["code"]} for _key, row in pairs["projects"]
+                            if row.get("code")]
+        row_keys["projects"] = []
 
     # 行版本号跟 rowKeys 同序下发：提交编辑时带上它，服务端才能判断「我读到之后
     # 有没有别人改过这一行」。不带的话，两个人同开一个弹窗、后保存的会整表抹掉前一个人。
@@ -104,9 +123,12 @@ def _apply_residual_overlay(data: dict[str, Any], row_keys: dict[str, list[str]]
 
 
 def build_board_data(scope: str, department: str | None, person: str | None,
-                     allowed_datasets: frozenset[str] | None = None) -> dict[str, Any]:
+                     allowed_datasets: frozenset[str] | None = None,
+                     issue_categories: frozenset[str] | None = None,
+                     issue_all_projects: bool = False) -> dict[str, Any]:
     """只要数据部分，与 V6 内置结构完全一致；值即当前值。"""
-    return build_board_payload(scope, department, person, allowed_datasets)["data"]
+    return build_board_payload(scope, department, person, allowed_datasets,
+                               issue_categories, issue_all_projects)["data"]
 
 
 # 两层模型时期 /api/datasets 要单独合并一次覆盖层，现在 build_board_data 给的就是
