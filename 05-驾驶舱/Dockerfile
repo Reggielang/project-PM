@@ -1,4 +1,4 @@
-# 项目管理驾驶舱：单进程 Web 服务（钉钉登录 + 宜搭权限 + MySQL 底单）
+# 项目管理驾驶舱：单进程 Web 服务（钉钉登录 + MySQL 授权与底单）
 FROM python:3.12-slim
 
 WORKDIR /app/board

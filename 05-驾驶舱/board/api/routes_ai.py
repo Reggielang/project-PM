@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import config
 from ai import client as ai_client
-from api.deps import board_identity, require_grant
+from api.deps import board_identity, check_page, require_grant
 from db import engine
 
 
@@ -133,6 +133,7 @@ def cached_analysis(request: Request, page: str, asOf: str = ""):  # noqa: N803 
     默认拿缓存显示，把「要不要花钱重算」这个决定留给用户点「重新分析」。
     """
     principal, grant = require_grant(request)
+    check_page(grant, page)
     key = _cache_key(page, asOf, "", board_identity(principal, grant))
     cached = _cached(key)
     if not cached:
@@ -144,6 +145,7 @@ def cached_analysis(request: Request, page: str, asOf: str = ""):  # noqa: N803 
 def analyze(request: Request, body: AnalyzeRequest):
     """任何有查看权限的人都能用；只读操作，不写业务数据。"""
     principal, grant = require_grant(request)
+    check_page(grant, body.page)
 
     if not config.ai_configured():
         raise HTTPException(
@@ -257,6 +259,7 @@ def _chat_messages(body: ChatRequest, identity) -> list[dict]:
 def chat(request: Request, body: ChatRequest):
     """AI 对话：服务端代调模型并以 SSE 流式返回；只读，不写业务数据。"""
     principal, grant = require_grant(request)
+    check_page(grant, body.page)
 
     if not config.ai_configured():
         raise HTTPException(

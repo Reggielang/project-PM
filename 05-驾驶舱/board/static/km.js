@@ -933,6 +933,8 @@
   }
 
   function install() {
+    if (Array.isArray((B.bootstrap || {}).allowedPages) &&
+        (B.bootstrap || {}).allowedPages.indexOf(PAGE) < 0) return;
     if (!window.NAV || !window.render) return;   // 看板没起来就什么都不做
     /* 整段包起来：关键指标是加在看板上的模块，它自己出任何问题都不该
      * 波及项目总览/进度/成本那几页。宁可这个页签不可用，也不能白屏。 */

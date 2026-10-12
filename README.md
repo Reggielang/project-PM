@@ -1,6 +1,7 @@
 # 项目管理驾驶舱（新版）
 
-V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单、单容器部署。
+V6 看板的服务端版本：钉钉登录、MySQL 管授权与底单、单容器部署。
+权限迁移、切换和回退步骤见 [驾驶舱权限迁移与回退](05-驾驶舱/权限迁移与回退.md)。
 设计与分期见 [openspec/references/design/V6驾驶舱后端改造方案.md](openspec/references/design/V6驾驶舱后端改造方案.md)。
 
 本文件在仓库根目录；下表及正文里的 `board/...` 一律相对 `05-驾驶舱/`。
@@ -14,8 +15,8 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 
 | spec | 对应本文章节 |
 |---|---|
-| [`auth/dingtalk-sso`](openspec/specs/auth/dingtalk-sso/spec.md) | 钉钉身份如何对上宜搭里的人 |
-| [`auth/permissions`](openspec/specs/auth/permissions/spec.md) | 宜搭权限表与钉钉身份 |
+| [`auth/dingtalk-sso`](openspec/specs/auth/dingtalk-sso/spec.md) | 钉钉身份与企业 userId |
+| [`auth/permissions`](openspec/specs/auth/permissions/spec.md) | MySQL 授权与钉钉身份 |
 | [`auth/field-level-access`](openspec/specs/auth/field-level-access/spec.md) | 支出两列置灰 |
 | [`board/visibility`](openspec/specs/board/visibility/spec.md) | 不挂项目号的那几张表也要收口；展示的数字一律现算 |
 | [`board/payload`](openspec/specs/board/payload/spec.md) | 截止月跟着导入的数据走 |
@@ -37,11 +38,11 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | 路径 | 说明 |
 |---|---|
 | `board/config.py` | 环境变量装载 |
-| `board/auth/permissions.py` | 读宜搭「FZ-权限配置表维护」→ 角色 + 权限位 + 可见范围 |
+| `board/auth/permissions.py` | 按企业 userId 读取 MySQL 授权 → 角色、范围与页面 |
 | `board/auth/session.py` | HMAC 签名的会话 Cookie（只存身份，不存权限结论） |
 | `board/auth/dingtalk_sso.py` | authCode → 企业 userId（含 unionId 映射） |
 | `board/auth/identity.py` | 登录人 → 看板 role / dept / person |
-| `board/yida/client.py` | 宜搭 OpenAPI 客户端 |
+| `board/yida/client.py` | 旧宜搭权限快照导出时使用的 OpenAPI 客户端 |
 | `board/ai/client.py` | 私有化大模型调用（**仅服务端**，前端拿不到模型地址）：`chat()` 一问一答、`stream_chat()` 流式 |
 | `board/dingtalk/directory.py` | 钉钉部门路径 → 「化学研究X室」 |
 | `board/dingtalk/roster.py` | 全公司通讯录 → 「姓名 → userid」索引（周提醒推送用；同名多人整组作废）。部门归属保存在 MySQL 结构化表 `board_roster_members` |
@@ -88,34 +89,15 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 | `board/static/km.js` | 关键指标台账的页签与渲染（不改看板 HTML，往 `NAV` 塞页签 + 包 `render`） |
 | `board/api/` | FastAPI 路由与页面 |
 
-## 宜搭权限表与钉钉身份
+## MySQL 授权与钉钉身份
 
-权限的唯一来源是宜搭表单「FZ-权限配置表维护」`FORM-42361F205E6C4C0690367A1D374FE47CXA6L`：
+运行时授权唯一来源是 `board_access_grants`，按钉钉企业 userId 查一人一条记录。会话只保存身份；每次受保护请求重查当前角色、权限位、项目范围及九页集合。无授权返回 403，授权库故障返回 503。只有 Admin 可以进入 `/admin/permissions`；保存和撤权带版本号、事务审计与最后有效 Admin 保护。花名册只用于搜索和展示，不持有授权，也不随刷新删除离册授权。
 
-| 中文标签 | fieldId | 组件 | 读取要点 |
-|---|---|---|---|
-| 被授权用户 | `employeeField_mt6o071d` | EmployeeField | **读 `employeeField_mt6o071d_id` 才是钉钉 userId**；基字段是「姓名(userId)」展示值 |
-| 权限 | `checkboxField_mu296clj` | CheckboxField | 多选，8 个选项值就是权限位，**逐字匹配**，改一个字即静默失效 |
-| 角色 | `radioField_mu296clk` | RadioField | 单选，6 个角色；角色是分组标签，权限位才是判据 |
+钉钉免登仍先换取用户级身份，再把 unionId 映射为企业 userId；授权匹配只使用企业 userId，不使用 unionId/openId 作为兜底。看板匹配姓名单独存于授权表，迁移时保留原宜搭 EmployeeField 展示名，避免本人项目过滤变化。科室查询改用 `DINGTALK_SSO_APP_KEY` / `DINGTALK_SSO_APP_SECRET`，不借用宜搭应用凭据。
 
-一个人可能出现在多行，此时权限位取并集、角色按 `ROLE_PRIORITY` 取优先级最高的一个。
-常量定义见 `board/auth/permissions.py`。
+旧宜搭「FZ-权限配置表维护」仍可供一次性只读导出。多行同人按旧规则合并为角色优先级和权限并集；迁移脚本保存原始实例及 SHA-256，逐人核对角色、权限、范围、姓名和日志资格。迁移命令、验收门槛与回退见 [驾驶舱权限迁移与回退](05-驾驶舱/权限迁移与回退.md)。
 
-### 钉钉身份如何对上宜搭里的人
-
-| 步 | 调用 | 说明 |
-|---|---|---|
-| 1 | `POST /v1.0/oauth2/userAccessToken` | authCode 换用户级 token |
-| 2 | `GET /v1.0/contact/users/me` | 返回 `nick / unionId / openId`，**没有企业 userId** |
-| 3 | `POST /v1.0/oauth2/accessToken` | 取应用级 token |
-| 4 | `POST https://oapi.dingtalk.com/topapi/user/getbyunionid` | **关键一步**：unionId → 企业 userId |
-
-> 第 2 步返回的 unionId/openId 与宜搭 EmployeeField 存的企业 userId **不是同一命名空间**，
-> 不做第 4 步的映射权限永远匹配不上。兜底：`Principal.identifiers` 同时装企业 userId、unionId、openId，
-> 判权限时求交集，任一命中即通过。
-
-看板数据里的人是中文姓名（`owner: "杨琳"`），姓名取自权限表的展示值——钉钉里就是「张瑜1」这种带重名后缀的写法，
-与看板数据同源。科室取自钉钉通讯录，由 `dingtalk/directory.py` 归一成「化学研究X室」再与看板 `depts` 对齐。
+九个页面 key 为 `overview`、`progress`、`cost`、`staff`、`issues`、`risk`、`km`、`data`、`log`。系统日志还要求 Admin/PMO 角色。首屏、`/api/datasets`、关键指标、AI、导入文件与通用写入接口继续叠加原有项目范围和操作权限。
 
 ## 桥接层怎么工作
 
@@ -144,16 +126,16 @@ V6 看板的服务端版本：钉钉登录、宜搭管权限、MySQL 管底单�
 |---|---|---|
 | 预载 | 看板脚本**之前** | 把服务端的状态/编辑/日志写进 localStorage，看板顶层的同步初始化直接读到正确数据；清掉本地残留的导入覆盖层 |
 | 拦截 | 安装后持续 | 包装 `localStorage.setItem`，把写入按键分发到对应接口 |
-| 后置 | `DOMContentLoaded` | 按宜搭权限位覆盖 `isAll/canEdit/canDirect`，角色选择器换成只读文本 |
+| 后置 | `DOMContentLoaded` | 按当前 MySQL 授权覆盖 `isAll/canEdit/canDirect`，角色选择器换成只读文本 |
 
 localStorage 键与接口的对应：
 
 | 键 | 接口 | 需要的权限位 |
 |---|---|---|
-| `pmc_edits_v4` | `POST /api/edits`（按行增量） | 填报任务 / 问题 |
-| 新增行（下标越界） | `POST /api/rows` | 填报任务 / 问题 |
-| `pmc_ov_<表>` | `PUT /api/datasets/<表>`（连同原始 CSV 留档） | 导入 / 导出底单 |
-| 导出（`dl()`） | `POST /api/files` | 按文件名前缀：底单类走「导入 / 导出底单」，月报类走「导出月度报告」 |
+| `pmc_edits_v4` | `POST /api/edits`（按行增量） | 编辑/导出 |
+| 新增行（下标越界） | `POST /api/rows` | 编辑/导出 |
+| `pmc_ov_<表>` | `PUT /api/datasets/<表>`（连同原始 CSV 留档） | 编辑/导出 |
+| 导出（`dl()`） | `POST /api/files` | 按文件名前缀：底单类走「编辑/导出」，月报类走「导出月度报告」 |
 | `pmc_directives` | `PUT /api/shared/directives` | 下达批示 |
 | `pmc_state_v4` | `PUT /api/user-state` | 无（按人隔离） |
 | `pmc_log` | `POST /api/log`（只补发新增条目） | 无（actor 由服务端认定） |
@@ -202,7 +184,7 @@ localStorage 键与接口的对应：
 ### 新增与删除项目
 
 入口在**底单详情页的网格**里（原先单挂在数据中心页的「项目主数据管理」一节，已并入网格），
-权限位是**导入 / 导出底单**，没有这个权限位连这一节都不渲染。
+权限位是**编辑/导出**，没有这个权限位连这一节都不渲染。
 
 服务端另外要求**新项目必须落在自己的可见范围内**，判定直接复用 `project_predicate()`：
 科室主任只能建本科室的，弹窗里科室那一格干脆锁死。
@@ -312,7 +294,7 @@ localStorage 也不是数据源——桥接层 `preload()` 每次用服务端的
 | 六个页签的「AI 分析结论」面板 | 系统替你把本页数据看一遍 | `GET /api/ai/analysis` 读、`POST /api/ai/analyze` 算 | 有，按页签 + 截止月 + 可见范围 |
 | 页头右上角的「🤖 AI 助手」抽屉 | 你自己就全部可见数据提问 | `POST /api/ai/chat`（SSE 流式） | 无，同一个问题不会问第二遍 |
 
-两者共用同一份可见数据，都只读、都不写业务数据、都不需要额外权限位（有任一查看权限即可）。
+两者共用同一份可见数据，都只读、都不写业务数据、仍需有当前页面授权和有效项目范围。
 
 ## AI 分析（面板）
 
@@ -608,7 +590,7 @@ BOARD_AUTH_ENABLED=false BOARD_SESSION_SECRET=dev \
 ```
 
 `BOARD_AUTH_ENABLED=false` 会跳过钉钉登录并以全权限的「本地开发」身份运行，**仅限本地**。
-真实登录需要在项目根 `.env` 中配置钉钉与宜搭凭据，见 `.env.example`。
+真实登录需要在项目根 `.env` 中配置钉钉 SSO 与 MySQL 凭据，见 `.env.example`。
 
 ## 测试
 
@@ -617,7 +599,7 @@ cd board && python -m pytest tests/ -q      # 服务端用例
 cd board && node tests/bridge.test.js       # 桥接层用例（需要 node）
 ```
 
-测试不触达钉钉、宜搭或 MySQL；若某个用例耗时明显变长或返回真实人数，说明打桩失效了。
+普通单元测试不触达钉钉或宜搭；设置 `PM_ACCESS_TEST_PORT` 的集成用例只连接显式指定的隔离 MySQL。
 
 ## 部署
 
@@ -648,7 +630,7 @@ cd 05-驾驶舱 && docker compose --env-file ../.env up -d --build
 `main.py` 里那句 `logging.basicConfig` 是必需的——删掉之后全项目的 `LOGGER.info` 会静默消失，
 不报错、也没有任何提示，AI 调用记录会跟着一起没了。
 
-数据库账号需要建表权限（首次会 `CREATE TABLE` 9 张 `board_*` 表，之后每次部署只做幂等加列）。
+数据库账号需要建表权限；本次新增独立的 `board_access_grants`，部署时仍执行幂等建表与现有加列迁移。
 权限不足时 `deploy.sh` 的第 4 步会直接报错停下，不会带着半套表继续启动。
 
 ## 接口
@@ -658,19 +640,20 @@ cd 05-驾驶舱 && docker compose --env-file ../.env up -d --build
 | `GET /` | 未登录→登录壳页；无权限→403 页；已授权→注入数据与桥接层的 V6 看板 | 任一查看权限 |
 | `GET /whoami` | 权限自检页，排查权限问题用 | 同上 |
 | `GET /api/bootstrap` | 当前登录人的角色、权限位、可见范围 | 同上 |
-| `GET /api/datasets` | 底单数据，已按可见范围过滤 | 同上 |
-| `GET /api/permissions/summary` | 按角色汇总的授权总览，核对宜搭配置用 | 同上 |
-| `POST /api/edits` | 行编辑（增量，patch 为空表示撤销） | 填报任务 / 问题 |
-| `POST /api/rows` | 新增一行底单 | 填报任务 / 问题 |
-| `PUT /api/datasets/{name}` | 整表导入（覆盖前自动存快照） | 导入 / 导出底单 |
-| `DELETE /api/rows/{dataset}/{rowKey}` | 软删除一行（仅 issues / risks） | 填报任务 / 问题 |
-| `POST /api/projects` | 新建项目：代码查重，且必须落在自己的可见范围内 | 导入 / 导出底单 |
-| `GET /api/projects/impact?code=` | 删除预演，只读；确认框上的数字来自它 | 导入 / 导出底单 |
-| `DELETE /api/projects?code=` | 删除项目，级联软删关联底单与台账 | 导入 / 导出底单 |
+| `GET /api/datasets` | 底单数据，按页面依赖及项目范围裁剪 | 至少一个业务页面 |
+| `GET /admin/permissions`、`/api/admin/permissions/*` | 逐人管理角色、范围、操作权限与九页 | Admin 角色 |
+| `GET /api/permissions/summary` | 按角色汇总 MySQL 当前授权及页面 | 当前有效授权 |
+| `POST /api/edits` | 行编辑（增量，patch 为空表示撤销） | 编辑/导出 |
+| `POST /api/rows` | 新增一行底单 | 编辑/导出 |
+| `PUT /api/datasets/{name}` | 整表导入（覆盖前自动存快照） | 编辑/导出 |
+| `DELETE /api/rows/{dataset}/{rowKey}` | 软删除一行（仅 issues / risks） | 编辑/导出 |
+| `POST /api/projects` | 新建项目：代码查重，且必须落在自己的可见范围内 | 编辑/导出 |
+| `GET /api/projects/impact?code=` | 删除预演，只读；确认框上的数字来自它 | 编辑/导出 |
+| `DELETE /api/projects?code=` | 删除项目，级联软删关联底单与台账 | 编辑/导出 |
 | `POST /api/files` | 导出留档 | 按 category |
-| `GET /api/files`、`GET /api/files/{id}` | 留档列表与下载（默认 xlsx，`?fmt=csv` 取原文） | 导入 / 导出底单 |
+| `GET /api/files`、`GET /api/files/{id}` | 留档列表与下载（默认 xlsx，`?fmt=csv` 取原文） | 编辑/导出 |
 | `PUT /api/shared/directives` | 批示 | 下达批示 |
-| `POST /api/import/xlsx` | 编辑/导出 | .xlsx → CSV 文本，交回前端走原来那条导入管线（浏览器解不了 zip） |
+| `POST /api/import/xlsx` | .xlsx → CSV 文本，交回前端走原来那条导入管线（浏览器解不了 zip） | 编辑/导出 |
 | `GET /api/ai/analysis` | 只读上次的 AI 结论，**不调模型**（面板渲染走这条） | 任一查看权限 |
 | `POST /api/ai/analyze` | AI 分析（服务端代调模型，结果带缓存），只有「重新分析」会打 | 任一查看权限 |
 | `POST /api/ai/chat` | AI 助手对话，SSE 流式，不缓存 | 任一查看权限 |

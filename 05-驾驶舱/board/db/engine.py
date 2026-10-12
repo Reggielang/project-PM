@@ -172,6 +172,20 @@ SCHEMA_STATEMENTS = (
       KEY `idx_board_roster_name` (`display_name`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='钉钉花名册，每行一个账号的部门归属'
     """,
+    """
+    CREATE TABLE IF NOT EXISTS `board_access_grants` (
+      `user_id` VARCHAR(191) NOT NULL,
+      `board_person_name` VARCHAR(191) NOT NULL,
+      `role` VARCHAR(32) NOT NULL,
+      `permissions` JSON NOT NULL,
+      `allowed_pages` JSON NOT NULL,
+      `version` INT NOT NULL DEFAULT 1,
+      `updated_by` VARCHAR(191) NULL,
+      `updated_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+        ON UPDATE CURRENT_TIMESTAMP(6),
+      PRIMARY KEY (`user_id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='驾驶舱逐人有效授权，与花名册快照独立'
+    """,
 )
 
 

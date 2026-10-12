@@ -17,7 +17,9 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from api.deps import board_identity, require_grant, require_permission
+from api.deps import (board_identity, check_dataset_page, check_page, require_grant,
+                      require_permission)
+from auth.page_access import DIRECTIVE_PAGES, datasets_for_pages
 from auth.permissions import (
     PERM_DIRECT,
     PERM_EXPORT_MONTHLY,
@@ -220,6 +222,7 @@ def save_edits(request: Request, body: RowEditBatch):
     scope = _writable(principal, grant)
     for change in body.changes:
         _check_dataset(change.dataset, editable_only=True)
+        check_dataset_page(grant, change.dataset)
         _check_row_visible(change.dataset, change.row_key, scope)
         _check_fields(change.dataset, change.patch, with_locked=grant.can_edit_priority)
         if change.patch and "code" in change.patch:
@@ -248,7 +251,8 @@ def save_edits(request: Request, body: RowEditBatch):
         # 必须重算一次，不能复用开头那份 scope 快照——那是写入**之前**的数据。
         identity = board_identity(principal, grant)
         result["payload"] = build_board_payload(
-            identity.scope, identity.department, identity.person)
+            identity.scope, identity.department, identity.person,
+            datasets_for_pages(grant.effective_pages))
     return result
 
 
@@ -275,6 +279,7 @@ def create_row(request: Request, body: NewRow):
     """新增一行底单（V6 的新增问题、批示转问题）。"""
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _check_dataset(body.dataset, editable_only=True)
+    check_dataset_page(grant, body.dataset)
     _check_fields(body.dataset, body.payload, creating=True,
                   with_locked=grant.can_edit_priority)
     # 新增行还没有 row_key 可校验，能卡的是它挂在哪个项目上。
@@ -321,6 +326,7 @@ def delete_row(request: Request, dataset: str, row_key: str, version: int | None
     """标记删除一行。误增的一条问题原本永远去不掉，只能靠改描述遮盖。"""
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _check_dataset(dataset, editable_only=True)
+    check_dataset_page(grant, dataset)
     if dataset not in DELETABLE_DATASETS:
         raise HTTPException(
             status_code=422,
@@ -386,7 +392,9 @@ def _check_directives_append_only(incoming) -> None:
 
 @router.put("/api/shared/directives")
 def save_directives(request: Request, body: SharedPayload):
-    principal, _grant = require_permission(request, PERM_DIRECT)
+    principal, grant = require_permission(request, PERM_DIRECT)
+    if not DIRECTIVE_PAGES.intersection(grant.effective_pages):
+        raise HTTPException(status_code=403, detail="当前人员不能访问批示页面。")
     _check_directives_append_only(body.payload)
     engine.save_shared_state(SHARED_DIRECTIVES, body.payload, updated_by=principal.user_id)
     return {"status": "saved"}
@@ -474,7 +482,8 @@ def parse_xlsx(request: Request, body: XlsxUpload):
     判错的拦截、老格式（累计数当月投入）的拦截、按主键合并、留档，全在那条路上，
     另写一份等于把那些教训再踩一遍。
     """
-    require_permission(request, PERM_EDIT_EXPORT)
+    _principal, grant = require_permission(request, PERM_EDIT_EXPORT)
+    check_page(grant, "data")
     try:
         blob = base64.b64decode(body.content_b64, validate=True)
     except (binascii.Error, ValueError) as exc:
@@ -501,6 +510,8 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
     """整表导入：调用方明确要求替换整张底单，覆盖是预期行为。"""
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _check_dataset(name)
+    check_page(grant, "data")
+    check_dataset_page(grant, name)
     dataset = DATASETS_BY_NAME[name]
     # 整表导入是「先删后插」。发起人只看得见自己范围内的行，浏览器推上来的也只有那些——
     # 落库等于把看不见的那些一起删了，不报错、不留痕，只有等别人发现自己的填报没了。
@@ -627,6 +638,9 @@ def archive_export(request: Request, body: FileArchive):
     """导出留档：内容由浏览器送来，服务端存原文并另存 xlsx。"""
     permission = PERM_EXPORT_MONTHLY if body.category == "report" else PERM_EDIT_EXPORT
     principal, grant = require_permission(request, permission)
+    check_page(grant, None if body.category == "report" else "data")
+    if body.dataset:
+        check_dataset_page(grant, body.dataset)
     try:
         file_id = _archive(
             kind="export",
@@ -650,6 +664,7 @@ def archive_export(request: Request, body: FileArchive):
 def list_archived_files(request: Request, limit: int = 100):
     """留档列表。没有「查看全部项目」权限的人只能看到自己的留档。"""
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
+    check_page(grant, "data")
     owner = None if grant.can_view_all else principal.user_id
     rows = engine.list_files(limit=max(1, min(int(limit), 500)), owner=owner)
     return {
@@ -673,6 +688,7 @@ def list_archived_files(request: Request, limit: int = 100):
 def download_archived_file(request: Request, file_id: int, fmt: str = "xlsx"):
     """下载一份留档。留档可能是全量底单，因此非全量可见的人只能取回自己的。"""
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
+    check_page(grant, "data")
     owner = None if grant.can_view_all else principal.user_id
     record = engine.fetch_file(file_id, owner=owner)
     if record is None:

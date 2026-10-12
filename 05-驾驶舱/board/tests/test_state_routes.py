@@ -161,7 +161,8 @@ def visible_rows(monkeypatch):
         },
         "edits": {},
     }
-    monkeypatch.setattr(routes_state, "build_board_payload", lambda scope, dept, person: payload)
+    monkeypatch.setattr(routes_state, "build_board_payload",
+                        lambda scope, dept, person, allowed_datasets=None: payload)
     return payload
 
 

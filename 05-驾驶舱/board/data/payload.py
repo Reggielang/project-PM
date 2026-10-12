@@ -22,7 +22,8 @@ EDITABLE_DATASETS = ("projects", "goals", "issues", "risks",
                      "achieve")
 
 
-def build_board_payload(scope: str, department: str | None, person: str | None) -> dict[str, Any]:
+def build_board_payload(scope: str, department: str | None, person: str | None,
+                        allowed_datasets: frozenset[str] | None = None) -> dict[str, Any]:
     """返回看板启动所需的三件套：数据、下标↔主键映射、编辑覆盖层。
 
     ``data`` 里已经是**当前值**——一条记录一个值，不再由前端合并。
@@ -65,15 +66,25 @@ def build_board_payload(scope: str, department: str | None, person: str | None) 
         name: [versions.get(name, {}).get(key, 1) for key in keys]
         for name, keys in row_keys.items()
     }
+    if allowed_datasets is not None:
+        for name in DATASET_NAMES:
+            if name not in allowed_datasets:
+                data[name] = []
+        row_keys = {name: keys for name, keys in row_keys.items() if name in allowed_datasets}
+        row_versions = {name: values for name, values in row_versions.items()
+                        if name in allowed_datasets}
     # 整表导入用的指纹，一张底单一个。行版本号管的是单行编辑，管不到整表覆盖：
     # 两个人各自开着页面，后导的那份会把先导的整张表抹掉，不报错也不提示。
-    dataset_tokens = engine.dataset_tokens(DATASET_NAMES)
+    dataset_tokens = engine.dataset_tokens(
+        DATASET_NAMES if allowed_datasets is None else
+        tuple(name for name in DATASET_NAMES if name in allowed_datasets))
     return {
         "data": data,
         "rowKeys": row_keys,
         "rowVersions": row_versions,
         "datasetTokens": dataset_tokens,
-        "edits": {name: {} for name in EDITABLE_DATASETS},
+        "edits": {name: {} for name in EDITABLE_DATASETS
+                  if allowed_datasets is None or name in allowed_datasets},
     }
 
 
@@ -92,9 +103,10 @@ def _apply_residual_overlay(data: dict[str, Any], row_keys: dict[str, list[str]]
                 row.update(patch)
 
 
-def build_board_data(scope: str, department: str | None, person: str | None) -> dict[str, Any]:
+def build_board_data(scope: str, department: str | None, person: str | None,
+                     allowed_datasets: frozenset[str] | None = None) -> dict[str, Any]:
     """只要数据部分，与 V6 内置结构完全一致；值即当前值。"""
-    return build_board_payload(scope, department, person)["data"]
+    return build_board_payload(scope, department, person, allowed_datasets)["data"]
 
 
 # 两层模型时期 /api/datasets 要单独合并一次覆盖层，现在 build_board_data 给的就是

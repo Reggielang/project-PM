@@ -10,15 +10,13 @@ from auth.permissions import (
     PERM_VIEW_ALL,
     PERM_VIEW_DEPT,
     PERM_VIEW_OWN,
-    PERMISSION_FORM_UUID,
     SCOPE_ALL,
     SCOPE_DEPT,
     SCOPE_NONE,
     SCOPE_OWN,
-    PermissionDirectory,
-    PermissionSourceError,
-    load_grants,
 )
+from auth.legacy_yida_permissions import PERMISSION_FORM_UUID, load_grants
+from auth.permissions import PermissionDirectory, PermissionSourceError
 
 
 def _row(role, user_ids, permissions, names=None):
@@ -117,24 +115,10 @@ def test_radio_field_dict_form_is_normalized():
     assert load_grants(client)["u5"].board_role == "董事长"
 
 
-def test_directory_caches_within_ttl_and_matches_any_identifier():
-    client = FakeClient([_row("PMO", ["enterprise-id"], [PERM_VIEW_ALL])])
-    directory = PermissionDirectory(client_factory=lambda: client, cache_ttl=600)
-    assert directory.grant_for(("union-id", "enterprise-id")).role == "PMO"
-    assert directory.grant_for(("enterprise-id",)) is not None
-    assert len(client.requested) == 1  # 第二次命中缓存，没有再打宜搭
-
-
 def test_directory_reports_source_failure_instead_of_denying_access():
     def explode():
-        raise RuntimeError("yida down")
+        raise RuntimeError("mysql down")
 
-    directory = PermissionDirectory(client_factory=explode, cache_ttl=0)
+    directory = PermissionDirectory(conn_factory=explode)
     with pytest.raises(PermissionSourceError):
         directory.all_grants()
-
-
-def test_unlisted_person_has_no_grant():
-    client = FakeClient([_row("PMO", ["u1"], [PERM_VIEW_ALL])])
-    directory = PermissionDirectory(client_factory=lambda: client, cache_ttl=600)
-    assert directory.grant_for(("someone-else",)) is None

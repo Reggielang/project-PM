@@ -143,6 +143,7 @@ def attachment_upload(request: Request, body: UploadBody):
 
 
 def _authorized_file(request, file_id):
+    _scope_for(request)
     item = km_attachments.fetch_file(file_id)
     if not item:
         raise HTTPException(status_code=404, detail="附件不存在")

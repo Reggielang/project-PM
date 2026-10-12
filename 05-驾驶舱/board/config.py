@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""集中配置：宜搭权限表凭据 + 钉钉登录 + MySQL 底单库"""
+"""集中配置：钉钉登录、MySQL 授权与底单、一次性宜搭迁移凭据。"""
 import os
 from pathlib import Path
 
@@ -31,7 +31,7 @@ def _load_env_file(path: Path):
 
 _load_env_file(ENV_FILE)
 
-# ---- 宜搭应用凭证：只用于读权限表，不再读写任何业务表单 ----
+# ---- 旧宜搭权限表凭证：仅供 scripts/migrate_permissions.py 一次性导出 ----
 APP_KEY = os.environ.get("DINGTALK_APP_KEY", "")
 APP_SECRET = os.environ.get("DINGTALK_APP_SECRET", "")
 APP_TYPE = os.environ.get("DINGTALK_APP_TYPE", "")
@@ -52,8 +52,8 @@ DINGTALK_SSO_AUTHORIZE_URL = os.environ.get(
     "DINGTALK_SSO_AUTHORIZE_URL", "https://login.dingtalk.com/oauth2/auth"
 ).strip()
 DINGTALK_SSO_REDIRECT_URI = os.environ.get("DINGTALK_SSO_REDIRECT_URI", "").strip()
-DINGTALK_SSO_APP_KEY = os.environ.get("DINGTALK_SSO_APP_KEY", "").strip() or APP_KEY
-DINGTALK_SSO_APP_SECRET = os.environ.get("DINGTALK_SSO_APP_SECRET", "").strip() or APP_SECRET
+DINGTALK_SSO_APP_KEY = os.environ.get("DINGTALK_SSO_APP_KEY", "").strip()
+DINGTALK_SSO_APP_SECRET = os.environ.get("DINGTALK_SSO_APP_SECRET", "").strip()
 
 # ---- 对外推送（问题闭环周提醒）----
 # 用的是单点登录那个应用：它的通讯录授权范围是全公司（592 个部门 / 1549 人），
@@ -83,10 +83,6 @@ BOARD_SESSION_MAX_AGE_SECONDS = max(
 BOARD_SESSION_SECURE = os.environ.get(
     "BOARD_SESSION_SECURE", "true"
 ).strip().lower() in {"1", "true", "yes", "on"}
-# 权限表读取结果的缓存时长；宜搭改完权限最迟这么久生效。
-BOARD_PERMISSION_CACHE_SECONDS = max(
-    0, int(os.environ.get("BOARD_PERMISSION_CACHE_SECONDS", "60"))
-)
 # 登录留痕记来源 IP。默认只认 TCP 对端地址：X-Forwarded-For 是客户端可以随便写的头，
 # 前面没有反向代理时认它，等于让人自己填一个假 IP 进审计日志。
 # 确实挂了 nginx/SLB（它会覆写这个头）再打开，否则别开。

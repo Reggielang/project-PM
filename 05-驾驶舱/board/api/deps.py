@@ -17,6 +17,7 @@ from auth.permissions import (
     PermissionSourceError,
 )
 from auth.session import Principal, auth_enabled, session_from_request
+from auth.page_access import PAGE_ORDER, datasets_for_pages
 from errors import AuthError
 
 
@@ -88,7 +89,7 @@ def grant_for_principal(principal: Principal) -> BoardGrant | None:
     if not auth_enabled():
         return _local_development_grant()
     try:
-        return PERMISSIONS.grant_for(principal.identifiers)
+        return PERMISSIONS.grant_for(principal.user_id)
     except PermissionSourceError as exc:
         raise AuthError("PERMISSION_SOURCE_UNAVAILABLE", str(exc)) from exc
 
@@ -114,6 +115,18 @@ def require_permission(request: Request, permission: str) -> tuple[Principal, Bo
     if not grant.has(permission):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"缺少权限：{permission}")
     return principal, grant
+
+
+def check_page(grant: BoardGrant, page: str | None) -> None:
+    if page is None and grant.effective_pages:
+        return
+    if page not in PAGE_ORDER or page not in grant.effective_pages:
+        raise HTTPException(status_code=403, detail="当前人员不能访问该页面。")
+
+
+def check_dataset_page(grant: BoardGrant, dataset: str) -> None:
+    if dataset not in datasets_for_pages(grant.effective_pages):
+        raise HTTPException(status_code=403, detail="当前人员不能访问该底单。")
 
 
 def board_identity(principal: Principal, grant: BoardGrant) -> BoardIdentity:

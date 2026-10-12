@@ -8,6 +8,7 @@ assets/*
 .dingtalk_token.json
 /04-数据处理代码/token.json
 /_work/
+/05-驾驶舱/board/_work/
 process_term_data/
 .vscode/
 # openspec 装出来的技能与命令。两个原因不跟踪：

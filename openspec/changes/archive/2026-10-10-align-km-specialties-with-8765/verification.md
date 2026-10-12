@@ -83,3 +83,20 @@ Change 'align-km-specialties-with-8765' is valid
 执行 `docker stop pm-km-test-20261009`，输出 `pm-km-test-20261009`；再执行 `docker ps -a --filter name=pm-km-test-20261009 --format "{{.Names}}"`，退出码 0、无输出。容器以 `--rm` 创建，临时测试数据已随容器移除。
 
 如需重新运行隔离集成测试，先在本机启动 Docker，并执行 `docker run --rm -d --name pm-km-test-20261009 -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=pm_km_test -p 127.0.0.1:33319:3306 mysql:8`；随后按项目测试环境初始化数据库表，再运行上面的集成命令。
+
+
+## 最终界面调整（2026-10-10）
+
+用户确认仅移除「恢复旧清单」页面入口，服务端快照与恢复接口保留。生成按钮改为「生成标准清单」，说明和确认弹窗保留替换已有记录的提示；稳定性导入按钮改为「导入检测数据（Excel）」。浏览器验证脚本已移除点击恢复入口的步骤，并检查入口不存在。
+
+本会话实际执行：
+
+| 命令或检查 | 实际结果 |
+|---|---|
+| node --check 05-驾驶舱/board/static/km-extra.js | 退出码 0；JavaScript syntax: PASS |
+| Python ast.parse 检查 tests/km_browser_check.py | Python syntax: PASS |
+| Node VM 加载真实 km-extra.js 并分别渲染 frm/dos/dev/fda | 四项均输出 restore=false, generate=true, batch=true |
+| rg -n '原系统' 05-驾驶舱/board/static | 无匹配；UI original-system references: 0 |
+| git diff --check | git diff --check: PASS |
+
+上述完整浏览器记录反映界面收尾前的实现；最终按钮移除和文案调整未重跑完整数据库及浏览器集成检查，服务器部署未在本机执行。
