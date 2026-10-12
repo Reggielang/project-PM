@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""把钉钉身份 + 宜搭授权解析成 V6 看板需要的 role / dept / person。
+"""把钉钉身份 + MySQL 授权解析成 V6 看板需要的 role / dept / person。
 
 看板数据里的人是中文姓名（``owner: "杨琳"``），钉钉身份是 userId：
-- 姓名取自权限表的 EmployeeField 展示值，与看板数据同源同写法（含「张瑜1」这类重名后缀）；
+- 姓名取自授权表的看板匹配姓名，迁移时保留原 EmployeeField 展示值；
 - 科室取自钉钉通讯录，由 directory 模块归一成「化学研究X室」再与看板 depts 对齐。
 """
 from __future__ import annotations

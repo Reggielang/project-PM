@@ -10,7 +10,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Request, Response
 
 import config
-from api import routes_ai, routes_auth, routes_board, routes_km, routes_km_attachments, routes_km_extra, routes_projects, routes_reminder, routes_roster, routes_state
+from api import routes_ai, routes_auth, routes_board, routes_km, routes_km_attachments, routes_km_extra, routes_permissions, routes_projects, routes_reminder, routes_roster, routes_state
 from db import engine
 from db.engine import DatabaseNotConfigured
 
@@ -73,11 +73,24 @@ def healthz():
 
 @app.get("/readyz", include_in_schema=False)
 def readyz():
-    """Readiness endpoint: 只校验必需配置，不在探针里打宜搭接口。"""
+    """Readiness endpoint: 核对 SSO 配置及授权库，不请求宜搭。"""
     if config.BOARD_AUTH_ENABLED and not (
-        config.BOARD_SESSION_SECRET and config.APP_KEY and config.APP_SECRET and config.DINGTALK_CORP_ID
+        config.BOARD_SESSION_SECRET and config.DINGTALK_SSO_APP_KEY and
+        config.DINGTALK_SSO_APP_SECRET and config.DINGTALK_CORP_ID
     ):
         raise HTTPException(status_code=503, detail="Service is not ready.")
+    if config.BOARD_AUTH_ENABLED:
+        try:
+            with engine.get_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT 1 FROM `board_access_grants` LIMIT 1")
+                    if cur.fetchone() is None:
+                        raise HTTPException(status_code=503, detail="Authorization data is not ready.")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            LOGGER.error("board_readiness_failed error_type=%s", type(exc).__name__)
+            raise HTTPException(status_code=503, detail="Service is not ready.") from exc
     return {"status": "ready"}
 
 
@@ -87,6 +100,7 @@ if not config.BOARD_AUTH_ENABLED:
 
 app.include_router(routes_auth.router)
 app.include_router(routes_board.router)
+app.include_router(routes_permissions.router)
 app.include_router(routes_state.router)
 app.include_router(routes_ai.router)
 # V8：关键指标模块（按需拉取 + 到期预警）

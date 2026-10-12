@@ -18,7 +18,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from api.deps import board_identity, require_grant, require_permission
+from api.deps import board_identity, check_page, require_grant, require_permission
 from auth.permissions import PERM_EDIT_EXPORT
 from data import alerts as alert_rules
 from data import km
@@ -62,6 +62,7 @@ class KmRestoreBody(BaseModel):
 def _scope_for(request: Request):
     """返回 (principal, grant, identity, allowed_codes, 可见项目行)。"""
     principal, grant = require_grant(request)
+    check_page(grant, "km")
     identity = board_identity(principal, grant)
     projects = [
         row for _key, row in

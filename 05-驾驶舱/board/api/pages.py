@@ -45,7 +45,7 @@ AUTH_PAGE = """<!doctype html>
     <button id="dingtalk-login" type="button">钉钉免登</button>
     <a href="/auth/dingtalk/start">普通浏览器使用钉钉登录</a>
     <div id="auth-status" role="status" aria-live="polite"></div>
-    <div class="hint">页面只向宜搭「FZ-权限配置表维护」中已授权的人员开放。</div>
+    <div class="hint">页面只向已获得驾驶舱授权的人员开放。</div>
   </main>
   <script src="https://g.alicdn.com/dingding/dingtalk-jsapi/2.15.1/dingtalk.open.js"></script>
   <script>
@@ -125,7 +125,7 @@ def render_denied_page(display_name: str = "") -> str:
         "background:#fff;text-align:center;box-shadow:0 16px 40px rgba(145,38,50,.08)}"
         "h1{margin:0;font-size:21px}p{margin:12px 0 0;color:#6680a3;line-height:1.7;font-size:13px}"
         '</style></head><body><main data-page="board-denied"><h1>暂无驾驶舱访问权限</h1>'
-        f"<p>{greeting}请联系管理员在宜搭「FZ-权限配置表维护」中添加授权记录。</p>"
+        f"<p>{greeting}请联系 Admin 在驾驶舱「权限管理」中添加授权。</p>"
         "</main></body></html>"
     )
 
@@ -161,7 +161,7 @@ WHOAMI_PAGE = """<!doctype html>
 <body>
   <main data-page="board-whoami">
     <h1>驾驶舱权限自检</h1>
-    <p class="sub">本页显示服务端按宜搭「FZ-权限配置表维护」判定出的结果。看板在 <a href="/">首页</a>。</p>
+    <p class="sub">本页显示服务端按当前 MySQL 授权判定出的结果。看板在 <a href="/">首页</a>。</p>
     <div class="card">
       <h2>身份</h2>
       <table id="identity"></table>
@@ -170,6 +170,7 @@ WHOAMI_PAGE = """<!doctype html>
       <h2>权限位</h2>
       <div id="permissions"></div>
     </div>
+    <div class="card"><h2>可见业务页面</h2><div id="pages"></div></div>
     <a class="logout" href="#" id="logout">退出登录</a>
   </main>
   <script>
@@ -187,7 +188,7 @@ WHOAMI_PAGE = """<!doctype html>
     var rows = [
       ['钉钉 userId', BOOTSTRAP.userId],
       ['姓名', BOOTSTRAP.displayName],
-      ['宜搭角色', BOOTSTRAP.yidaRole],
+      ['授权角色', BOOTSTRAP.configuredRole],
       ['看板角色', BOOTSTRAP.role],
       ['可见范围', BOOTSTRAP.scope],
       ['本科室', BOOTSTRAP.dept],
@@ -201,6 +202,13 @@ WHOAMI_PAGE = """<!doctype html>
       var granted = BOOTSTRAP.permissions.indexOf(name) >= 0;
       return '<div class="perm"><span>' + esc(name) + '</span><span class="' + (granted ? 'on' : 'off') + '">' +
         (granted ? '✓ 有' : '— 无') + '</span></div>';
+    }).join('');
+    var pageLabels = {overview:'项目总览',progress:'项目进度',cost:'成本分析',staff:'人员效率',
+      issues:'问题闭环',risk:'风险预警',km:'关键指标',data:'数据中心',log:'系统日志'};
+    document.getElementById('pages').innerHTML = BOOTSTRAP.allPages.map(function (key) {
+      var granted = BOOTSTRAP.allowedPages.indexOf(key) >= 0;
+      return '<div class="perm"><span>' + esc(pageLabels[key] || key) + '</span><span class="' +
+        (granted ? 'on' : 'off') + '">' + (granted ? '✓ 可见' : '— 不可见') + '</span></div>';
     }).join('');
     document.getElementById('logout').addEventListener('click', function (event) {
       event.preventDefault();

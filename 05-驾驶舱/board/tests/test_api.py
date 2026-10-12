@@ -36,13 +36,10 @@ class FakeDirectory:
             raise self.error
         return self.grants
 
-    def grant_for(self, identifiers):
+    def grant_for(self, user_id):
         if self.error:
             raise self.error
-        for identifier in identifiers:
-            if identifier in self.grants:
-                return self.grants[identifier]
-        return None
+        return self.grants.get(user_id)
 
 
 def _grant(role="PMO", board_role="项目管理员(PMO)", permissions=(PERM_VIEW_ALL, PERM_EDIT_EXPORT)):
@@ -84,11 +81,86 @@ def _use_department(monkeypatch, department, status="OK"):
 
 def test_health_and_ready_need_no_login(client, monkeypatch):
     import config
+    from unittest.mock import MagicMock
+    from api import main
 
-    monkeypatch.setattr(config, "APP_KEY", "k")
-    monkeypatch.setattr(config, "APP_SECRET", "s")
+    monkeypatch.setattr(config, "DINGTALK_SSO_APP_SECRET", "s")
+    conn = MagicMock()
+    conn.__enter__.return_value.cursor.return_value.__enter__.return_value.fetchone.return_value = {"1": 1}
+    monkeypatch.setattr(main.engine, "get_conn", lambda: conn)
     assert client.get("/healthz").json() == {"status": "ok"}
     assert client.get("/readyz").json() == {"status": "ready"}
+
+
+@pytest.mark.parametrize("method,path,body", [
+    ("GET", "/api/km/meta", None),
+    ("GET", "/api/alerts", None),
+    ("GET", "/api/km/templates/preview?module=filing&code=P1", None),
+    ("GET", "/api/km-attachments?code=P1&module=filing", None),
+    ("GET", "/api/km-extra/formula?code=P1", None),
+    ("POST", "/api/import/xlsx", {"contentB64": "YQ=="}),
+    ("GET", "/api/files", None),
+    ("GET", "/api/files/1", None),
+    ("PUT", "/api/datasets/monthly", {"rows": []}),
+    ("POST", "/api/ai/analyze", {"prompt": "x", "page": "cost"}),
+    ("GET", "/api/ai/analysis?page=cost", None),
+    ("POST", "/api/ai/chat", {"question": "x", "page": "cost"}),
+    ("POST", "/api/rows", {"dataset": "monthly", "payload": {}}),
+    ("POST", "/api/edits", {"changes": [{"dataset": "monthly", "rowKey": "P1", "patch": {}}]}),
+])
+def test_hidden_page_blocks_direct_api(client, monkeypatch, method, path, body):
+    grant = BoardGrant(user_id="uid-1", display_name="管静", role="Admin", board_role="Admin",
+                       permissions=frozenset((PERM_VIEW_ALL, PERM_EDIT_EXPORT)),
+                       allowed_pages=frozenset(("overview",)))
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": grant}))
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    response = client.request(method, path, json=body)
+    assert response.status_code == 403, (path, response.status_code, response.text[:100])
+
+
+def test_log_data_requires_the_log_page_even_for_admin(client, monkeypatch):
+    grant = BoardGrant(user_id="uid-1", display_name="管静", role="Admin", board_role="Admin",
+                       permissions=frozenset((PERM_VIEW_ALL,)),
+                       allowed_pages=frozenset(("overview",)))
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": grant}))
+    _use_board_payload(monkeypatch)
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    html = client.get("/").text.replace(" ", "")
+    assert '"viewLog":false' in html
+    assert '"log":[]' in html
+
+
+def test_dept_log_uses_people_for_scope_without_shipping_people(client, monkeypatch):
+    grant = BoardGrant(user_id="uid-1", display_name="管静", role="PMO",
+                       board_role="项目管理员(PMO)",
+                       permissions=frozenset((PERM_VIEW_DEPT,)),
+                       allowed_pages=frozenset(("log",)))
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": grant}))
+    _use_department(monkeypatch, "化学研究一室")
+    captured = {}
+
+    def build(_scope, _dept, _person, allowed):
+        assert "people" in allowed
+        return {"data": {"people": [{"name": "本室同事", "dept": "化学研究一室"}],
+                          "projects": [], "meta": {"asOf": "2026-08"}},
+                "rowKeys": {"people": ["person-1"]}, "rowVersions": {"people": [1]},
+                "datasetTokens": {"people": "token"}, "edits": {"people": {}}}
+
+    monkeypatch.setattr(routes_board, "build_board_payload", build)
+    monkeypatch.setattr(routes_board.engine, "fetch_user_state", lambda uid: {})
+    monkeypatch.setattr(routes_board.engine, "fetch_shared_state", lambda key: [])
+
+    def action_log(uid, **scope):
+        captured.update(scope)
+        return [{"act": "登录"}]
+
+    monkeypatch.setattr(routes_board.engine, "fetch_action_log", action_log)
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    html = client.get("/").text.replace(" ", "")
+    assert captured == {"actor_names": ["本室同事"]}
+    assert '"people":[]' in html
+    assert '"rowKeys":{}' in html
+    assert '"log":[{"act":"登录"}]' in html
 
 
 def test_bootstrap_without_session_is_401(client, monkeypatch):
@@ -98,6 +170,12 @@ def test_bootstrap_without_session_is_401(client, monkeypatch):
 
 def test_bootstrap_without_grant_is_403(client, monkeypatch):
     _use_directory(monkeypatch, FakeDirectory({}))
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    assert client.get("/api/bootstrap").status_code == 403
+
+
+def test_union_id_text_does_not_match_another_account_grant(client, monkeypatch):
+    _use_directory(monkeypatch, FakeDirectory({"union-1": _grant()}))
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
     assert client.get("/api/bootstrap").status_code == 403
 
@@ -113,7 +191,7 @@ def test_bootstrap_returns_role_and_permission_flags(client, monkeypatch):
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
     payload = client.get("/api/bootstrap").json()
     assert payload["role"] == "项目管理员(PMO)"
-    assert payload["yidaRole"] == "PMO"
+    assert payload["configuredRole"] == "PMO"
     assert payload["scope"] == "all"
     assert payload["displayName"] == "管静"
     assert payload["flags"]["viewAll"] is True
@@ -121,6 +199,8 @@ def test_bootstrap_returns_role_and_permission_flags(client, monkeypatch):
     assert payload["flags"]["direct"] is False
     assert "configAi" not in payload["flags"], "AI 配置已改由后端 env 下发"
     assert len(payload["allPermissions"]) == 6, "填报与导入导出两位已合并成「编辑/导出」"
+    assert len(payload["allPages"]) == 9
+    assert "log" in payload["allowedPages"]
 
 
 def test_view_only_own_scope_carries_the_person_name(client, monkeypatch):
@@ -192,7 +272,7 @@ def test_whoami_with_grant_renders_the_self_check_page(client, monkeypatch):
 
 def _use_board_payload(monkeypatch, payload=None, explode=False):
     """打桩看板数据与所有数据库读取，测试不触达 MySQL。"""
-    def build(scope, dept, person):
+    def build(scope, dept, person, allowed_datasets=None):
         if explode:
             raise RuntimeError("mysql down")
         return payload or {
@@ -422,8 +502,9 @@ def test_board_page_reports_503_when_data_is_unavailable(client, monkeypatch):
 def test_datasets_endpoint_applies_the_visible_scope(client, monkeypatch):
     captured = {}
 
-    def fake_build(scope, dept, person):
+    def fake_build(scope, dept, person, allowed_datasets=None):
         captured.update(scope=scope, dept=dept, person=person)
+        assert "projects" in allowed_datasets
         return {"projects": [], "meta": {}}
 
     _use_directory(
@@ -462,6 +543,20 @@ def test_permission_summary_groups_by_role(client, monkeypatch):
     payload = client.get("/api/permissions/summary").json()
     assert payload["totalUsers"] == 2
     assert {row["role"] for row in payload["roles"]} == {"PMO", "项目负责人"}
+    assert next(row for row in payload["roles"] if row["role"] == "PMO")["pageCounts"]["log"] == 1
+
+
+def test_self_check_uses_current_role_scope_permissions_and_pages(client, monkeypatch):
+    grant = BoardGrant("uid-1", "管静", "项目负责人", "项目负责人",
+                       frozenset({PERM_VIEW_OWN, PERM_EDIT_EXPORT}), frozenset({"progress"}))
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": grant}))
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    result = client.get("/api/bootstrap").json()
+    assert result["configuredRole"] == "项目负责人"
+    assert result["scope"] == "own"
+    assert result["permissions"] == sorted([PERM_VIEW_OWN, PERM_EDIT_EXPORT])
+    assert result["allowedPages"] == ["progress"]
+    assert "可见业务页面" in client.get("/whoami").text
 
 
 def test_residual_overlay_is_still_merged_so_nothing_is_lost(monkeypatch):

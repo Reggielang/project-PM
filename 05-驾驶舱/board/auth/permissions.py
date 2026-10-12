@@ -1,34 +1,21 @@
 # -*- coding: utf-8 -*-
-"""驾驶舱权限：读宜搭「FZ-权限配置表维护」并解析为角色 + 权限位。
-
-该表是本系统唯一的权限来源。一行 = 一个角色 + 一组权限位 + 一批被授权人，
-同一个人可能出现在多行，此时权限位取并集、角色取优先级最高的一个。
-"""
+"""驾驶舱权限：每次按企业 userId 读取 MySQL 中的一条有效授权。"""
 from __future__ import annotations
 
-import logging
-import re
-import time
+import json
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Callable
 
-import config
-from yida.client import YidaClient
+from auth.page_access import PAGE_ORDER, visible_pages
+from db import engine
 
 
-PERMISSION_FORM_UUID = "FORM-42361F205E6C4C0690367A1D374FE47CXA6L"
-USER_FIELD_ID = "employeeField_mt6o071d"
-USER_ID_FIELD_ID = USER_FIELD_ID + "_id"
-PERMISSION_FIELD_ID = "checkboxField_mu296clj"
-ROLE_FIELD_ID = "radioField_mu296clk"
-
-# 权限位：必须与宜搭 CheckboxField 的选项值逐字一致，改一个字即静默失效。
+# 权限代码保留旧值，迁移前后服务端判定口径一致。
 # （斜杠两边有没有空格都算「一个字」——「编辑/导出」和「编辑 / 导出」不是同一个值。）
 PERM_VIEW_ALL = "查看全部项目"
 PERM_VIEW_DEPT = "查看本科室项目"
 PERM_VIEW_OWN = "查看本人项目"
-# 原来分成「填报任务 / 问题」和「导入 / 导出底单」两位。实测 44 人里 41 人两位都有、
-# 另外 3 人两位都无，从来没有人只拿其中一位——两位事实上是绑定的，合成一位。
+# 原来分成「填报任务 / 问题」和「导入 / 导出底单」两位，旧程序已合成一位。
 PERM_EDIT_EXPORT = "编辑/导出"
 PERM_DIRECT = "下达批示"
 PERM_EXPORT_MONTHLY = "导出月度报告"
@@ -62,7 +49,7 @@ LOG_VIEWER_ROLES = frozenset({"Admin", "项目管理员(PMO)"})
 
 # 能删项目的角色。删项目是级联软删——连带这个项目的进度计划、年度目标、关键节点、
 # 问题、风险和 14 张关键指标台账一起消失，是本系统影响面最大的单个动作。
-# 它不跟「编辑/导出」这个权限位走：那一位现在 41 个人都有，其中 28 个是项目负责人，
+# 它不跟「编辑/导出」这个权限位走：项目负责人也可能持有该位，
 # 谁手一滑都能把自己名下整条线删掉。锁到角色上，跟系统日志同一个口径。
 # 存的是**看板角色名**（ROLE_TO_BOARD_ROLE 的值），宜搭里叫 PMO、看板里叫「项目管理员(PMO)」。
 PROJECT_ADMIN_ROLES = frozenset({"Admin", "项目管理员(PMO)"})
@@ -81,12 +68,8 @@ SCOPE_DEPT = "dept"
 SCOPE_OWN = "own"
 SCOPE_NONE = "none"
 
-NAME_WITH_ID_RE = re.compile(r"^(?P<name>.*?)\((?P<user_id>[^()]+)\)$")
-LOGGER = logging.getLogger(__name__)
-
-
 class PermissionSourceError(RuntimeError):
-    """权限表暂时读不到；调用方必须拒绝放行而不是降级为无权限。"""
+    """授权库暂时读不到；调用方必须拒绝放行。"""
 
 
 @dataclass(frozen=True)
@@ -95,9 +78,14 @@ class BoardGrant:
 
     user_id: str
     display_name: str
-    role: str                      # 宜搭里的角色原值
+    role: str                      # 迁移前的角色原值
     board_role: str                # V6 看板使用的角色名
     permissions: frozenset[str]
+    allowed_pages: frozenset[str] = frozenset(PAGE_ORDER)
+
+    @property
+    def effective_pages(self) -> tuple[str, ...]:
+        return visible_pages(self.allowed_pages, self.board_role, self.scope)
 
     def has(self, permission: str) -> bool:
         return permission in self.permissions
@@ -162,134 +150,60 @@ class BoardGrant:
         return SCOPE_NONE
 
 
-def _text(value: Any) -> str:
-    """宜搭标量归一：RadioField 可能返回 str 或 {"value": ...}。"""
-    if isinstance(value, dict):
-        value = value.get("value") or value.get("label")
-    return str(value or "").strip()
+def _json_list(value) -> list[str]:
+    parsed = json.loads(value) if isinstance(value, (str, bytes, bytearray)) else value
+    if not isinstance(parsed, list) or any(not isinstance(item, str) for item in parsed):
+        raise ValueError("授权集合格式无效")
+    return parsed
 
 
-def _text_list(value: Any) -> list[str]:
-    """CheckboxField / EmployeeField 归一为字符串列表。"""
-    if value in (None, ""):
-        return []
-    items = value if isinstance(value, list) else [value]
-    output: list[str] = []
-    for item in items:
-        text = _text(item)
-        if text and text not in output:
-            output.append(text)
-    return output
-
-
-def _names_by_user_id(display_values: list[str], user_ids: list[str]) -> dict[str, str]:
-    """把 EmployeeField 的「姓名(userId)」展示值解析为 {userId: 姓名}。
-
-    以括号内的 ID 为准；个别值没有括号时按位置回退，避免整行丢姓名。
-    """
-    mapping: dict[str, str] = {}
-    unparsed: list[str] = []
-    for value in display_values:
-        matched = NAME_WITH_ID_RE.match(value)
-        if matched:
-            mapping[matched.group("user_id").strip()] = matched.group("name").strip()
-        else:
-            unparsed.append(value)
-    if unparsed:
-        for user_id, name in zip(
-            [uid for uid in user_ids if uid not in mapping], unparsed
-        ):
-            mapping[user_id] = name
-    return mapping
-
-
-def load_grants(client: Any | None = None) -> dict[str, BoardGrant]:
-    """读权限表，返回 {钉钉 userId: BoardGrant}。"""
-    source = client or build_client()
-    merged: dict[str, dict[str, Any]] = {}
-    for instance in source.fetch_all(PERMISSION_FORM_UUID):
-        data = instance.get("data") or {}
-        role = _text(data.get(ROLE_FIELD_ID))
-        if role not in ROLE_TO_BOARD_ROLE:
-            # 宜搭里新增了角色但代码未登记；跳过并留痕，不静默当成有权限。
-            LOGGER.warning("board_permission_unknown_role role=%r", role[:32])
-            continue
-        permissions = frozenset(_text_list(data.get(PERMISSION_FIELD_ID)))
-        user_ids = _text_list(data.get(USER_ID_FIELD_ID))
-        names = _names_by_user_id(_text_list(data.get(USER_FIELD_ID)), user_ids)
-        for user_id in user_ids:
-            current = merged.setdefault(
-                user_id,
-                {"name": names.get(user_id, ""), "roles": [], "permissions": frozenset()},
-            )
-            current["roles"].append(role)
-            current["permissions"] |= permissions
-            if not current["name"]:
-                current["name"] = names.get(user_id, "")
-    grants: dict[str, BoardGrant] = {}
-    for user_id, item in merged.items():
-        role = min(item["roles"], key=_role_rank)
-        grants[user_id] = BoardGrant(
-            user_id=user_id,
-            display_name=item["name"],
-            role=role,
-            board_role=ROLE_TO_BOARD_ROLE[role],
-            permissions=item["permissions"],
-        )
-    return grants
-
-
-def _role_rank(role: str) -> int:
-    return ROLE_PRIORITY.index(role) if role in ROLE_PRIORITY else len(ROLE_PRIORITY)
-
-
-def build_client() -> YidaClient:
-    return YidaClient(
-        config.APP_KEY,
-        config.APP_SECRET,
-        config.APP_TYPE,
-        config.SYSTEM_TOKEN,
-        config.USER_ID,
-        token_file=config.TOKEN_FILE,
+def grant_from_row(row: dict) -> BoardGrant:
+    role = str(row["role"])
+    if role not in ROLE_TO_BOARD_ROLE:
+        raise ValueError("授权角色无效")
+    permissions = frozenset(_json_list(row["permissions"])) & frozenset(ALL_PERMISSIONS)
+    pages = frozenset(_json_list(row["allowed_pages"])) & frozenset(PAGE_ORDER)
+    return BoardGrant(
+        user_id=str(row["user_id"]),
+        display_name=str(row["board_person_name"]),
+        role=role,
+        board_role=ROLE_TO_BOARD_ROLE[role],
+        permissions=permissions,
+        allowed_pages=pages,
     )
 
 
 class PermissionDirectory:
-    """权限表的短期缓存；宜搭改完权限最迟 TTL 后生效。"""
+    """当前 MySQL 授权，不缓存；管理员保存后下一次请求立即生效。"""
 
-    def __init__(
-        self,
-        client_factory: Callable[[], Any] | None = None,
-        cache_ttl: int | None = None,
-    ):
-        self.client_factory = client_factory
-        self.cache_ttl = (
-            config.BOARD_PERMISSION_CACHE_SECONDS if cache_ttl is None else max(0, int(cache_ttl))
-        )
-        self._grants: dict[str, BoardGrant] = {}
-        self._expires_at = 0.0
+    def __init__(self, conn_factory: Callable | None = None):
+        self.conn_factory = conn_factory or engine.get_conn
 
-    def _load(self) -> dict[str, BoardGrant]:
+    def grant_for(self, user_id: str) -> BoardGrant | None:
         try:
-            client = self.client_factory() if self.client_factory else build_client()
-            grants = load_grants(client)
+            conn = self.conn_factory()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT * FROM `board_access_grants` WHERE `user_id` = %s",
+                        (user_id,),
+                    )
+                    row = cur.fetchone()
+            finally:
+                conn.close()
+            return grant_from_row(row) if row else None
         except Exception as exc:
             raise PermissionSourceError("权限数据暂时不可用。") from exc
-        LOGGER.info("board_permission_loaded granted_count=%d", len(grants))
-        return grants
 
     def all_grants(self) -> dict[str, BoardGrant]:
-        now = time.monotonic()
-        if now >= self._expires_at:
-            self._grants = self._load()
-            self._expires_at = now + self.cache_ttl
-        return self._grants
-
-    def grant_for(self, identifiers: tuple[str, ...] | list[str]) -> BoardGrant | None:
-        """按登录人的多个身份标识查授权；命中任一即可。"""
-        grants = self.all_grants()
-        for identifier in identifiers:
-            grant = grants.get(str(identifier or "").strip())
-            if grant is not None:
-                return grant
-        return None
+        try:
+            conn = self.conn_factory()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT * FROM `board_access_grants`")
+                    rows = cur.fetchall()
+            finally:
+                conn.close()
+            return {row["user_id"]: grant_from_row(row) for row in rows}
+        except Exception as exc:
+            raise PermissionSourceError("权限数据暂时不可用。") from exc

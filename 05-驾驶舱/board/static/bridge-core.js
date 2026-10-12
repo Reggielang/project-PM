@@ -132,9 +132,19 @@
 
   function preload() {
     var state = B.state || {};
+    var allowed = Array.isArray(BOOT.allowedPages) ? BOOT.allowedPages : null;
+    var first = allowed && allowed.length ? allowed[0] : 'overview';
+    var target = allowed && allowed.indexOf(state.page) < 0 ? first : (state.page || first);
+    PMB.targetPage = target;
+    /* 原版 boot() 只认识七个内置 key。仅有动态页时先用安全的占位 key 完成同步
+       启动，等 km/log 安装后再显示目标页；主内容在此期间不可见。 */
+    var preloadPage = (target === 'km' || target === 'log') ? 'overview' : target;
+    if (allowed) {
+      document.documentElement.style.visibility = 'hidden';
+    }
     /* 角色与可见范围一律以服务端为准，不接受本地残留值。 */
     nativeSet(KEY_STATE, JSON.stringify({
-      page: state.page || 'overview',
+      page: preloadPage,
       /* 页头的「截止」下拉已经撤掉，看板永远停在最新一个月。
          这里不能再沿用 state.asOf——那是上次会话存下来的旧月份，
          新数据导进来之后还停在老月份上，页面就一直显示旧口径。 */

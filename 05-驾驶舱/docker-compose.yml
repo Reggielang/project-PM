@@ -1,5 +1,5 @@
 services:
-  # 唯一服务：页面、钉钉登录、宜搭权限与（第 3 期起）底单读写都在这一个进程里。
+  # 页面、钉钉登录、MySQL 授权与底单读写都在这一个进程里。
   board-web:
     build:
       context: .
@@ -17,7 +17,7 @@ services:
       # deploy.sh 用 --env-file ../.env 让根目录的 BOARD_PORT 生效。
       - "${BOARD_PORT:-8000}:8000"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=5)"]
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/readyz',timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3

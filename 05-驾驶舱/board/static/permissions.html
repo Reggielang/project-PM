@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>权限管理 · 项目管理驾驶舱</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;font:14px/1.5 "Microsoft YaHei UI","Microsoft YaHei",sans-serif;color:#18324f;background:#f3f7fb}
+    .layout{display:flex;min-height:100vh}.sidebar{width:242px;background:#28639e;color:#fff;flex:none;padding:20px 14px}
+    .brand{font-size:20px;font-weight:700;margin:0 6px 4px}.sub{font-size:12px;opacity:.8;margin:0 6px 24px}
+    .nav{display:block;color:#fff;text-decoration:none;padding:13px;border-radius:6px;margin:4px 0}.nav:hover,.nav.current{background:#1b568f}
+    main{max-width:1160px;width:100%;padding:30px;margin:auto}h1{font-size:24px;margin:0 0 6px}.hint{color:#657e96;font-size:13px;margin:0 0 22px}
+    .grid{display:grid;grid-template-columns:minmax(240px,300px) minmax(360px,1fr);gap:20px}.card{background:#fff;border:1px solid #dce6f0;border-radius:10px;padding:20px;box-shadow:0 5px 18px #274b6d0a}
+    h2{font-size:17px;margin:0 0 16px}label{display:block;font-weight:600;margin:14px 0 5px}input[type=text],select{width:100%;padding:9px 10px;border:1px solid #c5d5e4;border-radius:5px;font:inherit}
+    input:focus,select:focus{outline:2px solid #8ac1ef}.people{max-height:65vh;overflow:auto;margin-top:12px}.person{display:block;width:100%;text-align:left;padding:10px;border:0;border-bottom:1px solid #edf1f5;background:#fff;cursor:pointer;font:inherit}
+    .person:hover,.person.active{background:#e9f3fc}.person small{display:block;color:#607990}.badge{color:#a6492c}.options{display:grid;grid-template-columns:repeat(2,minmax(150px,1fr));gap:8px}
+    .check{display:flex;align-items:center;gap:8px;margin:0;padding:8px;border:1px solid #e3ebf3;border-radius:5px;font-weight:400}.check input{margin:0}
+    .actions{display:flex;gap:10px;margin-top:24px}button.action{padding:10px 18px;border:0;border-radius:5px;background:#176bb1;color:#fff;cursor:pointer;font:inherit}
+    button.secondary{background:#eaf0f6;color:#24547f}button.danger{background:#b94d43}button:disabled{opacity:.5;cursor:not-allowed}
+    #status{min-height:24px;margin-top:12px;color:#a3452a}.muted{color:#71879b}.empty{padding:20px 8px;color:#71879b}
+    @media(max-width:800px){.layout{display:block}.sidebar{width:100%;padding:14px}.sub{margin-bottom:10px}.nav{display:inline-block}.grid{grid-template-columns:1fr}main{padding:18px}}
+  </style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar"><div class="brand">研发项目管理驾驶舱</div><div class="sub">权限管理</div>
+    <a class="nav" href="/">◧ 返回驾驶舱</a><a class="nav current" href="/admin/permissions" aria-current="page">☷ 权限管理</a>
+  </aside>
+  <main><h1>权限管理</h1><p class="hint">按钉钉企业 userId 逐人授权。页面可见性、项目范围和操作权限由服务端共同判定。</p>
+    <div class="grid"><section class="card"><h2>选择人员</h2><input id="search" type="text" placeholder="搜索姓名或 userId" aria-label="搜索人员">
+      <div id="people" class="people" aria-live="polite"></div></section>
+      <section class="card"><h2 id="title">选择左侧人员</h2><div id="form" hidden>
+        <p id="account" class="muted"></p><label for="board-name">看板匹配姓名</label><input id="board-name" type="text" maxlength="191">
+        <p class="muted">“本人项目”按此姓名匹配底单；重名后缀请保留。</p>
+        <label for="role">角色</label><select id="role"></select>
+        <label for="scope">项目范围</label><select id="scope"><option value="own">本人项目</option><option value="dept">本科室项目</option><option value="all">全部项目</option></select>
+        <label>操作权限</label><div id="operations" class="options"></div>
+        <label>可见业务页面（系统日志仅 Admin/PMO 生效）</label><div id="pages" class="options"></div>
+        <div class="actions"><button id="save" class="action" type="button">保存授权</button><button id="revoke" class="action danger" type="button">撤销授权</button></div>
+      </div><p id="status" role="status" aria-live="polite"></p></section></div>
+  </main>
+</div>
+<script>
+(function(){
+  'use strict';
+  var pageLabels={overview:'项目总览',progress:'项目进度',cost:'成本分析',staff:'人员效率',issues:'问题闭环',risk:'风险预警',km:'关键指标',data:'数据中心',log:'系统日志'};
+  var viewCodes={all:'查看全部项目',dept:'查看本科室项目',own:'查看本人项目'};
+  var operationCodes=['编辑/导出','下达批示','导出月度报告'];
+  var selected=null,version=0,originalPermissions=[],initialScope='own';
+  function el(id){return document.getElementById(id)}
+  function status(message){el('status').textContent=message||''}
+  async function api(path,options){
+    var response=await fetch(path,Object.assign({credentials:'same-origin',headers:{'Content-Type':'application/json'}},options||{}));
+    var data=await response.json().catch(function(){return {}});
+    if(!response.ok)throw new Error(data.detail||('HTTP '+response.status));
+    return data;
+  }
+  function checks(container,items,label){
+    container.replaceChildren();
+    items.forEach(function(code){
+      var wrapper=document.createElement('label');wrapper.className='check';
+      var box=document.createElement('input');box.type='checkbox';box.value=code;box.name=label;
+      var text=document.createElement('span');text.textContent=label==='page'?pageLabels[code]:code;
+      wrapper.append(box,text);container.append(wrapper);
+    });
+  }
+  function selectedChecks(name){return Array.from(document.querySelectorAll('input[name="'+name+'"]:checked')).map(function(box){return box.value})}
+  async function search(){
+    var data=await api('/api/admin/permissions?q='+encodeURIComponent(el('search').value.trim()));
+    var list=el('people');list.replaceChildren();
+    if(!data.people.length){var empty=document.createElement('p');empty.className='empty';empty.textContent='没有匹配的人员';list.append(empty);return}
+    data.people.forEach(function(person){
+      var button=document.createElement('button');button.className='person';button.type='button';
+      if(selected===person.userId)button.classList.add('active');
+      var name=document.createElement('strong');name.textContent=person.displayName+' · '+person.userId;
+      var detail=document.createElement('small');detail.textContent=person.inRoster?person.departments.join('、'):'未在花名册';
+      if(!person.inRoster)detail.className='badge';
+      button.append(name,detail);button.onclick=function(){openPerson(person.userId)};list.append(button);
+    });
+  }
+  async function openPerson(userId){
+    try{
+      var person=await api('/api/admin/permissions/'+encodeURIComponent(userId));
+      selected=userId;version=person.grant?person.grant.version:0;
+      originalPermissions=person.grant?person.grant.permissions.slice():[];
+      initialScope=person.grant?person.grant.scope:'own';
+      el('title').textContent=person.displayName+' · 授权';
+      el('account').textContent='userId: '+userId+(person.inRoster?' · '+person.departments.join('、'):' · 未在花名册');
+      el('board-name').value=person.grant?person.grant.boardPersonName:person.displayName;
+      el('role').value=person.grant?person.grant.role:'项目负责人';
+      el('scope').value=initialScope==='none'?'own':initialScope;
+      document.querySelectorAll('input[name="operation"]').forEach(function(box){box.checked=originalPermissions.indexOf(box.value)>=0});
+      document.querySelectorAll('input[name="page"]').forEach(function(box){box.checked=!!person.grant&&person.grant.allowedPages.indexOf(box.value)>=0});
+      el('revoke').disabled=!person.grant;el('form').hidden=false;status('');search().catch(function(error){status(error.message)});
+    }catch(error){status(error.message)}
+  }
+  function permissionsForSave(){
+    var scope=el('scope').value;
+    var views=scope===initialScope?originalPermissions.filter(function(code){return Object.values(viewCodes).indexOf(code)>=0}):[viewCodes[scope]];
+    if(!views.length)views=[viewCodes[scope]];
+    return views.concat(selectedChecks('operation'));
+  }
+  async function save(){
+    if(!selected)return;
+    el('save').disabled=true;status('正在保存…');
+    try{
+      await api('/api/admin/permissions/'+encodeURIComponent(selected),{method:'PUT',body:JSON.stringify({
+        expectedVersion:version,role:el('role').value,permissions:permissionsForSave(),
+        allowedPages:selectedChecks('page'),boardPersonName:el('board-name').value.trim()
+      })});
+      await openPerson(selected);status('保存成功，权限已生效。');
+    }catch(error){status(error.message)}finally{el('save').disabled=false}
+  }
+  async function revoke(){
+    if(!selected||!confirm('确定撤销 '+selected+' 的驾驶舱授权？'))return;
+    el('revoke').disabled=true;status('正在撤销…');
+    try{
+      await api('/api/admin/permissions/'+encodeURIComponent(selected)+'?expectedVersion='+version,{method:'DELETE'});
+      await openPerson(selected);status('授权已撤销。');
+    }catch(error){status(error.message);el('revoke').disabled=false}
+  }
+  api('/api/admin/permissions/meta').then(function(meta){
+    meta.roles.forEach(function(role){var option=document.createElement('option');option.value=role;option.textContent=role;el('role').append(option)});
+    checks(el('operations'),operationCodes,'operation');checks(el('pages'),meta.pages,'page');
+    search().catch(function(error){status(error.message)});
+  }).catch(function(error){status(error.message)});
+  var timer;el('search').addEventListener('input',function(){clearTimeout(timer);timer=setTimeout(function(){search().catch(function(error){status(error.message)})},250)});
+  el('save').onclick=save;el('revoke').onclick=revoke;
+})();
+</script>
+</body>
+</html>

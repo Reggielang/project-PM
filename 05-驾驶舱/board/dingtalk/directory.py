@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from config import APP_KEY, APP_SECRET
+from config import DINGTALK_SSO_APP_KEY, DINGTALK_SSO_APP_SECRET
 
 
 LEGACY_API_BASE = "https://oapi.dingtalk.com"
@@ -58,13 +58,14 @@ def _department_from_path(path: str | None, fallback: str | None = None) -> str 
 class DingTalkDirectoryClient:
     """Small legacy OpenAPI client for user and department details.
 
-    The current application credentials already work with the v2 user and
+    The DingTalk SSO application credentials work with the v2 user and
     department detail endpoints.  We keep this client separate from the robot
     sender because organization reads and message delivery have different
     failure semantics and permissions.
     """
 
-    def __init__(self, app_key: str = APP_KEY, app_secret: str = APP_SECRET):
+    def __init__(self, app_key: str = DINGTALK_SSO_APP_KEY,
+                 app_secret: str = DINGTALK_SSO_APP_SECRET):
         self.app_key = str(app_key or "").strip()
         self.app_secret = str(app_secret or "").strip()
         self._access_token: str | None = None

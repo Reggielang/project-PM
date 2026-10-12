@@ -6,6 +6,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse
+from fastapi.responses import RedirectResponse
 
 import config
 from api import deps
@@ -25,6 +26,7 @@ from auth.permissions import (
     SCOPE_NONE,
     BoardGrant,
 )
+from auth.page_access import DIRECTIVE_PAGES, PAGE_ORDER, datasets_for_pages, meta_for_pages
 from auth.session import Principal, auth_enabled
 from api.routes_state import DELETABLE_DATASETS, SHARED_DIRECTIVES
 from data.board_html import read_static, render_board
@@ -64,25 +66,28 @@ def build_bootstrap(principal: Principal, grant: BoardGrant) -> dict:
         "userId": identity.user_id,
         "displayName": identity.display_name,
         "role": identity.board_role,
-        "yidaRole": grant.role,
+        "configuredRole": grant.role,
         "scope": identity.scope,
         "dept": identity.department,
         "person": identity.person,
         "directoryStatus": identity.directory_status,
         "permissions": sorted(grant.permissions),
         "allPermissions": list(ALL_PERMISSIONS),
+        "allowedPages": list(grant.effective_pages),
+        "allPages": list(PAGE_ORDER),
+        "canManagePermissions": grant.role == "Admin",
         "flags": {
             "viewAll": grant.can_view_all,
             "viewDept": grant.can_view_dept,
             "viewOwn": grant.can_view_own,
             # 改底单、新增行、导入、导出，现在都看同一位「编辑/导出」。
             "edit": grant.can_edit,
-            "direct": grant.can_direct,
+            "direct": grant.can_direct and bool(DIRECTIVE_PAGES.intersection(grant.effective_pages)),
             "exportMonthly": grant.has(PERM_EXPORT_MONTHLY),
             # 删项目按角色，不按权限位：级联删整条线，不能让 28 个项目负责人都能做。
             "projectAdmin": grant.can_admin_projects,
             # 系统日志页：里面有全所的登录时间、IP 和改动明细，只给管理员和 PMO。
-            "viewLog": grant.can_view_log,
+            "viewLog": "log" in grant.effective_pages,
         },
     }
 
@@ -116,7 +121,10 @@ def _board_data(grant: BoardGrant, principal: Principal) -> dict:
     """
     identity = board_identity(principal, grant)
     try:
-        return build_merged_board_data(identity.scope, identity.department, identity.person)
+        data = build_merged_board_data(identity.scope, identity.department, identity.person,
+                                       datasets_for_pages(grant.effective_pages))
+        data["meta"] = meta_for_pages(data.get("meta") or {}, grant.effective_pages)
+        return data
     except DatabaseNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
@@ -176,19 +184,28 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
     """组装看板数据与桥接层启动数据。"""
     identity = board_identity(principal, grant)
     try:
-        payload = build_board_payload(identity.scope, identity.department, identity.person)
+        allowed_datasets = datasets_for_pages(grant.effective_pages)
+        needs_log_names = "log" in grant.effective_pages and identity.scope == SCOPE_DEPT
+        payload = build_board_payload(identity.scope, identity.department, identity.person,
+                                      allowed_datasets | ({"people"} if needs_log_names else set()))
         user_state = engine.fetch_user_state(principal.user_id) or {}
         # 日志一律服务端收口：看不到这一页的人，连数据都不下发——只藏页签的话，
         # 打开开发者工具看 __BRIDGE__ 就能把别人的登录记录和 IP 全读出来。
         action_log = (engine.fetch_action_log(principal.user_id, **_log_scope(identity, payload))
-                      if grant.can_view_log else [])
-        directives = engine.fetch_shared_state(SHARED_DIRECTIVES)
+                      if "log" in grant.effective_pages else [])
+        directives = (engine.fetch_shared_state(SHARED_DIRECTIVES)
+                      if DIRECTIVE_PAGES.intersection(grant.effective_pages) else [])
     except DatabaseNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         LOGGER.error("board_data_unavailable error_type=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="底单数据暂时不可用。") from exc
+    if needs_log_names and "people" not in allowed_datasets:
+        payload["data"]["people"] = []
+        for key in ("rowKeys", "rowVersions", "datasetTokens", "edits"):
+            payload[key].pop("people", None)
     data = payload["data"]
+    data["meta"] = meta_for_pages(data.get("meta") or {}, grant.effective_pages)
     bridge = {
         "bootstrap": build_bootstrap(principal, grant),
         "rowKeys": payload["rowKeys"],
@@ -207,18 +224,20 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         # 格子涂灰了，前端一行不用改。写侧另有 _check_fields 把同一刀再落一遍——
         # 不能只靠不下发，接口是敞开的。
         "editableFields": {name: sorted(editable_fields_for(name, with_locked=grant.can_edit_priority))
-                           for name in EDITABLE_FIELDS},
+                           for name in EDITABLE_FIELDS if name in allowed_datasets},
         # 被角色锁掉的列，网格页拿它在「灰底列不可改」那句说明里点出原因。
         # 只是话术，规则仍然只有服务端一份（ROLE_LOCKED_FIELDS）——前端再抄一份判断，
         # 改了规则忘了改这边，用户看到的就是一句对不上的解释。能改的人拿到的是空的。
         "roleLockedNote": ({} if grant.can_edit_priority else
-                           {name: ROLE_LOCKED_REASON.get(name, "") for name in ROLE_LOCKED_FIELDS}),
+                           {name: ROLE_LOCKED_REASON.get(name, "") for name in ROLE_LOCKED_FIELDS
+                            if name in allowed_datasets}),
         # 派生列：这些底单里的这些字段跟着项目主数据走，前端载入时归一一次。
         # 规则只有 data/projects.py 一份——前端自己抄一份的话，后端加了字段
         # 前端还是旧的那几个，页面上就又出现「同一个项目两个名字」。
         "derivedFromProject": {name: list(fields)
-                               for name, fields in project_rules.DERIVED_FROM_PROJECT.items()},
-        "deletableDatasets": list(DELETABLE_DATASETS),
+                               for name, fields in project_rules.DERIVED_FROM_PROJECT.items()
+                               if name in allowed_datasets},
+        "deletableDatasets": [name for name in DELETABLE_DATASETS if name in allowed_datasets],
         # 新增一行时表单该出哪几个字段。projects 走的是专用接口 /api/projects，
         # 它只认 CREATE_FIELDS 六项（多送一个字段直接 422，不静默丢弃）。
         # 有建行专用列的底单按注册表现算——表单出的格子和服务端建行时收的字段
@@ -229,22 +248,25 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
             # 只给「有建行专用列的底单」下发是不够的——achieve 没有建行专用列，
             # 于是表单把「计划数」也摆了出来，而它是现算列，填了直接 422。
             **{name: sorted(creatable_fields_for(name, with_locked=grant.can_edit_priority))
-               for name in DATASET_NAMES},
+               for name in DATASET_NAMES if name in allowed_datasets},
             # projects 走的是专用接口 /api/projects，只认它自己那 6 项，放在最后覆盖。
-            "projects": list(project_rules.CREATE_FIELDS),
+            **({"projects": list(project_rules.CREATE_FIELDS)}
+               if "projects" in allowed_datasets else {}),
         },
         # 主键缺一半就会建出一条挂不上任何统计的行（row_key 变成 "P1|"），
         # 页面上还看不出问题出在哪。
         "requiredFields": {
-            "projects": list(project_rules.REQUIRED_FIELDS),
-            "goals": ["code", "goal"],
+            **({"projects": list(project_rules.REQUIRED_FIELDS)}
+               if "projects" in allowed_datasets else {}),
+            **({"goals": ["code", "goal"]} if "goals" in allowed_datasets else {}),
         },
         # projects 的删除不在 DELETABLE_DATASETS 里：它是级联软删，走 /api/projects，
         # 按下之前还要先拉一次影响面。前端据此决定删除按钮走哪条路。
-        "cascadeDeleteDatasets": ["projects"],
+        "cascadeDeleteDatasets": ["projects"] if "projects" in allowed_datasets else [],
         # 值的格式约束，和服务端用的是同一份表。前端照着它在格子上当场标错，
         # 不另写一套——两套规则迟早对不上，那时候页面说「可以」、保存说「不行」。
-        "fieldRules": FIELD_RULES,
+        "fieldRules": {name: rules for name, rules in FIELD_RULES.items()
+                       if name in allowed_datasets},
         "edits": payload["edits"],
         "state": user_state,
         "log": action_log,
@@ -261,6 +283,11 @@ def board_page(request: Request):
     if isinstance(outcome, HTMLResponse):
         return outcome
     principal, grant = outcome
+    if not grant.effective_pages:
+        if grant.role == "Admin":
+            return RedirectResponse("/admin/permissions", status_code=303)
+        return HTMLResponse(content=render_denied_page(principal.display_name),
+                            status_code=403, headers=_page_headers())
     data, bridge = _bridge_payload(principal, grant)
     return HTMLResponse(content=render_board(data, bridge), headers=_page_headers())
 
@@ -305,21 +332,33 @@ def api_bootstrap(request: Request):
 def api_datasets(request: Request):
     """底单数据，已按可见范围过滤；行数随登录人不同而不同。"""
     principal, grant = require_grant(request)
+    if not grant.effective_pages:
+        raise HTTPException(status_code=403, detail="没有可访问的业务页面。")
     return _board_data(grant, principal)
 
 
 @router.get("/api/permissions/summary")
 def api_permission_summary(request: Request):
-    """授权总览（按角色汇总人数），用于核对宜搭配置是否被正确解析。"""
+    """当前 MySQL 有效授权总览（按角色汇总人数与权限）。"""
     require_grant(request)
     if not auth_enabled():
-        return {"roles": [], "note": "本地开发模式未读取宜搭权限表。"}
-    grants = deps.PERMISSIONS.all_grants()
+        return {"roles": [], "note": "本地开发模式未读取 MySQL 授权表。"}
+    try:
+        grants = deps.PERMISSIONS.all_grants()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="权限数据暂时不可用。") from exc
     roles: dict[str, dict] = {}
     for grant in grants.values():
         bucket = roles.setdefault(
             grant.role,
-            {"role": grant.role, "boardRole": grant.board_role, "userCount": 0, "permissions": sorted(grant.permissions)},
+            {"role": grant.role, "boardRole": grant.board_role, "userCount": 0,
+             "permissionCounts": {}, "pageCounts": {}},
         )
         bucket["userCount"] += 1
+        for permission in grant.permissions:
+            counts = bucket["permissionCounts"]
+            counts[permission] = counts.get(permission, 0) + 1
+        for page in grant.effective_pages:
+            counts = bucket["pageCounts"]
+            counts[page] = counts.get(page, 0) + 1
     return {"totalUsers": len(grants), "roles": sorted(roles.values(), key=lambda item: -item["userCount"])}

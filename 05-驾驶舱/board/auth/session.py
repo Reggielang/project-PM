@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """浏览器会话：HMAC 签名的 Cookie，只存身份不存权限结论。
 
-权限每次请求都重新判定（读 PermissionDirectory 的短期缓存），因此宜搭里
-移除一个人后，其已签发的会话最迟在缓存 TTL 后失效。
+权限每次请求都从 MySQL 重新判定，管理员保存后的下一次请求即生效。
 """
 from __future__ import annotations
 

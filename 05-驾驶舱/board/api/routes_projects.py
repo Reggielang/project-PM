@@ -21,7 +21,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from api.deps import board_identity, require_permission
+from api.deps import board_identity, check_dataset_page, require_permission
 from api.routes_state import refresh_project_spend
 from auth.permissions import PERM_EDIT_EXPORT
 from data import projects as project_rules
@@ -47,6 +47,7 @@ def _context(request: Request):
     进而把它的底单一起删掉。可见范围另外单独判。
     """
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
+    check_dataset_page(grant, DATASET)
     identity = board_identity(principal, grant)
     try:
         rows = [row for _key, row in
