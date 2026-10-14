@@ -147,6 +147,8 @@ SCHEMA_STATEMENTS = (
       `user_id` VARCHAR(64) NOT NULL,
       `recipient_name` VARCHAR(64) NULL,
       `row_keys` JSON NOT NULL,
+      `message_title` TEXT NULL,
+      `message_text` MEDIUMTEXT NULL,
       `ok` TINYINT(1) NOT NULL DEFAULT 0,
       `error` VARCHAR(255) NULL,
       `sent_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -261,6 +263,12 @@ def ensure_schema() -> None:
         with conn.cursor() as cur:
             for statement in SCHEMA_STATEMENTS:
                 cur.execute(statement)
+            cur.execute("SHOW COLUMNS FROM `board_push_log`")
+            push_columns = {row["Field"] for row in cur.fetchall()}
+            if "message_title" not in push_columns:
+                cur.execute("ALTER TABLE `board_push_log` ADD COLUMN `message_title` TEXT NULL")
+            if "message_text" not in push_columns:
+                cur.execute("ALTER TABLE `board_push_log` ADD COLUMN `message_text` MEDIUMTEXT NULL")
             cur.execute("SHOW COLUMNS FROM `board_role_policies`")
             if "issue_categories" not in {row["Field"] for row in cur.fetchall()}:
                 cur.execute("ALTER TABLE `board_role_policies` ADD COLUMN `issue_categories` JSON NULL")

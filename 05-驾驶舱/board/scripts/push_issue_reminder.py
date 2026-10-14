@@ -172,16 +172,18 @@ def already_sent(week: str, kind: str = KIND) -> set[str]:
 
 
 def record(week: str, kind: str, user_id: str, name: str,
-           row_keys: list[str], ok: bool, error: str | None) -> None:
+           row_keys: list[str], ok: bool, error: str | None,
+           message_title: str, message_text: str) -> None:
     """一条一条地记。这里刻意不做批量——失败的那条也要留痕，且不能连累已成功的。"""
     conn = engine.get_conn()
     try:
         with conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO `board_push_log`(`week`,`kind`,`user_id`,`recipient_name`,"
-                "`row_keys`,`ok`,`error`) VALUES(%s,%s,%s,%s,%s,%s,%s)",
+                "`row_keys`,`ok`,`error`,`message_title`,`message_text`) "
+                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 (week, kind, user_id, name[:64], json.dumps(row_keys, ensure_ascii=False),
-                 1 if ok else 0, (error or None) and error[:255]),
+                 1 if ok else 0, (error or None) and error[:255], message_title, message_text),
             )
         conn.commit()
     except Exception as exc:          # 记不上不该让已发出的消息变成"没发过"
@@ -310,13 +312,13 @@ def _run(args, week: str) -> None:
             if not args.redirect:
                 # 重定向测试不记：收件人只有一个，去重键第一条之后必撞，
                 # 记了也只会刷一串假警报。去重记录是给正式推送用的。
-                record(week, kind, user_ids[0], name, row_keys, True, None)
+                record(week, kind, user_ids[0], name, row_keys, True, None, title, text)
             print(f"  ✓ {name} → {user_ids[0]}")
         except Exception as exc:      # 单条失败不能中断其余——已发的收不回来
             msg = f"{type(exc).__name__}: {exc}"
             bad.append((name, user_ids[0], msg))
             if not args.redirect:
-                record(week, kind, user_ids[0], name, row_keys, False, msg)
+                record(week, kind, user_ids[0], name, row_keys, False, msg, title, text)
             print(f"  ✗ {name} → {user_ids[0]}  {msg[:80]}")
 
     print(f"\n发送完成：成功 {ok_n} 条，失败 {len(bad)} 条")

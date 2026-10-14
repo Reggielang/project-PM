@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from types import SimpleNamespace
 
 import pytest
 
@@ -180,6 +181,103 @@ def test_消息里的问题按高中低排序():
 
 
 # ---------- 去重的 kind 隔离 ----------
+
+@pytest.mark.parametrize("ok,error", [(True, None), (False, "RuntimeError: 钉钉拒绝")])
+def test_推送台账保存完整消息原文(monkeypatch, ok, error):
+    calls = []
+
+    class Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def execute(self, query, params):
+            calls.append((query, params))
+
+    class Conn:
+        def cursor(self):
+            return Cursor()
+
+        def commit(self):
+            calls.append(("COMMIT", None))
+
+        def rollback(self):
+            pytest.fail("正常写入不应回滚")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(push.engine, "get_conn", Conn)
+    title = "问题提醒"
+    body = "### 问题提醒\n\n请更新进度\n[打开驾驶舱](https://example.test/board)"
+    push.record("2026-W41", push.KIND, "u1", "甲", ["问题一"], ok, error, title, body)
+
+    query, params = calls[0]
+    assert "`message_title`,`message_text`" in query
+    assert params == ("2026-W41", push.KIND, "u1", "甲", '["问题一"]',
+                      1 if ok else 0, error, title, body)
+    assert calls[1] == ("COMMIT", None)
+
+
+def test_问题提醒发送成功失败均记录实际消息(monkeypatch):
+    monkeypatch.setattr(push, "open_issues", lambda: [
+        ("k1", {"resp": "甲", "status": "进行中"}),
+        ("k2", {"resp": "乙", "status": "进行中"}),
+    ])
+    monkeypatch.setattr(push.roster_http, "fetch", lambda: make_roster(
+        甲=(["u1"], True), 乙=(["u2"], True)))
+    monkeypatch.setattr(push, "already_sent", lambda _week, _kind: set())
+    sent, recorded = [], []
+    monkeypatch.setattr(push, "record", lambda *args: recorded.append(args))
+
+    class Notifier:
+        configured = True
+
+        def send_markdown(self, users, title, body):
+            sent.append((users, title, body))
+            if users == ["u1"]:
+                raise RuntimeError("钉钉拒绝")
+
+    monkeypatch.setattr(push, "WorkNotifier", Notifier)
+    args = SimpleNamespace(refresh_roster=False, show_text=False, redirect=None,
+                           limit=0, commit=True)
+    with pytest.raises(SystemExit) as exc:
+        push._run(args, "2026-W41")
+
+    assert exc.value.code == 1
+    assert {(row[2], row[5]) for row in recorded} == {("u1", False), ("u2", True)}
+    assert [(row[7], row[8]) for row in recorded] == [(item[1], item[2]) for item in sent]
+    assert all("### 问题闭环待办提醒" in row[8] for row in recorded)
+
+
+def test_问题提醒预演与重定向不写台账(monkeypatch):
+    monkeypatch.setattr(push, "open_issues", lambda: [
+        ("k1", {"resp": "甲", "status": "进行中"}),
+    ])
+    monkeypatch.setattr(push.roster_http, "fetch", lambda: make_roster(甲=(["u1"], True)))
+    monkeypatch.setattr(push, "already_sent", lambda _week, _kind: set())
+    monkeypatch.setattr(push, "record", lambda *_args: pytest.fail("测试不应写推送台账"))
+    calls = []
+
+    class Notifier:
+        configured = True
+
+        def send_markdown(self, users, title, body):
+            calls.append((users, title, body))
+
+    monkeypatch.setattr(push, "WorkNotifier", Notifier)
+    args = SimpleNamespace(refresh_roster=False, show_text=False, redirect=None,
+                           limit=0, commit=False)
+    push._run(args, "2026-W41")
+    assert calls == []
+
+    args.redirect = "test-user"
+    args.commit = True
+    push._run(args, "2026-W41")
+    assert len(calls) == 1 and calls[0][0] == ["test-user"]
+
 
 def test_测试kind不会挡住正式推送():
     """重定向测试写的是 issue-reminder-test。要是 already_sent 不按 kind 过滤，

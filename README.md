@@ -464,7 +464,7 @@ resp: text/event-stream，事件 delta / error / done
 | `board_files` | 导入 / 导出原文、覆盖前快照 | 导入、导出、`restore_snapshot.py` |
 | `board_shared_state` | 批示、AI 结论缓存这类全体共用的小块状态 | 批示、AI 分析 |
 | `board_ai_call_log` | 每次模型调用的台账：谁、哪页、耗时、token、两条 prompt 与回答全文 | `/api/ai/analyze`、`/api/ai/chat` |
-| `board_push_log` | 推送台账：周次或月份、消息类型（`kind`）、收件人、涉及行、成败与错误 | `scripts/push_issue_reminder.py`、`scripts/push_project_inactivity.py` |
+| `board_push_log` | 推送台账：周次或月份、消息类型（`kind`）、收件人、涉及行、成败、错误、`message_title` 标题、`message_text` 完整 Markdown 正文（旧记录为空） | `scripts/push_issue_reminder.py`、`scripts/push_project_inactivity.py` |
 | `board_km_*`（14 张） | 关键指标各专项台账，按 `project_code` 索引 | `/api/km/*`；删项目时连带软删 |
 
 ### 各表结构
@@ -787,7 +787,7 @@ kind（`issue-reminder-test`），自己试多少遍都不会占掉正式推送�
 
 一名收件人一条汇总：名下问题按 高→中→低 排序（没填优先级殿后），列出描述、目标闭环月、
 当前状态与进度，末尾带驾驶舱链接。同一周同一收件人只发一次，**只有成功才算发过**，
-失败的下次重跑补发（去重靠 `board_push_log` 的 `once_key` 生成列，只对成功行非空）。
+失败的下次重跑补发（去重靠 `board_push_log` 的 `once_key` 生成列，只对成功行非空）。正式发送的成功或失败记录都保留当次提交给钉钉的标题和完整 Markdown 正文；旧记录的这两列为空。
 
 ### 服务器定时
 
@@ -812,14 +812,14 @@ Postman 测试时，直接设置请求头 `X-API-Key: <PM_API_KEY>`；不需要�
 
 ```cron
 0 2 * * * ( /usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 900 --config - -X POST http://127.0.0.1:8000/internal/roster/refresh ) >> "$HOME/board_roster.log" 2>&1
-0 9 * * 1 ( /usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 930 --config - -H 'Content-Type: application/json' --data '{"commit":true}' http://127.0.0.1:8000/internal/issue-reminders ) >> "$HOME/board_push.log" 2>&1
+0 10 * * 1 ( /usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 930 --config - -H 'Content-Type: application/json' --data '{"commit":true}' http://127.0.0.1:8000/internal/issue-reminders ) >> "$HOME/board_push.log" 2>&1
 ```
 
 日志写到 `hy` 用户可写的家目录。原有 `/var/log/board_push.log` 对该用户不可写；仓库改动不会自动修改服务器的 crontab。
 
 ## 项目月度未更新提醒
 
-每月 1 日检查上一个自然月。逐项目判断：项目总览、进度计划、年度目标、关键节点、问题、风险、偏离分析及关键指标专项台账在整月没有写入记录时，列入提醒；整表导入算写入，财务底单和系统自动重算不算。按项目负责人汇总，一人一条钉钉工作通知。同名多人或花名册找不到时，汇总代为跟进；未填负责人的项目只列在预演输出。成功发送按月份与收件人去重，失败可以重跑补发。使用现有 `board_row_history` 和 `board_push_log`，不改表结构。
+每周一 10:30 检查上一个自然月。逐项目判断：项目总览、进度计划、年度目标、关键节点、问题、风险、偏离分析及关键指标专项台账在整月没有写入记录时，列入提醒；整表导入算写入，财务底单和系统自动重算不算。按项目负责人汇总，一人一条钉钉工作通知。同名多人或花名册找不到时，汇总代为跟进；未填负责人的项目只列在预演输出。成功发送按月份与收件人去重，失败可以重跑补发。使用现有 `board_row_history` 判断更新；`board_push_log` 保存每条实际发送尝试的标题、完整 Markdown 正文与成败，旧记录的消息列为空。
 
 ```bash
 cd 05-驾驶舱/board
@@ -827,10 +827,10 @@ python scripts/push_project_inactivity.py --month 2026-09 --show-text  # 预演�
 python scripts/push_project_inactivity.py --commit                      # 发送上月提醒
 ```
 
-内部接口 `POST /internal/project-inactivity-reminders` 沿用 `X-API-Key`；`{}` 默认预演，`{"commit":true}` 发送上月提醒，`{"month":"2026-09"}` 可指定月份。服务器 `hy` 用户的 crontab 增加以下行，在每月 1 日 09:00 触发；部署仓库代码不会自动安装这条 cron：
+内部接口 `POST /internal/project-inactivity-reminders` 沿用 `X-API-Key`；`{}` 默认预演，`{"commit":true}` 发送上月提醒，`{"month":"2026-09"}` 可指定月份。服务器 `hy` 用户的 crontab 增加以下行，在每周一 10:30 触发；部署仓库代码不会自动安装这条 cron：
 
 ```cron
-0 9 1 * * ( /usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 930 --config - -H 'Content-Type: application/json' --data '{"commit":true}' http://127.0.0.1:8000/internal/project-inactivity-reminders ) >> "$HOME/board_project_inactivity.log" 2>&1
+30 10 * * 1 ( /usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 930 --config - -H 'Content-Type: application/json' --data '{"commit":true}' http://127.0.0.1:8000/internal/project-inactivity-reminders ) >> "$HOME/board_project_inactivity.log" 2>&1
 ```
 
 ### 配置与依赖
