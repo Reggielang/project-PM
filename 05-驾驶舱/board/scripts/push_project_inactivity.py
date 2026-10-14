@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""每月 1 日检查上月无业务更新的项目，按负责人汇总发送钉钉工作通知。
+"""检查上一个自然月无业务更新的项目，按负责人汇总发送钉钉工作通知。
 
 默认预演；显式传 --commit 才发送。失败可重跑，成功按月份和收件人去重。
 """
@@ -182,11 +182,11 @@ def run(month: str, commit: bool = False, show_text: bool = False) -> None:
     for user_id, title, body, name, keys in todo:
         try:
             notifier.send_markdown([user_id], title, body)
-            record(month, KIND, user_id, name, keys, True, None)
+            record(month, KIND, user_id, name, keys, True, None, title, body)
             print(f"  ✓ {name} → {user_id}")
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
-            record(month, KIND, user_id, name, keys, False, error)
+            record(month, KIND, user_id, name, keys, False, error, title, body)
             failures.append((name, error))
             print(f"  ✗ {name} → {user_id}  {error[:80]}")
     print(f"发送完成：成功 {len(todo) - len(failures)} 条，失败 {len(failures)} 条")

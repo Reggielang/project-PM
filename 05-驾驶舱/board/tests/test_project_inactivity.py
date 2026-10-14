@@ -78,6 +78,7 @@ def test_默认预演不构造钉钉发送器_成功过的月份不重发(monkey
     monkeypatch.setattr(push.roster_http, "fetch", lambda: _roster(甲=["u1"]))
     monkeypatch.setattr(push, "already_sent", lambda _month, _kind: {"u1"})
     monkeypatch.setattr(push, "WorkNotifier", lambda: pytest.fail("预演不得发送钉钉通知"))
+    monkeypatch.setattr(push, "record", lambda *_args: pytest.fail("预演不得写推送台账"))
     push.run("2026-09")
     output = capsys.readouterr().out
     assert "已成功发送 1 条" in output
@@ -91,13 +92,14 @@ def test_失败逐条记录并使任务失败_成功可重跑去重(monkeypatch)
     monkeypatch.setattr(push, "history_in_month", lambda _month: [])
     monkeypatch.setattr(push.roster_http, "fetch", lambda: _roster(甲=["u1"], 乙=["u2"]))
     monkeypatch.setattr(push, "already_sent", lambda _month, _kind: set())
-    results = []
+    results, sent = [], []
     monkeypatch.setattr(push, "record", lambda *args: results.append(args))
 
     class Notifier:
         configured = True
 
-        def send_markdown(self, users, _title, _body):
+        def send_markdown(self, users, title, body):
+            sent.append((users, title, body))
             if users == ["u1"]:
                 raise RuntimeError("钉钉拒绝")
 
@@ -106,3 +108,19 @@ def test_失败逐条记录并使任务失败_成功可重跑去重(monkeypatch)
         push.run("2026-09", commit=True)
     assert exc.value.code == 1
     assert [row[5] for row in results] == [False, True]
+    assert [(row[7], row[8]) for row in results] == [(item[1], item[2]) for item in sent]
+
+    monkeypatch.setattr(push, "already_sent", lambda _month, _kind: {"u2"})
+    retry_sent = []
+
+    class RetryingNotifier:
+        configured = True
+
+        def send_markdown(self, users, title, body):
+            retry_sent.append((users, title, body))
+
+    monkeypatch.setattr(push, "WorkNotifier", RetryingNotifier)
+    push.run("2026-09", commit=True)
+    assert [item[0] for item in retry_sent] == [["u1"]]
+    assert results[-1][5] is True
+    assert results[-1][7:] == retry_sent[0][1:]
