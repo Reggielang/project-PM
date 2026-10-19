@@ -141,7 +141,12 @@ def test_有发送失败时任务以非零状态退出(monkeypatch):
     assert exc.value.code == 1
 
 
-def test_月度提醒接口默认预演且需内部凭证(monkeypatch):
+@pytest.mark.parametrize(("body", "expected"), [
+    ({}, "2026-W42"),
+    ({"week": "2026-W41"}, "2026-W41"),
+    ({"week": "2026-W53"}, "2026-W53"),
+])
+def test_项目周提醒默认预演且需内部凭证(monkeypatch, body, expected):
     commands = []
 
     def fake_run(command, **kwargs):
@@ -149,17 +154,37 @@ def test_月度提醒接口默认预演且需内部凭证(monkeypatch):
         return subprocess.CompletedProcess(command, 0, "预演结束，一条都没发。", "")
 
     monkeypatch.setattr(routes_reminder.subprocess, "run", fake_run)
+    monkeypatch.setattr(routes_reminder, "previous_week", lambda: "2026-W42")
     client = TestClient(app)
     assert client.post("/internal/project-inactivity-reminders", json={}).status_code == 403
-    response = client.post("/internal/project-inactivity-reminders",
-                           json={"month": "2026-09"}, headers=_headers())
+    assert not commands
+    response = client.post("/internal/project-inactivity-reminders", json=body, headers=_headers())
     assert response.status_code == 200
-    assert response.json()["committed"] is False
-    assert commands[0][0][-2:] == ["--month", "2026-09"]
+    assert response.json() == {"week": expected, "committed": False, "output": "预演结束，一条都没发。"}
+    assert response.headers["Cache-Control"] == "no-store"
+    assert commands[0][0][-2:] == ["--week", expected]
+    assert commands[0][1]["cwd"] == routes_reminder.BOARD_ROOT
     assert "--commit" not in commands[0][0]
 
 
-def test_月度提醒仅显式commit发送_拒绝无效月份(monkeypatch):
+@pytest.mark.parametrize("body", [
+    {"week": "2026-W00"}, {"week": "2026-W54"}, {"week": "2025-W53"},
+    {"week": "2026-W1"}, {"week": ""}, {"week": "2026-09"},
+    {"month": "2026-09"}, {"month": None},
+    {"month": "2026-09", "week": "2026-W42"},
+])
+def test_项目周提醒拒绝非法周与旧月份且不执行(monkeypatch, body):
+    monkeypatch.setattr(routes_reminder.subprocess, "run",
+                        lambda *_args, **_kwargs: pytest.fail("非法参数不应启动子进程"))
+    response = TestClient(app).post("/internal/project-inactivity-reminders",
+                                    json=dict(body, commit=True), headers=_headers())
+    assert response.status_code == 422
+    if "month" in body:
+        assert "month" in response.text and "week" in response.text
+
+
+@pytest.mark.parametrize("body", [{"commit": True}, {"week": "2026-W41", "commit": True}])
+def test_项目周提醒显式commit发送(monkeypatch, body):
     commands = []
 
     def fake_run(command, **_kwargs):
@@ -167,10 +192,33 @@ def test_月度提醒仅显式commit发送_拒绝无效月份(monkeypatch):
         return subprocess.CompletedProcess(command, 0, "发送完成", "")
 
     monkeypatch.setattr(routes_reminder.subprocess, "run", fake_run)
-    client = TestClient(app)
-    assert client.post("/internal/project-inactivity-reminders",
-                       json={"month": "2026-13"}, headers=_headers()).status_code == 422
-    response = client.post("/internal/project-inactivity-reminders",
-                           json={"month": "2026-09", "commit": True}, headers=_headers())
+    monkeypatch.setattr(routes_reminder, "previous_week", lambda: "2026-W42")
+    response = TestClient(app).post("/internal/project-inactivity-reminders",
+                                    json=body, headers=_headers())
     assert response.status_code == 200
-    assert commands[0][-1] == "--commit"
+    assert response.json()["committed"] is True
+    assert response.json()["week"] == body.get("week", "2026-W42")
+    assert commands[0][-3:] == ["--week", body.get("week", "2026-W42"), "--commit"]
+
+
+def test_项目周提醒任务占用返回409(monkeypatch):
+    monkeypatch.setattr(routes_reminder.subprocess, "run",
+                        lambda command, **_kwargs: subprocess.CompletedProcess(command, 75, "", "占用"))
+    response = TestClient(app).post("/internal/project-inactivity-reminders",
+                                    json={"week": "2026-W42", "commit": True}, headers=_headers())
+    assert response.status_code == 409
+
+
+def test_问题提醒默认仍使用当前周(monkeypatch):
+    commands = []
+
+    def fake_run(command, **_kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, "预演", "")
+
+    monkeypatch.setattr(routes_reminder.subprocess, "run", fake_run)
+    monkeypatch.setattr(routes_reminder, "week_id", lambda: "2026-W43")
+    monkeypatch.setattr(routes_reminder, "previous_week", lambda: "2026-W42")
+    response = TestClient(app).post("/internal/issue-reminders", json={}, headers=_headers())
+    assert response.json()["week"] == "2026-W43"
+    assert commands[0][-2:] == ["--week", "2026-W43"]

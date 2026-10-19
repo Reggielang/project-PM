@@ -817,17 +817,28 @@ Postman 测试时，直接设置请求头 `X-API-Key: <PM_API_KEY>`；不需要�
 
 日志写到 `hy` 用户可写的家目录。原有 `/var/log/board_push.log` 对该用户不可写；仓库改动不会自动修改服务器的 crontab。
 
-## 项目月度未更新提醒
+## 项目周度未更新提醒
 
-每周一 10:30 检查上一个自然月。逐项目判断：项目总览、进度计划、年度目标、关键节点、问题、风险、偏离分析及关键指标专项台账在整月没有写入记录时，列入提醒；整表导入算写入，财务底单和系统自动重算不算。按项目负责人汇总，一人一条钉钉工作通知。同名多人或花名册找不到时，汇总代为跟进；未填负责人的项目只列在预演输出。成功发送按月份与收件人去重，失败可以重跑补发。使用现有 `board_row_history` 判断更新；`board_push_log` 保存每条实际发送尝试的标题、完整 Markdown 正文与成败，旧记录的消息列为空。
+每周一 10:30 检查北京时间的上一自然周（周一 00:00 起，至本周一 00:00 前）。例如 2026-10-19 执行时检查 2026-W42，即 2026-10-12 至 2026-10-18；周中重跑仍检查同一周。本周一补填不算上周更新。
+
+逐项目判断：项目总览、进度计划、年度目标、关键节点、问题、风险、偏离分析及已登记的 14 类关键指标主台账在整周没有写入记录时，列入提醒。新增、编辑、删除及整表导入均算写入，重复导入相同内容也算。更新范围沿用现状：财务底单、组织数据、系统自动重算，以及处方档案、稳定性子项、FDA 检查信息和附件不纳入检查。
+
+按项目负责人汇总，一人一条钉钉工作通知。同名多人或花名册找不到时，汇总代为跟进；未填负责人的项目只列在任务输出。标题、正文和预演摘要显示被检查周及周一至周日日期。成功发送按被检查周、提醒类型与收件人去重，失败可以重跑补发；以后补跑同一周也不会再次发送已有成功记录的收件人，下一周仍未更新则可再次提醒。
+
+使用现有 `board_row_history` 判断更新；`board_push_log` 保存每条实际发送尝试的标题、完整 Markdown 正文与成败。无需改表或迁移，旧月度推送记录保留原样，不阻挡新的周提醒。
 
 ```bash
 cd 05-驾驶舱/board
-python scripts/push_project_inactivity.py --month 2026-09 --show-text  # 预演，不发送
-python scripts/push_project_inactivity.py --commit                      # 发送上月提醒
+python scripts/push_project_inactivity.py --show-text                   # 预演上一自然周，不发送
+python scripts/push_project_inactivity.py --week 2026-W42 --show-text   # 预演指定周，不发送
+python scripts/push_project_inactivity.py --commit                     # 发送上一自然周提醒
 ```
 
-内部接口 `POST /internal/project-inactivity-reminders` 沿用 `X-API-Key`；`{}` 默认预演，`{"commit":true}` 发送上月提醒，`{"month":"2026-09"}` 可指定月份。服务器 `hy` 用户的 crontab 增加以下行，在每周一 10:30 触发；部署仓库代码不会自动安装这条 cron：
+内部接口 `POST /internal/project-inactivity-reminders` 沿用 `X-API-Key`；`{}` 默认预演，`{"commit":true}` 发送上一自然周提醒，`{"week":"2026-W42"}` 可指定检查周，补发时同时传 `commit=true`。响应包含 `week`、`committed` 和 `output`。`week` 使用有效 ISO 周年/周数；例如 2026-W53 有效，2025-W53 无效。
+
+兼容性：CLI 不再接受 `--month`，HTTP 不再接受 `month`（包括与 `week` 同传）；旧参数明确报错，HTTP 返回 422，且不执行推送。调用方读取响应周期也需由 `month` 改为 `week`。现有只传 `{"commit":true}` 的 cron 请求无需调整。
+
+服务器 `hy` 用户的 crontab 保持每周一 10:30 触发；部署仓库代码不会自动安装或修改这条 cron：
 
 ```cron
 30 10 * * 1 ( /usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 930 --config - -H 'Content-Type: application/json' --data '{"commit":true}' http://127.0.0.1:8000/internal/project-inactivity-reminders ) >> "$HOME/board_project_inactivity.log" 2>&1

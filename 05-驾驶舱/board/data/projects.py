@@ -29,7 +29,7 @@ MAX_TEXT = 120
 # 删项目时跟着软删的底单：这几张表的 code 是「这一行属于哪个项目」。
 CASCADE_DATASETS = ("tasks", "goals", "nodes", "issues", "risks", "deviation")
 
-# 月度未更新提醒认这些项目业务数据。财务底单、组织数据和系统自动重算不在内。
+# 周度未更新提醒认这些项目业务数据。财务底单、组织数据和系统自动重算不在内。
 UPDATE_TRACKED_DATASETS = frozenset(("projects",) + CASCADE_DATASETS) | KM_DATASETS
 
 # 派生列：这些底单里的这些字段，唯一真源是项目主数据，它们只是导出时顺带带一份出来。
