@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""检查上一个自然月无业务更新的项目，按负责人汇总发送钉钉工作通知。
+"""检查上一自然周无业务更新的项目，按负责人汇总发送钉钉工作通知。
 
-默认预演；显式传 --commit 才发送。失败可重跑，成功按月份和收件人去重。
+默认预演；显式传 --commit 才发送。失败可重跑，成功按周次和收件人去重。
 """
 from __future__ import annotations
 
@@ -33,24 +33,27 @@ KIND = "project-inactivity"
 _PEOPLE_SPLIT = re.compile(r"[、,，;；]")
 
 
-def previous_month(today: dt.date | None = None) -> str:
-    first = (today or dt.date.today()).replace(day=1)
-    return (first - dt.timedelta(days=1)).strftime("%Y-%m")
+def previous_week(today: dt.date | None = None) -> str:
+    today = today or dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date()
+    monday = today - dt.timedelta(days=today.weekday() + 7)
+    year, week, _day = monday.isocalendar()
+    return f"{year:04d}-W{week:02d}"
 
 
-def month_bounds(month: str) -> tuple[dt.date, dt.date]:
+def week_bounds(week: str) -> tuple[dt.date, dt.date]:
+    message = "周次须为有效的 ISO 周 YYYY-Www。"
+    if not re.fullmatch(r"[0-9]{4}-W[0-9]{2}", week):
+        raise ValueError(message)
     try:
-        first = dt.date.fromisoformat(month + "-01")
-    except ValueError as exc:
-        raise ValueError("月份须为 YYYY-MM。") from exc
-    if first.strftime("%Y-%m") != month:
-        raise ValueError("月份须为 YYYY-MM。")
-    last = (first.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
+        first = dt.date.fromisocalendar(int(week[:4]), int(week[6:]), 1)
+        last = first + dt.timedelta(days=7)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError(message) from exc
     return first, last
 
 
-def history_in_month(month: str) -> list[dict]:
-    start, end = month_bounds(month)
+def history_in_week(week: str) -> list[dict]:
+    start, end = week_bounds(week)
     datasets = sorted(project_rules.UPDATE_TRACKED_DATASETS)
     conn = engine.get_conn()
     try:
@@ -103,7 +106,7 @@ def group_by_owner(projects: list[tuple[str, dict]]) -> tuple[dict[str, list[tup
     return owners, missing
 
 
-def batches_for(owners: dict, roster, month: str) -> tuple[list[tuple], list[tuple]]:
+def batches_for(owners: dict, roster, week: str) -> tuple[list[tuple], list[tuple]]:
     """同一钉钉账号一条；姓名不唯一或查不到时交给现有代转收件人。"""
     recipients: dict[str, tuple[str, dict[str, tuple[dict, str]]]] = {}
     unresolved: list[tuple[str, str, list[tuple[str, dict]]]] = []
@@ -131,15 +134,17 @@ def batches_for(owners: dict, roster, month: str) -> tuple[list[tuple], list[tup
     for user_id, (name, items) in sorted(recipients.items()):
         projects = [(key, row) for key, (row, _owner) in items.items()]
         owner_names = [owner for _row, owner in items.values()]
-        title, body = compose(month, projects, name, owner_names)
+        title, body = compose(week, projects, name, owner_names)
         batches.append((user_id, title, body, name, list(items)))
     return batches, unresolved
 
 
-def compose(month: str, projects: list[tuple[str, dict]], name: str,
+def compose(week: str, projects: list[tuple[str, dict]], name: str,
             owner_names: list[str] | None = None) -> tuple[str, str]:
-    title = f"{month} 项目未更新提醒"
-    body = [f"### {title}", "", f"{name}，以下 **{len(projects)}** 个项目在 {month} 没有业务信息更新：", ""]
+    start, end = week_bounds(week)
+    period = f"{week}（{start} 至 {end - dt.timedelta(days=1)}）"
+    title = f"{period} 项目未更新提醒"
+    body = [f"### {title}", "", f"{name}，以下 **{len(projects)}** 个项目在 {period} 没有业务信息更新：", ""]
     for index, (_key, row) in enumerate(projects, 1):
         code = str(row.get("code") or "—").strip()
         project_name = str(row.get("name") or "").strip()
@@ -152,18 +157,18 @@ def compose(month: str, projects: list[tuple[str, dict]], name: str,
     return title, "\n".join(body)
 
 
-def run(month: str, commit: bool = False, show_text: bool = False) -> None:
-    month_bounds(month)
+def run(week: str, commit: bool = False, show_text: bool = False) -> None:
+    start, end = week_bounds(week)
     projects = engine.fetch_dataset_rows_with_keys(["projects"]).get("projects", [])
-    history = history_in_month(month)
+    history = history_in_week(week)
     inactive = inactive_projects(projects, history)
     owners, missing = group_by_owner(inactive)
     roster = roster_http.fetch()
-    batches, unresolved = batches_for(owners, roster, month)
-    sent = already_sent(month, KIND)
+    batches, unresolved = batches_for(owners, roster, week)
+    sent = already_sent(week, KIND)
     todo = [item for item in batches if item[0] not in sent]
 
-    print(f"月份 {month}｜在管项目 {len(projects)} 个｜未更新 {len(inactive)} 个｜负责人 {len(owners)} 人")
+    print(f"周次 {week}（{start} 至 {end - dt.timedelta(days=1)}）｜在管项目 {len(projects)} 个｜未更新 {len(inactive)} 个｜负责人 {len(owners)} 人")
     print(f"待发 {len(todo)} 条｜已成功发送 {len(batches) - len(todo)} 条｜未填负责人 {len(missing)} 个")
     for name, reason, rows in unresolved:
         print(f"  代为跟进：{name}，{len(rows)} 个项目，{reason}")
@@ -182,11 +187,11 @@ def run(month: str, commit: bool = False, show_text: bool = False) -> None:
     for user_id, title, body, name, keys in todo:
         try:
             notifier.send_markdown([user_id], title, body)
-            record(month, KIND, user_id, name, keys, True, None, title, body)
+            record(week, KIND, user_id, name, keys, True, None, title, body)
             print(f"  ✓ {name} → {user_id}")
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
-            record(month, KIND, user_id, name, keys, False, error, title, body)
+            record(week, KIND, user_id, name, keys, False, error, title, body)
             failures.append((name, error))
             print(f"  ✗ {name} → {user_id}  {error[:80]}")
     print(f"发送完成：成功 {len(todo) - len(failures)} 条，失败 {len(failures)} 条")
@@ -195,21 +200,21 @@ def run(month: str, commit: bool = False, show_text: bool = False) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="项目月度未更新钉钉提醒")
-    parser.add_argument("--month", help="检查月份 YYYY-MM，默认上一个自然月")
+    parser = argparse.ArgumentParser(description="项目周度未更新钉钉提醒")
+    parser.add_argument("--week", help="检查周次 YYYY-Www，默认上一自然周（周一至周日）")
     parser.add_argument("--commit", action="store_true", help="实际发送；默认仅预演")
     parser.add_argument("--show-text", action="store_true", help="打印消息正文样例")
     args = parser.parse_args()
-    month = args.month or previous_month()
+    week = args.week if args.week is not None else previous_week()
     try:
-        month_bounds(month)
+        week_bounds(week)
     except ValueError as exc:
         parser.error(str(exc))
     if args.commit:
-        with push_lock(month):
-            run(month, True, args.show_text)
+        with push_lock(f"{KIND}:{week}"):
+            run(week, True, args.show_text)
     else:
-        run(month, False, args.show_text)
+        run(week, False, args.show_text)
 
 
 if __name__ == "__main__":

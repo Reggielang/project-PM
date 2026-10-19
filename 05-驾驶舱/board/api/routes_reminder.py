@@ -6,11 +6,11 @@ import sys
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from api.internal_auth import require_internal
 from scripts.push_issue_reminder import week_id
-from scripts.push_project_inactivity import previous_month
+from scripts.push_project_inactivity import previous_week, week_bounds
 
 
 router = APIRouter()
@@ -42,16 +42,27 @@ def push_reminders(request: Request, response: Response, body: PushRequest):
     return {"week": week, "committed": body.commit, "output": result.stdout}
 
 
-class MonthlyPushRequest(BaseModel):
+class ProjectInactivityPushRequest(BaseModel):
     commit: bool = False
-    month: str | None = Field(default=None, pattern=r"^\d{4}-(?:0[1-9]|1[0-2])$")
+    week: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_month(cls, values):
+        if isinstance(values, dict) and "month" in values:
+            raise ValueError("项目提醒已改为按周检查，请使用 week（YYYY-Www），不再接受 month。")
+        return values
 
 
 @router.post("/internal/project-inactivity-reminders", include_in_schema=False)
-def push_project_inactivity(request: Request, response: Response, body: MonthlyPushRequest):
+def push_project_inactivity(request: Request, response: Response, body: ProjectInactivityPushRequest):
     require_internal(request)
-    month = body.month or previous_month()
-    command = [sys.executable, "scripts/push_project_inactivity.py", "--month", month]
+    week = body.week if body.week is not None else previous_week()
+    try:
+        week_bounds(week)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    command = [sys.executable, "scripts/push_project_inactivity.py", "--week", week]
     if body.commit:
         command.append("--commit")
     try:
@@ -64,4 +75,4 @@ def push_project_inactivity(request: Request, response: Response, body: MonthlyP
     if result.returncode != 0:
         raise HTTPException(status_code=500, detail={"output": result.stdout, "error": result.stderr})
     response.headers["Cache-Control"] = "no-store"
-    return {"month": month, "committed": body.commit, "output": result.stdout}
+    return {"week": week, "committed": body.commit, "output": result.stdout}
