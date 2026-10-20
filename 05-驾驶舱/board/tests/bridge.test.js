@@ -3463,7 +3463,7 @@ function logSearchEnv(extra) {
   vm.runInContext(boardFn('esc'), env.context);
   const box = withLogPage(env, extra);
   ['logFilters', 'logStartDate', 'logEndDate', 'logActor', 'logReset'].forEach((id) => {
-    box.__elements[id] = { value: '' };
+    box.__elements[id] = { value: '', dataset: {} };
   });
   box.__elements.wrap = { innerHTML: '' };
   box.__elements.pgTitle = { textContent: '' };
