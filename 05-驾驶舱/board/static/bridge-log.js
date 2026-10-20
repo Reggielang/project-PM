@@ -34,37 +34,146 @@
     };
   }
 
-  function rows() {
-    var list = window.getLog ? window.getLog() : [];
-    return list.slice().reverse();          // 新的在前：查问题都是从最近一条往回看
+  var draft = { start_date: '', end_date: '', actor: '' };
+  var applied = { start_date: '', end_date: '', actor: '' };
+  var currentPage = 1, sort = 'id', direction = 'desc';
+  var result = null, started = false, loading = false, error = '', requestNo = 0;
+  var INPUTS = { start_date: 'logStartDate', end_date: 'logEndDate', actor: 'logActor' };
+  var COLS = [
+    { k: 't', t: '时间', cls: 'ctr' }, { k: 'who', t: '操作人' },
+    { k: 'ip', t: '来源 IP', cls: 'ctr' }, { k: 'pg', t: '页面', cls: 'ctr' },
+    { k: 'act', t: '操作' }, { k: 'det', t: '详情' }
+  ];
+
+  function filtersHtml() {
+    return '<form id="logFilters" class="flt" aria-label="系统日志搜索">' +
+      '<label>开始日期<input id="logStartDate" type="date" value="' + esc(draft.start_date) + '"></label>' +
+      '<label>结束日期<input id="logEndDate" type="date" value="' + esc(draft.end_date) + '"></label>' +
+      '<label class="log-actor">操作人<input id="logActor" type="search" placeholder="输入姓名或部分姓名" value="' +
+      esc(draft.actor) + '"></label><button class="btn" type="submit">查询</button>' +
+      '<button id="logReset" class="btn gh" type="button">重置</button></form>';
   }
 
-  function pageHtml() {
-    var list = rows();
-    if (!list.length) {
-      return window.sec(TITLE, '<div class="empty">暂无记录。登录、导入数据、编辑进度、' +
-        '下达批示、回填反馈都会在此留痕。</div>');
-    }
-    var table = window.tbl('log', [
-      { k: 't', t: '时间', cls: 'ctr' },
-      { k: 'who', t: '操作人' },
-      /* 只有登录那几条有 IP：别的操作是在已登录的会话里做的，再记一遍来源没有新信息。 */
-      { k: 'ip', t: '来源 IP', cls: 'ctr',
-        sv: function (r) { return r.ip || ''; },
-        r: function (r) { return r.ip ? esc(r.ip) : '<span class="muted">—</span>'; } },
-      /* 早于这次改动记下的条目没有 pg，显示「—」，别硬猜。 */
-      { k: 'pg', t: '页面', cls: 'ctr',
-        sv: function (r) { return r.pg || ''; },
-        r: function (r) { return r.pg ? esc(r.pg) : '<span class="muted">—</span>'; } },
-      { k: 'act', t: '操作' },
-      /* 详情是「字段 旧值 → 新值」，一行放不下。别套 .el2（nowrap + 560px 定宽），
-         那会把前面几列挤没；这是最后一列，让它自己换行就行。 */
-      { k: 'det', t: '详情', r: function (r) { return esc(r.det); } }
-    ], list, { pageSize: 20 });
+  function tableHtml() {
+    if (!result.items.length) return '<div class="empty" role="status">无符合条件的日志。</div>';
+    return '<div class="tw"><table><thead><tr>' + COLS.map(function (c) {
+      var on = sort === c.k;
+      return '<th class="' + (c.cls || '') + '" aria-sort="' +
+        (on ? (direction === 'asc' ? 'ascending' : 'descending') : 'none') + '">' +
+        '<button type="button" class="btn gh" data-log-sort="' + c.k + '" aria-label="按' + c.t + '排序">' +
+        c.t + (on ? (direction === 'asc' ? ' ▲' : ' ▼') : ' ↕') + '</button></th>';
+    }).join('') + '</tr></thead><tbody>' + result.items.map(function (r) {
+      return '<tr>' + COLS.map(function (c) {
+        var value = r[c.k] == null ? '' : r[c.k];
+        return '<td class="' + (c.cls || '') + '">' +
+          ((c.k === 'ip' || c.k === 'pg') && !value ? '<span class="muted">—</span>' : esc(value)) + '</td>';
+      }).join('') + '</tr>';
+    }).join('') + '</tbody></table></div>';
+  }
 
-    return window.sec(TITLE + '（' + list.length + ' 条）',
-      table + '<div style="margin-top:8px"><button class="btn gh" onclick="expLog()">导出日志</button></div>',
-      '记录全所人员的登录与填报操作，仅管理员与 PMO 可见');
+  function pagerHtml() {
+    var pages = Math.max(1, Math.ceil(result.total / result.pageSize));
+    function b(label, to) {
+      return '<button type="button" class="btn gh" data-log-page="' + to + '"' +
+        (to < 1 || to > pages || to === currentPage ? ' disabled' : '') + '>' + label + '</button>';
+    }
+    return '<div class="log-pager sm muted">' + b('« 首页', 1) + b('‹ 上一页', currentPage - 1) +
+      '<span>第 <b>' + currentPage + '</b> / ' + pages + ' 页　共 ' + result.total + ' 条</span>' +
+      b('下一页 ›', currentPage + 1) + b('末页 »', pages) + '</div>';
+  }
+
+  function readDraft() {
+    Object.keys(INPUTS).forEach(function (key) {
+      var el = document.getElementById(INPUTS[key]);
+      if (el) draft[key] = el.value;
+    });
+  }
+
+  function query() {
+    readDraft();
+    if (draft.start_date && draft.end_date && draft.start_date > draft.end_date) {
+      requestNo += 1;
+      loading = false;
+      result = null;
+      error = '开始日期不能晚于结束日期。';
+      paint();
+      return;
+    }
+    applied = { start_date: draft.start_date, end_date: draft.end_date, actor: draft.actor.trim() };
+    draft.actor = applied.actor;
+    currentPage = 1;
+    request();
+  }
+
+  function paint() {
+    if (!window.S || window.S.page !== PAGE) return;
+    var wrap = document.getElementById('wrap');
+    if (!wrap) return;
+    var body = filtersHtml();
+    if (loading) body += '<div class="empty" role="status" aria-live="polite">日志加载中…</div>';
+    else if (error) body += '<div class="empty" role="alert">' + esc(error) + ' 请点击查询重试。</div>';
+    else if (result) body += tableHtml() + pagerHtml();
+    body += '<div style="margin-top:8px"><button class="btn gh" onclick="expLog()">导出已加载日志</button>' +
+      '<span class="sm muted"> 仅导出已加载日志，最多 800 条。</span></div>';
+    wrap.innerHTML = window.sec(TITLE + (result ? '（' + result.total + ' 条）' : ''), body,
+      '按日期和操作人查询全部可见历史，仅管理员与 PMO 可见');
+    Object.keys(INPUTS).forEach(function (key) {
+      var el = document.getElementById(INPUTS[key]);
+      if (el) {
+        el.value = draft[key];
+        el.oninput = readDraft;
+      }
+    });
+    var form = document.getElementById('logFilters');
+    if (form) form.onsubmit = function (event) { event.preventDefault(); query(); };
+    var reset = document.getElementById('logReset');
+    if (reset) reset.onclick = function () {
+      draft = { start_date: '', end_date: '', actor: '' };
+      applied = { start_date: '', end_date: '', actor: '' };
+      currentPage = 1;
+      request();
+    };
+    wrap.onclick = function (event) {
+      var el = event.target.closest ? event.target.closest('[data-log-sort], [data-log-page]') : null;
+      if (!el || loading) return;
+      readDraft();
+      if (el.dataset.logSort) {
+        direction = sort === el.dataset.logSort && direction === 'desc' ? 'asc' : 'desc';
+        sort = el.dataset.logSort;
+        currentPage = 1;
+      } else currentPage = Number(el.dataset.logPage);
+      request();
+    };
+  }
+
+  function request() {
+    var seq = ++requestNo;
+    started = true;
+    loading = true;
+    result = null;
+    error = '';
+    paint();
+    var params = ['page=' + currentPage, 'sort=' + sort, 'direction=' + direction];
+    Object.keys(applied).forEach(function (key) {
+      if (applied[key]) params.push(key + '=' + encodeURIComponent(applied[key]));
+    });
+    fetch('/api/action-log?' + params.join('&'), { credentials: 'same-origin' }).then(function (response) {
+      if (!response.ok) return response.json().catch(function () { return {}; }).then(function (payload) {
+        throw new Error(typeof payload.detail === 'string' ? payload.detail : '查询失败（HTTP ' + response.status + '）');
+      });
+      return response.json();
+    }).then(function (data) {
+      if (seq !== requestNo) return;
+      result = data;
+      currentPage = data.page;
+      loading = false;
+      paint();
+    }).catch(function (err) {
+      if (seq !== requestNo) return;
+      loading = false;
+      error = err.message || '系统日志查询失败。';
+      paint();
+    });
   }
 
   function installNav() {
@@ -98,8 +207,8 @@
       Array.prototype.forEach.call(document.querySelectorAll('#nav .nv'), function (e) {
         e.classList.toggle('on', e.dataset.k === PAGE);
       });
-      var wrap = document.getElementById('wrap');
-      if (wrap) wrap.innerHTML = pageHtml();
+      if (!started) request();
+      else paint();
       if (window.save) window.save();
     }
     patched.__log = true;
@@ -114,6 +223,12 @@
       if (window.S && window.S.page === PAGE) window.S.page = 'overview';
       return;
     }
+    var style = document.createElement('style');
+    style.textContent = '#logFilters input{font:inherit;padding:4px 8px;border:1px solid var(--line);' +
+      'border-radius:5px;background:#fff;min-width:0;max-width:100%}' +
+      '#logFilters label{white-space:nowrap}#logFilters .log-actor{flex:1 1 180px;min-width:0}#logActor{width:100%}' +
+      '.log-pager{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 2px}';
+    document.head.appendChild(style);
     installNav();
     installRender();
   }

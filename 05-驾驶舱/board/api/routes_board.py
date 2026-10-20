@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
+from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse
 from fastapi.responses import RedirectResponse
 
@@ -13,6 +15,7 @@ from api import deps
 from api.deps import (
     auth_error_status,
     board_identity,
+    check_page,
     grant_for_principal,
     principal_from_request,
     require_grant,
@@ -185,6 +188,42 @@ def _log_scope(identity, payload: dict) -> dict:
         ]
         return {"actor_names": names}
     return {}
+
+
+@router.get("/api/action-log")
+def search_action_log(
+    request: Request,
+    response: Response,
+    start_date: str | None = Query(default=None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"),
+    end_date: str | None = Query(default=None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"),
+    actor: str = "",
+    page: int = Query(default=1, ge=1),
+    sort: Literal["id", "t", "who", "ip", "pg", "act", "det"] = "id",
+    direction: Literal["asc", "desc"] = "desc",
+):
+    principal, grant = require_grant(request)
+    check_page(grant, "log")
+    try:
+        start = date.fromisoformat(start_date) if start_date else None
+        end = date.fromisoformat(end_date) if end_date else None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="日期无效，请使用 YYYY-MM-DD。") from exc
+    if start and end and start > end:
+        raise HTTPException(status_code=422, detail="开始日期不能晚于结束日期。")
+    identity = board_identity(principal, grant)
+    try:
+        payload = {"data": {}}
+        if identity.scope == SCOPE_DEPT and identity.department:
+            payload = build_board_payload(identity.scope, identity.department, identity.person, {"people"})
+        result = engine.query_action_log(
+            principal.user_id, start_date=start, end_date=end, actor=actor.strip(),
+            page=page, sort=sort, direction=direction, **_log_scope(identity, payload),
+        )
+    except Exception as exc:
+        LOGGER.error("board_log_unavailable error_type=%s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="系统日志暂时不可用，请重试。") from exc
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict]:

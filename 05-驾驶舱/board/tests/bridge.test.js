@@ -3443,9 +3443,38 @@ function withLogPage(env, extra) {
     '<tbl cols="' + cols.map((c) => c.t).join(',') + '" n="' + rows.length + '">';
   env.sandbox.getLog = () => (extra && extra.log) || [];
   env.sandbox.pgData = () => (extra && extra.dataHtml) || '';
+  const nativeFetch = env.sandbox.fetch;
+  env.sandbox.fetch = (url, options) => {
+    if (String(url).indexOf('/api/action-log') !== 0) return nativeFetch(url, options);
+    env.calls.push({ url, method: 'GET', credentials: options && options.credentials });
+    if (extra && extra.fetch) return extra.fetch(url);
+    const items = ((extra && extra.log) || []).slice().reverse();
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({ items,
+      total: extra && extra.total != null ? extra.total : items.length, page: 1, pageSize: 20 }) });
+  };
   withBoard(env);
   return env.sandbox;
 }
+
+function logSearchEnv(extra) {
+  const data = clone(BASE);
+  data.bootstrap.flags.viewLog = true;
+  const env = makeEnv(data);
+  vm.runInContext(boardFn('esc'), env.context);
+  const box = withLogPage(env, extra);
+  ['logFilters', 'logStartDate', 'logEndDate', 'logActor', 'logReset'].forEach((id) => {
+    box.__elements[id] = { value: '' };
+  });
+  box.__elements.wrap = { innerHTML: '' };
+  box.__elements.pgTitle = { textContent: '' };
+  box.S = { page: 'log', f: {} };
+  box.render();
+  return { env, box, wrap: box.__elements.wrap };
+}
+
+function submitLog(box) { box.__elements.logFilters.onsubmit({ preventDefault() {} }); }
+function clickLog(wrap, dataset) { wrap.onclick({ target: { closest: () => ({ dataset }) } }); }
+const logQueries = (env) => env.calls.filter((c) => String(c.url).indexOf('/api/action-log') === 0);
 
 test('有权限时，系统日志是独立页签，排在数据中心之后', () => {
   const data = clone(BASE);
@@ -3473,7 +3502,7 @@ test('上次停在日志页、这次权限没了，退回总览而不是卡在�
   assert.strictEqual(env.sandbox.S.page, 'overview');
 });
 
-test('日志表带上来源 IP 一列，新的排在前面', () => {
+test('日志表带上来源 IP 一列，新的排在前面', async () => {
   const data = clone(BASE);
   data.bootstrap.flags.viewLog = true;
   const box = withLogPage(makeEnv(data), {
@@ -3486,6 +3515,7 @@ test('日志表带上来源 IP 一列，新的排在前面', () => {
   box.__elements.pgTitle = { textContent: '' };
   box.S = { page: 'log', f: {} };
   box.render();
+  await tick();
   const html = wrap.innerHTML;
   assert.ok(html.indexOf('来源 IP') >= 0, '列头要有 IP：' + html);
   assert.ok(html.indexOf('系统日志（2 条）') >= 0);
@@ -3504,6 +3534,113 @@ test('数据中心不再出现系统操作日志那一节', () => {
   assert.ok(html.indexOf('底单载入情况') >= 0, '别的节不能误伤');
 });
 
+
+
+test('日志搜索：首屏查历史，日期和姓名组合查询并重置', async () => {
+  const { env, box, wrap } = logSearchEnv();
+  assert.ok(wrap.innerHTML.includes('开始日期') && wrap.innerHTML.includes('结束日期'));
+  assert.ok(wrap.innerHTML.includes('加载中'));
+  await tick();
+  box.__elements.logStartDate.value = '2026-01-09';
+  box.__elements.logEndDate.value = '2026-01-10';
+  box.__elements.logActor.value = ' 张 ';
+  submitLog(box);
+  await tick();
+  const query = new URL(logQueries(env).at(-1).url, 'http://local').searchParams;
+  assert.strictEqual(query.get('actor'), '张');
+  assert.strictEqual(query.get('start_date'), '2026-01-09');
+  assert.strictEqual(query.get('end_date'), '2026-01-10');
+  assert.strictEqual(query.get('page'), '1');
+  assert.strictEqual(logQueries(env)[0].credentials, 'same-origin');
+  box.__elements.logReset.onclick();
+  await tick();
+  const reset = new URL(logQueries(env).at(-1).url, 'http://local').searchParams;
+  assert.ok(!reset.has('actor') && !reset.has('start_date') && !reset.has('end_date'));
+  const count = logQueries(env).length;
+  box.render();
+  assert.strictEqual(logQueries(env).length, count, '普通重绘不能重复查询');
+});
+
+test('日志搜索：无匹配仍有控件，反向日期不发送请求', async () => {
+  const { env, box, wrap } = logSearchEnv();
+  await tick();
+  assert.ok(wrap.innerHTML.includes('无符合条件的日志') && wrap.innerHTML.includes('logFilters'));
+  box.__elements.logStartDate.value = '2026-10-21';
+  box.__elements.logEndDate.value = '2026-10-20';
+  submitLog(box);
+  assert.strictEqual(logQueries(env).length, 1);
+  assert.ok(wrap.innerHTML.includes('开始日期不能晚于结束日期'));
+});
+
+test('日志搜索：翻页与排序使用已应用条件，结果保持服务端顺序', async () => {
+  const { env, box, wrap } = logSearchEnv({ total: 45, log: [
+    { t: 'A', who: '服务端最后一条', act: '登录' }, { t: 'B', who: '服务端第一条', act: '登录' }] });
+  await tick();
+  box.__elements.logActor.value = '张';
+  submitLog(box);
+  await tick();
+  box.__elements.logActor.value = '尚未查询';
+  if (box.__elements.logActor.oninput) box.__elements.logActor.oninput();
+  clickLog(wrap, { logPage: '2' });
+  await tick();
+  let query = new URL(logQueries(env).at(-1).url, 'http://local').searchParams;
+  assert.strictEqual(query.get('page'), '2');
+  assert.strictEqual(query.get('actor'), '张');
+  clickLog(wrap, { logSort: 'who' });
+  await tick();
+  query = new URL(logQueries(env).at(-1).url, 'http://local').searchParams;
+  assert.strictEqual(query.get('sort'), 'who');
+  assert.strictEqual(query.get('page'), '1');
+  assert.ok(wrap.innerHTML.indexOf('服务端第一条') < wrap.innerHTML.indexOf('服务端最后一条'));
+});
+
+test('日志搜索：迟到成功和错误不能覆盖最后一次查询', async () => {
+  const pending = [];
+  const { box, wrap } = logSearchEnv({ fetch: () => new Promise((resolve) => pending.push(resolve)) });
+  box.__elements.logActor.value = '张三'; submitLog(box);
+  box.__elements.logActor.value = '李四'; submitLog(box);
+  pending[2]({ ok: true, json: () => Promise.resolve({ items: [{ who: '李四', act: '登录' }], total: 1, page: 1, pageSize: 20 }) });
+  await tick();
+  const latest = wrap.innerHTML;
+  pending[1]({ ok: true, json: () => Promise.resolve({ items: [{ who: '张三' }], total: 1, page: 1, pageSize: 20 }) });
+  pending[0]({ ok: false, status: 503, json: () => Promise.resolve({ detail: '旧请求失败' }) });
+  await tick();
+  assert.strictEqual(wrap.innerHTML, latest);
+  assert.ok(latest.includes('李四') && !latest.includes('张三'));
+});
+
+test('日志搜索：失败可重试，离开页签后响应不覆盖当前页', async () => {
+  let resolve;
+  let fail = true;
+  const { box, wrap } = logSearchEnv({ fetch: () => fail
+    ? Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({ detail: '查询暂时不可用' }) })
+    : new Promise((done) => { resolve = done; }) });
+  await tick();
+  assert.ok(wrap.innerHTML.includes('查询暂时不可用') && wrap.innerHTML.includes('logFilters'));
+  fail = false;
+  submitLog(box);
+  box.S.page = 'overview';
+  wrap.innerHTML = '其他页签';
+  resolve({ ok: true, json: () => Promise.resolve({ items: [], total: 0, page: 1, pageSize: 20 }) });
+  await tick();
+  assert.strictEqual(wrap.innerHTML, '其他页签');
+});
+
+test('日志搜索：历史展示不写日志缓存，输入和单元格转义，导出保持原路径', async () => {
+  const { env, box, wrap } = logSearchEnv({ log: [{ who: '<script>bad</script>', act: '登录', det: '<img>' }] });
+  const original = env.storage.getItem('pmc_log');
+  const bootstrapLog = JSON.stringify(box.__BRIDGE__.log);
+  await tick();
+  box.__elements.logActor.value = '\"><img>';
+  submitLog(box);
+  await tick();
+  assert.ok(!wrap.innerHTML.includes('<script>') && !wrap.innerHTML.includes('<img>'));
+  assert.ok(wrap.innerHTML.includes('&lt;script&gt;'));
+  assert.ok(wrap.innerHTML.includes('onclick="expLog()"') && wrap.innerHTML.includes('最多 800 条'));
+  assert.strictEqual(env.storage.getItem('pmc_log'), original);
+  assert.strictEqual(JSON.stringify(box.__BRIDGE__.log), bootstrapLog);
+  assert.strictEqual(env.calls.filter((c) => c.method === 'POST' && c.url === '/api/log').length, 0);
+});
 
 /* ---- 底单详情页（类 Excel 网格） ---- */
 

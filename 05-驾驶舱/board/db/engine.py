@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import date
 from typing import Any, Iterable
 
 import pymysql
@@ -1315,6 +1316,94 @@ def fetch_action_log(
          "det": row["detail"] or "", "pg": row["page"] or "", "ip": row["ip"] or ""}
         for row in reversed(records)
     ]
+
+
+def _action_log_time_sql() -> str:
+    """旧时间是本地文本；先检查整日合法性，再转换，避免坏历史值使整次查询失败。"""
+    raw = "REPLACE(TRIM(COALESCE(`acted_at`, '')), '-', '/')"
+    day_text = f"SUBSTRING_INDEX({raw}, ' ', 1)"
+    month_text = f"SUBSTRING_INDEX({day_text}, '/', 2)"
+    day_number = f"CAST(SUBSTRING_INDEX({day_text}, '/', -1) AS UNSIGNED)"
+    clock = f"SUBSTRING_INDEX({raw}, ' ', -1)"
+    pattern = (r"^[1-9][0-9]{3}/(0?[1-9]|1[0-2])/(0?[1-9]|[12][0-9]|3[01])"
+               r"( ([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?)?$")
+    # 外层 CASE 保证月日均为数字且月份合法；内层只把有效日期交给 STR_TO_DATE。
+    return (
+        f"CASE WHEN {raw} REGEXP '{pattern}' THEN CASE WHEN {day_number} <= "
+        f"DAY(LAST_DAY(STR_TO_DATE(CONCAT({month_text}, '/1'), '%%Y/%%m/%%d'))) "
+        f"THEN STR_TO_DATE(CONCAT({day_text}, ' ', CASE "
+        f"WHEN LOCATE(' ', {raw}) = 0 THEN '00:00:00' "
+        f"WHEN LENGTH({clock}) - LENGTH(REPLACE({clock}, ':', '')) = 1 "
+        f"THEN CONCAT({clock}, ':00') ELSE {clock} END), '%%Y/%%m/%%d %%H:%%i:%%s') "
+        "END END"
+    )
+
+
+def query_action_log(
+    user_id: str,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    actor: str = "",
+    page: int = 1,
+    sort: str = "id",
+    direction: str = "desc",
+    actor_names: list[str] | None = None,
+    everyone: bool = False,
+) -> dict[str, Any]:
+    """权限范围内的全历史检索；与首屏 800 条缓存和日志写回相互独立。"""
+    columns = {"id": "id", "t": "log_time", "who": "actor_name", "ip": "ip",
+               "pg": "page", "act": "action", "det": "detail"}
+    if sort not in columns or direction not in {"asc", "desc"}:
+        raise ValueError("无效的日志排序")
+    conditions = ["`user_id` = %s"]
+    params: list[Any] = [user_id]
+    if everyone:
+        conditions, params = ["1 = 1"], []
+    elif actor_names:
+        names = [str(n) for n in actor_names if n]
+        if names:
+            conditions = ["(`actor_name` IN (%s) OR `user_id` = %%s)" % ",".join(["%s"] * len(names))]
+            params = names + [user_id]
+    source = "`board_action_log`"
+    if start_date or end_date or sort == "t":
+        source = ("(SELECT `board_action_log`.*, " + _action_log_time_sql() +
+                  " AS `log_time` FROM `board_action_log`) AS `logs`")
+    if start_date:
+        conditions.append("DATE(`log_time`) >= %s")
+        params.append(start_date)
+    if end_date:
+        conditions.append("DATE(`log_time`) <= %s")
+        params.append(end_date)
+    actor = actor.strip()
+    if actor:
+        conditions.append("LOCATE(%s, COALESCE(`actor_name`, '')) > 0")
+        params.append(actor)
+    where = " AND ".join(conditions)
+    order = f"`{columns[sort]}` {direction.upper()}"
+    if sort == "t":
+        order = "`log_time` IS NULL, " + order
+    if sort != "id":
+        order += ", `id` DESC"
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS total FROM " + source + " WHERE " + where, tuple(params))
+            total = int(cur.fetchone()["total"])
+            page = min(page, max(1, (total + 19) // 20))
+            cur.execute(
+                "SELECT `acted_at`, `actor_name`, `action`, `detail`, `page`, `ip` FROM " + source +
+                " WHERE " + where + " ORDER BY " + order + " LIMIT %s OFFSET %s",
+                tuple(params + [20, (page - 1) * 20]),
+            )
+            records = cur.fetchall()
+    finally:
+        conn.close()
+    return {"items": [
+        {"t": row["acted_at"] or "", "who": row["actor_name"] or "", "act": row["action"],
+         "det": row["detail"] or "", "pg": row["page"] or "", "ip": row["ip"] or ""}
+        for row in records
+    ], "total": total, "page": page, "pageSize": 20}
 
 
 def append_action_log(user_id: str, entries: list[dict[str, Any]]) -> int:
