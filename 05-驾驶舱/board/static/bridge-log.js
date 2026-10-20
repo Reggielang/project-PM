@@ -47,8 +47,8 @@
 
   function filtersHtml() {
     return '<form id="logFilters" class="flt" aria-label="系统日志搜索">' +
-      '<label>开始日期<input id="logStartDate" type="date" value="' + esc(draft.start_date) + '"></label>' +
-      '<label>结束日期<input id="logEndDate" type="date" value="' + esc(draft.end_date) + '"></label>' +
+      '<label>开始日期<input id="logStartDate" type="date" data-empty="' + (!draft.start_date) + '" value="' + esc(draft.start_date) + '"></label>' +
+      '<label>结束日期<input id="logEndDate" type="date" data-empty="' + (!draft.end_date) + '" value="' + esc(draft.end_date) + '"></label>' +
       '<label class="log-actor">操作人<input id="logActor" type="search" placeholder="输入姓名或部分姓名" value="' +
       esc(draft.actor) + '"></label><button class="btn" type="submit">查询</button>' +
       '<button id="logReset" class="btn gh" type="button">重置</button></form>';
@@ -85,7 +85,10 @@
   function readDraft() {
     Object.keys(INPUTS).forEach(function (key) {
       var el = document.getElementById(INPUTS[key]);
-      if (el) draft[key] = el.value;
+      if (el) {
+        draft[key] = el.value;
+        if (key !== 'actor') el.dataset.empty = String(!el.value);
+      }
     });
   }
 
@@ -226,7 +229,8 @@
     var style = document.createElement('style');
     style.textContent = '#logFilters input{font:inherit;padding:4px 8px;border:1px solid var(--line);' +
       'border-radius:5px;background:#fff;min-width:0;max-width:100%}' +
-      '#logFilters label{white-space:nowrap}#logFilters .log-actor{flex:1 1 180px;min-width:0}#logActor{width:100%}' +
+      '#logFilters input[type=date][data-empty=true]:not(:focus)::-webkit-datetime-edit{opacity:0}' +
+      '#logFilters label{white-space:nowrap}#logFilters .log-actor{flex:0 1 220px;min-width:0}#logActor{width:180px}' +
       '.log-pager{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 2px}';
     document.head.appendChild(style);
     installNav();
