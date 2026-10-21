@@ -1,0 +1,170 @@
+# -*- coding: utf-8 -*-
+"""在固定隔离库及本地HTTP服务上验收IT工程；不用真实钉钉账号。"""
+import io
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from openpyxl import load_workbook
+from playwright.sync_api import expect, sync_playwright
+
+from config import MYSQL
+from auth.session import Principal, SESSION_COOKIE_NAME, encode_session
+from db import engine
+from scripts.load_it_projects import DEFAULT_SOURCE, parse_workbook
+from tests.test_it_projects_mysql import connect, seed
+
+
+BASE = "http://127.0.0.1:18777"
+OUT = Path("_work/it-engineering")
+
+
+def main():
+    if not os.environ.get("PM_ACCESS_TEST_PORT"):
+        raise RuntimeError("必须指定隔离MySQL")
+    engine.get_conn = connect
+    seed()
+    rows, _ = parse_workbook(DEFAULT_SOURCE)
+    engine.initialize_it_projects(rows)
+    engine.create_dataset_row("meta", "meta", {"asOf": "2026-09", "msName": {},
+        "subtypes": {"制剂": [], "原料药": []}, "issueCats": ["IT", "AI相关"], "directors": {}}, "test")
+    OUT.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="msedge", headless=True)
+        contexts = []
+        errors = []
+
+        def account(role, suffix="1"):
+            context = browser.new_context(viewport={"width": 1600, "height": 1000})
+            context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": encode_session(
+                Principal(role + suffix, role + suffix), secret="test-secret", max_age=3600), "url": BASE}])
+            page = context.new_page()
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            response = page.goto(BASE, wait_until="networkidle")
+            assert response.status == 200, (role, response.status, page.content()[:500])
+            contexts.append(context)
+            return context, page
+
+        try:
+            context, page = account("IT部")
+            page.locator('#nav .nv[data-k="it"]').click()
+            expect(page.locator('#gridBody tbody tr')).to_have_count(23)
+            assert page.locator('[data-gk="remarks"]').first.input_value() == rows[0]["remarks"]
+            assert page.locator('[data-gk="progressPct"]').first.input_value() == "80"
+            page.screenshot(path=str(OUT / "it-engineering-desktop.png"), full_page=True)
+            # 两个入口共享同一份记录。
+            first = page.locator('[data-gk="remarks"]').first
+            first.fill("浏览器验收\n<script>window.IT_XSS=1</script>")
+            first.blur()
+            with page.expect_response(lambda r: r.url.endswith('/api/edits') and r.request.method == 'POST') as saved:
+                page.locator('#gsave button').filter(has_text='保存').click()
+            assert saved.value.status == 200
+            page.locator('#nav .nv[data-k="data"]').click()
+            assert page.get_by_text('风险预警底单', exact=True).count() == 0
+            page.get_by_text('IT工程底单', exact=True).click()
+            assert page.locator('[data-gk="remarks"]').first.input_value().startswith('浏览器验收')
+            # 历史完整、只读，业务文本按文本渲染。
+            page.get_by_role('button', name='修改历史', exact=True).first.click()
+            page.locator('#mask details').first.wait_for(state='visible', timeout=15000)
+            page.locator('#mask details').first.locator('summary').click()
+            expect(page.locator('#mask')).to_contain_text('<script>window.IT_XSS=1</script>')
+            assert page.evaluate('window.IT_XSS') is None
+            page.screenshot(path=str(OUT / "it-engineering-history.png"), full_page=True)
+            page.evaluate('closeModal()')
+            # 新增由服务端分配标识，跨年显示次月。
+            page.get_by_role('button', name='+ 新增一行', exact=True).click()
+            assert page.locator('#gn_id').count() == 0
+            page.locator('#gn_site').fill('内江')
+            page.locator('#gn_projectName').fill('浏览器新增IT项目')
+            page.locator('#gn_reportYm').fill('2026-12')
+            with page.expect_response(lambda r: r.url.endswith('/api/rows') and r.request.method == 'POST'):
+                page.locator('#gNewGo').click()
+            expect(page.locator('#gridBody tbody tr')).to_have_count(24)
+            expect(page.locator('#gridBody')).to_contain_text('次月 2027-01')
+            # 保存失败保留输入；新页面取新版本后可继续维护。
+            remark = page.locator('[data-gk="remarks"]').first
+            remark.fill('服务端失败时保留的内容')
+            remark.blur()
+            page.route('**/api/edits', lambda route: route.fulfill(status=503,
+                content_type='application/json', body='{"detail":"测试写入失败"}'))
+            page.locator('#gsave button').filter(has_text='保存').click()
+            expect(page.locator('#gsave')).to_contain_text('1 处改动未保存')
+            assert page.locator('[data-gk="remarks"]').first.input_value() == '服务端失败时保留的内容'
+            page.unroute('**/api/edits')
+            page.reload(wait_until='networkidle')
+            page.locator('#nav .nv[data-k="it"]').click()
+            # 导出真正xlsx，ID、百分比、换行完整；直接将标准CSV经真实前端回导。
+            with page.expect_download() as download, page.expect_response(
+                    lambda r: r.url.endswith('/api/files') and r.request.method == 'POST') as archived:
+                page.get_by_role('button', name='⬇ 导出 Excel', exact=True).click()
+            assert download.value.suggested_filename.endswith('.xlsx')
+            assert download.value.failure() is None
+            # 直接验证同一文件的HTTP字节，避免DLP把无扩展名下载临时文件视为密文。
+            file_id = archived.value.json()['fileId']
+            response = context.request.get(BASE + '/api/files/' + str(file_id) + '?fmt=xlsx')
+            assert response.status == 200
+            wb = load_workbook(io.BytesIO(response.body()), data_only=True)
+            values = list(wb.active.values)
+            assert len(values) == 25 and '记录标识' in values[0]
+            assert str(values[1][values[0].index('整体进度(%)')]) == '80'
+            wb.close()
+            page.get_by_role('button', name='⬆ 导入 CSV', exact=True).click()
+            csv = page.evaluate("csvForType('IT工程底单')")
+            page.locator('#impText').fill(csv)
+            with page.expect_response(lambda r: r.url.endswith('/api/datasets/it_projects')
+                                      and r.request.method == 'PUT') as imported:
+                page.get_by_role('button', name='合并导入', exact=True).click()
+            assert imported.value.status == 200, imported.value.text()
+            page.wait_for_load_state('networkidle')
+            page.wait_for_function("(window.D.it_projects || []).length === 24")
+            current = context.request.get(BASE + '/api/datasets').json()['it_projects']
+            assert len(current) == 24 and current[0]['progressPct'] == 80
+            assert current[0]['remarks'] == '浏览器验收\n<script>window.IT_XSS=1</script>'
+            # 软删仅本行，二次确认。
+            page.locator('#nav .nv[data-k="it"]').click()
+            page.get_by_role('button', name='删除', exact=True).last.click()
+            page.locator('#gDelGo').click()
+            expect(page.locator('#gridBody tbody tr')).to_have_count(23)
+            for role in ('Admin', 'PMO', '项目负责人'):
+                other, denied = account(role)
+                assert denied.locator('#nav .nv[data-k="it"]').count() == 0
+                assert not denied.evaluate('window.__DATA__.it_projects.length')
+                assert other.request.get(BASE + '/api/it-projects/' + rows[0]['id'] + '/history').status == 403
+                assert rows[0]['id'] not in denied.content()
+            assert not errors, errors
+            print('IT浏览器验收通过：23条、双入口、编辑、历史转义、新增、跨年、失败保留、xlsx、标准回导、软删及3类非IT角色隔离；pageerror=0')
+        finally:
+            for context in contexts:
+                context.close()
+            browser.close()
+
+
+if __name__ == '__main__':
+    if (not os.environ.get('PM_ACCESS_TEST_PORT') or MYSQL['db'] != 'pm_it_test' or
+            MYSQL['host'] != '127.0.0.1' or MYSQL['port'] != int(os.environ['PM_ACCESS_TEST_PORT'])):
+        raise RuntimeError('浏览器验收只允许本机pm_it_test隔离库，服务端与测试库端口必须一致')
+    with socket.socket() as probe:
+        if probe.connect_ex(('127.0.0.1', 18777)) == 0:
+            raise RuntimeError('18777端口已被使用，请先关闭已有验收服务')
+    # Windows的shell服务包装器可能遗留子进程；直接持有本次Python服务的进程句柄。
+    server = subprocess.Popen([sys.executable, '-m', 'uvicorn', 'api.main:app', '--host',
+        '127.0.0.1', '--port', '18777', '--no-access-log', '--log-level', 'error'],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    try:
+        for _ in range(300):
+            if server.poll() is not None:
+                raise RuntimeError('验收服务启动失败')
+            with socket.socket() as probe:
+                if probe.connect_ex(('127.0.0.1', 18777)) == 0:
+                    break
+            time.sleep(0.1)
+        else:
+            raise RuntimeError('验收服务启动超时')
+        main()
+    finally:
+        server.terminate()
+        server.wait(timeout=10)

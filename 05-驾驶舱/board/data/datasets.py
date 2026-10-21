@@ -26,6 +26,11 @@ META_ROW_KEY = "meta"
 # 编辑下次加载就凭空消失。issues/risks 的 code 是「这条问题挂在哪个项目」的引用字段，
 # 表单里本来就能改，所以允许——但要另外校验改成的项目在不在可写范围内。
 EDITABLE_FIELDS: dict[str, frozenset[str]] = {
+    "it_projects": frozenset({
+        "sourceNo", "site", "requestDept", "projectName", "priority",
+        "completionCriteria", "dueText", "itOwner", "businessOwner", "currentStage",
+        "progressPct", "currentDone", "nextPlan", "remarks", "reportYm",
+    }),
     "projects": frozenset({
         "name", "big", "sub", "dept", "owner", "stage", "mkt", "spec", "batch", "shop",
         "start", "dur", "totB", "totS", "yrB", "yrS", "pw", "cat", "src",
@@ -139,6 +144,8 @@ def creatable_fields_for(dataset: str, *, with_locked: bool) -> frozenset[str]:
     """
     item = DATASETS_BY_NAME.get(dataset)
     keys = frozenset(item.key_fields) if item else frozenset()
+    if dataset == "it_projects":
+        keys = frozenset()  # 标识由服务端生成，不是新增表单输入项。
     return (editable_fields_for(dataset, with_locked=with_locked)
             | keys | CREATE_ONLY_FIELDS.get(dataset, frozenset()))
 
@@ -191,6 +198,7 @@ _BIG = ("制剂", "原料药")
 _DATE_PREC = ("月", "日")
 
 ENUM_RULES: dict[str, dict] = {
+    "it_projects.priority": {"values": ("高", "中", "低")},
     "projects.big": {"values": _BIG},
     "achieve.big": {"values": _BIG},
     # 值域取自 meta.subtypes（编辑项目的子类下拉读它）：制剂四种 + 原料药两种。
@@ -225,6 +233,12 @@ ENUM_RULES: dict[str, dict] = {
 }
 
 FIELD_RULES: dict[str, dict] = {
+    "it_projects.progressPct": {"kind": "num", "min": 0, "max": 100},
+    "it_projects.reportYm": {"kind": "month"},
+    "it_projects.completionCriteria": {"kind": "text", "max": _TEXT_LONG},
+    "it_projects.currentDone": {"kind": "text", "max": _TEXT_LONG},
+    "it_projects.nextPlan": {"kind": "text", "max": _TEXT_LONG},
+    "it_projects.remarks": {"kind": "text", "max": _TEXT_LONG},
     # —— 数字 ——
     "amt": {"kind": "num", "min": -1_000_000, "max": 1_000_000},
     "n": {"kind": "int", "min": 0, "max": 100_000},
@@ -401,6 +415,7 @@ class Dataset:
 
 
 DATASETS: tuple[Dataset, ...] = (
+    Dataset("it_projects", ("id",), False),
     Dataset("projects", ("code",), True),
     Dataset("tasks", (), True),
     Dataset("goals", ("code", "goal"), True),

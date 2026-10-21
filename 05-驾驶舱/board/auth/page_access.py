@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 PAGE_ORDER = (
-    "overview", "progress", "cost", "staff", "issues", "risk", "km", "data", "log",
+    "overview", "progress", "cost", "staff", "issues", "risk", "km", "it", "data", "log",
 )
 BUSINESS_PAGES = frozenset(PAGE_ORDER)
 DIRECTIVE_PAGES = frozenset(PAGE_ORDER[:6] + ("data",))
@@ -21,6 +21,7 @@ PAGE_DATASETS = {
     "issues": PROJECT_DETAIL_DATASETS | {"depts"},
     "risk": PROJECT_DETAIL_DATASETS | {"achieve", "people", "depts", "monthly"},
     "km": frozenset(("projects",)),
+    "it": frozenset(("it_projects",)),
     "data": PROJECT_DETAIL_DATASETS | {"achieve", "cost", "people", "depts", "monthly", "directives"},
     "log": frozenset(),
 }
@@ -37,18 +38,20 @@ META_FIELDS_BY_PAGE = {
     "issues": frozenset(("issueCats",)),
     "risk": META_BUDGET_FIELDS | {"issueCats"},
     "km": frozenset(),
+    "it": frozenset(),
     "data": META_BUDGET_FIELDS | {"msName", "subtypes", "issueCats", "directors", "generated"},
     "log": frozenset(),
 }
 
 
-def visible_pages(allowed_pages, board_role: str, scope: str) -> tuple[str, ...]:
+def visible_pages(allowed_pages, board_role: str, scope: str, role: str = "") -> tuple[str, ...]:
     if scope == "none":
         return ()
     allowed = frozenset(allowed_pages)
     return tuple(
         page for page in PAGE_ORDER
         if page in allowed and (page != "log" or board_role in LOG_ROLES)
+        and (page != "it" or role == "IT部")
     )
 
 
@@ -57,6 +60,19 @@ def datasets_for_pages(pages) -> frozenset[str]:
     for page in pages:
         result |= PAGE_DATASETS.get(page, frozenset())
     return result
+
+
+def datasets_for_role(pages, role: str) -> frozenset[str]:
+    """页面依赖与专属底单授权取交集；数据中心不是全表授权。"""
+    result = datasets_for_pages(pages) - {"it_projects"}
+    if role == "IT部":
+        # 问题页仍需要项目代码等共享只读数据；data页只增补可维护底单。
+        result = datasets_for_pages(tuple(p for p in pages if p != "data")) - {"it_projects"}
+        if "issues" in pages:
+            result |= {"issues"}
+        if "it" in pages:
+            result |= {"it_projects"}
+    return frozenset(result)
 
 
 def meta_for_pages(meta: dict, pages) -> dict:
