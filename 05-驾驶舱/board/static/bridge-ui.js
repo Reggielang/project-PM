@@ -265,7 +265,7 @@
      不计入 KPI 卡的「已完成 / 按期完成」与年度目标达成明细。
 
      实际完成日是既成事实，不该被财务截止月遮住：填了就算完成（2026-09-18 定）。
-     成本数字与月报的上月/本月/下月窗口仍按截止月走，不动。 */
+     成本数字仍按财务截止月走；月报窗口由报告月份单独决定。 */
 
   /* dueBy() 继续按截止月判，但要修掉它的时区错位：`new Date('2026-08-31')` 按 ISO
      date-only 规则解析成 UTC 零点（+08:00 下是当天 08:00），而 asOfEnd() 走的是
@@ -288,6 +288,154 @@
     };
   }
 
+
+  /* 月报月份只存在于本次报告中，财务截止月仍由服务端决定。 */
+  var REPORT_MONTH = '';
+
+  function reportCurrentMonth() {
+    var parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit'
+    }).formatToParts(new Date());
+    var year, month;
+    parts.forEach(function (p) {
+      if (p.type === 'year') year = p.value;
+      if (p.type === 'month') month = p.value;
+    });
+    return year + '-' + month;
+  }
+
+  function reportDueBy(g, month) {
+    var plan = localDate(g && (g.planLast || g.planFirst));
+    var parts = month.split('-');
+    return plan ? plan <= new Date(+parts[0], +parts[1], 0) : false;
+  }
+
+  function showMonthlyReport() {
+    var m = monthlyData(REPORT_MONTH), r = monthlyReportHtml(m);
+    modal(r.title, '<div class="sumbar">报告月份 <input id="reportMonth" type="month" value="' +
+      esc(REPORT_MONTH) + '" max="' + reportCurrentMonth() +
+      '" onchange="reportMonthPick(this.value)" aria-label="报告月份">' +
+      '　范围：' + esc(r.scope) + ' ｜ 生成时间 ' +
+      new Date().toLocaleString('zh-CN', { hour12: false }) + '</div>' +
+      r.body + '<div style="margin-top:16px;border-top:1px solid #dbe7f3;padding-top:12px">' +
+      '<button class="btn" onclick="exportReportDoc()">导出 Word（.doc）</button> ' +
+      '<button class="btn gh" onclick="exportMonthlyCsv()">导出数据明细（.csv）</button></div>', true);
+  }
+
+  function initMonthlyReport() {
+    if (!window.previewReport) return;
+    window.previewReport = function () {
+      REPORT_MONTH = reportCurrentMonth();
+      showMonthlyReport();
+    };
+    window.reportMonthPick = function (value) {
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(value) || value.slice(0, 4) === '0000' ||
+          value > reportCurrentMonth()) {
+        PMB.notify('请选择有效的历史月份或当前月份。');
+        return;
+      }
+      REPORT_MONTH = value;
+      showMonthlyReport();
+    };
+    window.reportHTML = monthlyReportHtml;
+    window.exportReportDoc = exportReportDoc;
+    window.exportMonthlyCsv = exportMonthlyCsv;
+    var button = document.getElementById('btnExp');
+    if (button) button.onclick = window.previewReport;
+  }
+
+  function monthlyReportHtml(m) {
+    var scope = S.role + (S.person ? ' · ' + S.person : S.dept ? ' · ' + S.dept : '');
+    function gl(list) {
+      if (!list.length) return '<p class="muted">无</p>';
+      return '<ol>' + list.map(function (g) {
+        var st = done(g) ? (g.ontime === '逾期' ? '滞后完成（' + g.fin + '）' : '按期完成（' + g.fin + '）')
+          : (reportDueBy(g, m.mo) ? '滞后（计划 ' + (g.planLast || '—') + '，已过期）' : '进行中（计划 ' + (g.planLast || '—') + '）');
+        return '<li><b>' + esc(g.code) + '</b> ' + esc(g.name) + ' — ' + esc(g.goal) +
+          '<br><span style="color:#555">责任人：' + esc(g.owner || '—') + '　科室：' + esc(g.dept || '—') + '　情况：' + esc(st) + '</span></li>';
+      }).join('') + '</ol>';
+    }
+    var h = '<div class="rpt"><p class="muted">按当前记录生成，非历史快照</p>';
+    h += '<h5>一、上月（' + m.prev + '）应完成事项及实际完成情况</h5>';
+    h += '<p>上月计划完成 <b>' + m.duePrev.length + '</b> 项，其中已完成 <b>' + m.duePrev.filter(done).length + '</b> 项，未完成 <b>' + m.duePrev.filter(function (g) { return !done(g); }).length + '</b> 项。</p>' + gl(m.duePrev);
+    h += '<h5>二、本月（' + m.mo + '）完成情况</h5>';
+    h += '<p>本月实际完成 <b>' + m.finThis.length + '</b> 项；本月计划完成 <b>' + m.dueThis.length + '</b> 项，已完成 <b>' + m.dueThis.filter(done).length + '</b> 项。</p>' + gl(m.finThis);
+    h += '<h5>三、历史遗留未完成（计划日已过）</h5>';
+    h += '<p>共 <b>' + m.carry.length + '</b> 项，需说明卡点与补救计划。</p>' + gl(m.carry);
+    h += '<h5>四、下月（' + m.next + '）工作计划</h5>';
+    h += '<p>下月计划完成 <b>' + m.dueNext.length + '</b> 项。</p>' + gl(m.dueNext);
+    h += '<h5>五、需协调解决的问题（未闭环 ' + m.iss.length + ' 条，列前 15 条）</h5>';
+    h += m.iss.length ? '<ol>' + m.iss.slice(0, 15).map(function (r) {
+      return '<li>[' + esc(r.prio) + '·' + esc(r.cat) + '] ' + esc(r.code || '全所') + '　' + esc(r.desc.slice(0, 120)) +
+        '<br><span style="color:#555">责任部门：' + esc(r.respDept || '—') + '　责任人：' + esc(r.resp || '—') +
+        '　目标闭环：' + esc(r.targetYm || '—') + '　进度：' + (r.prog == null ? '—' : r.prog + '%') + '</span>' +
+        (r.detail ? '<br><span style="color:#1f7a50">最新反馈：' + esc(r.detail.slice(0, 200)) + '</span>' : '') + '</li>';
+    }).join('') + '</ol>' : '<p class="muted">无</p>';
+    h += '<h5>六、风险提示（' + m.rsk.length + ' 条，列前 10 条）</h5>';
+    h += m.rsk.length ? '<ol>' + m.rsk.slice(0, 10).map(function (r) {
+      return '<li>[' + esc(r.type) + '] ' + esc(r.code || '—') + '　' + esc(r.desc.slice(0, 120)) +
+        '　<span style="color:#555">责任人：' + esc(r.owner || '—') + '　等级：' + esc(r.level || '待评估') + '</span></li>';
+    }).join('') + '</ol>' : '<p class="muted">无</p>';
+    h += '<h5>七、批示落实情况（' + m.dvs.length + ' 条）</h5>';
+    h += m.dvs.length ? '<ol>' + m.dvs.map(function (d) {
+      return '<li>' + esc(d.date) + '　' + esc(d.by) + ' 批示（' + esc(d.code) + '）：' + esc(d.txt) +
+        '<br><span style="color:#555">指派：' + esc(d.to || '—') + '　状态：' + esc(d.st) + '</span>' +
+        (d.fb ? '<br><span style="color:#1f7a50">落实反馈（' + esc(d.fbBy) + '）：' + esc(d.fb) + '</span>' : '') + '</li>';
+    }).join('') + '</ol>' : '<p class="muted">无</p>';
+    var f = portfolio();
+    h += '<h5>八、年度KPI与成本概况</h5><p class="muted">财务数据截止：' + esc(B.defaultMonth || '未知') + '</p>';
+    /* 「累计完成 N 项，其中按期 N 项」两个数相等时读着像同义反复，把滞后完成也报出来。 */
+    h += '<p>年度目标 ' + f.planN + ' 项，累计完成 ' + f.finN + ' 项（' + pc(f.planN ? f.finN / f.planN * 100 : 0) + '），' +
+      '其中按期 ' + f.onN + ' 项、滞后完成 ' + (f.finN - f.onN) + ' 项；' +
+      '绩效得分 ' + fmt(f.sc, 2) + ' / ' + fmt(f.pw, 2) + ' 分。' +
+      (isAll() ? '年度预算 ' + fmt(D.meta.yearBudget) + ' 万元，已使用 ' + fmt(D.meta.spendAll) + ' 万元（' + pc(D.meta.spendAll / D.meta.yearBudget * 100) + '，全口径）。' : '') + '</p>';
+    h += '</div>';
+    return { title: '研发项目月度工作报告（' + m.mo + '）', scope: scope, body: h };
+  }
+
+  function exportReportDoc() {
+    if (!FLAGS.exportMonthly) { PMB.notify('没有「导出月度报告」权限。'); return; }
+    var m = monthlyData(REPORT_MONTH || reportCurrentMonth()), r = monthlyReportHtml(m);
+    var css = 'body{font-family:"Microsoft YaHei",sans-serif;font-size:11pt;line-height:1.7;color:#222}' +
+      'h1{font-size:18pt;color:#1f5c99;text-align:center;margin:0 0 4pt}' +
+      '.sub{text-align:center;color:#666;font-size:9.5pt;margin-bottom:16pt}' +
+      'h5{font-size:12pt;color:#1f5c99;border-bottom:1px solid #cfe2f5;padding-bottom:3pt;margin:16pt 0 6pt}' +
+      'ol{margin:4pt 0;padding-left:18pt}li{margin:4pt 0}p{margin:4pt 0}.muted{color:#888}';
+    var html = '<html><head><meta charset="utf-8"><title>' + r.title + '</title><style>' + css + '</style></head><body>' +
+      '<h1>' + r.title + '</h1><div class="sub">汇宇制药 · 药物研究院　｜　范围：' + esc(r.scope) +
+      '　｜　生成时间：' + new Date().toLocaleString('zh-CN', { hour12: false }) + '</div>' + r.body + '</body></html>';
+    dl('月度工作报告_' + m.mo + '.doc', html, 'application/msword');
+    log('导出月度工作报告', m.mo); toast('月度工作报告已导出（Word 可直接打开）');
+  }
+
+  function exportMonthlyCsv() {
+    if (!FLAGS.exportMonthly) { PMB.notify('没有「导出月度报告」权限。'); return; }
+    var m = monthlyData(REPORT_MONTH || reportCurrentMonth()), f = portfolio(), ach = achieveNow(), M = D.meta, L = [];
+    function sect(t) { L.push(''); L.push(t); }
+    L.push('研发项目月度报告 · 数据明细');
+    L.push('按当前记录生成，非历史快照');
+    L.push('报告月份,' + m.mo + ',范围,' + S.role + (S.person ? '/' + S.person : S.dept ? '/' + S.dept : '') + ',生成,' + new Date().toLocaleString('zh-CN', { hour12: false }));
+    sect('一、年度目标达成（对标年度KPI）');
+    L.push(toCSV(ach.map(function (a) { return { 年度目标: a.goal, 项目大类: a.big, 年度计划数: a.planN, 实际完成: a.finN, 其中按期: a.onN, 其中滞后完成: a.lateN, 未完成: a.unfinN, '完成率%': a.rate == null ? '' : a.rate.toFixed(1), '按期完成率%': a.onRate == null ? '' : a.onRate.toFixed(1) }; })));
+    function gRows(list) { return list.map(function (g) { return { 项目代码: g.code, 项目名称: g.name, 牵头科室: g.dept, 责任人: g.owner, 年度目标: g.goal, 计划完成: g.planLast || '', 实际完成: done(g) ? g.fin : '', 情况: done(g) ? (g.ontime === '逾期' ? '滞后完成' : '按期') : (reportDueBy(g, m.mo) ? '滞后' : '进行中') }; }); }
+    sect('二、上月(' + m.prev + ')应完成 ' + m.duePrev.length + ' 项'); L.push(toCSV(gRows(m.duePrev)));
+    sect('三、本月(' + m.mo + ')实际完成 ' + m.finThis.length + ' 项'); L.push(toCSV(gRows(m.finThis)));
+    sect('四、历史遗留未完成 ' + m.carry.length + ' 项'); L.push(toCSV(gRows(m.carry)));
+    sect('五、下月(' + m.next + ')计划 ' + m.dueNext.length + ' 项'); L.push(toCSV(gRows(m.dueNext)));
+    sect('六、未闭环问题 ' + m.iss.length + ' 条');
+    L.push(toCSV(m.iss.map(function (r) { return { 优先级: r.prio, 类别: r.cat, 项目: r.code, 问题描述: r.desc, 责任部门: r.respDept, 责任人: r.resp, 目标闭环月: r.targetYm, '进度%': r.prog, 状态: r.status, 进度详情: r.detail }; })));
+    sect('七、项目绩效得分');
+    L.push(toCSV(f.P.filter(function (p) { return p.pw != null; }).map(function (p) {
+      var st = projStat(p.code);
+      return { 项目代码: p.code, 项目名称: p.name, 牵头科室: p.dept, 负责人: p.owner, 绩效满分: p.pw, 年度目标数: st.total, 已完成: st.done, '完成度%': st.cr == null ? '' : st.cr.toFixed(1), 绩效得分: projScore(p) == null ? '' : projScore(p).toFixed(3) };
+    })));
+    sect('八、成本（财务数据截止：' + (B.defaultMonth || '未知') + '）');
+    L.push('年度总预算(万元),' + M.yearBudget + ',已明确到项目,' + M.namedBudget + ',其他预算(机动),' + M.otherBudget);
+    L.push('年度累计支出-全口径(万元),' + M.spendAll + ',年度预算使用率,' + (M.spendAll / M.yearBudget * 100).toFixed(2) + '%');
+    L.push(toCSV(f.P.map(function (p) { return { 项目代码: p.code, 项目名称: p.name, 立项总预算: p.totB, 累计支出: p.totS, '立项使用率%': p.totR == null ? '' : p.totR.toFixed(1), 年度预算: p.yrB == null ? '(机动)' : p.yrB, 年度支出: p.yrS, '年度使用率%': (p.yrB && p.yrS != null) ? (p.yrS / p.yrB * 100).toFixed(1) : '' }; })));
+    dl('月度报告数据明细_' + m.mo + '.csv', L.join('\n'));
+    log('导出月度数据明细', m.mo); toast('数据明细已导出');
+  }
 
   function pinLatestMonth() {
     /* 页头那个「截止」下拉整块拿掉：月份跟着导入的数据走——B.defaultMonth 是月度累计支出
@@ -977,6 +1125,7 @@
   PMB.normIssue = normIssue;
 
   PMB.init.fixGoalCompletion = fixGoalCompletion;
+  PMB.init.initMonthlyReport = initMonthlyReport;
 
   PMB.init.normalizeIssueData = normalizeIssueData;
   PMB.init.fixStaleHints = fixStaleHints;

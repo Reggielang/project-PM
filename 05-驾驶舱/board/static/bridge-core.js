@@ -542,7 +542,7 @@
        不动下标，所以排在 tagRowKeys 之后是安全的。 */
     'liveBudgetRate',
     'applyPermissions', 'applyAI', 'buildChat', 'guardModalRepaint',
-    'fixGoalCompletion', 'normalizeIssueData', 'syncFromProjects', 'fixStaleHints',
+    'fixGoalCompletion', 'initMonthlyReport', 'normalizeIssueData', 'syncFromProjects', 'fixStaleHints',
     'fixScopeDeadEnd', 'lockMonthlyFields', 'addDeleteButton', 'addBackToProject', 'guardImport',
     'retypeMonthlyColumns', 'retireCostLedger', 'stopClientSideMonthly', 'pinLatestMonth',
     'multiSelectFilters', 'sortDepts', 'widenIssueDesc', 'lockRoleSelector',

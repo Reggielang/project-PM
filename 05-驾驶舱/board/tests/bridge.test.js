@@ -195,6 +195,7 @@ function makeEnv(bridgeData, presetStorage, ai) {
       /* 真浏览器上有；桥接层按 '#nav .nv' 批量切页签激活态要用它。
          这个假 DOM 不建索引，给空列表就够——用例断的是 NAV 数组，不是 class。 */
       querySelectorAll() { return []; },
+      querySelector() { return null; },
     },
   };
   sandbox.window = sandbox;
@@ -6003,4 +6004,182 @@ test('从项目详情回来之后再点别处的编辑，也不挂', () => {
   s.modal('已完成的年度目标');        // 换成下钻弹窗
   s.editGoal({});                     // 这次不该挂
   assert.strictEqual(bd.children.length, 1, '记的是「上一个打开的弹窗是不是项目详情」');
+});
+
+/* ---- 月报使用独立的报告月份，下载仍经过真实权限包装 ---- */
+function monthlyReportEnv(options) {
+  const opts = options || {};
+  const data = clone(BASE);
+  data.defaultMonth = '2026-08';
+  data.rowKeys = {};
+  data.rowVersions = {};
+  data.bootstrap.flags.viewAll = opts.viewAll !== false;
+  data.bootstrap.flags.exportMonthly = opts.exportMonthly !== false;
+  const env = makeEnv(data), s = env.sandbox;
+  s.__clock = opts.now || '2026-10-21T02:00:00Z';
+  s.Date = class extends Date {
+    constructor(...args) { super(...(args.length ? args : [s.__clock])); }
+    static now() { return new Date(s.__clock).getTime(); }
+  };
+  ['esc', 'num', 'fmt', 'pc', 'ym', 'addMonth', 'q', 'toCSV', 'monthlyData',
+   'reportHTML', 'previewReport', 'exportReportDoc', 'exportMonthlyCsv'].forEach((name) => {
+    vm.runInContext(boardFn(name), env.context);
+  });
+  s.S = { role: '所长', asOf: '2026-08', person: '', dept: '', f: {} };
+  s.D = { meta: { yearBudget: 1000, spendAll: 200, namedBudget: 800, otherBudget: 200 },
+    projects: [], goals: opts.goals || [
+      { code: 'PREV', name: '九月计划', goal: '批件', inKpi: '是', planLast: '2026-09-30', fin: '' },
+      { code: 'NOW', name: '十月完成', goal: '申报', inKpi: '是', planLast: '2026-10-20', fin: '2026-10-19' },
+      { code: 'NEXT', name: '十一月计划', goal: '验证', inKpi: '是', planLast: '2026-11-01', fin: '' },
+    ], issues: [], risks: [] };
+  s.visGoals = () => s.D.goals;
+  s.visIssues = () => s.D.issues;
+  s.visRisks = () => s.D.risks;
+  s.visCodes = () => ({ PREV: true, NOW: true, NEXT: true });
+  s.getDirectives = () => [];
+  s.portfolio = () => ({ planN: 3, finN: 1, onN: 1, sc: 1, pw: 3, P: s.D.projects });
+  s.achieveNow = () => [];
+  s.done = (g) => !!g.fin;
+  s.asOfEnd = () => new s.Date(2026, 7, 31);
+  s.dueBy = () => false;
+  s.__downloads = [];
+  s.dl = (name, text, mime) => s.__downloads.push({ name, text, mime });
+  s.modal = (title, body) => { s.__modal = { title, body }; };
+  s.__elements.btnExp = { onclick: s.previewReport };
+  withBoard(env);
+  s.__logs = [];
+  s.log = (act, det) => s.__logs.push({ act, det });
+  return { env, s };
+}
+
+test('月报：页头实际入口默认北京时间当月，不再跟随财务八月', () => {
+  const { s } = monthlyReportEnv();
+  s.__elements.btnExp.onclick();
+  assert.ok(s.__modal.title.includes('2026-10'), s.__modal.title);
+  assert.ok(s.__modal.body.includes('2026-09') && s.__modal.body.includes('2026-11'));
+  assert.ok(s.__modal.body.includes('id="reportMonth"'));
+});
+
+test('月报：历史月份、跨年、空月份和再次打开', () => {
+  const { s } = monthlyReportEnv();
+  s.previewReport();
+  s.reportMonthPick('2026-01');
+  assert.ok(s.__modal.title.includes('2026-01'));
+  assert.ok(s.__modal.body.includes('2025-12') && s.__modal.body.includes('2026-02'));
+  assert.ok(s.__modal.body.includes('本月实际完成 <b>0</b> 项'));
+  s.reportMonthPick('2026-09');
+  assert.ok(s.__modal.title.includes('2026-09'));
+  s.previewReport();
+  assert.ok(s.__modal.title.includes('2026-10'));
+});
+
+test('月报：北京时间跨月默认值，已打开的预览与导出不随时钟跳月', () => {
+  const { s } = monthlyReportEnv({ now: '2026-09-30T16:30:00Z' });
+  s.previewReport();
+  assert.ok(s.__modal.title.includes('2026-10'));
+  s.__clock = '2026-10-31T16:30:00Z';
+  s.exportReportDoc();
+  s.exportMonthlyCsv();
+  assert.ok(s.__downloads.every((d) => d.name.includes('2026-10')));
+  s.previewReport();
+  assert.ok(s.__modal.title.includes('2026-11'));
+});
+
+test('月报：预览、Word、CSV、归档与日志同月，不改财务口径', () => {
+  const { s, env } = monthlyReportEnv();
+  const original = JSON.stringify({ S: s.S, D: s.D });
+  s.previewReport();
+  s.reportMonthPick('2026-09');
+  s.exportReportDoc();
+  s.exportMonthlyCsv();
+  assert.deepStrictEqual(s.__downloads.map((d) => d.name),
+    ['月度工作报告_2026-09.doc', '月度报告数据明细_2026-09.csv']);
+  [s.__modal.body, ...s.__downloads.map((d) => d.text)].forEach((text) => {
+    assert.ok(text.includes('2026-08'), '须标出实际财务截止月');
+    assert.ok(text.includes('非历史快照'));
+    assert.ok(text.includes('2026-09'));
+    assert.ok(!text.includes('十一月计划'), '报告窗口外的目标不可混进月度分组');
+  });
+  const archived = env.calls.filter((c) => c.url === '/api/files');
+  assert.deepStrictEqual(archived.map((c) => c.body.content), s.__downloads.map((d) => d.text));
+  assert.deepStrictEqual(s.__logs.map((x) => x.det), ['2026-09', '2026-09']);
+  assert.strictEqual(JSON.stringify({ S: s.S, D: s.D }), original);
+  assert.strictEqual(env.calls.filter((c) => ['/api/user-state', '/api/edits'].includes(c.url)).length, 0);
+});
+
+test('月报：报告月末到期，前一天与次月首日不被财务月影响', () => {
+  const goals = [
+    { code: 'A', name: '月末', planLast: '2026-10-31' },
+    { code: 'B', name: '前一天', planLast: '2026-10-30' },
+    { code: 'C', name: '次月首日', planLast: '2026-11-01' },
+    { code: 'D', name: '九月遗留', planLast: '2026-09-30' },
+  ].map((g) => Object.assign({ goal: '批件', inKpi: '是', fin: '' }, g));
+  const { s } = monthlyReportEnv({ goals });
+  s.previewReport();
+  s.exportReportDoc(); s.exportMonthlyCsv();
+  const doc = s.__downloads[0].text, csv = s.__downloads[1].text;
+  assert.ok(doc.includes('滞后（计划 2026-09-30'));
+  assert.ok(doc.includes('进行中（计划 2026-11-01'));
+  assert.ok(csv.includes('2026-09-30,,滞后'));
+  assert.ok(csv.includes('2026-11-01,,进行中'));
+  const all = s.monthlyData('2026-10');
+  all.duePrev = goals;
+  const statuses = s.reportHTML(all).body;
+  assert.ok(statuses.includes('滞后（计划 2026-10-31'));
+  assert.ok(statuses.includes('滞后（计划 2026-10-30'));
+  assert.ok(statuses.includes('进行中（计划 2026-11-01'));
+  const month = s.__PMB__.init.initMonthlyReport;
+  assert.strictEqual(typeof month, 'function', '初始化函数应由显式顺序安装');
+});
+
+test('月报：导出沿用月报权限，不把编辑权限当导出权限', () => {
+  const { s, env } = monthlyReportEnv({ exportMonthly: false });
+  s.previewReport(); s.exportReportDoc(); s.exportMonthlyCsv();
+  assert.strictEqual(s.__downloads.length, 0);
+  assert.strictEqual(env.calls.filter((c) => c.url === '/api/files').length, 0);
+});
+
+test('月报：按当前授权记录生成历史月份，补录后可以重新计算', () => {
+  const { s } = monthlyReportEnv({ viewAll: false });
+  s.D.goals.push({ code: 'HIDDEN', name: '范围外项目', goal: '隐私', inKpi: '是',
+    planLast: '2026-09-30', fin: '2026-09-20' });
+  s.visGoals = () => s.D.goals.filter((g) => g.code !== 'HIDDEN');
+  s.previewReport(); s.reportMonthPick('2026-09');
+  assert.ok(!s.__modal.body.includes('范围外项目'));
+  assert.ok(s.__modal.body.includes('本月实际完成 <b>0</b> 项'));
+  s.D.goals[0].fin = '2026-09-30';
+  s.reportMonthPick('2026-09');
+  assert.ok(s.__modal.body.includes('本月实际完成 <b>1</b> 项'));
+  s.exportMonthlyCsv();
+  assert.ok(!s.__downloads[0].text.includes('范围外项目'));
+});
+
+test('责任人面板：展开关闭不制造改动，多人保存仍带正确主键和版本', () => {
+  const { s, env } = multiEnv();
+  const original = JSON.stringify(s.D.issues);
+  const html = openPanel(s, 'resp');
+  const cellPart = html.slice(html.indexOf('data-gk="resp"'));
+  s.fire(/fire\('(r\d+)'\)/.exec(cellPart)[1]);
+  assert.strictEqual(JSON.stringify(s.D.issues), original);
+  assert.ok(s.pgData().includes('改动会先攒着'));
+  assert.strictEqual(env.calls.filter((c) => c.url === '/api/edits').length, 0);
+  const picks = panelPicks(openPanel(s, 'resp'));
+  s.fire(picks['管静']);
+  saveNow(s);
+  const changes = env.calls.filter((c) => c.url === '/api/edits')[0].body.changes;
+  assert.deepStrictEqual(changes, [{
+    dataset: 'issues', rowKey: '#0', version: 1,
+    patch: { resp: '胡和平、吴明蓉、严建军、任永春、张文娟' },
+  }]);
+});
+
+test('责任人面板：放弃恢复原多人值，名册外人名仍能重选', () => {
+  const { s, env } = multiEnv();
+  const picks = panelPicks(openPanel(s, 'resp'));
+  s.fire(picks['管静']);
+  fireButton(s, s.pgData(), '放弃修改');
+  assert.ok(s.pgData().includes(SIX));
+  const restored = panelPicks(s.pgData());
+  assert.ok(restored['管静']);
+  assert.strictEqual(env.calls.filter((c) => c.url === '/api/edits').length, 0);
 });
