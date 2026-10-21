@@ -12,7 +12,7 @@ const assert = require('assert');
    data/board_html.py 的 BRIDGE_SCRIPTS 一致——有用例盯着这两处别漂。 */
 const BRIDGE_FILES = ['bridge-core.js', 'bridge-ai.js', 'bridge-import.js',
                       'bridge-projects.js', 'bridge-ui.js',
-                      'bridge-log.js', 'bridge-grid.js'];
+                      'bridge-log.js', 'bridge-grid.js', 'bridge-it.js'];
 const BRIDGE = BRIDGE_FILES
   .map((name) => fs.readFileSync(path.join(__dirname, '..', 'static', name), 'utf8'))
   .join(String.fromCharCode(10));
@@ -185,6 +185,7 @@ function makeEnv(bridgeData, presetStorage, ai) {
       });
     },
     document: {
+      documentElement: { style: {} },
       addEventListener(event, fn) { (listeners[event] = listeners[event] || []).push(fn); },
       /* 桥接层自己建的节点（对话抽屉）挂 id 后也要能查到，否则测不到抽屉的行为。 */
       getElementById(id) { return elements[id] || made[id] || null; },
@@ -240,6 +241,61 @@ const BASE = {
 };
 
 function clone(value) { return JSON.parse(JSON.stringify(value)); }
+
+test('IT工程：次月按记录月份推算，跨年不依赖当前日期', () => {
+  const env = makeEnv(clone(BASE));
+  const next = env.sandbox.__PMB__.itNextMonth;
+  assert.strictEqual(next('2026-09'), '2026-10');
+  assert.strictEqual(next('2026-12'), '2027-01');
+  assert.strictEqual(next(''), '');
+});
+
+test('IT工程：只给IT身份注册入口和完整底单映射', () => {
+  const data = clone(BASE);
+  data.bootstrap.configuredRole = 'IT部';
+  data.bootstrap.allowedPages = ['it', 'data'];
+  data.allowedDatasets = ['it_projects'];
+  const env = makeEnv(data), s = env.sandbox;
+  assert.strictEqual(JSON.parse(env.storage.getItem('pmc_state_v4')).page, 'overview');
+  assert.strictEqual(s.__PMB__.targetPage, 'it');
+  s.NAV = [{k: 'data', t: '数据中心'}];
+  s.IMPMAP = {};
+  s.pgData = () => '';
+  s.render = () => '';
+  s.__PMB__.init.initIT();
+  assert.strictEqual(s.NAV[0].k, 'it');
+  const mapping = s.IMPMAP['IT工程底单'].m;
+  assert.strictEqual(Object.keys(mapping).length, 16);
+  assert.strictEqual(mapping['整体进度(%)'], 'progressPct');
+  assert.strictEqual(mapping['汇报月份'], 'reportYm');
+  assert.strictEqual(mapping['记录标识'], 'id');
+  assert.strictEqual(typeof s.csvTemplate, 'function', '标准模板下载应在进入页面时注册');
+});
+
+test('IT工程：非IT配置含it也不能注册入口', () => {
+  const data = clone(BASE);
+  data.bootstrap.configuredRole = 'Admin';
+  data.bootstrap.allowedPages = ['it', 'data'];
+  const env = makeEnv(data), s = env.sandbox;
+  s.NAV = [{k: 'data'}]; s.IMPMAP = {};
+  s.__PMB__.init.initIT();
+  assert.strictEqual(s.NAV.length, 1);
+  assert.strictEqual(s.IMPMAP['IT工程底单'], undefined);
+});
+
+test('IT工程：本地和服务端日志均不存业务字段，问题日志保持原样', () => {
+  const data = clone(BASE);
+  data.bootstrap.configuredRole = 'IT部';
+  const env = makeEnv(data);
+  const rows = JSON.parse(env.storage.getItem('pmc_log'));
+  rows.push({pg: 'data', act: '底单编辑', det: 'IT工程底单 · PRIVATE_SENTINEL'});
+  rows.push({pg: 'issues', act: '编辑问题', det: '原有问题日志'});
+  env.storage.setItem('pmc_log', JSON.stringify(rows));
+  assert.ok(!env.storage.getItem('pmc_log').includes('PRIVATE_SENTINEL'));
+  const added = env.calls.filter(c => c.url === '/api/log')[0].body.entries;
+  assert.strictEqual(added[0].det, 'IT工程维护');
+  assert.strictEqual(added[1].det, '原有问题日志');
+});
 
 console.log('bridge.js');
 

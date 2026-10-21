@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import Callable
 
-from auth.page_access import PAGE_ORDER, visible_pages
+from auth.page_access import PAGE_ORDER, datasets_for_role, visible_pages
 from db import engine
 
 
@@ -87,7 +87,11 @@ class BoardGrant:
 
     @property
     def effective_pages(self) -> tuple[str, ...]:
-        return visible_pages(self.allowed_pages, self.board_role, self.scope)
+        return visible_pages(self.allowed_pages, self.board_role, self.scope, self.role)
+
+    @property
+    def allowed_datasets(self) -> frozenset[str]:
+        return datasets_for_role(self.effective_pages, self.role)
 
     @property
     def issue_all_projects(self) -> bool:

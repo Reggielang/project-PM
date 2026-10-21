@@ -1,0 +1,213 @@
+# -*- coding: utf-8 -*-
+"""固定隔离库pm_it_test：IT初装、事务、并发、权限和历史。"""
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pymysql
+import pytest
+from fastapi.testclient import TestClient
+from pymysql.cursors import DictCursor
+
+from api import deps
+from api.main import app
+from auth.permissions import PermissionDirectory
+from auth.session import Principal, SESSION_COOKIE_NAME, encode_session
+from db import access, engine
+from scripts import activate_it_engineering, load_it_projects
+from tests.conftest import TEST_SECRET
+
+
+def connect():
+    return pymysql.connect(host=os.environ.get("PM_ACCESS_TEST_HOST", "127.0.0.1"),
+                           port=int(os.environ["PM_ACCESS_TEST_PORT"]), user="root",
+                           password=os.environ["PM_ACCESS_TEST_PASSWORD"], database="pm_it_test",
+                           charset="utf8mb4", cursorclass=DictCursor, autocommit=False)
+
+
+def seed():
+    engine.ensure_schema()
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            for table in ("board_row_history", "board_row_edits", "board_dataset_rows",
+                          "board_files", "board_action_log", "board_access_grants", "board_role_policies"):
+                cur.execute(f"DELETE FROM `{table}`")
+            for role, permissions, pages in [
+                ("IT部", ["查看本人项目", "编辑/导出"], ["issues", "it", "data"]),
+                ("Admin", ["查看全部项目", "编辑/导出", "导出月度报告"], ["overview", "data", "log"]),
+                ("PMO", ["查看全部项目", "编辑/导出"], ["overview", "data", "log"]),
+                ("项目负责人", ["查看本人项目", "编辑/导出"], ["issues", "data"]),
+            ]:
+                cur.execute("INSERT INTO `board_role_policies` "
+                            "(`role`, `permissions`, `allowed_pages`, `issue_categories`) VALUES (%s,%s,%s,%s)",
+                            (role, json.dumps(permissions), json.dumps(pages),
+                             json.dumps(["IT", "AI相关"]) if role == "IT部" else None))
+                for suffix in ("1", "2") if role == "IT部" else ("1",):
+                    uid = role + suffix
+                    cur.execute("INSERT INTO `board_access_grants` "
+                                "(`user_id`, `board_person_name`, `role`, `permissions`, `allowed_pages`) "
+                                "VALUES (%s,%s,%s,%s,%s)",
+                                (uid, uid, role, json.dumps(permissions), json.dumps(pages)))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def it_db(monkeypatch):
+    if not os.environ.get("PM_ACCESS_TEST_PORT"):
+        pytest.skip("未配置隔离MySQL：PM_ACCESS_TEST_PORT")
+    monkeypatch.setattr(engine, "get_conn", connect)
+    monkeypatch.setattr(deps, "PERMISSIONS", PermissionDirectory(connect))
+    seed()
+    rows, _ = load_it_projects.parse_workbook(load_it_projects.DEFAULT_SOURCE)
+    return rows
+
+
+def client(role="IT部", suffix="1"):
+    c = TestClient(app)
+    c.cookies.set(SESSION_COOKIE_NAME, encode_session(Principal(role + suffix, role + suffix),
+                                                    secret=TEST_SECRET, max_age=3600))
+    return c
+
+
+def test_initialization_race_repeat_and_deleted_rows(it_db):
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: engine.initialize_it_projects(it_db), range(2)))
+    assert sorted(r["state"] for r in results) == ["already_initialized", "initialized"]
+    rows = engine.fetch_dataset_rows_with_versions(("it_projects",))["it_projects"]
+    assert len(rows) == 23
+    key = rows[0][0]
+    engine.apply_row_edits([{"dataset": "it_projects", "rowKey": key, "version": 1,
+                             "patch": {"remarks": "人工修改保留"}}], "IT部1")
+    engine.soft_delete_row("it_projects", key, "IT部1", version=2)
+    assert engine.initialize_it_projects(it_db)["state"] == "already_initialized"
+    assert len(engine.fetch_dataset_rows_with_versions(("it_projects",))["it_projects"]) == 22
+    history = engine.it_project_history(key)
+    assert history["total"] == 3 and history["items"][0]["before"]["remarks"] == "人工修改保留"
+
+
+def test_failed_initialization_rolls_back_rows_and_history(it_db):
+    bad = [it_db[0], {**it_db[1], "id": "x" * 192}]
+    with pytest.raises(pymysql.MySQLError):
+        engine.initialize_it_projects(bad)
+    assert not engine.fetch_dataset_rows_with_keys(("it_projects",)).get("it_projects")
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS n FROM `board_row_history`")
+            assert cur.fetchone()["n"] == 0
+    finally:
+        conn.close()
+
+
+def test_two_editors_history_and_import_versions(it_db):
+    engine.initialize_it_projects(it_db)
+    first, second = client(), client(suffix="2")
+    key = it_db[0]["id"]
+    change = {"dataset": "it_projects", "rowKey": key, "version": 1,
+              "patch": {"reportYm": "2026-12", "remarks": "IT专属内容<private>\n第二行"}}
+    assert first.post("/api/edits", json={"changes": [change], "withPayload": True}).status_code == 200
+    assert second.post("/api/edits", json={"changes": [change]}).status_code == 409
+    change["rowKey"] = it_db[1]["id"]
+    assert second.post("/api/edits", json={"changes": [change]}).status_code == 200
+    old_token = engine.dataset_tokens(("it_projects",))["it_projects"]
+    current = first.get("/api/datasets").json()["it_projects"]
+    imported = first.put("/api/datasets/it_projects", json={"rows": current, "baseToken": old_token})
+    assert imported.status_code == 200, imported.text
+    assert first.post("/api/edits", json={"changes": [{**change, "version": 2}]}).status_code == 409
+    assert first.put("/api/datasets/it_projects", json={"rows": current, "baseToken": old_token}).status_code == 409
+    history = second.get(f"/api/it-projects/{key}/history").json()
+    assert history["items"][0]["after"]["remarks"] == "IT专属内容<private>\n第二行"
+    assert any(i["after"]["reportYm"] == "2026-09" for i in history["items"])
+
+
+@pytest.mark.parametrize("role", ["Admin", "PMO", "项目负责人"])
+def test_non_it_payload_writes_files_and_history_never_contain_private_value(it_db, role):
+    engine.initialize_it_projects(it_db)
+    it, other = client(), client(role)
+    key = it_db[0]["id"]
+    private = "IT_PRIVATE_SENTINEL_20261021"
+    engine.apply_row_edits([{"dataset": "it_projects", "rowKey": key, "version": 1,
+                            "patch": {"remarks": private + "\n完整业务内容"}}], "IT部1")
+    html = other.get("/").text
+    assert private not in html and key not in html
+    datasets = other.get("/api/datasets").json()
+    assert not datasets.get("it_projects")
+    assert other.get(f"/api/it-projects/{key}/history").status_code == 403
+    assert other.post("/api/edits", json={"changes": [{"dataset": "it_projects", "rowKey": key,
+        "patch": {"remarks": "越权"}, "version": 1}]}).status_code == 403
+    assert other.delete(f"/api/rows/it_projects/{key}?version=1").status_code == 403
+    file_id = it.post("/api/files", json={"category": "dataset", "dataset": "it_projects",
+        "filename": "仅IT.xlsx", "content": "项目,备注\nIT,专属"}).json()["fileId"]
+    assert other.get(f"/api/files/{file_id}").status_code == 404
+    assert all(item["id"] != file_id for item in other.get("/api/files").json()["files"])
+    assert client(suffix="2").get(f"/api/files/{file_id}").status_code == 200
+    assert it.post("/api/log", json={"entries": [{"pg": "it", "act": "编辑", "det": private}]}).status_code == 200
+    if role != "项目负责人":
+        assert private not in other.get("/api/action-log").text
+
+
+def test_history_pagination_and_role_change_are_immediate(it_db):
+    engine.initialize_it_projects(it_db)
+    key = it_db[0]["id"]
+    for version in range(1, 52):
+        engine.apply_row_edits([{"dataset": "it_projects", "rowKey": key, "version": version,
+                                "patch": {"remarks": str(version)}}], "IT部1", "测试成员")
+    history = client().get(f"/api/it-projects/{key}/history").json()
+    assert history["total"] == 52 and len(history["items"]) == 50
+    assert len(client().get(f"/api/it-projects/{key}/history?page=2").json()["items"]) == 2
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE `board_access_grants` SET `role`='项目负责人' WHERE `user_id`='IT部1'")
+        conn.commit()
+    finally:
+        conn.close()
+    assert client().get(f"/api/it-projects/{key}/history").status_code == 403
+
+
+def test_policy_activation_backup_idempotence_and_preservation(it_db, tmp_path):
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE `board_role_policies` SET `allowed_pages`='[\"issues\"]' WHERE `role`='IT部'")
+        conn.commit()
+    finally:
+        conn.close()
+    assert activate_it_engineering.inspect()["state"] == "ready"
+    result = activate_it_engineering.apply(1, backup_dir=tmp_path)
+    assert result["state"] == "active" and Path(result["backup"]).is_file()
+    assert activate_it_engineering.apply(2, backup_dir=tmp_path)["state"] == "active"
+    with pytest.raises(access.GrantConflict):
+        activate_it_engineering.apply(1, backup_dir=tmp_path)
+    g = PermissionDirectory(connect).grant_for("IT部1")
+    assert g.issue_categories == frozenset({"IT", "AI相关"}) and g.scope == "own"
+    assert "it" in g.effective_pages
+    assert "it" not in PermissionDirectory(connect).grant_for("Admin1").effective_pages
+    with pytest.raises(access.GrantInputError):
+        access.change_role_policy("Admin1", "Admin", 1, permissions=["查看全部项目"], allowed_pages=["it"])
+
+
+def test_file_filter_precedes_limit_and_it_page_can_download_without_data_page(it_db):
+    engine.initialize_it_projects(it_db)
+    ordinary_id = engine.save_file("export", "普通底单.csv", dataset="projects", content_text="a\nb",
+        content_xlsx=None, row_count=1, created_by="Admin1", created_by_name="管理员")
+    it_id = engine.save_file("export", "IT专属.csv", dataset="it_projects", content_text="a\nb",
+        content_xlsx=None, row_count=1, created_by="IT部2", created_by_name="IT成员")
+    result = client("Admin").get('/api/files?limit=1').json()
+    assert [row['id'] for row in result['files']] == [ordinary_id]
+    own_id = engine.save_file("export", "旧问题.csv", dataset="issues", content_text="a\nb",
+        content_xlsx=None, row_count=1, created_by="IT部1", created_by_name="IT成员")
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE `board_role_policies` SET `allowed_pages`='[\"it\"]' WHERE `role`='IT部'")
+        conn.commit()
+    finally:
+        conn.close()
+    assert client().get(f'/api/files/{it_id}').status_code == 200
+    assert client().get(f'/api/files/{own_id}').status_code == 403
+    assert client().get('/api/it-projects/nonexistent/history').status_code == 404

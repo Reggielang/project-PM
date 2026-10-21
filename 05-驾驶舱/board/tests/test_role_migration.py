@@ -96,7 +96,7 @@ def test_54人迁移为七角色且只有四名IT成员发生预期变化(monkey
     assert Path(result["backup"]).exists()
     directory = PermissionDirectory(conn_factory=_connect)
     assert directory.grant_for("owner-00").role == "项目负责人"
-    assert directory.grant_for("owner-00").effective_pages == tuple(PAGE_ORDER[:-1])
+    assert directory.grant_for("owner-00").effective_pages == tuple(page for page in PAGE_ORDER[:-1] if page != "it")
     for user_id in ("it-edit-00", "it-edit-01", "it-edit-02", "it-read-00"):
         grant = directory.grant_for(user_id)
         assert grant.role == "IT部"

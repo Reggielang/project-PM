@@ -230,6 +230,7 @@
        issues   code+cat+desc(66) risks   code+type+desc(31)
      nodes 没有唯一键，但它本来就不在 IMPMAP 里，不可导入。 */
   var MERGE_KEYS = {
+    it_projects: ['id'],
     projects: ['code'],
     goals: ['code', 'goal'],
     tasks: ['code', 'ms', 'work'],
@@ -242,6 +243,7 @@
   };
 
   function rowKeyOfImport(dataset, row) {
+    if (dataset === 'it_projects' && !row.id) return null;
     var fields = MERGE_KEYS[dataset];
     if (!fields) return null;
     return fields.map(function (f) {

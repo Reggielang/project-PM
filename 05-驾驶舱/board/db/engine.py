@@ -341,6 +341,13 @@ def ensure_schema() -> None:
     ensure_km_schema()
 
 
+def _lock_it_projects(cur):
+    # get_conn 返回独立 PyMySQL 连接；关闭连接会释放这把锁。
+    cur.execute("SELECT GET_LOCK(%s, 10) AS acquired", ("pmboard_dataset_it_projects",))
+    if cur.fetchone()["acquired"] != 1:
+        raise RuntimeError("IT工程正在写入，请稍后重试。")
+
+
 def soft_delete_row(dataset: str, row_key: str, actor: str, actor_name: str = "",
                     version: int | None = None) -> None:
     """标记删除一行，不真删。
@@ -351,6 +358,8 @@ def soft_delete_row(dataset: str, row_key: str, actor: str, actor_name: str = ""
     conn = get_conn()
     try:
         with conn.cursor() as cur:
+            if dataset == "it_projects":
+                _lock_it_projects(cur)
             cur.execute(
                 "SELECT `payload`, `version` FROM `board_dataset_rows` "
                 "WHERE `dataset` = %s AND `row_key` = %s AND `deleted_at` IS NULL FOR UPDATE",
@@ -456,33 +465,44 @@ def replace_dataset(
     locked = False
     try:
         with conn.cursor() as cur:
-            if expect_token is not None:
+            if expect_token is not None or dataset == "it_projects":
                 cur.execute("SELECT GET_LOCK(%s, %s) AS `ok`", (lock_name, 10))
                 locked = bool((cur.fetchone() or {}).get("ok"))
                 if not locked:
                     # 拿不到锁多半是另一次导入正在写。让他重来，别排队等着写。
                     raise DatasetChanged(dataset, "", "")
+            if expect_token is not None:
                 current = _token_of(cur, dataset)
                 if current != expect_token:
                     raise DatasetChanged(dataset, *_last_writer(cur, dataset))
             # 整表导入也属于项目更新。留痕必须和替换在同一事务里，否则提醒会
             # 把导入当成“整月没动”；财务和自动重算仍不写这份历史。
             previous = {}
-            if dataset in projects_data.UPDATE_TRACKED_DATASETS:
+            previous_versions = {}
+            if dataset in projects_data.UPDATE_TRACKED_DATASETS or dataset == "it_projects":
                 cur.execute(
-                    "SELECT `row_key`, `payload` FROM `board_dataset_rows` "
+                    "SELECT `row_key`, `payload`" + (", `version`" if dataset == "it_projects" else "") +
+                    " FROM `board_dataset_rows` "
                     "WHERE `dataset` = %s AND `deleted_at` IS NULL", (dataset,))
-                previous = {row["row_key"]: row["payload"] for row in cur.fetchall()}
+                previous_rows = cur.fetchall()
+                previous = {row["row_key"]: row["payload"] for row in previous_rows}
+                previous_versions = {row["row_key"]: row.get("version", 0) for row in previous_rows}
             cur.execute("DELETE FROM `board_dataset_rows` WHERE `dataset` = %s", (dataset,))
             cur.execute("DELETE FROM `board_row_edits` WHERE `dataset` = %s", (dataset,))
-            if payload_rows:
+            if payload_rows and dataset == "it_projects":
+                cur.executemany(
+                    "INSERT INTO `board_dataset_rows` "
+                    "(`dataset`, `row_key`, `row_index`, `payload`, `updated_by`, `version`) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)",
+                    [row + (previous_versions.get(row[1], 0) + 1,) for row in payload_rows])
+            elif payload_rows:
                 cur.executemany(
                     "INSERT INTO `board_dataset_rows` "
                     "(`dataset`, `row_key`, `row_index`, `payload`, `updated_by`) "
                     "VALUES (%s, %s, %s, %s, %s)",
                     payload_rows,
                 )
-            if dataset in projects_data.UPDATE_TRACKED_DATASETS:
+            if dataset in projects_data.UPDATE_TRACKED_DATASETS or dataset == "it_projects":
                 incoming = {row_key: payload for _name, row_key, _index, payload, _actor in payload_rows}
                 history = []
                 for row_key in sorted(previous.keys() | incoming.keys()):
@@ -510,6 +530,73 @@ def replace_dataset(
                 pass
         conn.close()
     return len(payload_rows)
+
+
+def initialize_it_projects(rows: list[dict]) -> dict:
+    """一次性初装，含软删行的存在检查与写入在同一把底单锁内。"""
+    conn = get_conn()
+    lock_name = "pmboard_dataset_it_projects"
+    locked = False
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT GET_LOCK(%s, 10) AS acquired", (lock_name,))
+            locked = cur.fetchone()["acquired"] == 1
+            if not locked:
+                raise RuntimeError("IT工程底单正在写入，请稍后重试。")
+            cur.execute("SELECT COUNT(*) AS n FROM `board_dataset_rows` WHERE `dataset` = 'it_projects'")
+            existing = int(cur.fetchone()["n"])
+            if existing:
+                return {"state": "already_initialized", "rows": existing}
+            for index, row in enumerate(rows):
+                body = json.dumps(row, ensure_ascii=False)
+                cur.execute(
+                    "INSERT INTO `board_dataset_rows` "
+                    "(`dataset`, `row_key`, `row_index`, `payload`, `updated_by`) "
+                    "VALUES ('it_projects', %s, %s, %s, 'it-initialization')",
+                    (row["id"], index, body))
+                cur.execute(
+                    "INSERT INTO `board_row_history` "
+                    "(`dataset`, `row_key`, `patch_before`, `patch_after`, `actor`, `actor_name`) "
+                    "VALUES ('it_projects', %s, NULL, %s, 'it-initialization', 'IT初装')",
+                    (row["id"], body))
+        conn.commit()
+        return {"state": "initialized", "rows": len(rows)}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        try:
+            if locked:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT RELEASE_LOCK(%s)", (lock_name,))
+        finally:
+            conn.close()
+
+
+def it_project_history(row_key: str, page: int = 1) -> dict | None:
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM `board_dataset_rows` WHERE `dataset` = 'it_projects' "
+                        "AND `row_key` = %s", (row_key,))
+            if cur.fetchone() is None:
+                return None
+            cur.execute("SELECT COUNT(*) AS n FROM `board_row_history` "
+                        "WHERE `dataset` = 'it_projects' AND `row_key` = %s", (row_key,))
+            total = int(cur.fetchone()["n"])
+            cur.execute(
+                "SELECT `id`, `actor`, `actor_name`, `created_at`, `patch_before`, `patch_after` "
+                "FROM `board_row_history` WHERE `dataset` = 'it_projects' AND `row_key` = %s "
+                "ORDER BY `created_at` DESC, `id` DESC LIMIT 50 OFFSET %s", (row_key, (page - 1) * 50))
+            items = []
+            for row in cur.fetchall():
+                decode = lambda v: json.loads(v) if isinstance(v, str) else v
+                items.append({"id": row["id"], "actor": row["actor_name"] or row["actor"],
+                              "createdAt": row["created_at"].isoformat(),
+                              "before": decode(row["patch_before"]), "after": decode(row["patch_after"])})
+            return {"items": items, "page": page, "total": total, "pageSize": 50}
+    finally:
+        conn.close()
 
 
 def dataset_counts() -> dict[str, int]:
@@ -856,6 +943,8 @@ def apply_row_edits(changes: list[dict[str, Any]], actor: str, actor_name: str =
     conn = get_conn()
     try:
         with conn.cursor() as cur:
+            if any(item["dataset"] == "it_projects" for item in changes):
+                _lock_it_projects(cur)
             for change in changes:
                 dataset = change["dataset"]
                 row_key = change["rowKey"]
@@ -1011,6 +1100,8 @@ def create_dataset_row(dataset: str, row_key: str, payload: dict[str, Any],
     body = json.dumps(payload, ensure_ascii=False)
     try:
         with conn.cursor() as cur:
+            if dataset == "it_projects":
+                _lock_it_projects(cur)
             # 唯一索引上的 FOR UPDATE：命中就锁住那一行，没命中则锁住间隙，
             # 并发建同一个代码的第二个请求会等在这里，而不是双双通过检查。
             cur.execute(
@@ -1568,7 +1659,19 @@ def latest_snapshot_hash(dataset: str) -> str | None:
     return record["content_hash"] if record else None
 
 
-def list_files(limit: int = 100, owner: str | None = None) -> list[dict[str, Any]]:
+def _file_visibility(owner: str | None, it_access: bool) -> tuple[str, list]:
+    ordinary = "(`dataset` IS NULL OR `dataset` <> 'it_projects')"
+    params = []
+    if owner:
+        ordinary += " AND `created_by` = %s"
+        params.append(owner)
+    if it_access:
+        return f"(`dataset` = 'it_projects' OR ({ordinary}))", params
+    return ordinary, params
+
+
+def list_files(limit: int = 100, owner: str | None = None, *,
+               it_access: bool = False) -> list[dict[str, Any]]:
     """只返回元数据，不带文件内容。``owner`` 非空时只列该人自己的留档。"""
     columns = (
         "SELECT `id`, `kind`, `dataset`, `filename`, `row_count`, `created_by_name`, "
@@ -1577,32 +1680,23 @@ def list_files(limit: int = 100, owner: str | None = None) -> list[dict[str, Any
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            if owner:
-                cur.execute(f"{columns} WHERE `created_by` = %s ORDER BY `id` DESC LIMIT %s", (owner, int(limit)))
-            else:
-                cur.execute(f"{columns} ORDER BY `id` DESC LIMIT %s", (int(limit),))
+            where, params = _file_visibility(owner, it_access)
+            cur.execute(f"{columns} WHERE {where} ORDER BY `id` DESC LIMIT %s", (*params, int(limit)))
             return list(cur.fetchall())
     finally:
         conn.close()
 
 
-def fetch_file(file_id: int, owner: str | None = None) -> dict[str, Any] | None:
+def fetch_file(file_id: int, owner: str | None = None, *,
+               it_access: bool = False) -> dict[str, Any] | None:
     """``owner`` 非空时，别人创建的留档一律当作不存在。"""
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            if owner:
-                cur.execute(
-                    "SELECT `id`, `kind`, `dataset`, `filename`, `content_text`, `content_xlsx` "
-                    "FROM `board_files` WHERE `id` = %s AND `created_by` = %s",
-                    (int(file_id), owner),
-                )
-            else:
-                cur.execute(
-                    "SELECT `id`, `kind`, `dataset`, `filename`, `content_text`, `content_xlsx` "
-                    "FROM `board_files` WHERE `id` = %s",
-                    (int(file_id),),
-                )
+            where, params = _file_visibility(owner, it_access)
+            cur.execute(
+                "SELECT `id`, `kind`, `dataset`, `filename`, `content_text`, `content_xlsx` "
+                f"FROM `board_files` WHERE `id` = %s AND ({where})", (int(file_id), *params))
             return cur.fetchone()
     finally:
         conn.close()

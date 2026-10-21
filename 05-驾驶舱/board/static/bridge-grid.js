@@ -324,7 +324,9 @@
     var cfg = (window.IMPMAP || {})[typeOf(dataset)];
     if (!cfg) return [];
     var writable = EDITABLE[dataset] || [];
-    return Object.keys(cfg.m).map(function (label) {
+    return Object.keys(cfg.m).filter(function (label) {
+      return dataset !== 'it_projects' || cfg.m[label] !== 'id';
+    }).map(function (label) {
       var k = cfg.m[label];
       var spec = SPEC[dataset + '.' + k] || SPEC[k] || {};
       var rule = ruleFor(dataset, k);
@@ -351,6 +353,7 @@
         if (!rule.multi) col.o = ['' ].concat(rule.values || []);
       } else if (rule.kind === 'list') col.li = 1;
       else if (rule.kind === 'date') col.ty = 'date';
+      else if (dataset === 'it_projects' && rule.kind === 'month') col.ty = 'month';
       else if (rule.kind === 'month' && !col.o) col.o = monthOpts(dataset, k);
       else if (rule.kind === 'num' || rule.kind === 'int') col.ty = 'number';
       if (!col.o && !col.ty && !col.li && rule.kind !== 'enum' && SAMPLED[k]) {
@@ -425,6 +428,9 @@
     } else {
       body = '<input' + at + (col.ty ? ' type="' + col.ty + '"' : '') +
         ' value="' + esc(text) + '">';
+    }
+    if (dataset === 'it_projects' && col.k === 'nextPlan' && PMB.itNextMonth) {
+      body += '<small class="muted">次月 ' + esc(PMB.itNextMonth(row.reportYm)) + '</small>';
     }
     return '<td class="ged' + cls + '">' + body +
       (wrong ? '<span class="gwhy">' + esc(wrong) + '</span>' : '') + '</td>';
@@ -659,6 +665,9 @@
     });
     replaceInPlace(ROW_KEYS, payload.rowKeys);
     replaceInPlace(ROW_VERSIONS, payload.rowVersions);
+    if (payload.datasetTokens && payload.datasetTokens.it_projects && B.datasetTokens) {
+      B.datasetTokens.it_projects = payload.datasetTokens.it_projects;
+    }
     tagRowKeys();
     /* 载入时做过的那几道归一化得重做一遍：新数据是库里的原样，
        负责人还没从项目主数据同步过来，问题分类还没归一，科室还没排序。 */
@@ -762,6 +771,10 @@
        里面）原地不动。整块重建的话，中文输入法打到一半的拼音会跟着旧的 input 一起
        消失——候选还没上屏，DOM 就没了，表现是「这个框打不了中文」。 */
     h += '<div id="gridBody">' + bodyHtml(dataset) + '</div>';
+    if (dataset === 'it_projects') {
+      h += '<div class="hint">改动需保存后生效。旧月份和旧内容可从每行的“修改历史”查看。</div>';
+      return h + '</div>';
+    }
     h += '<div class="hint">灰底列不可改：主键、系统算出来的（使用率、团队人数、完成度），' +
       '以及由别的底单顶掉的（项目支出来自月度投入）。' +
       /* 不说一句的话，这几列在别人眼里就是莫名其妙变灰了，会去问「是不是坏了」。 */
@@ -782,7 +795,7 @@
         return '<th class="' + (c.ro ? 'gro' : '') + '" title="' +
           esc(c.ro ? '只读列' : hintOf(c)) + '">' + esc(c.t) + '</th>';
       }).join('') +
-      (canDelete(dataset) ? '<th class="gidx">操作</th>' : '') +
+      (canDelete(dataset) || dataset === 'it_projects' ? '<th class="gidx">操作</th>' : '') +
       '</tr></thead><tbody>';
 
     if (!shown.length) {
@@ -795,10 +808,12 @@
       h += '<tr' + cls + (bad ? ' title="' + esc(bad) + '"' : '') + '>' +
         '<td class="gidx">' + ((G.page - 1) * PAGE_SIZE + i + 1) + '</td>' +
         cols.map(function (c) { return cellHtml(dataset, row, c); }).join('') +
-        (canDelete(dataset)
+        (canDelete(dataset) || dataset === 'it_projects'
           ? '<td class="gidx">' + (row.__rk
-            ? '<button class="btn gdel" onclick="fire(\'' +
-              window.reg(function () { removeRow(dataset, row.__rk); }) + '\')">删除</button>'
+            ? (canDelete(dataset) ? '<button class="btn gdel" onclick="fire(\'' +
+              window.reg(function () { removeRow(dataset, row.__rk); }) + '\')">删除</button>' : '') +
+              (dataset === 'it_projects' ? ' <button class="btn gh" onclick="fire(\'' +
+                window.reg(function () { PMB.showITHistory(row.__rk, 1); }) + '\')">修改历史</button>' : '')
             : '') + '</td>'
           : '') +
         '</tr>';
@@ -841,13 +856,14 @@
     /* 两条路：普通底单走 /api/rows（软删一行），projects 走 /api/projects（级联软删，
        连带它名下的进度、目标、节点、问题、风险一起）。后者只给管理员和 PMO——
        「编辑/导出」这一位 41 个人都有，其中 28 个是项目负责人，级联删不能挂在上面。 */
-    if (!canWrite()) return false;
+    if (!canWrite() || (B.writableDatasets && B.writableDatasets.indexOf(dataset) < 0)) return false;
     if (CASCADE_DELETE.indexOf(dataset) >= 0) return !!FLAGS.projectAdmin;
     return DELETABLE.indexOf(dataset) >= 0;
   }
 
   function canCreate(dataset) {
     if (!canWrite()) return false;
+    if (B.writableDatasets && B.writableDatasets.indexOf(dataset) < 0) return false;
     if (dataset === 'projects') return !!FLAGS.edit;
     /* 建行时一个字段都不收的底单（成本、批示——它们的数由别的底单算出来）别给新增入口：
        给了只能弹出一张空表单，而服务端那一关报的是「不支持行编辑」，对不上号。 */
@@ -1064,6 +1080,7 @@
     PMB.post('/api/rows', { dataset: dataset, payload: payload }).then(function (result) {
       var rowKey = result && result.rowKey;
       if (!rowKey) return;
+      if (dataset === 'it_projects') payload.id = rowKey;
       /* 本地补上这一行，顺带把 rowKey / 版本号登记好，新行立刻就能继续改。
          服务端给的版本号是 1（append_dataset_row 的默认值）。 */
       var rows = (window.D || {})[dataset] || ((window.D || {})[dataset] = []);
@@ -1223,13 +1240,15 @@
      其余各张都能在网格里逐行改，不留整表覆盖的入口——那是「这张表从现在起以这份
      为准」，点错一次就把别人当天的填报全抹了。 */
   var IMPORTABLE = {
+    it_projects: { mode: 'merge', tip: '按记录标识合并，文件未提到的 {n} 行原样保留。' },
     monthly: { mode: 'replace', tip: '这份文件会<b>替换掉现有的全部 {n} 行</b>，不是追加。' },
     issues: { mode: 'merge', tip: '按「项目代码 + 问题类别 + 问题描述」<b>合并</b>：' +
       '对得上的更新，对不上的新增，库里现有的 {n} 行里没被这份文件提到的<b>原样保留</b>。' },
   };
 
   function canImport(dataset) {
-    return !!(IMPORTABLE[dataset] && FLAGS.edit && canWrite());
+    return !!(IMPORTABLE[dataset] && FLAGS.edit && canWrite() &&
+      (!B.writableDatasets || B.writableDatasets.indexOf(dataset) >= 0));
   }
 
   function importSheet(dataset) {
@@ -1363,6 +1382,7 @@
     errors = {};
     badRows = {};
     G.sheet = '';
+    if (window.S.page === 'it' && (BOOT.allowedPages || []).indexOf('data') >= 0) window.S.page = 'data';
     if (window.render) window.render();
   }
 
@@ -1373,6 +1393,14 @@
     if (nativeTbl) {
       window.tbl = function (id, cols, rows, options) {
         if (id === 'ds') {
+          if (BOOT.configuredRole === 'IT部') {
+            rows = rows.filter(function (row) {
+              return ['issues', 'it_projects'].indexOf(datasetOf(row.n)) >= 0;
+            });
+          }
+          if (B.allowedDatasets && B.allowedDatasets.indexOf('it_projects') >= 0) {
+            rows = rows.concat([{ n: 'IT工程底单', c: ((window.D || {}).it_projects || []).length }]);
+          }
           /* 「下载模板」整列去掉：模板是给整表导入用的，而导入已经收进各底单的
              详情页了。留着它只会把人往「下载 → 改 → 回导」那条老路上引。 */
           cols = cols.filter(function (col) { return col.k !== 'a'; }).map(function (col) {
@@ -1621,4 +1649,9 @@
 
   PMB.init.tagRowKeys = tagRowKeys;
   PMB.init.initGrid = initGrid;
+  PMB.grid = {
+    html: function (dataset) { G.sheet = dataset; return gridHtml(dataset); },
+    open: openSheet,
+    active: function () { return G.sheet; }
+  };
 })(window.__PMB__);

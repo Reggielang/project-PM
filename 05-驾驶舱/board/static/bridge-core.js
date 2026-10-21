@@ -138,7 +138,7 @@
     PMB.targetPage = target;
     /* 原版 boot() 只认识七个内置 key。仅有动态页时先用安全的占位 key 完成同步
        启动，等 km/log 安装后再显示目标页；主内容在此期间不可见。 */
-    var preloadPage = (target === 'km' || target === 'log') ? 'overview' : target;
+    var preloadPage = (target === 'km' || target === 'log' || target === 'it') ? 'overview' : target;
     if (allowed) {
       document.documentElement.style.visibility = 'hidden';
     }
@@ -284,7 +284,14 @@
     var entries = parse(raw, null);
     if (!entries || !entries.length) return raw;
     return JSON.stringify(entries.map(function (entry, index) {
-      return index < lastLogCount ? entry : Object.assign({}, entry, { who: BOOT.displayName });
+      if (index < lastLogCount) return entry;
+      var added = Object.assign({}, entry, { who: BOOT.displayName });
+      if (BOOT.configuredRole === 'IT部' &&
+          (entry.pg === 'it' || entry.pg === 'IT工程' || String(entry.det || '').indexOf('IT工程底单') === 0)) {
+        added.act = '业务操作';
+        added.det = 'IT工程维护';
+      }
+      return added;
     }));
   }
 
@@ -333,6 +340,7 @@
         return;
       }
       notify(done);
+      if (name === 'it_projects') location.reload(); // 取回服务端生成的标识与版本。
     });
   }
 
@@ -546,7 +554,7 @@
     'fixScopeDeadEnd', 'lockMonthlyFields', 'addDeleteButton', 'addBackToProject', 'guardImport',
     'retypeMonthlyColumns', 'retireCostLedger', 'stopClientSideMonthly', 'pinLatestMonth',
     'multiSelectFilters', 'sortDepts', 'widenIssueDesc', 'lockRoleSelector',
-    'addLogout', 'addLogPage', 'initGrid'
+    'addLogout', 'addLogPage', 'initGrid', 'initIT'
   ];
 
   preload();

@@ -14,12 +14,12 @@ import logging
 import uuid
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.deps import (board_identity, check_dataset_page, check_dataset_write, check_page, require_grant,
                       require_permission)
-from auth.page_access import DIRECTIVE_PAGES, datasets_for_pages
+from auth.page_access import DIRECTIVE_PAGES
 from auth.permissions import (
     PERM_DIRECT,
     PERM_EXPORT_MONTHLY,
@@ -140,9 +140,11 @@ def _writable(principal, grant) -> dict:
     identity = board_identity(principal, grant)
     try:
         if grant.issue_categories is None and not grant.issue_all_projects:
-            payload = build_board_payload(identity.scope, identity.department, identity.person)
+            payload = build_board_payload(identity.scope, identity.department, identity.person,
+                                          grant.allowed_datasets)
         else:
             payload = build_board_payload(identity.scope, identity.department, identity.person,
+                                          grant.allowed_datasets,
                                           issue_categories=grant.issue_categories,
                                           issue_all_projects=grant.issue_all_projects)
     except Exception as exc:  # noqa: BLE001 - 读不到可见集合时必须拒绝，不能放行
@@ -201,6 +203,12 @@ def _check_row_visible(dataset: str, row_key: str, scope: dict) -> None:
         raise HTTPException(status_code=403, detail="这一行不在你的可见范围内，无法修改。")
 
 
+def _check_it_required(row: dict) -> None:
+    for field in ("site", "projectName", "reportYm"):
+        if not str(row.get(field) or "").strip():
+            raise HTTPException(status_code=422, detail=f"IT工程必填：{field}")
+
+
 def _check_code_visible(dataset: str, code, scope: dict) -> None:
     """问题 / 风险的 ``code`` 是「这条记录挂在哪个项目」的**引用**，表单里可改——
     可以留空（全所级事项，与 V6 的 fCode() 语义一致），但不能指向看不见的项目。
@@ -228,6 +236,8 @@ def save_edits(request: Request, body: RowEditBatch):
     for change in body.changes:
         _check_dataset(change.dataset, editable_only=True)
         check_dataset_write(grant, change.dataset)
+        if change.dataset == "it_projects" and change.version is None:
+            raise HTTPException(status_code=422, detail="IT工程编辑需携带行版本，请刷新后重试。")
         _check_row_visible(change.dataset, change.row_key, scope)
         _check_fields(change.dataset, change.patch, with_locked=grant.can_edit_priority)
         if (change.dataset == "issues" and grant.issue_categories is not None and
@@ -263,7 +273,7 @@ def save_edits(request: Request, body: RowEditBatch):
     if body.with_payload:
         # 必须重算一次，不能复用开头那份 scope 快照——那是写入**之前**的数据。
         identity = board_identity(principal, grant)
-        allowed_datasets = datasets_for_pages(grant.effective_pages)
+        allowed_datasets = grant.allowed_datasets
         if grant.issue_categories is None and not grant.issue_all_projects:
             result["payload"] = build_board_payload(
                 identity.scope, identity.department, identity.person, allowed_datasets)
@@ -300,6 +310,9 @@ def create_row(request: Request, body: NewRow):
     check_dataset_write(grant, body.dataset)
     _check_fields(body.dataset, body.payload, creating=True,
                   with_locked=grant.can_edit_priority)
+    if body.dataset == "it_projects":
+        _check_it_required(body.payload)
+        body.payload["id"] = uuid.uuid4().hex
     if (body.dataset == "issues" and grant.issue_categories is not None and
             body.payload.get("cat") not in grant.issue_categories):
         raise HTTPException(status_code=403, detail="不能新增无权查看类别的问题。")
@@ -343,7 +356,7 @@ def create_row(request: Request, body: NewRow):
 # achieve 跟着「年度目标类型可维护」一起加进来：这张表的行从此是人建出来的，
 # 误建一行就会在所有科室的达成明细里多出一行，只能靠改名遮盖——和 issues 当初
 # 开删除是同一个理由。软删不级联，挂在它下面的年度目标行不受影响。
-DELETABLE_DATASETS = ("issues", "risks", "nodes", "achieve")
+DELETABLE_DATASETS = ("issues", "risks", "nodes", "achieve", "it_projects")
 
 
 @router.delete("/api/rows/{dataset}/{row_key}")
@@ -352,6 +365,8 @@ def delete_row(request: Request, dataset: str, row_key: str, version: int | None
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _check_dataset(dataset, editable_only=True)
     check_dataset_write(grant, dataset)
+    if dataset == "it_projects" and version is None:
+        raise HTTPException(status_code=422, detail="IT工程删除需携带行版本，请刷新后重试。")
     if dataset not in DELETABLE_DATASETS:
         raise HTTPException(
             status_code=422,
@@ -383,11 +398,28 @@ def save_user_state(request: Request, body: UserState):
     return {"status": "saved"}
 
 
+@router.get("/api/it-projects/{row_key}/history")
+def it_project_history(request: Request, row_key: str, page: int = Query(default=1, ge=1)):
+    _principal, grant = require_grant(request)
+    check_dataset_page(grant, "it_projects")
+    result = engine.it_project_history(row_key, page)
+    if result is None:
+        raise HTTPException(status_code=404, detail="IT项目不存在。")
+    return result
+
+
 @router.post("/api/log")
 def append_log(request: Request, body: LogEntries):
     """追加操作日志；actor 以服务端会话为准，不信前端传来的身份。"""
-    principal, _grant = require_grant(request)
-    written = engine.append_action_log(principal.user_id, body.entries)
+    principal, grant = require_grant(request)
+    entries = body.entries
+    if grant.role == "IT部":
+        # 数据中心的网格日志同样可能带业务值；前后内容只在受限行历史中查。
+        entries = [{**entry, "act": "业务操作", "det": "IT工程维护"}
+                   if entry.get("pg") in {"it", "IT工程"} or
+                   str(entry.get("det") or "").startswith("IT工程底单") else entry
+                   for entry in entries]
+    written = engine.append_action_log(principal.user_id, entries)
     return {"saved": written}
 
 
@@ -537,6 +569,10 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
     _check_dataset(name)
     check_page(grant, "data")
     check_dataset_page(grant, name)
+    if grant.role == "IT部":
+        check_dataset_write(grant, name)
+    if name == "it_projects" and not body.base_token:
+        raise HTTPException(status_code=422, detail="IT工程导入需携带底单指纹，请刷新后重试。")
     dataset = DATASETS_BY_NAME[name]
     # 整表导入是「先删后插」。发起人只看得见自己范围内的行，浏览器推上来的也只有那些——
     # 落库等于把看不见的那些一起删了，不报错、不留痕，只有等别人发现自己的填报没了。
@@ -552,11 +588,26 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
     prepared: list[tuple[str, dict]] = []
     seen: dict[str, int] = {}
     for index, row in enumerate(body.rows):
+        if name == "it_projects":
+            row = dict(row)
+            identifier = row.pop("id", None)
+            _check_fields(name, row, creating=True, with_locked=grant.can_edit_priority)
+            _check_it_required(row)
+            if identifier:
+                if not isinstance(identifier, str) or len(identifier) != 32:
+                    raise HTTPException(status_code=422, detail="记录标识无效，请使用标准导出格式。")
+                try:
+                    identifier = uuid.UUID(hex=identifier).hex
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail="记录标识无效。") from exc
+            row["id"] = identifier or uuid.uuid4().hex
         if name == "projects":
             # 底单里没有「团队」这一列，不在这里补，teamN 会一直停在上一轮的值。
             row = project_rules.with_team(row)
         key = row_key_for(dataset, row, index)
         if key in seen:
+            if name == "it_projects":
+                raise HTTPException(status_code=422, detail="IT工程文件包含重复记录标识。")
             seen[key] += 1
             key = f"{key}#{seen[key]}"
         else:
@@ -665,9 +716,9 @@ def archive_export(request: Request, body: FileArchive):
     permission = PERM_EXPORT_MONTHLY if body.category == "report" else PERM_EDIT_EXPORT
     principal, grant = require_permission(request, permission)
     if grant.role == "IT部":
-        if body.category != "dataset" or body.dataset != "issues":
-            raise HTTPException(status_code=403, detail="IT部仅可导出问题闭环底单。")
-        check_page(grant, "issues")
+        if body.category != "dataset" or body.dataset not in {"issues", "it_projects"}:
+            raise HTTPException(status_code=403, detail="IT部仅可导出问题闭环与IT工程底单。")
+        check_dataset_write(grant, body.dataset)
     else:
         check_page(grant, None if body.category == "report" else "data")
     if body.dataset:
@@ -697,7 +748,8 @@ def list_archived_files(request: Request, limit: int = 100):
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     check_page(grant, "data")
     owner = None if grant.can_view_all else principal.user_id
-    rows = engine.list_files(limit=max(1, min(int(limit), 500)), owner=owner)
+    rows = engine.list_files(limit=max(1, min(int(limit), 500)), owner=owner,
+                             it_access="it_projects" in grant.allowed_datasets)
     return {
         "files": [
             {
@@ -719,11 +771,15 @@ def list_archived_files(request: Request, limit: int = 100):
 def download_archived_file(request: Request, file_id: int, fmt: str = "xlsx"):
     """下载一份留档。留档可能是全量底单，因此非全量可见的人只能取回自己的。"""
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
-    check_page(grant, "data")
+    if "it_projects" not in grant.allowed_datasets:
+        check_page(grant, "data")
     owner = None if grant.can_view_all else principal.user_id
-    record = engine.fetch_file(file_id, owner=owner)
+    record = engine.fetch_file(file_id, owner=owner,
+                               it_access="it_projects" in grant.allowed_datasets)
     if record is None:
         raise HTTPException(status_code=404, detail="留档不存在。")
+    if record["dataset"] != "it_projects":
+        check_page(grant, "data")
     name = record["filename"]
     if fmt == "xlsx" and record["content_xlsx"]:
         return Response(

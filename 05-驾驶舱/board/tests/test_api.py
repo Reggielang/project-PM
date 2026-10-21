@@ -203,7 +203,8 @@ def test_bootstrap_returns_role_and_permission_flags(client, monkeypatch):
     assert payload["flags"]["direct"] is False
     assert "configAi" not in payload["flags"], "AI 配置已改由后端 env 下发"
     assert len(payload["allPermissions"]) == 6, "填报与导入导出两位已合并成「编辑/导出」"
-    assert len(payload["allPages"]) == 9
+    assert len(payload["allPages"]) == 10
+    assert "it" not in payload["allowedPages"]
     assert "log" in payload["allowedPages"]
 
 
@@ -428,7 +429,7 @@ def test_the_create_form_columns_come_from_the_registry(client, monkeypatch):
     # 每张底单都要算一份，不只是「有建行专用列的」那几张。achieve 没有建行专用列，
     # 漏配的后果是表单把「计划数」也摆出来，而它是现算列，填了直接 422。
     for name in DATASET_NAMES:
-        if name == "projects":
+        if name in {"projects", "it_projects"}:
             continue        # 它走专用接口，只认自己那 6 项
         assert set(bridge["createFields"][name]) == set(
             creatable_fields_for(name, with_locked=True)), name
@@ -601,8 +602,8 @@ def test_payload_no_longer_ships_an_edit_layer_to_the_browser(monkeypatch):
 
     result = payload_module.build_board_payload("all", None, None)
     assert result["data"]["projects"][0]["name"] == "改过的名字"
-    assert result["edits"] == {name: {} for name in payload_module.EDITABLE_DATASETS}
-    assert set(result["edits"]) == set(payload_module.EDITABLE_DATASETS)
+    assert result["edits"] == {name: {} for name in payload_module.EDITABLE_DATASETS if name != "it_projects"}
+    assert set(result["edits"]) == set(payload_module.EDITABLE_DATASETS) - {"it_projects"}
 
 
 def test_row_keys_for_people_and_depts_follow_the_visible_scope(monkeypatch):

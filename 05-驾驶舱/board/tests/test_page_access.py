@@ -14,7 +14,7 @@ from api.routes_ai import _cache_key
 @pytest.mark.parametrize("page", PAGE_ORDER)
 def test_单页授权只返回本页(page):
     role = "Admin" if page == "log" else "项目负责人"
-    assert visible_pages({page}, role, "own") == (page,)
+    assert visible_pages({page}, role, "own", "IT部" if page == "it" else role) == (page,)
 
 
 def test_日志仍需角色且无项目范围不放行():

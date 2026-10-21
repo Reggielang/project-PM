@@ -17,7 +17,7 @@ from auth.permissions import (
     PermissionSourceError,
 )
 from auth.session import Principal, auth_enabled, session_from_request
-from auth.page_access import PAGE_ORDER, datasets_for_pages
+from auth.page_access import PAGE_ORDER
 from errors import AuthError
 
 
@@ -125,14 +125,14 @@ def check_page(grant: BoardGrant, page: str | None) -> None:
 
 
 def check_dataset_page(grant: BoardGrant, dataset: str) -> None:
-    if dataset not in datasets_for_pages(grant.effective_pages):
+    if dataset not in grant.allowed_datasets:
         raise HTTPException(status_code=403, detail="当前人员不能访问该底单。")
 
 
 def check_dataset_write(grant: BoardGrant, dataset: str) -> None:
     check_dataset_page(grant, dataset)
-    if grant.role == "IT部" and dataset != "issues":
-        raise HTTPException(status_code=403, detail="IT部仅可编辑问题闭环底单。")
+    if grant.role == "IT部" and dataset not in {"issues", "it_projects"}:
+        raise HTTPException(status_code=403, detail="IT部仅可维护问题闭环与IT工程底单。")
 
 
 def board_identity(principal: Principal, grant: BoardGrant) -> BoardIdentity:

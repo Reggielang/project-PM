@@ -202,6 +202,8 @@ def _validate_policy(role: str, permissions: list[str], pages: list[str],
         raise GrantInputError("权限代码无效。")
     if len(pages) != len(set(pages)) or set(pages) - set(PAGE_ORDER):
         raise GrantInputError("页面代码无效。")
+    if "it" in pages and role != "IT部":
+        raise GrantInputError("IT工程页面仅供IT部角色使用。")
     if issue_categories is not None and (len(issue_categories) != len(set(issue_categories)) or
                                          set(issue_categories) - set(ENUM_RULES["issues.cat"]["values"])):
         raise GrantInputError("问题类别无效。")
