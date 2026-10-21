@@ -471,6 +471,23 @@
     repaint();
   }
 
+  /* 固定到视口，避免被 .gwrap 的 overflow 裁掉；重绘后仍锚定原来的格子。 */
+  function positionMultiPanel() {
+    var host = document.querySelector('#gridBox .msel.open');
+    if (!host) return;
+    var button = host.querySelector('.msbtn'), panel = host.querySelector('.mpop');
+    var rect = button.getBoundingClientRect();
+    var width = Math.min(360, Math.max(240, rect.width), window.innerWidth - 16);
+    var below = window.innerHeight - rect.bottom - 8, above = rect.top - 8;
+    var down = below >= Math.min(300, panel.scrollHeight) || below >= above;
+    panel.style.width = width + 'px';
+    panel.style.maxHeight = Math.min(300, Math.max(0, down ? below : above)) + 'px';
+    panel.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + 'px';
+    var height = panel.getBoundingClientRect().height;
+    panel.style.top = Math.max(8, down ? rect.bottom + 4 : rect.top - height - 4) + 'px';
+    panel.scrollTop = GM_OPEN.scroll || 0;
+  }
+
   function isLong(col) {
     if (col.li) return true;                                   // 人员名单
     if (col.kind === 'enum' && (col.rule || {}).multi) return true;   // 多选组合值
@@ -862,7 +879,15 @@
     commitFocused();
     var box = document.getElementById('gridBox');
     if (!box) { if (window.render) window.render(); return; }
+    var wrap = box.querySelector('.gwrap');
+    var top = wrap.scrollTop, left = wrap.scrollLeft;
+    var panel = box.querySelector('.msel.open .mpop');
+    if (GM_OPEN && panel) GM_OPEN.scroll = panel.scrollTop;
     box.outerHTML = gridHtml(G.sheet);
+    wrap = document.querySelector('#gridBox .gwrap');
+    wrap.scrollTop = top;
+    wrap.scrollLeft = left;
+    positionMultiPanel();
   }
 
   function repaintBody() {
@@ -1479,12 +1504,15 @@
       '.gtbl td.gidx{padding:6px 8px;color:#9aa8b5;text-align:center;white-space:nowrap}' +
       '.gtbl td.gempty{padding:20px;text-align:center;color:#8a99a8}' +
       '.gtbl td.ged:not(:nth-child(2)){position:relative}' +
-      '.gtbl td.ged input,.gtbl td.ged select,.gtbl td.ged textarea{width:100%;min-width:90px;' +
+      '.gtbl .msel .mpop{position:fixed;min-width:0;max-width:calc(100vw - 16px);box-sizing:border-box}' +
+      '.gtbl .msel .mrow{white-space:normal;align-items:flex-start}' +
+      '.gtbl .msel .mrow span{overflow-wrap:anywhere}' +
+      '.gtbl td.ged input:not([type=checkbox]):not([type=hidden]),.gtbl td.ged select,.gtbl td.ged textarea{width:100%;min-width:90px;' +
       'box-sizing:border-box;border:1px solid transparent;background:transparent;' +
       'padding:4px 6px;font-size:12px;font-family:inherit;border-radius:3px}' +
-      '.gtbl td.ged input:hover,.gtbl td.ged select:hover,.gtbl td.ged textarea:hover' +
+      '.gtbl td.ged input:not([type=checkbox]):not([type=hidden]):hover,.gtbl td.ged select:hover,.gtbl td.ged textarea:hover' +
       '{border-color:#cfe2f5;background:#fff}' +
-      '.gtbl td.ged input:focus,.gtbl td.ged select:focus,.gtbl td.ged textarea:focus' +
+      '.gtbl td.ged input:not([type=checkbox]):not([type=hidden]):focus,.gtbl td.ged select:focus,.gtbl td.ged textarea:focus' +
       '{outline:0;border-color:#4f91c9;background:#fff;box-shadow:0 0 0 2px rgba(79,145,201,.15)}' +
       /* 长值的格子：平时压成一行（跟 input 一样高），点进去撑开三行并换行显示全文。
          只变高不变宽——变宽会把右边的列挤走，整张表跟着抖。 */
@@ -1512,6 +1540,11 @@
   }
 
   function installEvents() {
+    window.addEventListener('resize', positionMultiPanel);
+    document.addEventListener('scroll', function (e) {
+      if (e.target.classList && e.target.classList.contains('mpop')) return;
+      positionMultiPanel();
+    }, true);
     document.addEventListener('change', function (e) {
       var el = e && e.target;
       if (el && el.dataset && el.dataset.gk) onCellChange(el);
