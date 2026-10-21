@@ -179,9 +179,27 @@ def main():
                 assert len(selected) == 5 and len(set(selected)) == 5, selected
                 assert not [r for r in requests if r["path"] == "/api/edits"]
                 page.screenshot(path=str(output / f"picker-{width}.png"))
+                page.locator("#pgTitle").click()
+                expect(panel).to_be_hidden()
+                assert page.locator(".gtbl tbody tr").nth(24).locator('[data-gk="resp"]').input_value().split("、") == selected
+                expect(page.locator(".gstat")).to_contain_text("1 处改动未保存")
+                button.click()
+                expect(panel).to_be_visible()
+                other_input = page.locator(".gtbl tbody tr").nth(24).locator('[data-gk="prog"]')
+                other_input.click()
+                expect(panel).to_be_hidden()
+                expect(other_input).to_be_focused()
+                assert not [r for r in requests if r["path"] == "/api/edits"]
+                page.screenshot(path=str(output / f"picker-dismissed-{width}.png"))
+                button.click()
+                expect(panel).to_be_visible()
+                print(f"{width}: outside click hides panel; selection/focus/reopen PASS", flush=True)
                 page.get_by_role("button", name="放弃修改", exact=True).click()
                 assert page.locator(".gtbl tbody tr").nth(24).locator('[data-gk="resp"]').input_value() == "张三、王五、名册外甲"
-                # 放弃重绘后面板仍在，选择一名并验证真实网格提交所带的主键与版本。
+                # 放弃也属于外部点击；重新展开后选择一名并验证主键与版本。
+                expect(panel).to_be_hidden()
+                button.click()
+                expect(panel).to_be_visible()
                 panel.locator("label").filter(has_text="测试人员159").scroll_into_view_if_needed()
                 panel.locator("label").filter(has_text="测试人员159").click()
                 page.locator("#gsave button").last.click()
@@ -194,6 +212,10 @@ def main():
                 dept_button.click()
                 expect(panel).to_contain_text("跨部门长名称验证事业部")
                 assert panel.locator('input[type="checkbox"]').first.evaluate("e=>parseFloat(getComputedStyle(e).width)") <= 20
+                page.locator("#pgTitle").click()
+                expect(panel).to_be_hidden()
+                dept_button.click()
+                expect(panel).to_be_visible()
 
                 audits = []
                 for title, field in [("项目主数据底单","owner"), ("进度计划底单","owner"),
@@ -237,7 +259,7 @@ def main():
                 assert page.locator('.msel.open input[type="checkbox"]').first.evaluate("e=>parseFloat(getComputedStyle(e).width)") <= 20
                 assert not errors, errors
                 result = dict(viewport=f"{width}x{height}", checkbox=size,
-                              checks="month/export/finance/picker-scroll/save/discard/department/other-person-fields PASS",
+                              checks="month/export/finance/picker-scroll/outside-dismiss/reopen/focus/save/discard/department/other-person-fields PASS",
                               native_selects=audits, page_errors=errors, intercepted_row_writes=len([r for r in requests if r["path"] == "/api/edits"]))
                 results.append(result)
                 print(json.dumps(result, ensure_ascii=False), flush=True)

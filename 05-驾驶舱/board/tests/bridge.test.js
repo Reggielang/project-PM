@@ -6183,3 +6183,37 @@ test('责任人面板：放弃恢复原多人值，名册外人名仍能重选',
   assert.ok(restored['管静']);
   assert.strictEqual(env.calls.filter((c) => c.url === '/api/edits').length, 0);
 });
+
+test('责任人面板：点外部立即收起，保留选择，原按钮一次点击即可重新展开', () => {
+  const { s, env } = multiEnv();
+  const picks = panelPicks(openPanel(s, 'resp'));
+  s.fire(picks['牛坡']);
+  const html = s.pgData();
+  const buttonId = /fire\('(r\d+)'\)/.exec(html.slice(html.indexOf('data-gk="resp"')))[1];
+  const host = makeNode('span');
+  host.className = 'msel open';
+  s.document.querySelector = (selector) => selector === '#gridBox .msel.open' ? host : null;
+  let renders = 0;
+  s.render = () => { renders += 1; };
+  s.__fireWith('click', { target: { closest: () => null } });
+  assert.ok(!s.pgData().includes('<div class="mpop">'), '点击外部后面板仍展开');
+  assert.ok(!host.classList.contains('open'), '可见弹层的 open 类没有移除');
+  assert.strictEqual(renders, 0, '收起不应重绘，避免丢掉外部输入框焦点');
+  assert.ok(s.pgData().includes(SIX + '、牛坡'));
+  assert.ok(s.pgData().includes('1 处改动未保存'));
+  assert.strictEqual(env.calls.filter((c) => c.url === '/api/edits').length, 0);
+  s.fire(buttonId);
+  assert.ok(s.pgData().includes('<div class="mpop">'), '收起后第一次点原按钮没有重新展开');
+});
+
+test('网格多选面板：点内部可连续选择，责任部门也支持点外部收起', () => {
+  const { s, env } = multiEnv();
+  openPanel(s, 'respDept');
+  s.__fireWith('click', { target: {
+    closest: (selector) => selector === '#gridBox .msel' ? {} : null,
+  } });
+  assert.ok(s.pgData().includes('<div class="mpop">'), '点内部不应收起');
+  s.__fireWith('click', { target: { closest: () => null } });
+  assert.ok(!s.pgData().includes('<div class="mpop">'), '责任部门点外部未收起');
+  assert.strictEqual(env.calls.filter((c) => c.url === '/api/edits').length, 0);
+});
