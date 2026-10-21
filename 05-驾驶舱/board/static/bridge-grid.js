@@ -444,7 +444,7 @@
         ' onchange="fire(\'' + pick + '\')"><span>' + esc(o) + '</span></label>';
     }).join('') : '';
     var toggle = window.reg(function () {
-      GM_OPEN = open ? null : { d: dataset, r: rowKey, f: col.k };
+      GM_OPEN = gmSame(GM_OPEN, dataset, rowKey, col.k) ? null : { d: dataset, r: rowKey, f: col.k };
       repaint();
     });
     return '<span class="msel' + (open ? ' open' : '') + '">' +
@@ -1540,6 +1540,15 @@
   }
 
   function installEvents() {
+    /* 外部点击只收起面板，不重画网格，保留选择与新点击的输入框焦点。 */
+    document.addEventListener('click', function (e) {
+      if (!GM_OPEN) return;
+      var target = e && e.target;
+      if (target && target.closest && target.closest('#gridBox .msel')) return;
+      GM_OPEN = null;
+      var open = document.querySelector('#gridBox .msel.open');
+      if (open) open.classList.remove('open');
+    }, true);
     window.addEventListener('resize', positionMultiPanel);
     document.addEventListener('scroll', function (e) {
       if (e.target.classList && e.target.classList.contains('mpop')) return;

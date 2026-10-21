@@ -2,7 +2,7 @@
 
 ## 结论
 
-变更 `fix-monthly-report-and-assignee-picker` 已完成 15/15 项实施任务。本地代码已修改并验证，未提交、未部署、未归档。
+变更 `fix-monthly-report-and-assignee-picker` 已完成 16/16 项实施任务。本地代码已修改并验证，未提交、未部署、未归档。
 
 | 修复 | 实际结果 |
 | --- | --- |
@@ -114,3 +114,49 @@ FILTERED PROGRESS SAVE: PASS; 2 rows; prog=100 (number); version=1
 筛选得到的两行来自原表第 6、25 条，断言保存第一行时仍提交原行主键 `issues-5` 及原行版本 1，验证筛选不会把值写到数组第 1 条。新接口回归覆盖通用数值、整数、日期、月份、人员数组、底单专用枚举以及底单前缀范围限制。
 
 [筛选后保存进度截图](../../../05-驾驶舱/board/_work/monthly-report-check/progress-save.png) 已目视检查。所有浏览器网络请求均由测试接管，未连接真实数据库；本次为本地修复，尚未提交或部署。
+
+## 追加检查：责任人面板点击外部不收起
+
+### 根因与修复
+
+原有外部点击处理只覆盖普通筛选多选，未清除网格的 `GM_OPEN` 状态。现在点击网格多选控件外部会同步关闭状态与显示，保留已选值和待保存改动，不重绘网格，不触发保存。按钮改为读取实时展开状态，使外部收起后一次点击即可重新展开。责任部门共用同一修复。
+
+### 自我攻击与证伪
+
+| 可能失败的地方 | 实际验证 |
+| --- | --- |
+| 收起时清空选择或自动保存 | 连续选择两人后点标题，隐藏值和一项待保存改动保留，写入请求仍为零 |
+| 收起状态与按钮闭包不同步，需要点击两次才能展开 | 单元测试调用收起前的原按钮回调；浏览器直接再次点击同一按钮，均一次展开 |
+| 收起时重绘，导致其他输入框无法操作 | 单元测试断言不调用重绘；浏览器点击进度输入框后断言获得焦点 |
+| 点击内部选项也关闭，无法连续选择 | 浏览器滚动长名单连续选择两人；单元测试点击责任部门内部后仍展开 |
+| 共用责任部门仍有相同缺陷 | 两种尺寸验证责任部门外部收起及一次重新展开 |
+
+以下命令在 `05-驾驶舱/board` 运行。
+
+| 命令 | 真实输出 |
+| --- | --- |
+| `node tests/bridge.test.js` | 修复前：`353 passed, 2 failed`；修复后：`355 passed, 0 failed` |
+| `python -X utf8 tests/monthly_report_browser_check.py` | 修复前：`Locator expected to be hidden; Actual value: visible`；修复后见下方输出 |
+
+```text
+1280: outside click hides panel; selection/focus/reopen PASS
+1600: outside click hides panel; selection/focus/reopen PASS
+BROWSER CHECK: 2 viewports passed; all API requests intercepted
+```
+
+两种尺寸的月报、导出、长名单、保存、放弃、责任部门及其他人员入口一并回归，页面错误均为空，保存请求继续检查行主键与版本。所有 API 请求由测试接管，未操作真实业务数据。
+
+| 尺寸 | 外部点击收起截图 |
+| --- | --- |
+| 1280×720 | [收起后](../../../05-驾驶舱/board/_work/monthly-report-check/picker-dismissed-1280.png) |
+| 1600×900 | [收起后](../../../05-驾驶舱/board/_work/monthly-report-check/picker-dismissed-1600.png) |
+
+仓库根复核结果：
+
+| 命令 | 真实输出 |
+| --- | --- |
+| `openspec validate fix-monthly-report-and-assignee-picker --type change --strict --no-interactive` | `Change 'fix-monthly-report-and-assignee-picker' is valid`，退出码 0；同时提示本机 OpenSpec 全局配置 JSON 无效、已使用默认值 |
+| `git diff --check` | 无输出，退出码 0 |
+| `openspec list --json` | `completedTasks: 16, totalTasks: 16, status: complete` |
+
+本次改动未提交、未部署、未归档。
