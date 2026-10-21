@@ -827,3 +827,40 @@ def test_the_derived_field_rule_is_shipped_so_the_front_end_has_no_second_copy(
     shipped = _bridge_of(client.get("/").text)["derivedFromProject"]
     assert shipped == {name: list(fields) for name, fields in DERIVED_FROM_PROJECT.items()}
     assert "nodes" not in shipped, "节点负责人不是项目负责人"
+
+
+def test_board_ships_the_progress_numeric_rule(client, monkeypatch):
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant("Admin", "Admin")}))
+    _use_board_payload(monkeypatch)
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    bridge = _bridge_of(client.get("/").text)
+    assert bridge["fieldRules"].get("prog") == {"kind": "num", "min": 0, "max": 100}, (
+        "问题进度缺少数值规则，网格会将 100 作为字符串提交", bridge["fieldRules"])
+
+
+@pytest.mark.parametrize("key,kind", [
+    ("n", "int"), ("amt", "num"), ("tech", "list"), ("ym", "month"),
+    ("planLast", "date"), ("nodes.st", "date"), ("issues.status", "enum"),
+])
+def test_board_ships_typed_grid_rules(client, monkeypatch, key, kind):
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant("Admin", "Admin")}))
+    _use_board_payload(monkeypatch)
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    rules = _bridge_of(client.get("/").text)["fieldRules"]
+    assert rules.get(key, {}).get("kind") == kind, (key, rules.get(key))
+
+
+def test_field_rules_keep_generic_rules_and_scope_overrides(client, monkeypatch):
+    grant = BoardGrant(user_id="uid-1", display_name="管静", role="Admin", board_role="Admin",
+                       permissions=frozenset((PERM_VIEW_ALL, PERM_EDIT_EXPORT)),
+                       allowed_pages=frozenset(("km",)))
+    _use_directory(monkeypatch, FakeDirectory({"uid-1": grant}))
+    _use_board_payload(monkeypatch)
+    client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+    bridge = _bridge_of(client.get("/").text)
+    rules = bridge["fieldRules"]
+    assert rules.get("prog", {}).get("kind") == "num", "通用规则不以底单名为键"
+    assert rules.get("projects.stage", {}).get("kind") == "enum"
+    assert "issues.status" not in rules
+    assert "nodes.seq" not in rules
+    assert set(bridge["editableFields"]) == {"projects"}
