@@ -317,8 +317,9 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         "cascadeDeleteDatasets": ["projects"] if "projects" in allowed_datasets else [],
         # 值的格式约束，和服务端用的是同一份表。前端照着它在格子上当场标错，
         # 不另写一套——两套规则迟早对不上，那时候页面说「可以」、保存说「不行」。
+        # 通用字段规则以 prog/fin 等为键；只有「底单.字段」规则按底单前缀裁剪。
         "fieldRules": {name: rules for name, rules in FIELD_RULES.items()
-                       if name in allowed_datasets},
+                       if "." not in name or name.split(".", 1)[0] in allowed_datasets},
         "edits": payload["edits"],
         "state": user_state,
         "log": action_log,

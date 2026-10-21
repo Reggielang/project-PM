@@ -13,7 +13,7 @@ from playwright.sync_api import expect, sync_playwright
 BOARD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BOARD))
 from data.board_html import read_static, render_board
-from data.datasets import EDITABLE_FIELDS, FIELD_RULES, creatable_fields_for
+from data.datasets import field_error
 
 
 def fixture():
@@ -46,16 +46,23 @@ def fixture():
     )
     keys = {k: [f"{k}-{i}" for i in range(len(v))] for k, v in data.items() if isinstance(v, list)}
     keys["projects"] = ["P1"]
-    bridge = dict(
-        bootstrap=dict(role="Admin", configuredRole="Admin", displayName="合成测试管理员",
-                       scope="all", dept="", person="", flags=dict(viewAll=True, edit=True, exportMonthly=True, direct=True)),
-        defaultMonth="2026-08", state=dict(page="data", asOf="2026-08", f={}), edits={}, log=[], directives=[],
-        rowKeys=keys, rowVersions={k: [1] * len(v) for k, v in keys.items()},
-        editableFields={k: list(v) for k, v in EDITABLE_FIELDS.items()}, fieldRules=FIELD_RULES,
-        createFields={k: list(creatable_fields_for(k, with_locked=True)) for k in EDITABLE_FIELDS},
-        creatableDatasets=list(EDITABLE_FIELDS), requiredFields={"goals": ["code", "goal"]},
-        deletableDatasets=[], cascadeDeleteDatasets=[], derivedFromProject={},
-    )
+    # 使用实际页面组装路径；只替换数据库读取，不能手工给浏览器补齐规则。
+    from api import routes_board
+    from auth.permissions import ALL_PERMISSIONS, BoardGrant
+    from auth.session import Principal
+    from pytest import MonkeyPatch
+
+    versions = {k: [1] * len(v) for k, v in keys.items()}
+    payload = dict(data=data, rowKeys=keys, rowVersions=versions, datasetTokens={}, edits={})
+    principal = Principal("browser-values", "合成测试管理员", ("browser-values",))
+    grant = BoardGrant(user_id=principal.user_id, display_name=principal.display_name,
+                       role="Admin", board_role="Admin", permissions=frozenset(ALL_PERMISSIONS))
+    with MonkeyPatch.context() as patch:
+        patch.setattr(routes_board, "build_board_payload", lambda *args: payload)
+        patch.setattr(routes_board.engine, "fetch_user_state", lambda uid: dict(page="data", f={}))
+        patch.setattr(routes_board.engine, "fetch_action_log", lambda *args, **kw: [])
+        patch.setattr(routes_board.engine, "fetch_shared_state", lambda key: [])
+        data, bridge = routes_board._bridge_payload(principal, grant)
     return data, bridge
 
 
@@ -91,6 +98,12 @@ def main():
                         body = req.post_data_json if req.method != "GET" else None
                         requests.append(dict(path=path, method=req.method, body=body))
                         if path == "/api/edits":
+                            for change in body["changes"]:
+                                for field, value in change["patch"].items():
+                                    error = field_error(change["dataset"], field, value)
+                                    if error:
+                                        route.fulfill(status=422, json=dict(detail=f"{field} {error}"))
+                                        return
                             for change in body["changes"]:
                                 dataset, key = change["dataset"], change["rowKey"]
                                 index = bridge["rowKeys"][dataset].index(key)
