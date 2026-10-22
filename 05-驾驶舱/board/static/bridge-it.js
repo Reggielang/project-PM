@@ -102,7 +102,8 @@
       if (type !== 'IT工程底单') return nativeTemplate.apply(this, arguments);
       var rows = mode === 'blank' ? [] : (window.D.it_projects || []);
       PMB.post('/api/files', { category: 'dataset', dataset: 'it_projects',
-        filename: 'IT工程底单.csv', content: window.csvForType(type, rows) }).then(function (result) {
+        filename: (mode === 'blank' ? '空白模板_' : '底单全量_') + type + '_' + PMB.exportDate() + '.csv',
+        content: window.csvForType(type, rows) }).then(function (result) {
         window.location.href = '/api/files/' + result.fileId + '?fmt=csv';
       });
     };

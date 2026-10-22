@@ -92,7 +92,7 @@
      所以必须挂在对象上，不能让各文件各拿一份局部副本。 */
   var PMB = window.__PMB__ = {
     B: B, BOOT: BOOT, FLAGS: FLAGS, ROW_KEYS: ROW_KEYS, ROW_VERSIONS: ROW_VERSIONS,
-    parse: parse, notify: notify, post: post, put: put,
+    parse: parse, notify: notify, post: post, put: put, exportDate: exportDate,
     lastImport: null,    // 最近一次导入的原始 CSV，供留档
     holdOverride: false, // 接管合并期间为 true：看板自己那次 persist 只是中间态，先扣住
     init: {}             // 各文件的启动函数，按 INIT_ORDER 调用
@@ -367,6 +367,16 @@
 
   /* ---------- 3. 后置：权限与角色展示 ---------- */
 
+  // 快照文件使用导出当天的北京时间日期，与财务截止月分开。
+  function exportDate() {
+    var parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date());
+    var date = {};
+    parts.forEach(function (p) { date[p.type] = p.value; });
+    return date.year + '-' + date.month + '-' + date.day;
+  }
+
   function exportRule(filename) {
     for (var i = 0; i < EXPORT_RULES.length; i++) {
       if (String(filename).indexOf(EXPORT_RULES[i].prefix) === 0) return EXPORT_RULES[i];
@@ -490,7 +500,10 @@
           notify('没有导出该文件的权限：' + name);
           return;
         }
-        nativeDl.apply(this, arguments);
+        if (rule.category !== 'report') {
+          name = String(name).replace(/_\d{4}-\d{2}(?:-\d{2})?(?=\.[^.]+$)/, '_' + exportDate());
+        }
+        nativeDl.call(this, name, text, mime);
         if (rule.category === 'log') return;   // 操作日志本身不必再留一份档
         post('/api/files', {
           category: rule.category,

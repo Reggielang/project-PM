@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -30,6 +31,9 @@ def main():
     seed()
     rows, _ = parse_workbook(DEFAULT_SOURCE)
     engine.initialize_it_projects(rows)
+    engine.create_dataset_row("issues", "EXPORT-ISSUE", {"code": "", "cat": "IT",
+        "desc": "导出命名验收问题", "raiseYm": "2026-08", "targetYm": "2026-10",
+        "prog": 10, "status": "进行中"}, "test")
     engine.create_dataset_row("meta", "meta", {"asOf": "2026-09", "msName": {},
         "subtypes": {"制剂": [], "原料药": []}, "issueCats": ["IT", "AI相关"], "directors": {}}, "test")
     OUT.mkdir(parents=True, exist_ok=True)
@@ -43,6 +47,7 @@ def main():
             context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": encode_session(
                 Principal(role + suffix, role + suffix), secret="test-secret", max_age=3600), "url": BASE}])
             page = context.new_page()
+            page.clock.install(time=datetime.fromisoformat("2026-10-22T10:00:00+08:00"))
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             response = page.goto(BASE, wait_until="networkidle")
             assert response.status == 200, (role, response.status, page.content()[:500])
@@ -162,7 +167,8 @@ def main():
             with page.expect_download() as download, page.expect_response(
                     lambda r: r.url.endswith('/api/files') and r.request.method == 'POST') as archived:
                 page.get_by_role('button', name='⬇ 导出 Excel', exact=True).click()
-            assert download.value.suggested_filename.endswith('.xlsx')
+            assert download.value.suggested_filename == '底单_IT工程底单_2026-10-22.xlsx'
+            assert archived.value.request.post_data_json['filename'] == '底单_IT工程底单_2026-10-22.csv'
             assert download.value.failure() is None
             # 直接验证同一文件的HTTP字节，避免DLP把无扩展名下载临时文件视为密文。
             file_id = archived.value.json()['fileId']
@@ -205,6 +211,15 @@ def main():
             assert admin.request.get(BASE + '/api/it-projects/' + rows[0]['id'] + '/history').status == 200
             assert admin.request.get(BASE + '/api/files/' + str(file_id)).status == 200
             admin_page.screenshot(path=str(OUT / 'it-engineering-admin.png'), full_page=True)
+            admin_page.get_by_role('button', name='← 底单列表', exact=True).click()
+            admin_page.get_by_text('问题闭环底单', exact=True).click()
+            with admin_page.expect_download() as issue_download, admin_page.expect_response(
+                    lambda r: r.url.endswith('/api/files') and r.request.method == 'POST') as issue_archive:
+                admin_page.get_by_role('button', name='⬇ 导出 Excel', exact=True).click()
+            assert issue_download.value.suggested_filename == '底单_问题闭环底单_2026-10-22.xlsx'
+            assert issue_archive.value.request.post_data_json['filename'] == '底单_问题闭环底单_2026-10-22.csv'
+            assert admin_page.locator('[data-gk="raiseYm"]').input_value() == '2026-08'
+            print('导出命名验收通过：底单_问题闭环底单_2026-10-22.xlsx；IT导出同用当天日期，留档同名，问题提出月仍2026-08')
             for role in ('PMO', '项目负责人'):
                 other, denied = account(role)
                 assert denied.locator('#nav .nv[data-k="it"]').count() == 0

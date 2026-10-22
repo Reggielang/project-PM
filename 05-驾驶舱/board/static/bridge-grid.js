@@ -1388,7 +1388,7 @@
     var type = typeOf(dataset);
     var rows = visibleRows(dataset);          // 搜索过就导筛选后的，所见即所得
     var csv = window.csvForType(type, rows);
-    var stamp = (window.S && window.S.asOf) || '';
+    var stamp = PMB.exportDate();
     var filename = '底单_' + type + '_' + stamp + '.csv';
     /* 先留档拿到 fileId，再按 xlsx 取回来——服务端存的时候已经转过一份，
        下载到的是真 xlsx，不是改了扩展名的 CSV。 */

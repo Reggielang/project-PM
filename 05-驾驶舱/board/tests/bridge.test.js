@@ -741,6 +741,40 @@ test('导出走留档接口，并保留浏览器本地下载', () => {
   assert.strictEqual(archive.body.content, 'a,b\n1,2');
 });
 
+function exportClock(s, now) {
+  s.__exportClock = now;
+  s.Date = class extends Date {
+    constructor(...args) { super(...(args.length ? args : [s.__exportClock])); }
+    static now() { return new Date(s.__exportClock).getTime(); }
+  };
+}
+
+test('导出命名：底单、模板、当前视图和日志用北京时间导出日，留档同名', () => {
+  const env = makeEnv(clone(BASE)), s = env.sandbox;
+  exportClock(s, '2026-10-22T02:00:00Z');
+  s.S = {asOf: '2026-08'};
+  const downloaded = withBoardFunctions(env);
+  const names = ['底单全量_问题闭环底单', '空白模板_问题闭环底单', '驾驶舱_issues',
+    '当前视图_问题闭环底单', '系统操作日志'];
+  names.forEach(name => s.dl(name + '_2026-08.csv', '旧月份内容,2026-08'));
+  assert.deepStrictEqual(downloaded.map(d => d.name), names.map(name => name + '_2026-10-22.csv'));
+  assert.deepStrictEqual(env.calls.filter(c => c.url === '/api/files').map(c => c.body.filename),
+    downloaded.slice(0, -1).map(d => d.name));
+  assert.ok(downloaded.every(d => d.text === '旧月份内容,2026-08'));
+  assert.strictEqual(s.S.asOf, '2026-08');
+});
+
+test('导出命名：北京时间跨日、跨年时按点击时刻计算', () => {
+  const env = makeEnv(clone(BASE)), s = env.sandbox;
+  const downloaded = withBoardFunctions(env);
+  exportClock(s, '2026-09-30T16:01:00Z');
+  s.dl('底单全量_项目主数据底单_2026-08.csv', 'a,b');
+  exportClock(s, '2026-12-31T16:01:00Z');
+  s.dl('底单全量_项目主数据底单_2026-08.csv', 'a,b');
+  assert.deepStrictEqual(downloaded.map(d => d.name), [
+    '底单全量_项目主数据底单_2026-10-01.csv', '底单全量_项目主数据底单_2027-01-01.csv']);
+});
+
 test('没有导出权限时不下载也不留档', () => {
   const env = makeEnv(clone(BASE));
   env.sandbox.__BRIDGE__.bootstrap.flags.edit = false;
@@ -3816,6 +3850,31 @@ test('IT工程：去掉可改列数，所有业务表头支持排序', () => {
   assert.strictEqual((html.match(/data-gsort=/g) || []).length, 15);
   const dept = withGrid(deptEnv(), {D: {depts: DEPT_ROWS()}});
   assert.ok(!openGrid(dept, '科室编制底单').includes('data-gsort='), '其他底单保持原样');
+});
+
+test('网格导出命名：财务截止八月，问题底单导出使用十月日期', () => {
+  const env = deptEnv();
+  exportClock(env.sandbox, '2026-10-22T02:00:00Z');
+  const s = withGrid(env, {D: {issues: [{desc: '问题内容', raiseYm: '2026-08'}]}});
+  const html = openGrid(s, '问题闭环底单');
+  const hit = /fire\('([^']+)'\)">⬇ 导出 Excel/.exec(html);
+  assert.ok(hit);
+  s.fire(hit[1]);
+  const archive = env.calls.filter(c => c.url === '/api/files')[0].body;
+  assert.strictEqual(archive.filename, '底单_问题闭环底单_2026-10-22.csv');
+  assert.strictEqual(archive.dataset, 'issues');
+  assert.strictEqual(s.S.asOf, '2026-08');
+  assert.strictEqual(s.D.issues[0].raiseYm, '2026-08');
+});
+
+test('IT工程模板命名：空白和全量模板包含导出日期', () => {
+  const {env, s} = itGridEnv(IT_SORT_ROWS());
+  s.location = {href: ''};
+  exportClock(s, '2026-10-22T02:00:00Z');
+  s.csvTemplate('IT工程底单', 'blank');
+  s.csvTemplate('IT工程底单');
+  assert.deepStrictEqual(env.calls.filter(c => c.url === '/api/files').map(c => c.body.filename),
+    ['空白模板_IT工程底单_2026-10-22.csv', '底单全量_IT工程底单_2026-10-22.csv']);
 });
 
 test('IT工程排序：数字按数值、空值末尾、优先级和中文按含义排列', () => {
