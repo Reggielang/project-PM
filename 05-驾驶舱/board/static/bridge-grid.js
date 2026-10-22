@@ -35,7 +35,7 @@
   var RULES = B.fieldRules || {};
 
   var PAGE_SIZE = 50;
-  var G = { sheet: '', page: 1, q: '' };
+  var G = { sheet: '', page: 1, q: '', sort: '', desc: false };
 
   /* 攒着还没保存的改动：'dataset\u0000rowKey' → { dataset, rowKey, patch, before, cols } */
   var pending = {};
@@ -704,12 +704,31 @@
   function visibleRows(dataset) {
     var rows = (window.D || {})[dataset] || [];
     var q = G.q.trim().toLowerCase();
-    if (!q) return rows;
-    var cols = colsOf(dataset);
-    return rows.filter(function (row) {
-      return cols.some(function (c) {
-        return show(row[c.k], c).toLowerCase().indexOf(q) >= 0;
+    if (q) {
+      var cols = colsOf(dataset);
+      rows = rows.filter(function (row) {
+        return cols.some(function (c) {
+          return show(row[c.k], c).toLowerCase().indexOf(q) >= 0;
+        });
       });
+    }
+    if (dataset !== 'it_projects' || !G.sort) return rows;
+    var field = G.sort, rule = ruleFor(dataset, field);
+    function value(row) {
+      var held = pending[qid(dataset, row.__rk)];
+      return held && Object.prototype.hasOwnProperty.call(held.patch, field)
+        ? held.patch[field] : row[field];
+    }
+    // 只排显示副本；原数据、行键和版本始终保持服务端顺序。
+    return rows.slice().sort(function (a, b) {
+      var left = value(a), right = value(b);
+      var emptyLeft = left == null || left === '', emptyRight = right == null || right === '';
+      if (emptyLeft || emptyRight) return emptyLeft === emptyRight ? 0 : (emptyLeft ? 1 : -1);
+      var result;
+      if (rule.kind === 'num' || rule.kind === 'int') result = Number(left) - Number(right);
+      else if (field === 'priority') result = rule.values.indexOf(left) - rule.values.indexOf(right);
+      else result = String(left).localeCompare(String(right), 'zh-CN', { numeric: true });
+      return G.desc ? -result : result;
     });
   }
 
@@ -737,7 +756,7 @@
     var all = ((window.D || {})[dataset] || []).length;
     var shown = visibleRows(dataset).length;
     return '共 ' + shown + ' 行' + (G.q ? '（筛选自 ' + all + ' 行）' : '') +
-      '　可改 ' + (EDITABLE[dataset] || []).length + ' 列';
+      (dataset === 'it_projects' ? '' : '　可改 ' + (EDITABLE[dataset] || []).length + ' 列');
   }
 
   function gridHtml(dataset) {
@@ -792,8 +811,28 @@
 
     var h = '<div class="gwrap"><table class="gtbl"><thead><tr><th class="gidx">#</th>' +
       cols.map(function (c) {
-        return '<th class="' + (c.ro ? 'gro' : '') + '" title="' +
-          esc(c.ro ? '只读列' : hintOf(c)) + '">' + esc(c.t) + '</th>';
+        var label = esc(c.t), order = '';
+        if (dataset === 'it_projects') {
+          order = G.sort === c.k ? (G.desc ? 'descending' : 'ascending') : 'none';
+          var sort = window.reg(function () {
+            commitFocused();
+            G.desc = G.sort === c.k ? !G.desc : false;
+            G.sort = c.k;
+            G.page = 1;
+            var wrap = document.querySelector('#gridBox .gwrap');
+            var left = wrap ? wrap.scrollLeft : 0;
+            repaintBody();
+            wrap = document.querySelector('#gridBox .gwrap');
+            if (wrap) wrap.scrollLeft = left;
+            var button = document.querySelector('#gridBody [data-gsort="' + c.k + '"]');
+            if (button) button.focus({ preventScroll: true });
+          });
+          label = '<button type="button" class="gsort" data-gsort="' + esc(c.k) +
+            '" onclick="fire(\'' + sort + '\')">' + label + '<span aria-hidden="true">' +
+            (order === 'none' ? '↕' : (G.desc ? '▼' : '▲')) + '</span></button>';
+        }
+        return '<th class="' + (c.ro ? 'gro' : '') + '"' + (order ? ' aria-sort="' + order + '"' : '') +
+          ' title="' + esc(c.ro ? '只读列' : hintOf(c)) + '">' + label + '</th>';
       }).join('') +
       (canDelete(dataset) || dataset === 'it_projects' ? '<th class="gidx">操作</th>' : '') +
       '</tr></thead><tbody>';
@@ -1506,6 +1545,9 @@
       '.gtbl th{position:sticky;top:0;z-index:2;background:#eaf3fb;color:#1f5c99;font-weight:600;' +
       'padding:6px 8px;text-align:left;white-space:nowrap;border-bottom:1px solid #cfe2f5}' +
       '.gtbl th.gro{color:#8a99a8;background:#f3f6f9}' +
+      '.gtbl .gsort{border:0;padding:0;background:none;color:inherit;font:inherit;cursor:pointer;text-align:left}' +
+      '.gtbl .gsort span{margin-left:6px;opacity:.65}' +
+      '.gtbl .gsort:focus-visible{outline:2px solid #4f91c9;outline-offset:2px}' +
       /* 前两列冻结：行号 + 第一个数据列（项目主数据/进度/年度目标/月度支出都是项目代码）。
          横着拉到第 20 列的时候，不冻住就完全不知道这一行是谁的——截图里就是这样。
          宽度必须写死，sticky 的 left 偏移得算得出来。 */

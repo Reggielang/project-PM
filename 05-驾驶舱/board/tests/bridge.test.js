@@ -3773,6 +3773,89 @@ function deptEnv(extra) {
   return makeEnv(data);
 }
 
+function itGridEnv(rows) {
+  const data = clone(BASE);
+  data.bootstrap.configuredRole = 'Admin';
+  data.bootstrap.allowedPages = ['it', 'data'];
+  data.allowedDatasets = ['it_projects'];
+  data.editableFields = { it_projects: ['sourceNo', 'projectName', 'priority', 'progressPct', 'remarks'] };
+  data.rowKeys = { it_projects: rows.map(r => r.id) };
+  data.rowVersions = { it_projects: rows.map((r, i) => i + 7) };
+  data.fieldRules = {
+    'it_projects.progressPct': {kind: 'num', min: 0, max: 100},
+    'it_projects.priority': {kind: 'enum', values: ['高', '中', '低']},
+  };
+  const env = makeEnv(data);
+  env.sandbox.NAV = [{k: 'data', t: '数据中心'}];
+  return {env, s: withGrid(env, {D: {it_projects: rows}})};
+}
+
+const IT_SORT_ROWS = () => [
+  {id: 'IT10', sourceNo: '10', projectName: '张项目', priority: '中', progressPct: 100},
+  {id: 'IT2', sourceNo: '2', projectName: '阿项目', priority: '高', progressPct: 20},
+  {id: 'IT0', sourceNo: '', projectName: '波项目', priority: '低', progressPct: null},
+];
+
+function sortITGrid(s, field) {
+  const html = s.pgData();
+  const tag = html.match(new RegExp('<button[^>]*data-gsort="' + field + '"[^>]*>'));
+  assert.ok(tag, '列应有排序按钮：' + field);
+  s.fire(/fire\('([^']+)'\)/.exec(tag[0])[1]);
+  return s.pgData();
+}
+
+function itGridOrder(html) {
+  return Array.from(html.matchAll(/<input[^>]*data-grk="([^"]+)"[^>]*data-gk="sourceNo"/g), m => m[1]);
+}
+
+test('IT工程：去掉可改列数，所有业务表头支持排序', () => {
+  const {s} = itGridEnv(IT_SORT_ROWS());
+  const html = openGrid(s, 'IT工程底单');
+  assert.ok(html.includes('共 3 行'));
+  assert.ok(!html.includes('可改 5 列'));
+  assert.strictEqual((html.match(/data-gsort=/g) || []).length, 15);
+  const dept = withGrid(deptEnv(), {D: {depts: DEPT_ROWS()}});
+  assert.ok(!openGrid(dept, '科室编制底单').includes('data-gsort='), '其他底单保持原样');
+});
+
+test('IT工程排序：数字按数值、空值末尾、优先级和中文按含义排列', () => {
+  const {s} = itGridEnv(IT_SORT_ROWS());
+  openGrid(s, 'IT工程底单');
+  assert.deepStrictEqual(itGridOrder(sortITGrid(s, 'sourceNo')), ['IT2', 'IT10', 'IT0']);
+  assert.deepStrictEqual(itGridOrder(sortITGrid(s, 'sourceNo')), ['IT10', 'IT2', 'IT0']);
+  assert.deepStrictEqual(itGridOrder(sortITGrid(s, 'progressPct')), ['IT2', 'IT10', 'IT0']);
+  assert.ok(sortITGrid(s, 'progressPct').includes('aria-sort="descending"'));
+  assert.deepStrictEqual(itGridOrder(sortITGrid(s, 'priority')), ['IT2', 'IT10', 'IT0']);
+  assert.deepStrictEqual(itGridOrder(sortITGrid(s, 'projectName')), ['IT2', 'IT0', 'IT10']);
+  assert.deepStrictEqual(s.D.it_projects.map(r => r.id), ['IT10', 'IT2', 'IT0'], '不重排原始数据');
+});
+
+test('IT工程排序：先排全部记录再分页，搜索保留排序', () => {
+  const rows = Array.from({length: 55}, (_, i) => ({id: 'IT' + (55 - i), sourceNo: String(55 - i)}));
+  const {s} = itGridEnv(rows);
+  openGrid(s, 'IT工程底单');
+  const order = itGridOrder(sortITGrid(s, 'sourceNo'));
+  assert.strictEqual(order.length, 50);
+  assert.strictEqual(order[0], 'IT1');
+  assert.strictEqual(order[49], 'IT50');
+  s.__fireWith('compositionend', {target: {id: 'gq', value: '5'}});
+  assert.deepStrictEqual(itGridOrder(s.pgData()), ['IT5', 'IT15', 'IT25', 'IT35', 'IT45', 'IT50', 'IT51', 'IT52', 'IT53', 'IT54', 'IT55']);
+});
+
+test('IT工程排序后编辑：保留未保存内容，仍提交原记录标识和版本', () => {
+  const {env, s} = itGridEnv(IT_SORT_ROWS());
+  openGrid(s, 'IT工程底单');
+  sortITGrid(s, 'sourceNo');
+  onGridChange(s, cell('it_projects', 'IT10', 'projectName', '阿阿项目'));
+  const html = sortITGrid(s, 'projectName');
+  assert.strictEqual(itGridOrder(html)[0], 'IT10', '以格子中待保存的新值排序');
+  assert.ok(html.includes('1 处改动未保存'));
+  assert.strictEqual(env.calls.filter(c => c.url === '/api/edits').length, 0, '排序不触发写入');
+  saveNow(s);
+  assert.deepStrictEqual(env.calls.filter(c => c.url === '/api/edits')[0].body.changes,
+    [{dataset: 'it_projects', rowKey: 'IT10', patch: {projectName: '阿阿项目'}, version: 7}]);
+});
+
 test('行的身份钉在行对象上，排过序也认得出自己是库里的哪一行', () => {
   /* sortDepts 会原地 sort D.depts。按下标去 ROW_KEYS 里取 row_key 的话，
      排完序改第一行，写进库的是「三室」那一行——静默改错行，最难查的一类。 */
