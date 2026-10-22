@@ -4,7 +4,7 @@
   if (!PMB) return;
   var boot = PMB.BOOT || {};
   var allowed = (PMB.B || {}).allowedDatasets || [];
-  var enabled = boot.configuredRole === 'IT部' && (boot.allowedPages || []).indexOf('it') >= 0;
+  var enabled = ['IT部', 'Admin'].indexOf(boot.configuredRole) >= 0 && (boot.allowedPages || []).indexOf('it') >= 0;
   var mapping = {
     '序号': 'sourceNo', '所属基地': 'site', '需求部门': 'requestDept', '在建项目': 'projectName',
     '综合优先级': 'priority', '完成标准': 'completionCriteria', '完成时间': 'dueText',
@@ -65,17 +65,18 @@
       '.it-history th{width:130px}.it-history td{white-space:pre-wrap;overflow-wrap:anywhere}' +
       '.it-history-entry summary{cursor:pointer;padding:10px 0}';
     document.head.appendChild(style);
-    if (boot.configuredRole !== 'IT部') return;
-    var nativeData = window.pgData;
-    window.pgData = function () {
-      if (PMB.grid.active()) return nativeData.apply(this, arguments);
-      var rows = [{ n: '问题闭环底单', c: (window.D.issues || []).length }].filter(function () {
-        return allowed.indexOf('issues') >= 0;
-      });
-      return window.sec('底单载入情况', window.tbl('ds', [
-        { k: 'n', t: '底单' }, { k: 'c', t: '行数', cls: 'num' }
-      ], rows, {})); // IT工程行由网格的底单注册入口统一补充。
-    };
+    if (boot.configuredRole === 'IT部') {
+      var nativeData = window.pgData;
+      window.pgData = function () {
+        if (PMB.grid.active()) return nativeData.apply(this, arguments);
+        var rows = [{ n: '问题闭环底单', c: (window.D.issues || []).length }].filter(function () {
+          return allowed.indexOf('issues') >= 0;
+        });
+        return window.sec('底单载入情况', window.tbl('ds', [
+          { k: 'n', t: '底单' }, { k: 'c', t: '行数', cls: 'num' }
+        ], rows, {})); // IT工程行由网格的底单注册入口统一补充。
+      };
+    }
     if (!enabled) return;
     var nativeTemplate = window.csvTemplate;
     window.csvTemplate = function (type, mode) {

@@ -15,11 +15,11 @@ from db import access, engine
 BACKUP_DIR = Path(__file__).resolve().parents[1] / "_work" / "permissions"
 
 
-def _read(cur):
-    cur.execute("SELECT * FROM `board_role_policies` WHERE `role` = 'IT部'")
+def _read(cur, role):
+    cur.execute("SELECT * FROM `board_role_policies` WHERE `role` = %s", (role,))
     row = cur.fetchone()
     if row is None:
-        raise RuntimeError("IT部角色策略不存在，请先配置角色策略。")
+        raise RuntimeError(f"{role}角色策略不存在，请先配置角色策略。")
     return row
 
 
@@ -39,12 +39,14 @@ def inspect(conn_factory=None):
     conn = (conn_factory or engine.get_conn)()
     try:
         with conn.cursor() as cur:
-            return plan(_read(cur))
+            policies = {role: plan(_read(cur, role)) for role in ("IT部", "Admin")}
+            return {"state": "ready" if any(p["state"] == "ready" for p in policies.values())
+                    else "active", "policies": policies}
     finally:
         conn.close()
 
 
-def apply(expected_version: int, conn_factory=None, backup_dir=BACKUP_DIR):
+def apply(expected_versions: dict[str, int], conn_factory=None, backup_dir=BACKUP_DIR):
     conn = (conn_factory or engine.get_conn)()
     locked = False
     try:
@@ -53,29 +55,35 @@ def apply(expected_version: int, conn_factory=None, backup_dir=BACKUP_DIR):
             locked = cur.fetchone()["acquired"] == 1
             if not locked:
                 raise RuntimeError("角色策略正在修改，请稍后重试。")
-            row = _read(cur)
-            if row["version"] != expected_version:
-                raise access.GrantConflict("IT部策略已变化，请重新预演。")
-            result = plan(row)
-            if result["state"] == "active":
+            rows = {role: _read(cur, role) for role in ("IT部", "Admin")}
+            for role, row in rows.items():
+                if row["version"] != expected_versions[role]:
+                    raise access.GrantConflict(f"{role}策略已变化，请重新预演。")
+            policies = {role: plan(row) for role, row in rows.items()}
+            result = {"state": "active", "policies": policies}
+            if all(p["state"] == "active" for p in policies.values()):
                 return result
-            content = json.dumps(row, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
+            content = json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
             digest = hashlib.sha256(content).hexdigest()
             backup_dir = Path(backup_dir)
             backup_dir.mkdir(parents=True, exist_ok=True)
             backup = backup_dir / f"it-engineering-before-{digest[:16]}.json"
             backup.write_bytes(content)
-            after = result["after"]
-            permissions = json.dumps(after["permissions"], ensure_ascii=False)
-            pages = json.dumps(after["allowedPages"], ensure_ascii=False)
-            cur.execute(
-                "UPDATE `board_role_policies` SET `permissions` = %s, `allowed_pages` = %s, "
-                "`version` = `version` + 1, `updated_by` = 'it-engineering-activation' "
-                "WHERE `role` = 'IT部' AND `version` = %s", (permissions, pages, expected_version))
-            if cur.rowcount != 1:
-                raise access.GrantConflict("IT部策略已变化，请重新预演。")
-            cur.execute("UPDATE `board_access_grants` SET `permissions` = %s, `allowed_pages` = %s "
-                        "WHERE `role` = 'IT部'", (permissions, pages))
+            for role, policy in policies.items():
+                if policy["state"] == "active":
+                    continue
+                after = policy["after"]
+                permissions = json.dumps(after["permissions"], ensure_ascii=False)
+                pages = json.dumps(after["allowedPages"], ensure_ascii=False)
+                cur.execute(
+                    "UPDATE `board_role_policies` SET `permissions` = %s, `allowed_pages` = %s, "
+                    "`version` = `version` + 1, `updated_by` = 'it-engineering-activation' "
+                    "WHERE `role` = %s AND `version` = %s",
+                    (permissions, pages, role, expected_versions[role]))
+                if cur.rowcount != 1:
+                    raise access.GrantConflict(f"{role}策略已变化，请重新预演。")
+                cur.execute("UPDATE `board_access_grants` SET `permissions` = %s, `allowed_pages` = %s "
+                            "WHERE `role` = %s", (permissions, pages, role))
             cur.execute(
                 "INSERT INTO `board_action_log` (`user_id`, `actor_name`, `action`, `detail`, `page`) "
                 "VALUES ('it-engineering-activation', 'IT工程启用', '角色权限增补', %s, '权限管理')",
@@ -100,7 +108,7 @@ def main():
     args = parser.parse_args()
     result = inspect()
     if args.apply:
-        result = apply(result["policyVersion"])
+        result = apply({role: p["policyVersion"] for role, p in result["policies"].items()})
     print(json.dumps(result, ensure_ascii=False))
 
 

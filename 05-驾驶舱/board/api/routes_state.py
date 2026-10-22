@@ -413,7 +413,7 @@ def append_log(request: Request, body: LogEntries):
     """追加操作日志；actor 以服务端会话为准，不信前端传来的身份。"""
     principal, grant = require_grant(request)
     entries = body.entries
-    if grant.role == "IT部":
+    if grant.role in {"IT部", "Admin"}:
         # 数据中心的网格日志同样可能带业务值；前后内容只在受限行历史中查。
         entries = [{**entry, "act": "业务操作", "det": "IT工程维护"}
                    if entry.get("pg") in {"it", "IT工程"} or

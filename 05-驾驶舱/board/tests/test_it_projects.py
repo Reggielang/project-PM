@@ -45,16 +45,17 @@ def test_it_dataset_and_value_rules():
         assert field_error("it_projects", field, value)
 
 
-@pytest.mark.parametrize("role", ["Admin", "PMO", "项目负责人", "董事长"])
+@pytest.mark.parametrize("role", ["PMO", "项目负责人", "董事长"])
 def test_non_it_cannot_gain_it_page_or_data(role):
     g = grant(role)
     assert "it" not in g.effective_pages
     assert "it_projects" not in g.allowed_datasets
 
 
-def test_it_dataset_requires_it_page_even_when_data_page_remains():
-    assert "it_projects" in grant().allowed_datasets
-    assert "it_projects" not in grant(pages=("data",)).allowed_datasets
+@pytest.mark.parametrize("role", ["IT部", "Admin"])
+def test_it_dataset_requires_it_page_even_when_data_page_remains(role):
+    assert "it_projects" in grant(role).allowed_datasets
+    assert "it_projects" not in grant(role, pages=("data",)).allowed_datasets
     assert not ({"cost", "monthly"} & grant().allowed_datasets)
 
 
@@ -82,7 +83,7 @@ def test_it_edit_and_delete_require_version_and_identity_stays_fixed(it_api):
     assert client.post("/api/edits", json={"changes": [{**change, "version": 1}]}).status_code == 422
 
 
-@pytest.mark.parametrize("role", ["Admin", "PMO", "项目负责人"])
+@pytest.mark.parametrize("role", ["PMO", "项目负责人"])
 def test_direct_it_endpoints_deny_other_roles(it_api, role):
     client, recorder, directory = it_api
     directory.grants["it-user"] = grant(role)

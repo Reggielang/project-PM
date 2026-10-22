@@ -36,7 +36,7 @@ def seed():
                 cur.execute(f"DELETE FROM `{table}`")
             for role, permissions, pages in [
                 ("IT部", ["查看本人项目", "编辑/导出"], ["issues", "it", "data"]),
-                ("Admin", ["查看全部项目", "编辑/导出", "导出月度报告"], ["overview", "data", "log"]),
+                ("Admin", ["查看全部项目", "编辑/导出", "导出月度报告"], ["overview", "it", "data", "log"]),
                 ("PMO", ["查看全部项目", "编辑/导出"], ["overview", "data", "log"]),
                 ("项目负责人", ["查看本人项目", "编辑/导出"], ["issues", "data"]),
             ]:
@@ -124,7 +124,7 @@ def test_two_editors_history_and_import_versions(it_db):
     assert any(i["after"]["reportYm"] == "2026-09" for i in history["items"])
 
 
-@pytest.mark.parametrize("role", ["Admin", "PMO", "项目负责人"])
+@pytest.mark.parametrize("role", ["PMO", "项目负责人"])
 def test_non_it_payload_writes_files_and_history_never_contain_private_value(it_db, role):
     engine.initialize_it_projects(it_db)
     it, other = client(), client(role)
@@ -174,21 +174,25 @@ def test_policy_activation_backup_idempotence_and_preservation(it_db, tmp_path):
     try:
         with conn.cursor() as cur:
             cur.execute("UPDATE `board_role_policies` SET `allowed_pages`='[\"issues\"]' WHERE `role`='IT部'")
+            cur.execute("UPDATE `board_role_policies` SET `allowed_pages`='[\"overview\",\"log\"]' WHERE `role`='Admin'")
         conn.commit()
     finally:
         conn.close()
     assert activate_it_engineering.inspect()["state"] == "ready"
-    result = activate_it_engineering.apply(1, backup_dir=tmp_path)
+    with pytest.raises(access.GrantConflict, match="Admin"):
+        activate_it_engineering.apply({"IT部": 1, "Admin": 2}, backup_dir=tmp_path)
+    assert activate_it_engineering.inspect()["policies"]["IT部"]["before"]["allowedPages"] == ["issues"]
+    result = activate_it_engineering.apply({"IT部": 1, "Admin": 1}, backup_dir=tmp_path)
     assert result["state"] == "active" and Path(result["backup"]).is_file()
-    assert activate_it_engineering.apply(2, backup_dir=tmp_path)["state"] == "active"
+    assert activate_it_engineering.apply({"IT部": 2, "Admin": 2}, backup_dir=tmp_path)["state"] == "active"
     with pytest.raises(access.GrantConflict):
-        activate_it_engineering.apply(1, backup_dir=tmp_path)
+        activate_it_engineering.apply({"IT部": 1, "Admin": 1}, backup_dir=tmp_path)
     g = PermissionDirectory(connect).grant_for("IT部1")
     assert g.issue_categories == frozenset({"IT", "AI相关"}) and g.scope == "own"
     assert "it" in g.effective_pages
-    assert "it" not in PermissionDirectory(connect).grant_for("Admin1").effective_pages
+    assert "it" in PermissionDirectory(connect).grant_for("Admin1").effective_pages
     with pytest.raises(access.GrantInputError):
-        access.change_role_policy("Admin1", "Admin", 1, permissions=["查看全部项目"], allowed_pages=["it"])
+        access.change_role_policy("Admin1", "PMO", 1, permissions=["查看全部项目"], allowed_pages=["it"])
 
 
 def test_file_filter_precedes_limit_and_it_page_can_download_without_data_page(it_db):
@@ -197,7 +201,7 @@ def test_file_filter_precedes_limit_and_it_page_can_download_without_data_page(i
         content_xlsx=None, row_count=1, created_by="Admin1", created_by_name="管理员")
     it_id = engine.save_file("export", "IT专属.csv", dataset="it_projects", content_text="a\nb",
         content_xlsx=None, row_count=1, created_by="IT部2", created_by_name="IT成员")
-    result = client("Admin").get('/api/files?limit=1').json()
+    result = client("PMO").get('/api/files?limit=1').json()
     assert [row['id'] for row in result['files']] == [ordinary_id]
     own_id = engine.save_file("export", "旧问题.csv", dataset="issues", content_text="a\nb",
         content_xlsx=None, row_count=1, created_by="IT部1", created_by_name="IT成员")
@@ -211,3 +215,63 @@ def test_file_filter_precedes_limit_and_it_page_can_download_without_data_page(i
     assert client().get(f'/api/files/{it_id}').status_code == 200
     assert client().get(f'/api/files/{own_id}').status_code == 403
     assert client().get('/api/it-projects/nonexistent/history').status_code == 404
+
+
+def test_admin_can_maintain_it_and_loses_access_when_page_revoked(it_db):
+    engine.initialize_it_projects(it_db)
+    admin, it = client("Admin"), client()
+    key = it_db[0]["id"]
+    assert len(admin.get("/api/datasets").json()["it_projects"]) == 23
+    change = {"dataset": "it_projects", "rowKey": key, "version": 1,
+              "patch": {"remarks": "Admin维护IT工程"}}
+    assert admin.post("/api/edits", json={"changes": [change], "withPayload": True}).status_code == 200
+    assert it.get(f"/api/it-projects/{key}/history").json()["items"][0]["after"]["remarks"] == "Admin维护IT工程"
+    file_id = it.post("/api/files", json={"category": "dataset", "dataset": "it_projects",
+        "filename": "IT共享.csv", "content": "项目,备注\nIT,共享"}).json()["fileId"]
+    assert admin.get(f"/api/files/{file_id}").status_code == 200
+    assert any(row["id"] == file_id for row in admin.get("/api/files").json()["files"])
+    private = "ADMIN_IT_PRIVATE_SENTINEL"
+    admin.post("/api/log", json={"entries": [{"pg": "data", "act": "编辑", "det": "IT工程底单 · " + private}]})
+    assert private not in client("PMO").get("/api/action-log").text
+    body = {"site": "内江", "projectName": "Admin新增项目", "reportYm": "2026-10"}
+    created = admin.post("/api/rows", json={"dataset": "it_projects", "payload": body})
+    assert created.status_code == 200, created.text
+    assert admin.delete("/api/rows/it_projects/" + created.json()["rowKey"] + "?version=1").status_code == 200
+    token = engine.dataset_tokens(("it_projects",))["it_projects"]
+    assert admin.put("/api/datasets/it_projects", json={"rows": admin.get("/api/datasets").json()["it_projects"],
+                                                       "baseToken": token}).status_code == 200
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE `board_role_policies` SET `permissions`='[\"查看全部项目\"]' WHERE `role`='Admin'")
+        conn.commit()
+    finally:
+        conn.close()
+    assert admin.get(f"/api/it-projects/{key}/history").status_code == 200
+    assert admin.post("/api/edits", json={"changes": [change]}).status_code == 403
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE `board_role_policies` SET `allowed_pages`='[\"data\",\"log\"]', "
+                        "`permissions`='[\"查看全部项目\",\"编辑/导出\"]' WHERE `role`='Admin'")
+        conn.commit()
+    finally:
+        conn.close()
+    assert not admin.get("/api/datasets").json().get("it_projects")
+    assert admin.get(f"/api/it-projects/{key}/history").status_code == 403
+    assert admin.get(f"/api/files/{file_id}").status_code == 404
+
+
+def test_activation_missing_admin_policy_fails_without_updating_it(it_db, tmp_path):
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM `board_role_policies` WHERE `role`='Admin'")
+            cur.execute("UPDATE `board_role_policies` SET `allowed_pages`='[\"issues\"]' WHERE `role`='IT部'")
+        conn.commit()
+    finally:
+        conn.close()
+    with pytest.raises(RuntimeError, match="Admin角色策略不存在"):
+        activate_it_engineering.apply({"IT部": 1, "Admin": 1}, backup_dir=tmp_path)
+    g = PermissionDirectory(connect).grant_for("IT部1")
+    assert g.effective_pages == ("issues",)
