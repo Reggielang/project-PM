@@ -43,3 +43,28 @@ SQL测试环境：`PM_ACCESS_TEST_PORT=13316`、`PM_ACCESS_TEST_PASSWORD=it-loca
 本地验证证明实现行为，不代表生产部署、全员授权或业务验收完成。
 
 最终状态：18/18实施任务完成；`git diff --check`无输出、退出0，严格规格校验通过。本次测试HTTP服务已关闭；仅停止本次创建的`pm-it-test-20261021`容器，保留容器和数据，未删除卷。
+
+## 2026-10-22 业务库初始化
+
+用户确认已勾选页面策略、入口可见后，明确要求导入初始数据。本次未修改角色策略或部署服务。
+
+目标为 `.env` 配置的 `172.16.31.144:3306/project`。写前只读核对：IT底单总行数0、活动行数0、历史0；源表预演23条，ELN空序号保留。
+
+实际命令 `python -X utf8 -m scripts.load_it_projects --apply` 退出0，输出 `state=initialized, rows=23, activeRows=23, reportYm=2026-09`。
+
+写后回读校验实际输出：`{"state":"verified","activeRows":23,"allFieldsMatch":true,"initialHistory":23,"policiesUnchanged":true,"otherDatasetCountsUnchanged":true,"reportYm":"2026-09","nextPlanYm":"2026-10"}`。23条完整字段（含稳定id、换行、日期及进度）均与源表解析结果一致；23条初始历史分别归属23个项目。角色策略与写前一致，其他底单行数一致。业务数据可在刷新IT工程/IT工程底单后查看；本次未操作用户登录浏览器。
+
+写前及校验记录分别保存在 `05-驾驶舱/board/_work/it-engineering/init-20261022-before.json`、`init-20261022-result.json`。本节为后续实际执行记录，前文“未执行”描述保留为原本地交付时的历史状态。
+
+## 2026-10-22 IT表格体验优化
+
+IT工程及其数据中心底单去除“可改N列”，保留行数；业务字段表头可切换升降序并显示方向，支持键盘操作。数字按数值、中文按本地顺序、优先级高/中/低、空值末尾。显示副本先排序再分页；未保存内容保留，保存仍提交原项目标识和版本。
+
+| 命令 | 真实输出 |
+| --- | --- |
+| `node tests/bridge.test.js` | `365 passed, 0 failed`。新增4项覆盖列数提示、排序值序、全量排序后分页及搜索、排序后待保存内容和原版本提交。 |
+| `python -X utf8 -m tests.it_projects_browser_check` | `IT浏览器验收通过：23条、表头排序与键盘、空值末尾、搜索、排序后编辑标识、双入口、编辑、历史转义、新增、跨年、失败保留、xlsx、标准回导、软删、Admin查看编辑与文件历史、2类无权角色隔离；pageerror=0`。 |
+| `openspec validate add-it-engineering-dataset --strict` | `Change 'add-it-engineering-dataset' is valid`。用户级config.json警告同前。 |
+| `git diff --check` | 无输出、退出0。 |
+
+本次浏览器使用既有固定本地隔离库`pm_it_test`、Edge和模拟会话，不写业务库。已查看更新后的实际截图。未执行提交、推送或部署；界面变更需部署后在线上生效。

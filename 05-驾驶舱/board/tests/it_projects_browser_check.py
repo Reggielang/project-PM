@@ -52,16 +52,41 @@ def main():
             context, page = account("IT部")
             page.locator('#nav .nv[data-k="it"]').click()
             expect(page.locator('#gridBody tbody tr')).to_have_count(23)
+            expect(page.locator('#gcount')).not_to_contain_text('可改')
+            expect(page.locator('#gridBody [data-gsort]')).to_have_count(15)
+            page.locator('[data-gsort="progressPct"]').click()
+            values = [float(value) for value in page.locator('[data-gk="progressPct"]').evaluate_all(
+                '(nodes) => nodes.map(node => node.value)') if value]
+            assert values == sorted(values)
+            expect(page.locator('th[aria-sort="ascending"]')).to_contain_text('整体进度')
+            # 表头重画后键盘焦点保留，Enter可切换降序。
+            page.keyboard.press('Enter')
+            values = [float(value) for value in page.locator('[data-gk="progressPct"]').evaluate_all(
+                '(nodes) => nodes.map(node => node.value)') if value]
+            assert values == sorted(values, reverse=True)
+            expect(page.locator('th[aria-sort="descending"]')).to_contain_text('整体进度')
+            page.locator('[data-gsort="sourceNo"]').click()
+            sequence = page.locator('[data-gk="sourceNo"]').evaluate_all('(nodes) => nodes.map(node => node.value)')
+            assert sequence[-1] == ''
+            assert [int(value) for value in sequence if value] == sorted(int(value) for value in sequence if value)
+            page.locator('#gq').fill('MES系统')
+            expect(page.locator('#gridBody tbody tr')).to_have_count(1)
+            page.locator('#gq').fill('')
+            expect(page.locator('#gridBody tbody tr')).to_have_count(23)
             assert page.locator('[data-gk="remarks"]').first.input_value() == rows[0]["remarks"]
             assert page.locator('[data-gk="progressPct"]').first.input_value() == "80"
             page.screenshot(path=str(OUT / "it-engineering-desktop.png"), full_page=True)
             # 两个入口共享同一份记录。
             first = page.locator('[data-gk="remarks"]').first
             first.fill("浏览器验收\n<script>window.IT_XSS=1</script>")
-            first.blur()
+            page.locator('[data-gsort="projectName"]').click()
+            first = page.locator('[data-gk="remarks"][data-grk="' + rows[0]['id'] + '"]')
+            assert first.input_value() == "浏览器验收\n<script>window.IT_XSS=1</script>"
+            page.locator('[data-gsort="sourceNo"]').click()
             with page.expect_response(lambda r: r.url.endswith('/api/edits') and r.request.method == 'POST') as saved:
                 page.locator('#gsave button').filter(has_text='保存').click()
             assert saved.value.status == 200
+            assert saved.value.request.post_data_json['changes'][0]['rowKey'] == rows[0]['id']
             page.locator('#nav .nv[data-k="data"]').click()
             assert page.get_by_text('风险预警底单', exact=True).count() == 0
             page.get_by_text('IT工程底单', exact=True).click()
@@ -149,7 +174,7 @@ def main():
                 assert other.request.get(BASE + '/api/it-projects/' + rows[0]['id'] + '/history').status == 403
                 assert rows[0]['id'] not in denied.content()
             assert not errors, errors
-            print('IT浏览器验收通过：23条、双入口、编辑、历史转义、新增、跨年、失败保留、xlsx、标准回导、软删、Admin查看编辑与文件历史、2类无权角色隔离；pageerror=0')
+            print('IT浏览器验收通过：23条、表头排序与键盘、空值末尾、搜索、排序后编辑标识、双入口、编辑、历史转义、新增、跨年、失败保留、xlsx、标准回导、软删、Admin查看编辑与文件历史、2类无权角色隔离；pageerror=0')
         finally:
             for context in contexts:
                 context.close()
