@@ -68,3 +68,16 @@ IT工程及其数据中心底单去除“可改N列”，保留行数；业务�
 | `git diff --check` | 无输出、退出0。 |
 
 本次浏览器使用既有固定本地隔离库`pm_it_test`、Edge和模拟会话，不写业务库。已查看更新后的实际截图。未执行提交、推送或部署；界面变更需部署后在线上生效。
+
+## 2026-10-22 IT表格紧凑布局
+
+仅调整IT工程及对应底单的布局：行号36px、序号56px，字段按长度设置列宽；长文本默认38px高、聚焦90px，失焦还原。两入口共用IT专属样式，其他底单保持原布局。
+
+| 验证命令 | 实际输出 |
+| --- | --- |
+| `node tests/bridge.test.js` | `365 passed, 0 failed`。 |
+| `python -X utf8 -m tests.it_projects_browser_check` | `IT紧凑布局：{"widths":[36,56],"rowHeight":61.59375,"headX":[215,251],"bodyX":[215,251]}`；`IT浏览器验收通过：23条、双入口紧凑列宽行高与冻结列、表头排序与键盘、空值末尾、搜索、排序后编辑标识、双入口、编辑、历史转义、新增、跨年、失败保留、xlsx、标准回导、软删、Admin查看编辑与文件历史、2类无权角色隔离；pageerror=0`。 |
+| `openspec validate add-it-engineering-dataset --strict` | `Change 'add-it-engineering-dataset' is valid`。用户级config.json警告同前。 |
+| `git diff --check` | 无输出，退出0。 |
+
+浏览器使用固定本地隔离库、Edge和模拟账号；在1600×1000与1280×900视口检查列宽、常态行高、横滚400px后的前两列对齐、长文本展开/收起与值不丢失，并在Admin的数据中心入口复查同样布局。IT工程与Admin底单截图已实际查看。测试HTTP服务及本次启动的测试MySQL容器已关闭，保留容器数据。未修改业务库、提交、推送或部署。

@@ -763,7 +763,7 @@
     var cols = colsOf(dataset);
     if (!cols.length) return '<div class="empty">这张底单还没有列定义，无法在页面上编辑。</div>';
 
-    var h = '<div id="gridBox">';
+    var h = '<div id="gridBox"' + (dataset === 'it_projects' ? ' class="it-grid"' : '') + '>';
     h += '<div class="gbar">' +
       '<button class="btn gh" onclick="fire(\'' + window.reg(closeSheet) + '\')">← 底单列表</button>' +
       '<input id="gq" placeholder="搜索本表…" value="' + esc(G.q) + '">' +

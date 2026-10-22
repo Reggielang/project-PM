@@ -57,9 +57,28 @@
   function initIT() {
     if (enabled) window.IMPMAP['IT工程底单'] = { key: 'it_projects', m: mapping };
     var style = document.createElement('style');
-    style.textContent = '.it-engineering #gridBox .gtbl td.ged textarea{min-width:280px;height:100px;overflow:auto}' +
-      '.it-engineering #gridBox .gtbl td.ged textarea:focus{height:140px}' +
-      '.it-engineering #gridBox [data-gk="projectName"]{min-width:240px}' +
+    style.textContent = '#gridBox.it-grid .gtbl{table-layout:fixed;width:2372px}' +
+      '#gridBox.it-grid .gtbl th,#gridBox.it-grid .gtbl td{box-sizing:border-box}' +
+      '#gridBox.it-grid .gtbl th:nth-child(1),#gridBox.it-grid .gtbl td:nth-child(1)' +
+        '{width:36px;min-width:36px;max-width:36px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(2),#gridBox.it-grid .gtbl td:nth-child(2)' +
+        '{width:56px;min-width:56px;max-width:56px;left:36px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(3){width:88px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(4){width:104px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(5){width:192px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(6){width:96px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(7),#gridBox.it-grid .gtbl th:nth-child(13),' +
+        '#gridBox.it-grid .gtbl th:nth-child(14),#gridBox.it-grid .gtbl th:nth-child(15){width:240px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(8){width:116px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(9){width:100px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(10){width:120px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(11){width:140px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(12),#gridBox.it-grid .gtbl th:nth-child(16){width:112px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(17){width:140px}' +
+      '#gridBox.it-grid .gtbl td.ged input,#gridBox.it-grid .gtbl td.ged select,' +
+        '#gridBox.it-grid .gtbl td.ged textarea{min-width:0}' +
+      '#gridBox.it-grid .gtbl td.ged textarea{height:38px;overflow:auto}' +
+      '#gridBox.it-grid .gtbl td.ged textarea:focus{height:90px}' +
       '.it-history{width:100%;border-collapse:collapse;margin-bottom:16px}' +
       '.it-history th,.it-history td{border:1px solid #dce6f0;padding:7px;text-align:left;vertical-align:top}' +
       '.it-history th{width:130px}.it-history td{white-space:pre-wrap;overflow-wrap:anywhere}' +
