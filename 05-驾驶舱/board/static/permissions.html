@@ -116,7 +116,7 @@
     el('issue-scope-note').hidden=role.role!=='IT部';
     document.querySelectorAll('input[name="operation"]').forEach(function(box){box.checked=role.permissions.indexOf(box.value)>=0});
     document.querySelectorAll('input[name="page"]').forEach(function(box){
-      box.disabled=box.value==='it'&&role.role!=='IT部';
+      box.disabled=box.value==='it'&&['IT部','Admin'].indexOf(role.role)<0;
       box.checked=!box.disabled&&role.allowedPages.indexOf(box.value)>=0;
     });
     el('all-issue-categories').checked=role.issueCategories===null;

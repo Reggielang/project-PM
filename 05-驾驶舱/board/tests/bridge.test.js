@@ -250,9 +250,9 @@ test('IT工程：次月按记录月份推算，跨年不依赖当前日期', () 
   assert.strictEqual(next(''), '');
 });
 
-test('IT工程：只给IT身份注册入口和完整底单映射', () => {
+for (const role of ['IT部', 'Admin']) test('IT工程：给' + role + '注册入口和完整底单映射', () => {
   const data = clone(BASE);
-  data.bootstrap.configuredRole = 'IT部';
+  data.bootstrap.configuredRole = role;
   data.bootstrap.allowedPages = ['it', 'data'];
   data.allowedDatasets = ['it_projects'];
   const env = makeEnv(data), s = env.sandbox;
@@ -274,7 +274,7 @@ test('IT工程：只给IT身份注册入口和完整底单映射', () => {
 
 test('IT工程：非IT配置含it也不能注册入口', () => {
   const data = clone(BASE);
-  data.bootstrap.configuredRole = 'Admin';
+  data.bootstrap.configuredRole = 'PMO';
   data.bootstrap.allowedPages = ['it', 'data'];
   const env = makeEnv(data), s = env.sandbox;
   s.NAV = [{k: 'data'}]; s.IMPMAP = {};
@@ -283,9 +283,9 @@ test('IT工程：非IT配置含it也不能注册入口', () => {
   assert.strictEqual(s.IMPMAP['IT工程底单'], undefined);
 });
 
-test('IT工程：本地和服务端日志均不存业务字段，问题日志保持原样', () => {
+for (const role of ['IT部', 'Admin']) test('IT工程：' + role + '日志不存业务字段，问题日志保持原样', () => {
   const data = clone(BASE);
-  data.bootstrap.configuredRole = 'IT部';
+  data.bootstrap.configuredRole = role;
   const env = makeEnv(data);
   const rows = JSON.parse(env.storage.getItem('pmc_log'));
   rows.push({pg: 'data', act: '底单编辑', det: 'IT工程底单 · PRIVATE_SENTINEL'});

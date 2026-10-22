@@ -128,14 +128,28 @@ def main():
             page.get_by_role('button', name='删除', exact=True).last.click()
             page.locator('#gDelGo').click()
             expect(page.locator('#gridBody tbody tr')).to_have_count(23)
-            for role in ('Admin', 'PMO', '项目负责人'):
+            admin, admin_page = account('Admin')
+            admin_page.locator('#nav .nv[data-k="it"]').click()
+            expect(admin_page.locator('#gridBody tbody tr')).to_have_count(23)
+            admin_page.locator('[data-gk="remarks"]').first.fill('Admin浏览器维护验证')
+            admin_page.locator('[data-gk="remarks"]').first.blur()
+            with admin_page.expect_response(lambda r: r.url.endswith('/api/edits') and r.request.method == 'POST') as saved:
+                admin_page.locator('#gsave button').filter(has_text='保存').click()
+            assert saved.value.status == 200
+            admin_page.locator('#nav .nv[data-k="data"]').click()
+            admin_page.get_by_text('IT工程底单', exact=True).click()
+            assert admin_page.locator('[data-gk="remarks"]').first.input_value() == 'Admin浏览器维护验证'
+            assert admin.request.get(BASE + '/api/it-projects/' + rows[0]['id'] + '/history').status == 200
+            assert admin.request.get(BASE + '/api/files/' + str(file_id)).status == 200
+            admin_page.screenshot(path=str(OUT / 'it-engineering-admin.png'), full_page=True)
+            for role in ('PMO', '项目负责人'):
                 other, denied = account(role)
                 assert denied.locator('#nav .nv[data-k="it"]').count() == 0
                 assert not denied.evaluate('window.__DATA__.it_projects.length')
                 assert other.request.get(BASE + '/api/it-projects/' + rows[0]['id'] + '/history').status == 403
                 assert rows[0]['id'] not in denied.content()
             assert not errors, errors
-            print('IT浏览器验收通过：23条、双入口、编辑、历史转义、新增、跨年、失败保留、xlsx、标准回导、软删及3类非IT角色隔离；pageerror=0')
+            print('IT浏览器验收通过：23条、双入口、编辑、历史转义、新增、跨年、失败保留、xlsx、标准回导、软删、Admin查看编辑与文件历史、2类无权角色隔离；pageerror=0')
         finally:
             for context in contexts:
                 context.close()

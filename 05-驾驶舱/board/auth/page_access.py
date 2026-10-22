@@ -8,6 +8,7 @@ PAGE_ORDER = (
 BUSINESS_PAGES = frozenset(PAGE_ORDER)
 DIRECTIVE_PAGES = frozenset(PAGE_ORDER[:6] + ("data",))
 LOG_ROLES = frozenset(("Admin", "项目管理员(PMO)"))
+IT_ROLES = frozenset(("IT部", "Admin"))
 
 # 原版项目详情弹窗可从多个页面打开，所需底单是这些页面的共享数据。
 PROJECT_DETAIL_DATASETS = frozenset((
@@ -51,7 +52,7 @@ def visible_pages(allowed_pages, board_role: str, scope: str, role: str = "") ->
     return tuple(
         page for page in PAGE_ORDER
         if page in allowed and (page != "log" or board_role in LOG_ROLES)
-        and (page != "it" or role == "IT部")
+        and (page != "it" or role in IT_ROLES)
     )
 
 
@@ -70,8 +71,8 @@ def datasets_for_role(pages, role: str) -> frozenset[str]:
         result = datasets_for_pages(tuple(p for p in pages if p != "data")) - {"it_projects"}
         if "issues" in pages:
             result |= {"issues"}
-        if "it" in pages:
-            result |= {"it_projects"}
+    if role in IT_ROLES and "it" in pages:
+        result |= {"it_projects"}
     return frozenset(result)
 
 
