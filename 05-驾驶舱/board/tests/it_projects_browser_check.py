@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """在固定隔离库及本地HTTP服务上验收IT工程；不用真实钉钉账号。"""
 import io
+import json
 import os
 import socket
 import subprocess
@@ -48,10 +49,46 @@ def main():
             contexts.append(context)
             return context, page
 
+        def compact_layout(page):
+            wrap = page.locator('#gridBox .gwrap')
+            wrap.evaluate('(node) => { node.scrollLeft = 0; node.scrollTop = 0; }')
+            metrics = page.locator('#gridBody table').evaluate("""table => {
+                const head = Array.from(table.tHead.rows[0].cells).slice(0, 2);
+                const body = Array.from(table.tBodies[0].rows[0].cells).slice(0, 2);
+                return {widths: head.map(n => n.getBoundingClientRect().width),
+                    rowHeight: table.tBodies[0].rows[0].getBoundingClientRect().height,
+                    headX: head.map(n => n.getBoundingClientRect().x),
+                    bodyX: body.map(n => n.getBoundingClientRect().x)};
+            }""")
+            assert metrics['widths'][0] <= 44 and metrics['widths'][1] <= 64, metrics
+            assert metrics['rowHeight'] <= 64, metrics
+            assert all(abs(a-b) < 1 for a,b in zip(metrics['headX'], metrics['bodyX'])), metrics
+            wrap.evaluate('(node) => node.scrollLeft = 400')
+            after = page.locator('#gridBody table').evaluate("""table => {
+                const cells = [...Array.from(table.tHead.rows[0].cells).slice(0, 2),
+                    ...Array.from(table.tBodies[0].rows[0].cells).slice(0, 2)];
+                return cells.map(node => node.getBoundingClientRect().x);
+            }""")
+            assert all(abs(a-b) < 1 for a,b in zip(after, metrics['headX'] + metrics['bodyX'])), after
+            field = page.locator('[data-gk="completionCriteria"]').first
+            original, height = field.input_value(), field.bounding_box()['height']
+            field.focus()
+            assert field.bounding_box()['height'] > height
+            page.locator('#gq').focus()
+            assert field.input_value() == original
+            assert field.bounding_box()['height'] == height
+            wrap.evaluate('(node) => { node.scrollLeft = 0; node.scrollTop = 0; }')
+            return metrics
+
         try:
             context, page = account("IT部")
             page.locator('#nav .nv[data-k="it"]').click()
             expect(page.locator('#gridBody tbody tr')).to_have_count(23)
+            layout = compact_layout(page)
+            page.set_viewport_size({'width': 1280, 'height': 900})
+            compact_layout(page)
+            page.set_viewport_size({'width': 1600, 'height': 1000})
+            print('IT紧凑布局：' + json.dumps(layout, ensure_ascii=False))
             expect(page.locator('#gcount')).not_to_contain_text('可改')
             expect(page.locator('#gridBody [data-gsort]')).to_have_count(15)
             page.locator('[data-gsort="progressPct"]').click()
@@ -163,6 +200,7 @@ def main():
             assert saved.value.status == 200
             admin_page.locator('#nav .nv[data-k="data"]').click()
             admin_page.get_by_text('IT工程底单', exact=True).click()
+            compact_layout(admin_page)
             assert admin_page.locator('[data-gk="remarks"]').first.input_value() == 'Admin浏览器维护验证'
             assert admin.request.get(BASE + '/api/it-projects/' + rows[0]['id'] + '/history').status == 200
             assert admin.request.get(BASE + '/api/files/' + str(file_id)).status == 200
@@ -174,7 +212,7 @@ def main():
                 assert other.request.get(BASE + '/api/it-projects/' + rows[0]['id'] + '/history').status == 403
                 assert rows[0]['id'] not in denied.content()
             assert not errors, errors
-            print('IT浏览器验收通过：23条、表头排序与键盘、空值末尾、搜索、排序后编辑标识、双入口、编辑、历史转义、新增、跨年、失败保留、xlsx、标准回导、软删、Admin查看编辑与文件历史、2类无权角色隔离；pageerror=0')
+            print('IT浏览器验收通过：23条、双入口紧凑列宽行高与冻结列、表头排序与键盘、空值末尾、搜索、排序后编辑标识、双入口、编辑、历史转义、新增、跨年、失败保留、xlsx、标准回导、软删、Admin查看编辑与文件历史、2类无权角色隔离；pageerror=0')
         finally:
             for context in contexts:
                 context.close()
