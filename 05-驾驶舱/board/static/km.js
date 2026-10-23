@@ -230,7 +230,7 @@
                 (byMod[m.key] ? ' alert' : (m.draft ? ' draft' : ' ready'));
       return '<button type="button" class="' + cls + '" data-k="' + esc(m.key) + '">' +
         '<div class="nm"><i>' + m.icon + '</i>' + esc(m.title) +
-          (byMod[m.key] ? ' <span class="tag t-bad">' + byMod[m.key] + '</span>' : '') +
+          (byMod[m.key] ? ' <span class="tag km-count">' + byMod[m.key] + '</span>' : '') +
           (m.draft ? ' <span class="tag t-warn">建议稿</span>' : '') + '</div>' +
         '<div class="an"><b>锚点</b> ' + esc(m.anchorLabel) + '</div>' +
       '</button>';
@@ -857,6 +857,7 @@
       '.kmc.draft{border-top-color:var(--warn)}',
       '.kmc .nm{font-size:12.5px;font-weight:700;display:flex;align-items:center;gap:6px;line-height:1.45;flex-wrap:wrap}',
       '.kmc .nm i{font-style:normal;font-size:14px}',
+      '.kmc .km-count{background:var(--xlblue);color:var(--blue)}',
       '.kmc .an{font-size:10.5px;color:var(--mut);margin-top:auto;padding-top:6px;',
       'border-top:1px dashed var(--line);line-height:1.55}',
       '.kmc .an b{color:var(--txt);font-weight:600}',
