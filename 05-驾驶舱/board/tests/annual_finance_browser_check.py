@@ -143,7 +143,11 @@ def main():
             page.get_by_role("button", name="+ 新增项目", exact=True).click()
             for field, value in dict(code="NEW01", name="新增后补预算", dept="化学研究一室", owner="张三").items():
                 el = page.locator("#gn_" + field)
-                if el.evaluate("e=>e.tagName") == "SELECT": el.select_option(label=value)
+                if field == "owner":
+                    widget = el.locator("..")
+                    widget.get_by_role("button").click()
+                    widget.locator("label.mrow").filter(has_text=value).get_by_role("checkbox").check()
+                elif el.evaluate("e=>e.tagName") == "SELECT": el.select_option(label=value)
                 else: el.fill(value)
             page.get_by_role("button", name="新增", exact=True).click()
             page.wait_for_timeout(1000)

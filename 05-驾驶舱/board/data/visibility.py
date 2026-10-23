@@ -4,7 +4,7 @@
 前端的 ``visProjects()`` 只是二次过滤——真正的隔离必须在这里完成，否则
 打开开发者工具就能拿到全量数据。过滤语义与 V6 保持一致：
 - 科室：``(p.dept || '').indexOf(S.dept) >= 0`` 子串匹配；
-- 本人：``p.owner === S.person || p.team.includes(S.person)``；
+- 本人：负责人逐人精确匹配，或本人在团队成员中；
 - 关联表：``!r.code || 可见项目包含 r.code``，行上没有 code 的一律保留。
 """
 from __future__ import annotations
@@ -14,6 +14,7 @@ from typing import Any, Callable
 from auth.permissions import SCOPE_ALL, SCOPE_DEPT, SCOPE_OWN
 from data.datasets import SCOPED_DATASETS
 from data.km import expand_codes
+from data.projects import people_of
 
 
 Row = dict[str, Any]
@@ -31,7 +32,7 @@ def project_predicate(scope: str, department: str | None, person: str | None) ->
     if scope == SCOPE_OWN:
         if not person:
             return lambda row: False
-        return lambda row: row.get("owner") == person or person in (row.get("team") or [])
+        return lambda row: person in people_of(row.get("owner")) or person in (row.get("team") or [])
     return lambda row: False
 
 
@@ -128,8 +129,7 @@ def _people_on(projects: list[Row]) -> set[str]:
     带上他们的名册行不算多给信息，但能让人员效率页的科室/岗位列不至于空着。"""
     names: set[str] = set()
     for row in projects:
-        if row.get("owner"):
-            names.add(str(row["owner"]))
+        names.update(people_of(row.get("owner")))
         for member in row.get("team") or []:
             if member:
                 names.add(str(member))

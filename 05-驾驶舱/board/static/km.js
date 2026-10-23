@@ -248,7 +248,7 @@
       (m.draft ? '<span class="tag t-warn">字段为建议稿</span>' : '') +
       (FLAGS.edit
         ? '<button class="btn" id="kmAdd">＋ 新增一行</button>'
-        : '<span class="note">没有「填报任务 / 问题」权限，只能查看</span>') +
+        : '<span class="note">没有「编辑/导出」权限，只能查看</span>') +
       '</h3><div class="bd" id="kmLedger">';
 
     if (ST.err) return head + '<div class="hint">读取失败：' + esc(ST.err) + '</div></div></div>';
@@ -263,7 +263,7 @@
     }
     if (m.chain.length) {
       body += '<div class="hint">采购进度十步：' + m.chain.join(' → ') +
-        '。点行打开详情逐步勾选。<b>' + esc(labelOf(m, m.anchorField)) + '</b>驱动预警：' +
+        '。' + (FLAGS.edit ? '点击编辑打开详情逐步勾选。' : '点击行查看详情。') + '<b>' + esc(labelOf(m, m.anchorField)) + '</b>驱动预警：' +
         esc(m.anchorLabel) + '</div>';
     }
     var more = window.__KM_EXTRA__ ? window.__KM_EXTRA__.section(m.key, ST.proj, !!FLAGS.edit, rows) : '';
@@ -274,14 +274,18 @@
     }
     var cols = m.fields.filter(function (f) { return f.kind !== 'longtext' || f.key === 'desc' || (m.key === 'nc' && f.key === 'note'); });
     body += '<div class="tw"><table><thead><tr>' +
+      (FLAGS.edit ? '<th class="kmop">操作</th>' : '') +
       cols.map(function (f) { return '<th>' + esc(f.label) + '</th>'; }).join('') +
       '</tr></thead><tbody>' +
       rows.map(function (r, i) {
         return '<tr class="kmrow" data-i="' + i + '">' +
+          (FLAGS.edit ? '<td class="kmop"><button type="button" class="btn gh km-edit" data-i="' +
+            i + '">编辑</button></td>' : '') +
           cols.map(function (f) { return '<td>' + cellHtml(m, f, r) + '</td>'; }).join('') +
         '</tr>';
       }).join('') + '</tbody></table></div>' +
-      '<div class="sm muted" style="margin-top:8px">点任意一行打开详情编辑。共 ' + rows.length + ' 行。</div>';
+      '<div class="sm muted" style="margin-top:8px">' +
+      (FLAGS.edit ? '点击每行左侧的「编辑」按钮进入编辑。' : '点击行查看详情。') + '共 ' + rows.length + ' 行。</div>';
     return head + body + more + '</div></div>';
   }
 
@@ -765,6 +769,12 @@
     };
     var led = document.getElementById('kmLedger');
     if (led) led.onclick = function (e) {
+      var edit = e.target.closest('.km-edit');
+      if (edit && FLAGS.edit) {
+        e.preventDefault();
+        openRow(Number(edit.dataset.i));
+        return;
+      }
       var tr = e.target.closest('tr.kmrow');
       if (tr) { openRow(Number(tr.dataset.i)); return; }
     };
@@ -872,6 +882,9 @@
       'border-radius:4px;background:#fff;color:var(--blue2);cursor:pointer}',
       '.kmnow:hover{background:var(--xlblue)}',
       '.kmf input[readonly]{background:#f4f8fc;color:var(--mut)}',
+      '#kmLedger .kmop{position:sticky;left:0;z-index:1;background:#fff;white-space:nowrap;width:64px}',
+      '#kmLedger th.kmop{z-index:2;background:var(--xlblue)}',
+      '#kmLedger .km-edit{padding:3px 10px}',
       /* 详情表单 */
       '.kmform{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:11px}',
       '.kmf{display:flex;flex-direction:column;gap:3px}',

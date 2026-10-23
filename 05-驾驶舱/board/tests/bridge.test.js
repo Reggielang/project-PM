@@ -6663,3 +6663,29 @@ test('新增项目代码可以填写新值，不受已有代码选项限制', ()
   assert.ok(ctx.s.pgData().includes('value="本行未保存名称"'));
   assert.ok(notices.some(m => m.includes('先保存')));
 }));
+
+
+test('项目负责人在网格使用勾选面板，增选一人保留原人并带主键版本', () => {
+  const ctx=projectGridEnv({projects:[{code:'P1',owner:'张三、名册外甲',name:'项目'}]});
+  ctx.s.optsFor = tok => tok==='OWNER' ? ['','张三','李四'] : null;
+  let html=openProjectGrid(ctx.s);
+  const part=html.slice(html.indexOf('data-gk="owner"'));
+  assert.ok(part.includes('class="msbtn"'), '负责人不能仍为单选下拉');
+  ctx.s.fire(/fire\('([^']+)'\)/.exec(part)[1]);
+  const picks=panelPicks(ctx.s.pgData());
+  assert.ok(picks['名册外甲'] && picks['李四']);
+  ctx.s.fire(picks['李四']);
+  saveNow(ctx.s);
+  assert.deepStrictEqual(ctx.env.calls.find(c=>c.url==='/api/edits').body.changes,
+    [{dataset:'projects',rowKey:'P1',version:1,patch:{owner:'张三、名册外甲、李四'}}]);
+});
+
+test('项目负责人编辑及新增表单均为多选，并保留名册外已选人', () => {
+  const ctx=projectGridEnv();
+  const html=ctx.s.fieldInput('ep_owner',{k:'owner',o:['OWNER']},'张三、名册外甲');
+  assert.ok(html.includes('type="hidden"'));
+  assert.ok(html.includes('type="checkbox"') && html.includes('名册外甲'));
+  fireButton(ctx.s,openProjectGrid(ctx.s),'+ 新增项目');
+  assert.ok(ctx.modals[0].html.includes('type="checkbox"'));
+  assert.ok(!ctx.modals[0].html.includes('<select id="gn_owner"'));
+});

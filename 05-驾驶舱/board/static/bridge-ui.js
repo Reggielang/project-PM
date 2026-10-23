@@ -790,7 +790,9 @@
 
     var perPerson = {};
     P.forEach(function (p) { (p.team || []).forEach(function (nm) { (perPerson[nm] = perPerson[nm] || { name: nm, projs: [], goals: 0, done: 0 }).projs.push(p.code); }); });
-    visGoals().forEach(function (g) { var r = perPerson[g.owner]; if (r) { r.goals++; if (done(g)) r.done++; } });
+    visGoals().forEach(function (g) { PMB.projectOwners(g.owner).forEach(function (name) {
+      var r = perPerson[name]; if (r) { r.goals++; if (done(g)) r.done++; }
+    }); });
     var people = Object.keys(perPerson).map(function (nm) {
       var r = perPerson[nm], pe = D.people.filter(function (x) { return x.name === nm; })[0] || {};
       r.n = r.projs.length; r.dept = pe.dept || ''; r.pos = pe.pos || ''; r.no = pe.no || '';
