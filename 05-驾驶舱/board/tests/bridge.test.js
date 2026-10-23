@@ -12,7 +12,7 @@ const assert = require('assert');
    data/board_html.py 的 BRIDGE_SCRIPTS 一致——有用例盯着这两处别漂。 */
 const BRIDGE_FILES = ['bridge-core.js', 'bridge-ai.js', 'bridge-import.js',
                       'bridge-projects.js', 'bridge-ui.js',
-                      'bridge-log.js', 'bridge-grid.js', 'bridge-it.js'];
+                      'bridge-log.js', 'bridge-grid.js', 'bridge-it-overview.js', 'bridge-it.js'];
 const BRIDGE = BRIDGE_FILES
   .map((name) => fs.readFileSync(path.join(__dirname, '..', 'static', name), 'utf8'))
   .join(String.fromCharCode(10));
@@ -265,7 +265,8 @@ for (const role of ['IT部', 'Admin']) test('IT工程：给' + role + '注册入
   s.__PMB__.init.initIT();
   assert.strictEqual(s.NAV[0].k, 'it');
   const mapping = s.IMPMAP['IT工程底单'].m;
-  assert.strictEqual(Object.keys(mapping).length, 16);
+  assert.strictEqual(Object.keys(mapping).length, 17);
+  assert.strictEqual(mapping['项目状态'], 'projectStatus');
   assert.strictEqual(mapping['整体进度(%)'], 'progressPct');
   assert.strictEqual(mapping['汇报月份'], 'reportYm');
   assert.strictEqual(mapping['记录标识'], 'id');
@@ -3824,10 +3825,12 @@ function itGridEnv(rows) {
   data.bootstrap.configuredRole = 'Admin';
   data.bootstrap.allowedPages = ['it', 'data'];
   data.allowedDatasets = ['it_projects'];
-  data.editableFields = { it_projects: ['sourceNo', 'projectName', 'priority', 'progressPct', 'remarks'] };
+  data.editableFields = { it_projects: ['sourceNo', 'projectName', 'priority', 'currentStage', 'projectStatus', 'progressPct', 'remarks'] };
   data.rowKeys = { it_projects: rows.map(r => r.id) };
   data.rowVersions = { it_projects: rows.map((r, i) => i + 7) };
   data.fieldRules = {
+    'it_projects.currentStage': {kind: 'enum', values: ['需求与方案', '开发与实施', '测试与验证', '上线试运行', '验收']},
+    'it_projects.projectStatus': {kind: 'enum', values: ['正常', '项目暂停', '项目终止']},
     'it_projects.progressPct': {kind: 'num', min: 0, max: 100},
     'it_projects.priority': {kind: 'enum', values: ['高', '中', '低']},
   };
@@ -3859,7 +3862,7 @@ test('IT工程：去掉可改列数，所有业务表头支持排序', () => {
   const html = openGrid(s, 'IT工程底单');
   assert.ok(html.includes('共 3 行'));
   assert.ok(!html.includes('可改 5 列'));
-  assert.strictEqual((html.match(/data-gsort=/g) || []).length, 15);
+  assert.strictEqual((html.match(/data-gsort=/g) || []).length, 16);
   const dept = withGrid(deptEnv(), {D: {depts: DEPT_ROWS()}});
   assert.ok(!openGrid(dept, '科室编制底单').includes('data-gsort='), '其他底单保持原样');
 });
@@ -6426,4 +6429,45 @@ test('网格多选面板：点内部可连续选择，责任部门也支持点�
   s.__fireWith('click', { target: { closest: () => null } });
   assert.ok(!s.pgData().includes('<div class="mpop">'), '责任部门点外部未收起');
   assert.strictEqual(env.calls.filter((c) => c.url === '/api/edits').length, 0);
+});
+
+
+test('IT总览：沿用it页面授权，子视图可恢复，旧状态仍进工程', () => {
+  const {s} = itGridEnv([{id:'IT1', projectName:'示例', currentStage:'系统测试', progressPct:50}]);
+  s.__elements.wrap = {innerHTML:''}; s.__elements.pgTitle = {textContent:''}; s.save=()=>{};
+  s.S.page='it'; s.S.f.itView='overview'; s.render();
+  assert.ok(s.__elements.wrap.innerHTML.includes('IT 进度 · 在建项目总览'));
+  assert.strictEqual(s.__elements.pgTitle.textContent,'IT项目总览');
+  s.S.f.itView='unknown'; s.render();
+  assert.ok(s.__elements.wrap.innerHTML.includes('it-engineering'));
+  assert.strictEqual(s.S.f.itView,'engineering');
+});
+test('IT阶段与状态：历史值带标准含义，缺失状态显示正常但不制造草稿', () => {
+  const {env,s}=itGridEnv([{id:'IT1',projectName:'项目',currentStage:'供应商进场，项目实施'}]);
+  const html=openGrid(s,'IT工程底单');
+  assert.ok(html.includes('开发与实施（历史值：供应商进场，项目实施）'));
+  assert.ok(html.includes('<option selected>正常</option>'));
+  s.document.activeElement=cell('it_projects','IT1','projectStatus','正常');
+  let blocked=false;
+  s.__fireWith('beforeunload',{preventDefault(){blocked=true;}});
+  assert.strictEqual(blocked,false,'只聚焦正常状态不能凭空产生修改');
+  assert.strictEqual(env.calls.filter(c=>c.url==='/api/edits').length,0);
+});
+test('未失焦的网格输入离开时也先确认，取消后草稿保留', () => {
+  const env=deptEnv(), s=withGrid(env,{D:{depts:DEPT_ROWS()}});
+  openGrid(s,'科室编制底单');
+  s.document.activeElement=cell('depts','d-一室','n','25');
+  let asked=false; s.confirm=()=>{asked=true;return false;};
+  s.__fireWith('click',{target:{closest:sel=>sel==='#nav .nv'?{}:null},stopPropagation(){},preventDefault(){}});
+  assert.ok(asked); assert.ok(s.pgData().includes('1 处改动未保存'));
+});
+
+test('历史阶段含首尾空白：只聚焦不会改原文或产生草稿', () => {
+  const original = ' 供应商进场，项目实施 ';
+  const {s} = itGridEnv([{id:'IT1', projectName:'项目', currentStage:original}]);
+  openGrid(s,'IT工程底单');
+  s.document.activeElement = cell('it_projects','IT1','currentStage',original);
+  let blocked = false;
+  s.__fireWith('beforeunload', {preventDefault(){blocked=true;}});
+  assert.strictEqual(blocked,false);
 });

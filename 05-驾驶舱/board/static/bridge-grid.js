@@ -350,7 +350,7 @@
            新值域项（比如风险等级三个值库里全是空的）永远选不到。
            多选的那几列（项目阶段、申报市场、项目来源）存的是顿号分隔的组合，
            下拉给不了任意组合，留文本框，靠校验拆开逐项挡。 */
-        if (!rule.multi) col.o = ['' ].concat(rule.values || []);
+        if (!rule.multi) col.o = dataset === 'it_projects' && k === 'projectStatus' ? (rule.values || []).slice() : [''].concat(rule.values || []);
       } else if (rule.kind === 'list') col.li = 1;
       else if (rule.kind === 'date') col.ty = 'date';
       else if (dataset === 'it_projects' && rule.kind === 'month') col.ty = 'month';
@@ -387,7 +387,9 @@
     // 现有值不在选项里也得留着，否则一打开网格就把它改没了。
     if (text && opts.indexOf(text) < 0) opts.push(text);
     return opts.map(function (o) {
-      return '<option' + (text === String(o) ? ' selected' : '') + '>' + esc(o) + '</option>';
+      var legacy = col.k === 'currentStage' && (col.rule.values || []).indexOf(o) < 0 && o;
+      var label = legacy ? (PMB.itOverview.stageOf(o) + '（历史值：' + o + '）') : o;
+      return '<option' + (legacy ? ' value="' + esc(o) + '"' : '') + (text === String(o) ? ' selected' : '') + '>' + esc(label) + '</option>';
     }).join('');
   }
 
@@ -401,6 +403,7 @@
     // 攒着的改动要画出来：重画（翻页、搜索、改完再回来）之后还得看得见自己改了什么。
     var v = (held && Object.prototype.hasOwnProperty.call(held.patch, col.k))
       ? held.patch[col.k] : row[col.k];
+    if (dataset === 'it_projects' && col.k === 'projectStatus') v = v || '正常';
 
     if (col.ro || !rk || !canWrite()) {
       return '<td class="gro" title="' + esc(col.ro ? '这一列不可改' : '这一行不可改') + '">' +
@@ -530,11 +533,13 @@
     if (!col || !row) return;
 
     var next = coerce(col, el.value);
+    if (dataset === 'it_projects' && field === 'currentStage' && el.value === row[field]) next = row[field];
     var id = qid(dataset, rowKey);
     var errId = cid(dataset, rowKey, field);
     var held = pending[id];
     var origin = (held && Object.prototype.hasOwnProperty.call(held.before, field))
       ? held.before[field] : row[field];
+    if (dataset === 'it_projects' && field === 'projectStatus') origin = origin || '正常';
 
     var same = window.logRaw
       ? window.logRaw(origin, col.li) === window.logRaw(next, col.li)
@@ -559,7 +564,7 @@
 
     held = pending[id] || (pending[id] = { dataset: dataset, rowKey: rowKey,
                                            patch: {}, before: {}, cols: {} });
-    if (!Object.prototype.hasOwnProperty.call(held.before, field)) held.before[field] = row[field];
+    if (!Object.prototype.hasOwnProperty.call(held.before, field)) held.before[field] = origin;
     held.patch[field] = next;
     held.cols[field] = col;
 
@@ -958,6 +963,7 @@
   /* ---------- 8. 增删与导出 ---------- */
 
   function guardDirty(what) {
+    commitFocused();
     if (!dirtyRows()) return true;
     return window.confirm('还有 ' + dirtyCells() + ' 处改动没保存，' + what + '会丢掉它们。继续？');
   }
@@ -1662,6 +1668,7 @@
       var target = e && e.target;
       var nav = target && target.closest ? target.closest('#nav .nv') : null;
       if (!nav) return;
+      commitFocused();
       if (dirtyRows() && !guardDirty('离开这一页')) {
         if (e.stopPropagation) e.stopPropagation();
         if (e.preventDefault) e.preventDefault();

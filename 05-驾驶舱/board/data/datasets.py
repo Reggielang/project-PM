@@ -28,7 +28,7 @@ META_ROW_KEY = "meta"
 EDITABLE_FIELDS: dict[str, frozenset[str]] = {
     "it_projects": frozenset({
         "sourceNo", "site", "requestDept", "projectName", "priority",
-        "completionCriteria", "dueText", "itOwner", "businessOwner", "currentStage",
+        "completionCriteria", "dueText", "itOwner", "businessOwner", "currentStage", "projectStatus",
         "progressPct", "currentDone", "nextPlan", "remarks", "reportYm",
     }),
     "projects": frozenset({
@@ -199,6 +199,8 @@ _DATE_PREC = ("月", "日")
 
 ENUM_RULES: dict[str, dict] = {
     "it_projects.priority": {"values": ("高", "中", "低")},
+    "it_projects.currentStage": {"values": ("需求与方案", "开发与实施", "测试与验证", "上线试运行", "验收")},
+    "it_projects.projectStatus": {"values": ("正常", "项目暂停", "项目终止")},
     "projects.big": {"values": _BIG},
     "achieve.big": {"values": _BIG},
     # 值域取自 meta.subtypes（编辑项目的子类下拉读它）：制剂四种 + 原料药两种。
@@ -395,12 +397,17 @@ def field_error(dataset: str, field: str, value) -> str:
     return ""
 
 
-def patch_errors(dataset: str, patch: dict | None) -> dict[str, str]:
+def patch_errors(dataset: str, patch: dict | None, *, previous: dict | None = None) -> dict[str, str]:
     """整个 patch 里所有不合格式的字段 → 理由。"""
     if not patch:
         return {}
     found = {}
     for field, value in patch.items():
+        # 仅允许同一项目保留未改变的历史阶段，不将自由文本开放给新增或改值。
+        if (dataset == "it_projects" and field == "currentStage" and previous is not None
+                and isinstance(value, str) and len(value) <= _TEXT_SHORT
+                and value == previous.get(field)):
+            continue
         reason = field_error(dataset, field, value)
         if reason:
             found[field] = reason

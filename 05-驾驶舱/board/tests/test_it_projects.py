@@ -126,3 +126,88 @@ def test_source_workbook_keeps_all_rows_and_normalizes_dates_and_percent():
     assert all(r["reportYm"] == "2026-09" for r in rows)
     assert "\n" in rows[0]["remarks"]
     assert warnings
+
+
+STAGES = ("需求与方案", "开发与实施", "测试与验证", "上线试运行", "验收")
+
+
+@pytest.mark.parametrize("stage", STAGES)
+@pytest.mark.parametrize("status", ["项目暂停", "项目终止"])
+def test_stage_and_project_status_are_independent(stage, status):
+    from data.datasets import patch_errors
+    assert patch_errors("it_projects", {"currentStage": stage, "projectStatus": status}) == {}
+
+
+@pytest.mark.parametrize("field,value", [("currentStage", "自由新阶段"),
+                                         ("currentStage", "项目暂停"),
+                                         ("projectStatus", "随意状态")])
+def test_it_lifecycle_rejects_unknown_values(field, value):
+    assert field_error("it_projects", field, value)
+
+
+def test_new_it_project_defaults_to_normal_status(it_api):
+    client, recorder, _ = it_api
+    response = client.post("/api/rows", json={"dataset": "it_projects", "payload": {
+        "site": "内江", "projectName": "新项目", "reportYm": "2026-10"}})
+    assert response.status_code == 200, response.text
+    assert recorder.rows[0][2]["projectStatus"] == "正常"
+
+
+def test_legacy_stage_compatibility_is_bound_to_the_same_previous_value():
+    from data.datasets import patch_errors
+    old = {"currentStage": "供应商进场，项目实施"}
+    assert patch_errors("it_projects", old, previous=old) == {}
+    assert "currentStage" in patch_errors("it_projects", old)
+    assert "currentStage" in patch_errors("it_projects", old, previous={"currentStage": "系统测试"})
+    assert "currentStage" in patch_errors("it_projects", {"currentStage": "新的自由文本"}, previous=old)
+
+
+def test_old_file_preserves_project_status_and_unchanged_stage(it_api):
+    import uuid
+    client, recorder, _ = it_api
+    identity = uuid.uuid4().hex
+    row = {"id": identity, "site": "内江", "projectName": "原项目", "reportYm": "2026-10",
+           "currentStage": "供应商进场，项目实施", "projectStatus": "项目暂停", "progressPct": 40}
+    recorder.existing = {"it_projects": [(identity, row)]}
+    incoming = {k: v for k, v in row.items() if k != "projectStatus"}
+    response = client.put("/api/datasets/it_projects", json={"rows": [incoming], "baseToken": "tok-it_projects"})
+    assert response.status_code == 200, response.text
+    assert recorder.datasets["it_projects"][0][1]["projectStatus"] == "项目暂停"
+    incoming["id"] = uuid.uuid4().hex
+    response = client.put("/api/datasets/it_projects", json={"rows": [incoming], "baseToken": "tok-it_projects"})
+    assert response.status_code == 422
+
+
+
+def test_it_readonly_and_revoked_grants_cannot_write_status(it_api):
+    client, recorder, directory = it_api
+    from dataclasses import replace
+    directory.grants["it-user"] = replace(grant(), permissions=frozenset({"查看本人项目"}))
+    change = {"dataset": "it_projects", "rowKey": "IT1", "version": 1, "patch": {"projectStatus": "项目暂停"}}
+    assert client.post("/api/edits", json={"changes": [change]}).status_code == 403
+    directory.grants["it-user"] = grant(pages=("issues", "data"))
+    assert client.post("/api/edits", json={"changes": [change]}).status_code == 403
+    assert recorder.edits is None
+
+
+def test_legacy_stage_edit_uses_the_current_same_row_snapshot(it_api, monkeypatch):
+    client, recorder, _ = it_api
+    monkeypatch.setattr(routes_state, "build_board_payload", lambda *a, **kw: {
+        "data": {"projects": [], "it_projects": [{"currentStage": "系统实施阶段"}]},
+        "rowKeys": {"it_projects": ["IT1"]}})
+    change = {"dataset": "it_projects", "rowKey": "IT1", "version": 1,
+              "patch": {"currentStage": "系统实施阶段", "remarks": "更新备注"}}
+    assert client.post("/api/edits", json={"changes": [change]}).status_code == 200
+    change["rowKey"] = "IT2"
+    assert client.post("/api/edits", json={"changes": [change]}).status_code in (403, 422)
+
+
+def test_old_legacy_stage_version_reports_conflict_before_enum_error(it_api, monkeypatch):
+    client, _, _ = it_api
+    monkeypatch.setattr(routes_state, "build_board_payload", lambda *a, **kw: {
+        "data": {"projects": [], "it_projects": [{"currentStage": "验收"}]},
+        "rowKeys": {"it_projects": ["IT1"]}, "rowVersions": {"it_projects": [2]}})
+    response = client.post("/api/edits", json={"changes": [{
+        "dataset": "it_projects", "rowKey": "IT1", "version": 1,
+        "patch": {"currentStage": "供应商进场，项目实施", "projectStatus": "项目暂停"}}]})
+    assert response.status_code == 409, response.text

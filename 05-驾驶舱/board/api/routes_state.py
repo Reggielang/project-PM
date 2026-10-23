@@ -152,12 +152,16 @@ def _writable(principal, grant) -> dict:
         raise HTTPException(status_code=503, detail="暂时无法确认你的可见范围，请稍后重试。") from exc
     return {
         "rowKeys": {name: set(keys) for name, keys in payload["rowKeys"].items()},
+        "itRows": dict(zip(payload["rowKeys"].get("it_projects", []),
+                           payload["data"].get("it_projects", []))),
+        "itVersions": dict(zip(payload["rowKeys"].get("it_projects", []),
+                               payload.get("rowVersions", {}).get("it_projects", []))),
         "codes": {str(row.get("code")) for row in payload["data"].get("projects", []) if row.get("code")},
     }
 
 
 def _check_fields(dataset: str, patch: dict | None, creating: bool = False,
-                  with_locked: bool = True) -> None:
+                  with_locked: bool = True, previous: dict | None = None) -> None:
     """只接受该底单的表单真的会写的字段。
 
     不设白名单就等于开放任意写：实测可以塞进不存在的字段名、把 totB 写成字符串、
@@ -188,7 +192,7 @@ def _check_fields(dataset: str, patch: dict | None, creating: bool = False,
         )
     # 字段名对了还要看值。白名单管不到值：实测能把本月投入写成 "abc"、
     # 完成进度写成 9999、实际完成日写成「随便填」，全部静默落库。
-    bad = patch_errors(dataset, patch)
+    bad = patch_errors(dataset, patch, previous=previous)
     if bad:
         detail = "；".join(f"{field} {reason}" for field, reason in sorted(bad.items()))
         raise HTTPException(status_code=422, detail=f"这些值填得不对：{detail}")
@@ -239,7 +243,11 @@ def save_edits(request: Request, body: RowEditBatch):
         if change.dataset == "it_projects" and change.version is None:
             raise HTTPException(status_code=422, detail="IT工程编辑需携带行版本，请刷新后重试。")
         _check_row_visible(change.dataset, change.row_key, scope)
-        _check_fields(change.dataset, change.patch, with_locked=grant.can_edit_priority)
+        if (change.dataset == "it_projects" and change.row_key in scope["itVersions"]
+                and change.version != scope["itVersions"][change.row_key]):
+            raise HTTPException(status_code=409, detail="这一行已被其他人修改，请刷新后重新填写。")
+        _check_fields(change.dataset, change.patch, with_locked=grant.can_edit_priority,
+                      previous=scope["itRows"].get(change.row_key) if change.dataset == "it_projects" else None)
         if (change.dataset == "issues" and grant.issue_categories is not None and
                 change.patch and "cat" in change.patch and
                 change.patch["cat"] not in grant.issue_categories):
@@ -313,6 +321,7 @@ def create_row(request: Request, body: NewRow):
     if body.dataset == "it_projects":
         _check_it_required(body.payload)
         body.payload["id"] = uuid.uuid4().hex
+        body.payload["projectStatus"] = body.payload.get("projectStatus") or "正常"
     if (body.dataset == "issues" and grant.issue_categories is not None and
             body.payload.get("cat") not in grant.issue_categories):
         raise HTTPException(status_code=403, detail="不能新增无权查看类别的问题。")
@@ -578,14 +587,18 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
                     "导进去会把看不到的那些删掉。整表导入需要全部项目及全部问题类别权限；"
                     "只改自己范围内的行，请在底单详情页里逐行改。"),
         )
+    stored_it = (dict(engine.fetch_dataset_rows_with_keys([name]).get(name, []))
+                 if name == "it_projects" else {})
+    if name == "it_projects" and engine.dataset_tokens([name])[name] != body.base_token:
+        # 先报告旧文件的冲突，避免被“历史阶段已标准化”的值校验遮住。
+        # replace_dataset 事务内仍会再次校验指纹，保证并发写入安全。
+        raise HTTPException(status_code=409, detail="底单已被其他人修改，请刷新后重新导入。")
     prepared: list[tuple[str, dict]] = []
     seen: dict[str, int] = {}
     for index, row in enumerate(body.rows):
         if name == "it_projects":
             row = dict(row)
             identifier = row.pop("id", None)
-            _check_fields(name, row, creating=True, with_locked=grant.can_edit_priority)
-            _check_it_required(row)
             if identifier:
                 if not isinstance(identifier, str) or len(identifier) != 32:
                     raise HTTPException(status_code=422, detail="记录标识无效，请使用标准导出格式。")
@@ -593,6 +606,11 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
                     identifier = uuid.UUID(hex=identifier).hex
                 except ValueError as exc:
                     raise HTTPException(status_code=422, detail="记录标识无效。") from exc
+            before = stored_it.get(identifier, {})
+            _check_fields(name, row, creating=True, with_locked=grant.can_edit_priority, previous=before)
+            _check_it_required(row)
+            if "projectStatus" not in row:
+                row["projectStatus"] = before.get("projectStatus") or "正常"
             row["id"] = identifier or uuid.uuid4().hex
         if name == "projects":
             # 底单里没有「团队」这一列，不在这里补，teamN 会一直停在上一轮的值。

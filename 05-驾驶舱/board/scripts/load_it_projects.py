@@ -53,7 +53,7 @@ def parse_workbook(path: Path) -> tuple[list[dict], list[str]]:
             if identity in identities:
                 raise ValueError(f"第{cells[0].row}行的基地和项目名称重复。")
             identities.add(identity)
-            bad = patch_errors("it_projects", row)
+            bad = patch_errors("it_projects", row, previous=row)  # 专项源表保留历史阶段原文。
             if bad or not row["site"].strip():
                 raise ValueError(f"第{cells[0].row}行校验失败：{bad or '缺所属基地'}")
             row["id"] = uuid.uuid5(uuid.NAMESPACE_URL, "pm-it-project:" + identity).hex

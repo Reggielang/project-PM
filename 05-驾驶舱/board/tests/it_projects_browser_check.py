@@ -30,6 +30,15 @@ def main():
         raise RuntimeError("必须指定隔离MySQL")
     engine.get_conn = connect
     seed()
+    # Admin 同时装载关键指标和系统日志，覆盖它们重建导航后的 IT 分组。
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE board_role_policies SET allowed_pages=%s WHERE role='Admin'",
+                        (json.dumps(['overview', 'km', 'it', 'data', 'log']),))
+        conn.commit()
+    finally:
+        conn.close()
     rows, _ = parse_workbook(DEFAULT_SOURCE)
     engine.initialize_it_projects(rows)
     engine.create_dataset_row("issues", "EXPORT-ISSUE", {"code": "", "cat": "IT",
@@ -58,7 +67,18 @@ def main():
             response = page.goto(BASE, wait_until="networkidle")
             assert response.status == 200, (role, response.status, page.content()[:500])
             contexts.append(context)
+            if role in ('IT部', 'Admin'):
+                expect(page.locator('#itNavGroup')).to_have_count(1)
+                parent = page.get_by_role('button', name='IT项目', exact=True)
+                if parent.get_attribute('aria-expanded') == 'false':
+                    parent.click()
             return context, page
+
+        def open_engineering(page):
+            parent = page.get_by_role('button', name='IT项目', exact=True)
+            if parent.get_attribute('aria-expanded') == 'false':
+                parent.click()
+            page.get_by_role('button', name='IT工程', exact=True).click()
 
         def check_saved_log(response, row_key, changed_value):
             assert response.status == 200, response.text()
@@ -109,7 +129,7 @@ def main():
                     ...Array.from(table.tBodies[0].rows[0].cells).slice(0, 2)];
                 return cells.map(node => node.getBoundingClientRect().x);
             }""")
-            assert all(abs(a-b) < 1 for a,b in zip(after, metrics['headX'] + metrics['bodyX'])), after
+            assert all(abs(a-b) < 1 for a,b in zip(after, metrics['headX'] + metrics['bodyX'])), (metrics, after)
             field = page.locator('[data-gk="completionCriteria"]').first
             original, height = field.input_value(), field.bounding_box()['height']
             field.focus()
@@ -120,9 +140,92 @@ def main():
             wrap.evaluate('(node) => { node.scrollLeft = 0; node.scrollTop = 0; }')
             return metrics
 
+        def check_overview(page, context):
+            page.get_by_role('button', name='IT项目总览', exact=True).click()
+            expect(page.locator('#pgTitle')).to_have_text('IT项目总览')
+            expect(page.locator('#itNavGroup .nv.on')).to_have_count(1)
+            records = context.request.get(BASE + '/api/datasets').json()['it_projects']
+            progress = [r['progressPct'] for r in records if isinstance(r.get('progressPct'), (int, float))]
+            expected = {'total': str(len(records)), 'completed': str(sum(v == 100 for v in progress)),
+                        'averageProgress': f'{sum(progress)/len(progress):.1f}%'}
+            for key, value in expected.items():
+                expect(page.locator('[data-it-metric="' + key + '"]')).to_have_text(value)
+            expect(page.locator('.ito-baseline')).to_contain_text('2026-10-22')
+            expect(page.locator('.ito-project')).to_have_count(len(records))
+            for width in (1600, 1280, 768, 390):
+                page.set_viewport_size({'width': width, 'height': 1000})
+                metrics = page.locator('.it-overview').evaluate("""node => {
+                    const box = node.getBoundingClientRect();
+                    return {left: box.left, right: box.right, width: innerWidth,
+                        scroll: document.documentElement.scrollWidth};
+                }""")
+                assert metrics['left'] >= -1 and metrics['right'] <= width + 1, metrics
+                assert metrics['scroll'] <= width + 1, metrics
+                page.screenshot(path=str(OUT / f'it-overview-{width}.png'), full_page=False)
+            page.set_viewport_size({'width': 1600, 'height': 1000})
+            page.reload(wait_until='networkidle')
+            expect(page.locator('#pgTitle')).to_have_text('IT项目总览')
+            open_engineering(page)
+            print('IT总览验收：六卡与独立计算一致，1600/1280/768/390布局无横向溢出，子视图刷新恢复')
+
+        def check_status_and_stage(page, context):
+            before = context.request.get(BASE + '/api/datasets').json()['it_projects'][0]
+            status = page.locator('[data-gk="projectStatus"][data-grk="' + rows[0]['id'] + '"]')
+            assert status.input_value() == '正常'
+            status.select_option('项目暂停')
+            with page.expect_response(lambda r: r.url.endswith('/api/edits') and r.request.method == 'POST') as saved, page.expect_response(
+                    lambda r: r.url.endswith('/api/log') and r.request.method == 'POST') as logged:
+                page.locator('#gsave button').filter(has_text='保存').click()
+            assert saved.value.status == 200
+            assert '项目状态 正常 → 项目暂停' in logged.value.request.post_data_json['entries'][0]['det']
+            after = context.request.get(BASE + '/api/datasets').json()['it_projects'][0]
+            assert after == {**before, 'projectStatus': '项目暂停'}
+            stage = page.locator('[data-gk="currentStage"][data-grk="' + rows[1]['id'] + '"]')
+            stage.select_option('测试与验证')
+            with page.expect_response(lambda r: r.url.endswith('/api/edits') and r.request.method == 'POST') as saved:
+                page.locator('#gsave button').filter(has_text='保存').click()
+            assert saved.value.status == 200
+            page.locator('#nav .nv[data-k="data"]').click()
+            page.get_by_text('IT工程底单', exact=True).click()
+            assert page.locator('[data-gk="projectStatus"][data-grk="' + rows[0]['id'] + '"]').input_value() == '项目暂停'
+            assert page.locator('[data-gk="currentStage"][data-grk="' + rows[1]['id'] + '"]').input_value() == '测试与验证'
+            open_engineering(page)
+            print('IT状态验收：暂停只改状态，阶段下拉保存，工程/数据中心双入口一致')
+
+        def check_menu_drafts(page):
+            writes = []
+            page.on('request', lambda r: writes.append(r.url)
+                    if r.url.endswith('/api/edits') and r.method == 'POST' else None)
+            for entry in ('engineering', 'data'):
+                if entry == 'data':
+                    page.locator('#nav .nv[data-k="data"]').click()
+                    page.get_by_text('IT工程底单', exact=True).click()
+                else:
+                    open_engineering(page)
+                original = page.locator('[data-gk="remarks"]').first.input_value()
+                page.locator('[data-gk="remarks"]').first.fill('尚未保存的菜单验收')
+                parent = page.get_by_role('button', name='IT项目', exact=True)
+                parent.click()
+                assert page.locator('[data-gk="remarks"]').first.input_value() == '尚未保存的菜单验收'
+                parent.click()
+                page.once('dialog', lambda dialog: dialog.dismiss())
+                page.get_by_role('button', name='IT项目总览', exact=True).click()
+                assert page.locator('[data-gk="remarks"]').first.input_value() == '尚未保存的菜单验收'
+                assert page.evaluate('S.page') == ('it' if entry == 'engineering' else 'data')
+                page.once('dialog', lambda dialog: dialog.accept())
+                page.get_by_role('button', name='IT项目总览', exact=True).click()
+                expect(page.locator('#pgTitle')).to_have_text('IT项目总览')
+                open_engineering(page)
+                assert page.locator('[data-gk="remarks"]').first.input_value() == original
+            assert writes == [], writes
+            print('IT菜单验收：父项折叠保留草稿；工程/数据中心取消离开保留，确认离开不自动保存')
+
         try:
             context, page = account("IT部")
-            page.locator('#nav .nv[data-k="it"]').click()
+            check_overview(page, context)
+            check_status_and_stage(page, context)
+            check_menu_drafts(page)
+            open_engineering(page)
             expect(page.locator('#gridBody tbody tr')).to_have_count(23)
             layout = compact_layout(page)
             page.set_viewport_size({'width': 1280, 'height': 900})
@@ -130,7 +233,7 @@ def main():
             page.set_viewport_size({'width': 1600, 'height': 1000})
             print('IT紧凑布局：' + json.dumps(layout, ensure_ascii=False))
             expect(page.locator('#gcount')).not_to_contain_text('可改')
-            expect(page.locator('#gridBody [data-gsort]')).to_have_count(15)
+            expect(page.locator('#gridBody [data-gsort]')).to_have_count(16)
             page.locator('[data-gsort="progressPct"]').click()
             values = [float(value) for value in page.locator('[data-gk="progressPct"]').evaluate_all(
                 '(nodes) => nodes.map(node => node.value)') if value]
@@ -209,7 +312,7 @@ def main():
             assert len(log_uploads) == uploads_before_failure
             page.unroute('**/api/edits')
             page.reload(wait_until='networkidle')
-            page.locator('#nav .nv[data-k="it"]').click()
+            open_engineering(page)
             # 导出真正xlsx，ID、百分比、换行完整；直接将标准CSV经真实前端回导。
             with page.expect_download() as download, page.expect_response(
                     lambda r: r.url.endswith('/api/files') and r.request.method == 'POST') as archived:
@@ -225,6 +328,7 @@ def main():
             values = list(wb.active.values)
             assert len(values) == 25 and '记录标识' in values[0]
             assert str(values[1][values[0].index('整体进度(%)')]) == '80'
+            assert values[1][values[0].index('项目状态')] == '项目暂停'
             wb.close()
             page.get_by_role('button', name='⬆ 导入 CSV', exact=True).click()
             csv = page.evaluate("csvForType('IT工程底单')")
@@ -239,12 +343,15 @@ def main():
             assert len(current) == 24 and current[0]['progressPct'] == 80
             assert current[0]['remarks'] == '浏览器验收\n<script>window.IT_XSS=1</script>'
             # 软删仅本行，二次确认。
-            page.locator('#nav .nv[data-k="it"]').click()
+            open_engineering(page)
             page.get_by_role('button', name='删除', exact=True).last.click()
             page.locator('#gDelGo').click()
             expect(page.locator('#gridBody tbody tr')).to_have_count(23)
             admin, admin_page = account('Admin')
-            admin_page.locator('#nav .nv[data-k="it"]').click()
+            admin_page.locator('#nav .nv[data-k="km"]').click()
+            expect(admin_page.locator('#pgTitle')).to_have_text('关键指标')
+            expect(admin_page.locator('#itNavGroup')).to_have_count(1)
+            open_engineering(admin_page)
             expect(admin_page.locator('#gridBody tbody tr')).to_have_count(23)
             admin_page.locator('[data-gk="remarks"]').first.fill('Admin浏览器维护验证')
             admin_page.locator('[data-gk="remarks"]').first.blur()
@@ -278,7 +385,8 @@ def main():
             check_log_page(admin_page, 'Admin')
             for role in ('PMO', '项目负责人'):
                 other, denied = account(role)
-                assert denied.locator('#nav .nv[data-k="it"]').count() == 0
+                assert denied.locator('#itNavGroup').count() == 0
+                assert denied.locator('#nav .nv[data-it-view="engineering"]').count() == 0
                 assert not denied.evaluate('window.__DATA__.it_projects.length')
                 assert other.request.get(BASE + '/api/it-projects/' + rows[0]['id'] + '/history').status == 403
                 assert not denied.evaluate('window.__BRIDGE__.rowKeys.it_projects || []')

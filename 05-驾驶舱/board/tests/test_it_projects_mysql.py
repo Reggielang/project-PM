@@ -327,3 +327,61 @@ def test_it_log_details_persist_without_changing_old_logs_or_log_access(it_db, w
         assert engine.fetch_action_log("", everyone=True) == after
     finally:
         conn.close()
+
+
+
+def test_lifecycle_status_history_old_file_and_atomic_failure(it_db):
+    engine.initialize_it_projects(it_db)
+    first, second = client(), client(suffix="2")
+    key = it_db[0]["id"]
+    original = dict(it_db[0])
+    change = {"dataset": "it_projects", "rowKey": key, "version": 1, "patch": {"projectStatus": "项目暂停"}}
+    assert first.post("/api/edits", json={"changes": [change]}).status_code == 200
+    assert second.post("/api/edits", json={"changes": [change]}).status_code == 409
+    current = dict(engine.fetch_dataset_rows_with_keys(("it_projects",))["it_projects"])[key]
+    assert current == {**original, "projectStatus": "项目暂停"}
+    history = first.get(f"/api/it-projects/{key}/history").json()["items"][0]
+    assert history["after"]["projectStatus"] == "项目暂停"
+    assert history["before"]["currentStage"] == history["after"]["currentStage"]
+    rows = first.get("/api/datasets").json()["it_projects"]
+    old_file = [{k: v for k, v in row.items() if k != "projectStatus"} for row in rows]
+    token = engine.dataset_tokens(("it_projects",))["it_projects"]
+    imported = first.put("/api/datasets/it_projects", json={"rows": old_file, "baseToken": token})
+    assert imported.status_code == 200, imported.text
+    after = dict(engine.fetch_dataset_rows_with_keys(("it_projects",))["it_projects"])[key]
+    assert after["projectStatus"] == "项目暂停" and after["currentStage"] == original["currentStage"]
+    assert first.put("/api/datasets/it_projects", json={"rows": old_file, "baseToken": token}).status_code == 409
+    versions = dict((k, v) for k, row, v in engine.fetch_dataset_rows_with_versions(("it_projects",))["it_projects"])
+    with pytest.raises(ValueError):
+        engine.apply_row_edits([
+            {"dataset": "it_projects", "rowKey": key, "version": versions[key], "patch": {"projectStatus": "项目终止"}},
+            {"dataset": "it_projects", "rowKey": "missing", "version": 1, "patch": {"projectStatus": "项目终止"}},
+        ], "IT部1")
+    assert dict(engine.fetch_dataset_rows_with_keys(("it_projects",))["it_projects"])[key] == after
+    old_token = engine.dataset_tokens(("it_projects",))["it_projects"]
+    stage_change = {"dataset": "it_projects", "rowKey": key, "version": versions[key],
+                    "patch": {"currentStage": "验收"}}
+    assert first.post("/api/edits", json={"changes": [stage_change]}).status_code == 200
+    stale = {**stage_change, "patch": {"currentStage": original["currentStage"]}}
+    assert second.post("/api/edits", json={"changes": [stale]}).status_code == 409
+    assert first.put("/api/datasets/it_projects",
+                     json={"rows": old_file, "baseToken": old_token}).status_code == 409
+
+
+def test_it_subview_state_never_grants_access_and_revoke_is_immediate(it_db):
+    engine.initialize_it_projects(it_db)
+    for role in ("PMO", "项目负责人"):
+        engine.save_user_state(role + "1", {"page": "it", "f": {"itView": "overview"}})
+        other = client(role)
+        assert not other.get("/api/datasets").json().get("it_projects")
+        assert it_db[0]["id"] not in other.get("/").text
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE board_role_policies SET allowed_pages=%s WHERE role='IT部'", (json.dumps(["issues", "data"]),))
+        conn.commit()
+    finally:
+        conn.close()
+    engine.save_user_state("IT部1", {"page": "it", "f": {"itView": "overview"}})
+    assert not client().get("/api/datasets").json().get("it_projects")
+    assert it_db[0]["id"] not in client().get("/").text

@@ -26,6 +26,7 @@ BRIDGE_SCRIPTS = (
     "bridge-ui.js",
     "bridge-log.js",
     "bridge-grid.js",
+    "bridge-it-overview.js",
     "bridge-it.js",
 )
 DATA_MARKER = "window.__DATA__="
