@@ -8,7 +8,7 @@
   var mapping = {
     '序号': 'sourceNo', '所属基地': 'site', '需求部门': 'requestDept', '在建项目': 'projectName',
     '综合优先级': 'priority', '完成标准': 'completionCriteria', '完成时间': 'dueText',
-    'IT负责人': 'itOwner', '业务部门负责人': 'businessOwner', '当前阶段': 'currentStage',
+    'IT负责人': 'itOwner', '业务部门负责人': 'businessOwner', '当前阶段': 'currentStage', '项目状态': 'projectStatus',
     '整体进度(%)': 'progressPct', '当月完成': 'currentDone', '次月计划': 'nextPlan',
     '备注': 'remarks', '汇报月份': 'reportYm', '记录标识': 'id'
   };
@@ -25,7 +25,7 @@
     return '<table class="it-history">' + Object.keys(mapping).filter(function (label) {
       return mapping[label] !== 'id';
     }).map(function (label) {
-      return '<tr><th>' + esc(label) + '</th><td>' + esc(row[mapping[label]]) + '</td></tr>';
+      return '<tr><th>' + esc(label) + '</th><td>' + esc(mapping[label] === 'projectStatus' ? (row.projectStatus || '正常') : row[mapping[label]]) + '</td></tr>';
     }).join('') + '</table>';
   }
 
@@ -54,10 +54,54 @@
     });
   };
 
+  var expanded = null;
+  function itView() {
+    window.S.f = window.S.f || {};
+    var view = window.S.f.itView === 'overview' ? 'overview' : 'engineering';
+    window.S.f.itView = view;
+    return view;
+  }
+  function decorateNav() {
+    var nav = document.getElementById('nav');
+    if (!nav) return;
+    var group = document.getElementById('itNavGroup');
+    if (!group) {
+      var item = document.querySelector('#nav > .nv[data-k="it"]');
+      if (!item) return;
+      group = document.createElement('div');
+      group.id = 'itNavGroup';
+      group.innerHTML = '<button type="button" class="it-nav-parent" aria-label="IT项目" aria-controls="itNavChildren"><i>▦</i>IT项目<span class="it-nav-arrow"></span></button>' +
+        '<div id="itNavChildren" class="it-nav-children"><button type="button" class="nv" data-k="it" data-it-view="overview">IT项目总览</button>' +
+        '<button type="button" class="nv" data-k="it" data-it-view="engineering">IT工程</button></div>';
+      item.parentNode.replaceChild(group, item);
+      group.querySelector('.it-nav-parent').onclick = function () { expanded = !expanded; decorateNav(); };
+      Array.prototype.forEach.call(group.querySelectorAll('[data-it-view]'), function (button) {
+        button.onclick = function () {
+          // 网格的捕获阶段已处理离页确认，取消时不会执行此处。
+          window.S.f = window.S.f || {};
+          window.S.f.itView = button.dataset.itView;
+          window.S.page = 'it';
+          window.render();
+          window.scrollTo(0, 0);
+        };
+      });
+    }
+    if (expanded === null) expanded = window.S.page === 'it';
+    var parent = group.querySelector('.it-nav-parent');
+    parent.setAttribute('aria-expanded', String(expanded));
+    group.querySelector('.it-nav-arrow').textContent = expanded ? '▼' : '▶';
+    group.querySelector('.it-nav-children').hidden = !expanded;
+    Array.prototype.forEach.call(group.querySelectorAll('[data-it-view]'), function (button) {
+      var active = window.S.page === 'it' && button.dataset.itView === itView();
+      button.classList.toggle('on', active);
+      button.setAttribute('aria-current', active ? 'page' : 'false');
+    });
+  }
+
   function initIT() {
     if (enabled) window.IMPMAP['IT工程底单'] = { key: 'it_projects', m: mapping };
     var style = document.createElement('style');
-    style.textContent = '#gridBox.it-grid .gtbl{table-layout:fixed;width:2372px}' +
+    style.textContent = '#gridBox.it-grid .gtbl{table-layout:fixed;width:2492px}' +
       '#gridBox.it-grid .gtbl th,#gridBox.it-grid .gtbl td{box-sizing:border-box}' +
       '#gridBox.it-grid .gtbl th:nth-child(1),#gridBox.it-grid .gtbl td:nth-child(1)' +
         '{width:36px;min-width:36px;max-width:36px}' +
@@ -67,14 +111,15 @@
       '#gridBox.it-grid .gtbl th:nth-child(4){width:104px}' +
       '#gridBox.it-grid .gtbl th:nth-child(5){width:192px}' +
       '#gridBox.it-grid .gtbl th:nth-child(6){width:96px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(7),#gridBox.it-grid .gtbl th:nth-child(13),' +
-        '#gridBox.it-grid .gtbl th:nth-child(14),#gridBox.it-grid .gtbl th:nth-child(15){width:240px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(7),#gridBox.it-grid .gtbl th:nth-child(14),' +
+        '#gridBox.it-grid .gtbl th:nth-child(15),#gridBox.it-grid .gtbl th:nth-child(16){width:240px}' +
       '#gridBox.it-grid .gtbl th:nth-child(8){width:116px}' +
       '#gridBox.it-grid .gtbl th:nth-child(9){width:100px}' +
       '#gridBox.it-grid .gtbl th:nth-child(10){width:120px}' +
       '#gridBox.it-grid .gtbl th:nth-child(11){width:140px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(12),#gridBox.it-grid .gtbl th:nth-child(16){width:112px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(17){width:140px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(12){width:120px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(13),#gridBox.it-grid .gtbl th:nth-child(17){width:112px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(18){width:140px}' +
       '#gridBox.it-grid .gtbl td.ged input,#gridBox.it-grid .gtbl td.ged select,' +
         '#gridBox.it-grid .gtbl td.ged textarea{min-width:0}' +
       '#gridBox.it-grid .gtbl td.ged textarea{height:38px;overflow:auto}' +
@@ -97,6 +142,7 @@
       };
     }
     if (!enabled) return;
+    PMB.itOverview.installStyles();
     var nativeTemplate = window.csvTemplate;
     window.csvTemplate = function (type, mode) {
       if (type !== 'IT工程底单') return nativeTemplate.apply(this, arguments);
@@ -111,16 +157,25 @@
     window.NAV.splice(at < 0 ? window.NAV.length : at, 0, { k: 'it', t: 'IT工程', i: '▦' });
     var nativeRender = window.render;
     window.render = function () {
-      if (!window.S || window.S.page !== 'it') return nativeRender.apply(this, arguments);
-      document.getElementById('pgTitle').textContent = 'IT工程';
+      if (!window.S || window.S.page !== 'it') {
+        var result = nativeRender.apply(this, arguments);
+        decorateNav();
+        return result;
+      }
+      var view = itView();
+      document.getElementById('pgTitle').textContent = view === 'overview' ? 'IT项目总览' : 'IT工程';
       Array.prototype.forEach.call(document.querySelectorAll('#nav .nv'), function (node) {
         node.classList.toggle('on', node.dataset.k === 'it');
       });
-      document.getElementById('wrap').innerHTML = '<div class="it-engineering">' +
+      document.getElementById('wrap').innerHTML = view === 'overview'
+        ? PMB.itOverview.html(PMB.itOverview.calculate(window.D.it_projects || [], PMB.exportDate()))
+        : '<div class="it-engineering">' +
         '<p class="hint">按每行的汇报月份维护当月完成与次月计划；跨月前的内容可从“修改历史”查看。</p>' +
         PMB.grid.html('it_projects') + '</div>';
       window.save();
+      decorateNav();
     };
+    setTimeout(decorateNav, 0); // 等日志、KM与权限导航安装完成，再装饰分组。
   }
   PMB.init.initIT = initIT;
 })(window.__PMB__);
