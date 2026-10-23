@@ -48,6 +48,42 @@ def test_merged_project_code_takes_both_cost_codes():
     assert out["updates"]["CR287/CA288"]["totS"] == 161.14
 
 
+
+def test_independent_mt002_subproject_takes_its_own_cost_before_merged_project():
+    projects = [{"code": "MT002-2/3", "pre": 0}, {"code": "MT002-3", "pre": 0}]
+    monthly = [
+        {"code": "MT002-2", "ym": "2026-09", "amt": 9.61},
+        {"code": "MT002-3", "ym": "2026-09", "amt": 63.45},
+    ]
+    for ordered_projects in (projects, list(reversed(projects))):
+        out = spend.recompute(ordered_projects, monthly)
+        assert out["updates"]["MT002-2/3"]["yrS"] == 9.61
+        assert out["updates"]["MT002-2/3"]["totS"] == 9.61
+        assert out["updates"]["MT002-3"]["yrS"] == 63.45
+        assert out["updates"]["MT002-3"]["totS"] == 63.45
+        project_sum = round(sum(row["yrS"] for row in out["updates"].values()), 2)
+        assert project_sum == out["meta"]["spendProj"] == out["meta"]["spendAll"] == 73.06
+        assert out["meta"]["nonProj"] == 0
+        assert out["report"]["orphans"] == []
+
+
+def test_independent_ca288_project_takes_its_own_cost_before_merged_project():
+    projects = [{"code": "CR287/CA288", "pre": 0}, {"code": "CA288", "pre": 0}]
+    monthly = [
+        {"code": "CR287", "ym": "2026-09", "amt": 40.48},
+        {"code": "CA288", "ym": "2026-09", "amt": 70.47},
+    ]
+    for ordered_projects in (projects, list(reversed(projects))):
+        out = spend.recompute(ordered_projects, monthly)
+        assert out["updates"]["CR287/CA288"]["yrS"] == 40.48
+        assert out["updates"]["CR287/CA288"]["totS"] == 40.48
+        assert out["updates"]["CA288"]["yrS"] == 70.47
+        assert out["updates"]["CA288"]["totS"] == 70.47
+        project_sum = round(sum(row["yrS"] for row in out["updates"].values()), 2)
+        assert project_sum == out["meta"]["spendProj"] == out["meta"]["spendAll"] == 110.95
+        assert out["meta"]["nonProj"] == 0
+        assert out["report"]["orphans"] == []
+
 def test_missing_opening_balance_counts_as_zero():
     out = spend.recompute([{"code": "A"}], [{"code": "A", "ym": "2026-08", "amt": 5}])
     assert out["updates"]["A"]["totS"] == 5

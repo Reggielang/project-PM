@@ -27,6 +27,7 @@ from auth.permissions import PERM_EDIT_EXPORT
 from data import projects as project_rules
 from data.visibility import project_predicate
 from db import engine
+from errors import FinanceInputError
 
 
 router = APIRouter()
@@ -114,6 +115,8 @@ def create_project(request: Request, body: NewProject):
             status_code=409,
             detail="项目代码 %s 已存在，换一个代码，或到项目总览里编辑那个项目。" % row["code"],
         ) from exc
+    except FinanceInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         LOGGER.error("board_project_create_failed error_type=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="新建项目失败，请稍后重试。") from exc
@@ -168,6 +171,8 @@ def delete_project(request: Request, code: str = Query(default="")):
     try:
         outcome = engine.delete_project_cascade(
             code, codes, actor=principal.user_id, actor_name=grant.display_name)
+    except FinanceInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:

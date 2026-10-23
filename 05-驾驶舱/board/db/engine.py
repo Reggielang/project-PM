@@ -8,14 +8,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable
 
 import pymysql
 from pymysql.cursors import DictCursor
 
 from config import MYSQL, mysql_configured
-from data import km
+from data import km, spend
+from errors import FinanceInputError
 from data import projects as projects_data
 from db import km_schema
 
@@ -348,6 +349,96 @@ def _lock_it_projects(cur):
         raise RuntimeError("IT工程正在写入，请稍后重试。")
 
 
+
+# ---------- 财务写入：同一连接加锁、校验并重算 ----------
+
+def _lock_finance(cur) -> None:
+    cur.execute("SELECT GET_LOCK(%s, 10) AS acquired", ("pmboard_finance",))
+    if (cur.fetchone() or {}).get("acquired") != 1:
+        raise FinanceInputError("财务数据正在更新，请稍后重试。")
+
+
+def _decode(value):
+    return json.loads(value) if isinstance(value, (str, bytes, bytearray)) else value
+
+
+def _finance_data(cur) -> dict:
+    cur.execute(
+        "SELECT `dataset`, `row_key`, `payload` FROM `board_dataset_rows` "
+        "WHERE `dataset` IN ('projects','monthly','meta') AND `deleted_at` IS NULL "
+        "ORDER BY `dataset`, `row_key` FOR UPDATE")
+    data = {name: {} for name in ("projects", "monthly", "meta")}
+    for row in cur.fetchall():
+        data[row["dataset"]][row["row_key"]] = _decode(row["payload"])
+    cur.execute("SELECT `dataset`, `row_key`, `patch` FROM `board_row_edits` "
+                "WHERE `dataset` IN ('projects','monthly','meta') FOR UPDATE")
+    for row in cur.fetchall():
+        current = data[row["dataset"]].get(row["row_key"])
+        if current is not None:
+            current.update(_decode(row["patch"]) or {})
+    return data
+
+
+def _check_finance_rows(cur, dataset: str, rows, *, replacing: bool = False) -> None:
+    state = _finance_data(cur)
+    baseline = state["meta"].get("meta", {}).get("financeBaseline")
+    if dataset == "monthly":
+        spend.check_monthly([row for _key, row in rows], baseline)
+    elif dataset == "projects":
+        protected = spend.sources(list(state["projects"].values()), list(state["monthly"].values()), baseline)
+        for key, row in rows:
+            before = state["projects"].get(key)
+            if before is None or key not in protected:
+                continue
+            for field in spend.SPEND_FIELDS:
+                if (replacing or field in row) and row.get(field) != before.get(field):
+                    if row.get(field) in (None, "") and before.get(field) in (None, ""):
+                        continue
+                    raise FinanceInputError("项目%s的支出由已确认财务数据及月度投入计算，不能手填%s。" %
+                                            (key, field))
+
+
+def _write_finance_payload(cur, dataset: str, key: str, after: dict, actor: str) -> int:
+    cur.execute("SELECT `payload` FROM `board_dataset_rows` "
+                "WHERE `dataset`=%s AND `row_key`=%s AND `deleted_at` IS NULL FOR UPDATE",
+                (dataset, key))
+    row = cur.fetchone()
+    if not row or _decode(row["payload"]) == after:
+        return 0
+    cur.execute("UPDATE `board_dataset_rows` SET `payload`=%s, `updated_by`=%s, "
+                "`version`=`version`+1 WHERE `dataset`=%s AND `row_key`=%s",
+                (json.dumps(after, ensure_ascii=False), actor, dataset, key))
+    cur.execute("DELETE FROM `board_row_edits` WHERE `dataset`=%s AND `row_key`=%s", (dataset, key))
+    return 1
+
+
+def _refresh_finance_cur(cur, actor: str) -> dict:
+    state = _finance_data(cur)
+    meta = state["meta"].get("meta", {})
+    outcome = spend.recompute(list(state["projects"].values()), list(state["monthly"].values()),
+                              baseline=meta.get("financeBaseline"))
+    written = 0
+    for key, patch in outcome["updates"].items():
+        written += _write_finance_payload(cur, "projects", key, {**state["projects"][key], **patch}, actor)
+    _write_finance_payload(cur, "meta", "meta", {**meta, **outcome["meta"]}, actor)
+    return {"year": outcome["year"], "projects": written, "meta": outcome["meta"], **outcome["report"]}
+
+
+def refresh_finance(actor: str) -> dict:
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            _lock_finance(cur)
+            result = _refresh_finance_cur(cur, actor)
+        conn.commit()
+        return result
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def soft_delete_row(dataset: str, row_key: str, actor: str, actor_name: str = "",
                     version: int | None = None) -> None:
     """标记删除一行，不真删。
@@ -358,6 +449,8 @@ def soft_delete_row(dataset: str, row_key: str, actor: str, actor_name: str = ""
     conn = get_conn()
     try:
         with conn.cursor() as cur:
+            if dataset in ("projects", "monthly"):
+                _lock_finance(cur)
             if dataset == "it_projects":
                 _lock_it_projects(cur)
             cur.execute(
@@ -384,6 +477,8 @@ def soft_delete_row(dataset: str, row_key: str, actor: str, actor_name: str = ""
                 "VALUES (%s, %s, %s, NULL, %s, %s)",
                 (dataset, row_key, json.dumps(before, ensure_ascii=False), actor, actor_name),
             )
+            if dataset in ("projects", "monthly"):
+                _refresh_finance_cur(cur, actor)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -456,6 +551,7 @@ def replace_dataset(
     不传 ``expect_token`` 就是无条件覆盖——脚本（restore_snapshot / migrate / sync_cost）
     走这条路，那是运维自己挑时间执行的，不该被页面上的指纹挡住。
     """
+    rows = list(rows)
     payload_rows = [
         (dataset, row_key, index, json.dumps(row, ensure_ascii=False), updated_by)
         for index, (row_key, row) in enumerate(rows)
@@ -465,6 +561,9 @@ def replace_dataset(
     locked = False
     try:
         with conn.cursor() as cur:
+            if dataset in ("projects", "monthly", "meta"):
+                _lock_finance(cur)
+                _check_finance_rows(cur, dataset, rows, replacing=True)
             if expect_token is not None or dataset == "it_projects":
                 cur.execute("SELECT GET_LOCK(%s, %s) AS `ok`", (lock_name, 10))
                 locked = bool((cur.fetchone() or {}).get("ok"))
@@ -516,6 +615,8 @@ def replace_dataset(
                         "INSERT INTO `board_row_history` "
                         "(`dataset`, `row_key`, `patch_before`, `patch_after`, `actor`) "
                         "VALUES (%s, %s, %s, %s, %s)", history)
+            if dataset in ("projects", "monthly"):
+                _refresh_finance_cur(cur, updated_by or "import")
         conn.commit()
     except Exception:
         conn.rollback()
@@ -940,9 +1041,12 @@ def apply_row_edits(changes: list[dict[str, Any]], actor: str, actor_name: str =
     """
     if not changes:
         return
+    financial = any(c["dataset"] in ("projects", "monthly") and c.get("patch") for c in changes)
     conn = get_conn()
     try:
         with conn.cursor() as cur:
+            if financial:
+                _lock_finance(cur)
             if any(item["dataset"] == "it_projects" for item in changes):
                 _lock_it_projects(cur)
             for change in changes:
@@ -981,6 +1085,8 @@ def apply_row_edits(changes: list[dict[str, Any]], actor: str, actor_name: str =
                     if isinstance(stale, dict):
                         before = {**before, **stale}
                 after = {**before, **patch}
+                if dataset in ("projects", "monthly"):
+                    _check_finance_rows(cur, dataset, [(row_key, after if dataset == "monthly" else patch)])
                 if dataset == "projects":
                     after = projects_data.with_team(after)
                 cur.execute(
@@ -1006,6 +1112,8 @@ def apply_row_edits(changes: list[dict[str, Any]], actor: str, actor_name: str =
                         actor_name,
                     ),
                 )
+            if financial:
+                _refresh_finance_cur(cur, actor)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -1026,6 +1134,8 @@ def merge_payload_fields(dataset: str, updates: dict[str, dict[str, Any]], actor
     written = 0
     try:
         with conn.cursor() as cur:
+            if dataset in ("projects", "monthly", "meta"):
+                _lock_finance(cur)
             for row_key, patch in updates.items():
                 if not patch:
                     continue
@@ -1054,6 +1164,8 @@ def merge_payload_fields(dataset: str, updates: dict[str, dict[str, Any]], actor
                     (dataset, row_key),
                 )
                 written += 1
+            if dataset in ("projects", "monthly"):
+                _refresh_finance_cur(cur, actor)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -1068,6 +1180,9 @@ def append_dataset_row(dataset: str, row_key: str, payload: dict[str, Any], acto
     conn = get_conn()
     try:
         with conn.cursor() as cur:
+            if dataset in ("projects", "monthly"):
+                _lock_finance(cur)
+                _check_finance_rows(cur, dataset, [(row_key, payload)])
             cur.execute(
                 "SELECT COALESCE(MAX(`row_index`), -1) + 1 AS `next_index` "
                 "FROM `board_dataset_rows` WHERE `dataset` = %s",
@@ -1080,6 +1195,8 @@ def append_dataset_row(dataset: str, row_key: str, payload: dict[str, Any], acto
                 "VALUES (%s, %s, %s, %s, %s)",
                 (dataset, row_key, next_index, json.dumps(payload, ensure_ascii=False), actor),
             )
+            if dataset in ("projects", "monthly"):
+                _refresh_finance_cur(cur, actor)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -1100,6 +1217,9 @@ def create_dataset_row(dataset: str, row_key: str, payload: dict[str, Any],
     body = json.dumps(payload, ensure_ascii=False)
     try:
         with conn.cursor() as cur:
+            if dataset in ("projects", "monthly"):
+                _lock_finance(cur)
+                _check_finance_rows(cur, dataset, [(row_key, payload)])
             if dataset == "it_projects":
                 _lock_it_projects(cur)
             # 唯一索引上的 FOR UPDATE：命中就锁住那一行，没命中则锁住间隙，
@@ -1141,6 +1261,8 @@ def create_dataset_row(dataset: str, row_key: str, payload: dict[str, Any],
                 "VALUES (%s, %s, NULL, %s, %s, %s)",
                 (dataset, row_key, body, actor, actor_name),
             )
+            if dataset in ("projects", "monthly"):
+                _refresh_finance_cur(cur, actor)
         conn.commit()
     except pymysql.err.IntegrityError as exc:
         # 间隙锁没拦住的那一瞬（不同隔离级别、或者已有行刚被提交）仍可能撞唯一键。
@@ -1260,6 +1382,9 @@ def delete_project_cascade(code: str, codes: set[str], actor: str,
     conn = get_conn()
     try:
         with conn.cursor() as cur:
+            _lock_finance(cur)
+            state = _finance_data(cur)
+            codes = projects_data.related_codes(code, state["projects"])
             rows = _collect_project_rows(cur, codes, code, lock=True)
             if not rows.get("projects"):
                 conn.rollback()
@@ -1320,6 +1445,7 @@ def delete_project_cascade(code: str, codes: set[str], actor: str,
                     "VALUES (%s, %s, %s, NULL, %s, %s)",
                     history,
                 )
+            _refresh_finance_cur(cur, actor)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -1695,7 +1821,7 @@ def fetch_file(file_id: int, owner: str | None = None, *,
         with conn.cursor() as cur:
             where, params = _file_visibility(owner, it_access)
             cur.execute(
-                "SELECT `id`, `kind`, `dataset`, `filename`, `content_text`, `content_xlsx` "
+                "SELECT `id`, `kind`, `dataset`, `filename`, `content_text`, `content_xlsx`, `content_hash` "
                 f"FROM `board_files` WHERE `id` = %s AND ({where})", (int(file_id), *params))
             return cur.fetchone()
     finally:
@@ -1726,5 +1852,211 @@ def save_shared_state(key: str, payload: Any, updated_by: str) -> None:
                 (key, json.dumps(payload, ensure_ascii=False), updated_by),
             )
         conn.commit()
+    finally:
+        conn.close()
+
+
+# ---------- 一次性年度财务覆盖及同批整体恢复 ----------
+
+def _finance_json(value) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _finance_snapshot(cur) -> dict:
+    cur.execute("SELECT `id`, `dataset`, `row_key`, `row_index`, `payload`, `version`, "
+                "`deleted_at`, `updated_by`, `updated_at` FROM `board_dataset_rows` "
+                "WHERE `dataset` IN ('projects','monthly','meta') ORDER BY `id` FOR UPDATE")
+    rows = cur.fetchall()
+    for row in rows:
+        row["payload"] = _decode(row["payload"])
+    cur.execute("SELECT `dataset`, `row_key`, `patch`, `edited_by`, `edited_by_name`, `edited_at` "
+                "FROM `board_row_edits` WHERE `dataset` IN ('projects','monthly','meta') "
+                "ORDER BY `dataset`, `row_key` FOR UPDATE")
+    overlays = cur.fetchall()
+    for row in overlays:
+        row["patch"] = _decode(row["patch"])
+    return json.loads(_finance_json({"rows": rows, "overlays": overlays}))
+
+
+def _finance_fingerprint(snapshot: dict) -> str:
+    return hashlib.sha256(_finance_json(snapshot).encode("utf-8")).hexdigest()
+
+
+def _finance_file(cur, kind: str, filename: str, text: str, actor: str, *,
+                  content_xlsx: bytes | None = None, row_count: int = 0,
+                  content_hash: str | None = None) -> int:
+    cur.execute(
+        "INSERT INTO `board_files` (`kind`,`dataset`,`filename`,`content_text`,`content_xlsx`,"
+        "`row_count`,`content_hash`,`created_by`,`created_by_name`) VALUES (%s,'meta',%s,%s,%s,%s,%s,%s,%s)",
+        (kind, filename, text, content_xlsx, row_count, content_hash, actor, actor))
+    return int(cur.lastrowid)
+
+
+def _finance_history(cur, dataset: str, key: str, before, after, actor: str) -> None:
+    cur.execute("INSERT INTO `board_row_history` "
+                "(`dataset`,`row_key`,`patch_before`,`patch_after`,`actor`,`actor_name`) "
+                "VALUES (%s,%s,%s,%s,%s,%s)",
+                (dataset, key, None if before is None else _finance_json(before),
+                 None if after is None else _finance_json(after), actor, actor))
+
+
+def _finance_log(cur, action: str, detail: str, actor: str) -> None:
+    when = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+    cur.execute("INSERT INTO `board_action_log` "
+                "(`user_id`,`actor_name`,`acted_at`,`action`,`detail`,`page`) VALUES (%s,%s,%s,%s,%s,'data')",
+                (actor, actor, when, action, detail))
+
+
+def _clear_finance_monthly(cur, before: dict, actor: str) -> None:
+    overlays = {(r["dataset"], r["row_key"]): r["patch"] for r in before["overlays"]}
+    for row in before["rows"]:
+        if row["dataset"] == "monthly" and row["deleted_at"] is None:
+            payload = {**row["payload"], **overlays.get(("monthly", row["row_key"]), {})}
+            _finance_history(cur, "monthly", row["row_key"], payload, None, actor)
+    cur.execute("UPDATE `board_dataset_rows` SET `deleted_at`=NOW(), `updated_by`=%s, "
+                "`version`=`version`+1 WHERE `dataset`='monthly' AND `deleted_at` IS NULL", (actor,))
+    cur.execute("DELETE FROM `board_row_edits` WHERE `dataset`='monthly'")
+
+
+def refresh_annual_finance(source: dict, *, source_bytes: bytes | None = None,
+                           expected_fingerprint: str | None = None, apply: bool = False,
+                           actor: str = "annual-finance") -> dict:
+    from data.annual_finance import prepare
+    from uuid import uuid4
+
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            _lock_finance(cur)
+            before = _finance_snapshot(cur)
+            state = _finance_data(cur)
+            meta = state["meta"].get("meta")
+            if meta is None:
+                raise FinanceInputError("缺少全所meta数据，不能覆盖年度财务。")
+            existing = meta.get("financeBaseline")
+            if existing:
+                if (existing.get("sourceHash"), existing.get("asOf")) == (source["sourceHash"], source["asOf"]):
+                    return {"state": "already_applied", "snapshotId": existing.get("snapshotId"),
+                            "batchId": existing.get("batchId")}
+                raise FinanceInputError("已存在其他已确认财务基数，不能再次清空月度数据。")
+            fingerprint = _finance_fingerprint(before)
+            if expected_fingerprint is not None and expected_fingerprint != fingerprint:
+                raise FinanceInputError("预检后数据已发生变化，请重新预检。")
+            for row in state["monthly"].values():
+                ym = str(row.get("ym") or "")[:7]
+                if not source["asOf"][:4] + "-01" <= ym <= source["asOf"]:
+                    raise FinanceInputError("月度数据范围已变化，%s不在本次基数覆盖范围内。" % row.get("ym"))
+            projects = list(state["projects"].values())
+            plan = prepare(projects, source)
+            result = {"state": "preview", "fingerprint": fingerprint, "plan": plan,
+                      "beforeProjects": state["projects"], "monthlyCount": len(state["monthly"])}
+            if not apply:
+                return result
+            if expected_fingerprint is None:
+                raise FinanceInputError("实际覆盖必须先预检并提供数据指纹。")
+            if source_bytes is None or hashlib.sha256(source_bytes).hexdigest() != source["sourceHash"]:
+                raise FinanceInputError("源文件内容校验失败，已取消覆盖。")
+
+            batch = uuid4().hex
+            bundle = {"kind": "annual-finance-v1", "batchId": batch, "before": before, "source": source,
+                      "mapping": [{"row": row["row"], "code": row["code"],
+                                   "project": spend.owner_of(row["code"], set(state["projects"]))}
+                                  for row in source["rows"]]}
+            snapshot_id = _finance_file(cur, "snapshot", "年度财务覆盖前快照_" + batch + ".json", "", actor,
+                                        row_count=len(before["rows"]))
+            source_id = _finance_file(cur, "import", source["filename"], _finance_json(source), actor,
+                                      content_xlsx=source_bytes, row_count=len(source["rows"]),
+                                      content_hash=source["sourceHash"])
+            details = []
+            for key, patch in plan["updates"].items():
+                old = state["projects"][key]
+                fresh = {**old, **patch}
+                if _write_finance_payload(cur, "projects", key, fresh, actor):
+                    _finance_history(cur, "projects", key, old, fresh, actor)
+                details.append("%s：年度预算%s→%s，年度支出%s→%s，累计支出%s→%s" %
+                               (key, old.get("yrB"), patch["yrB"], old.get("yrS"), patch["yrS"],
+                                old.get("totS"), patch["totS"]))
+            baseline = {**plan["baseline"], "batchId": batch, "snapshotId": snapshot_id}
+            fresh_meta = {**meta, **plan["meta"], "financeBaseline": baseline}
+            _write_finance_payload(cur, "meta", "meta", fresh_meta, actor)
+            _finance_history(cur, "meta", "meta", meta, fresh_meta, actor)
+            _clear_finance_monthly(cur, before, actor)
+            bundle["afterFingerprint"] = _finance_fingerprint(_finance_snapshot(cur))
+            text = _finance_json(bundle)
+            cur.execute("UPDATE `board_files` SET `content_text`=%s,`content_hash`=%s WHERE `id`=%s",
+                        (text, hashlib.sha256(text.encode("utf-8")).hexdigest(), snapshot_id))
+            detail = "批次%s；来源%s/%s；源SHA256 %s；快照#%s；清空月度%s行；%s；月度主键：%s" % (
+                batch, source["filename"], source["sheet"], source["sourceHash"], snapshot_id,
+                len(state["monthly"]), "；".join(details), "、".join(state["monthly"]))
+            _finance_log(cur, "年度财务覆盖", detail, actor)
+            result.update(state="applied", snapshotId=snapshot_id, sourceFileId=source_id, batchId=batch,
+                          fingerprint=bundle["afterFingerprint"])
+        conn.commit()
+        return result
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _restore_finance_row(cur, old: dict, current: dict, actor: str) -> None:
+    restored = old["payload"]
+    if all(old[key] == current[key] for key in ("payload", "row_index", "deleted_at")):
+        return
+    cur.execute("UPDATE `board_dataset_rows` SET `payload`=%s, `row_index`=%s, `deleted_at`=%s, "
+                "`updated_by`=%s, `version`=`version`+1 WHERE `id`=%s",
+                (_finance_json(restored), old["row_index"], old["deleted_at"], actor, old["id"]))
+    _finance_history(cur, old["dataset"], old["row_key"],
+                     None if current["deleted_at"] else current["payload"],
+                     None if old["deleted_at"] else restored, actor)
+
+
+def restore_annual_finance(snapshot_id: int, *, expected_fingerprint: str | None = None,
+                           apply: bool = False, actor: str = "annual-finance") -> dict:
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            _lock_finance(cur)
+            cur.execute("SELECT `kind`,`content_text`,`content_hash` FROM `board_files` WHERE `id`=%s",
+                        (snapshot_id,))
+            archive = cur.fetchone()
+            if (not archive or archive["kind"] != "snapshot" or
+                    hashlib.sha256((archive["content_text"] or "").encode("utf-8")).hexdigest() != archive["content_hash"]):
+                raise FinanceInputError("年度财务快照不存在或内容校验失败。")
+            bundle = _decode(archive["content_text"])
+            if bundle.get("kind") != "annual-finance-v1":
+                raise FinanceInputError("这不是年度财务整体快照，不能用于本次恢复。")
+            current = _finance_snapshot(cur)
+            fingerprint = _finance_fingerprint(current)
+            if (fingerprint != bundle["afterFingerprint"] or
+                    expected_fingerprint is not None and fingerprint != expected_fingerprint):
+                raise FinanceInputError("覆盖后数据已有变化，不能直接回退并覆盖后续业务数据。")
+            before = bundle["before"]
+            result = {"state": "restore_preview", "snapshotId": snapshot_id, "fingerprint": fingerprint,
+                      "monthlyCount": sum(r["dataset"] == "monthly" and r["deleted_at"] is None
+                                          for r in before["rows"])}
+            if not apply:
+                return result
+            if expected_fingerprint is None:
+                raise FinanceInputError("实际恢复必须先预检并提供数据指纹。")
+            current_rows = {r["id"]: r for r in current["rows"]}
+            for old in before["rows"]:
+                _restore_finance_row(cur, old, current_rows[old["id"]], actor)
+            cur.execute("DELETE FROM `board_row_edits` WHERE `dataset` IN ('projects','monthly','meta')")
+            for row in before["overlays"]:
+                cur.execute("INSERT INTO `board_row_edits` "
+                            "(`dataset`,`row_key`,`patch`,`edited_by`,`edited_by_name`,`edited_at`) "
+                            "VALUES (%s,%s,%s,%s,%s,%s)",
+                            (row["dataset"], row["row_key"], _finance_json(row["patch"]),
+                             row["edited_by"], row["edited_by_name"], row["edited_at"]))
+            _finance_log(cur, "年度财务恢复", "恢复批次%s，快照#%s，恢复月度%s行；项目及meta原值、编辑覆盖层整体恢复。" %
+                         (bundle["batchId"], snapshot_id, result["monthlyCount"]), actor)
+            result["state"] = "restored"
+        conn.commit()
+        return result
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()

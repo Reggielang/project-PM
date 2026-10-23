@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from data.datasets import DATASET_NAMES, META_DATASET
+from data import spend
 from data.visibility import (
     derive_totals,
     filter_dataset_pairs,
@@ -52,7 +53,9 @@ def build_board_payload(scope: str, department: str | None, person: str | None,
 
     data: dict[str, Any] = {name: [row for _key, row in visible.get(name, [])] for name in DATASET_NAMES}
     meta_pairs = grouped.get(META_DATASET) or []
-    data["meta"] = meta_pairs[0][1] if meta_pairs else {}
+    raw_meta = meta_pairs[0][1] if meta_pairs else {}
+    baseline = raw_meta.get("financeBaseline")
+    data["meta"] = {key: value for key, value in raw_meta.items() if key != "financeBaseline"}
 
     row_keys = {name: [key for key, _row in visible.get(name, [])] for name in EDITABLE_DATASETS}
 
@@ -107,6 +110,11 @@ def build_board_payload(scope: str, department: str | None, person: str | None,
         "rowKeys": row_keys,
         "rowVersions": row_versions,
         "datasetTokens": dataset_tokens,
+        "spendSources": {code: cutoff for code, cutoff in
+                         spend.sources([row for _key, row in grouped.get("projects", [])],
+                                       [row for _key, row in grouped.get("monthly", [])],
+                                       baseline).items() if code in row_keys.get("projects", [])},
+        "financeAsOf": (baseline or {}).get("asOf", ""),
         "edits": {name: {} for name in EDITABLE_DATASETS
                   if allowed_datasets is None or name in allowed_datasets},
     }

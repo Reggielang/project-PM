@@ -9,3 +9,7 @@ class AuthError(RuntimeError):
     def __init__(self, code: str, message: str = "驾驶舱登录失败。"):
         super().__init__(message)
         self.code = code
+
+
+class FinanceInputError(ValueError):
+    """可以向用户说明的财务期间或受保护字段冲突。"""

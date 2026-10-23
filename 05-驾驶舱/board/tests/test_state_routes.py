@@ -107,6 +107,17 @@ class RecordingEngine:
             return self.existing
         return {name: self.existing.get(name, []) for name in datasets}
 
+    def refresh_finance(self, actor):
+        from data import spend
+        rows = self.fetch_dataset_rows_with_keys(("projects", "monthly", "meta"))
+        meta = dict(rows.get("meta", [])).get("meta", {})
+        result = spend.recompute([r for _k, r in rows.get("projects", [])],
+                                 [r for _k, r in rows.get("monthly", [])],
+                                 baseline=meta.get("financeBaseline"))
+        written = self.merge_payload_fields("projects", result["updates"], actor)
+        self.merge_payload_fields("meta", {"meta": result["meta"]}, actor)
+        return {"year": result["year"], "projects": written, "meta": result["meta"], **result["report"]}
+
     def merge_payload_fields(self, dataset, updates, actor):
         self.merged.append((dataset, updates, actor))
         return len(updates)
