@@ -93,6 +93,26 @@ def test_direct_it_endpoints_deny_other_roles(it_api, role):
     assert recorder.rows == []
 
 
+@pytest.mark.parametrize("role", ["IT部", "Admin"])
+@pytest.mark.parametrize("page", ["it", "IT工程", "data"])
+def test_it_log_preserves_action_details_and_session_owner(it_api, role, page):
+    client, recorder, directory = it_api
+    directory.grants["it-user"] = grant(role)
+    entries = [
+        {"pg": page, "act": "底单网格编辑", "who": "IT测试", "t": "2026/10/22 19:00:00",
+         "det": "IT工程底单 · IT1：整体进度(%) 80 → 90；备注 空 → 新内容"},
+        {"pg": page, "act": "底单新增行", "det": "IT工程底单 · IT2"},
+        {"pg": page, "act": "底单删除行", "det": "IT工程底单 · IT3"},
+        {"pg": page, "act": "导入底单(合并)", "det": "IT工程底单：更新 1，新增 0"},
+        {"pg": page, "act": "导出底单", "det": "IT工程底单（2 行）"},
+        {"pg": "issues", "act": "编辑问题", "det": "原有问题日志"},
+    ]
+    response = client.post("/api/log", json={"entries": entries})
+    assert response.status_code == 200, response.text
+    assert response.json() == {"saved": len(entries)}
+    assert recorder.log == ("it-user", entries)
+
+
 def test_source_workbook_keeps_all_rows_and_normalizes_dates_and_percent():
     from scripts.load_it_projects import parse_workbook
 

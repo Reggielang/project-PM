@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import time
+from csv import DictReader
 from datetime import datetime
 from pathlib import Path
 
@@ -41,18 +42,52 @@ def main():
         browser = pw.chromium.launch(channel="msedge", headless=True)
         contexts = []
         errors = []
+        log_uploads, verified_logs = [], []
 
         def account(role, suffix="1"):
+            # 重跑时不继承上轮日志页及其会话查询缓存。
+            engine.save_user_state(role + suffix, {"page": "overview"})
             context = browser.new_context(viewport={"width": 1600, "height": 1000})
             context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": encode_session(
                 Principal(role + suffix, role + suffix), secret="test-secret", max_age=3600), "url": BASE}])
             page = context.new_page()
             page.clock.install(time=datetime.fromisoformat("2026-10-22T10:00:00+08:00"))
             page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.on("request", lambda request: log_uploads.extend(request.post_data_json['entries'])
+                    if request.url.endswith('/api/log') and request.method == 'POST' else None)
             response = page.goto(BASE, wait_until="networkidle")
             assert response.status == 200, (role, response.status, page.content()[:500])
             contexts.append(context)
             return context, page
+
+        def check_saved_log(response, row_key, changed_value):
+            assert response.status == 200, response.text()
+            entries = response.request.post_data_json['entries']
+            assert len(entries) == 1 and entries[0]['act'] == '底单网格编辑'
+            entry = entries[0]
+            assert 'IT工程底单 · ' + row_key in entry['det'] and '备注 ' in entry['det']
+            assert '→ ' + changed_value in entry['det']
+            assert entry in log_uploads
+            assert any(row['act'] == entry['act'] and row['det'] == entry['det']
+                       for row in engine.fetch_action_log('', everyone=True))
+            verified_logs.append(entry)
+
+        def check_log_page(page, role):
+            page.locator('#nav .nv[data-k="log"]').click()
+            for entry in verified_logs:
+                expect(page.locator('#wrap tbody')).to_contain_text(entry['det'])
+            page.reload(wait_until='networkidle')
+            for entry in verified_logs:
+                expect(page.locator('#wrap tbody')).to_contain_text(entry['det'])
+            assert page.evaluate('window.IT_XSS') is None
+            page.screenshot(path=str(OUT / ('it-operation-log-' + role + '.png')), full_page=True)
+            with page.expect_download() as downloaded:
+                page.get_by_role('button', name='导出已加载日志', exact=True).click()
+            target = OUT / ('it-operation-log-' + role + '.csv')
+            downloaded.value.save_as(str(target))
+            exported = list(DictReader(io.StringIO(target.read_text(encoding='utf-8-sig'))))
+            for entry in verified_logs:
+                assert any(row['act'] == entry['act'] and row['det'] == entry['det'] for row in exported)
 
         def compact_layout(page):
             wrap = page.locator('#gridBox .gwrap')
@@ -125,9 +160,11 @@ def main():
             first = page.locator('[data-gk="remarks"][data-grk="' + rows[0]['id'] + '"]')
             assert first.input_value() == "浏览器验收\n<script>window.IT_XSS=1</script>"
             page.locator('[data-gsort="sourceNo"]').click()
-            with page.expect_response(lambda r: r.url.endswith('/api/edits') and r.request.method == 'POST') as saved:
+            with page.expect_response(lambda r: r.url.endswith('/api/edits') and r.request.method == 'POST') as saved, page.expect_response(
+                    lambda r: r.url.endswith('/api/log') and r.request.method == 'POST') as logged:
                 page.locator('#gsave button').filter(has_text='保存').click()
             assert saved.value.status == 200
+            check_saved_log(logged.value, rows[0]['id'], '浏览器验收')
             assert saved.value.request.post_data_json['changes'][0]['rowKey'] == rows[0]['id']
             page.locator('#nav .nv[data-k="data"]').click()
             assert page.get_by_text('风险预警底单', exact=True).count() == 0
@@ -141,6 +178,13 @@ def main():
             assert page.evaluate('window.IT_XSS') is None
             page.screenshot(path=str(OUT / "it-engineering-history.png"), full_page=True)
             page.evaluate('closeModal()')
+            # 数据中心入口也必须保留实际字段差异。
+            field = page.locator('[data-gk="remarks"][data-grk="' + rows[1]['id'] + '"]')
+            field.fill('数据中心日志验收')
+            field.blur()
+            with page.expect_response(lambda r: r.url.endswith('/api/log') and r.request.method == 'POST') as logged:
+                page.locator('#gsave button').filter(has_text='保存').click()
+            check_saved_log(logged.value, rows[1]['id'], '数据中心日志验收')
             # 新增由服务端分配标识，跨年显示次月。
             page.get_by_role('button', name='+ 新增一行', exact=True).click()
             assert page.locator('#gn_id').count() == 0
@@ -152,6 +196,7 @@ def main():
             expect(page.locator('#gridBody tbody tr')).to_have_count(24)
             expect(page.locator('#gridBody')).to_contain_text('次月 2027-01')
             # 保存失败保留输入；新页面取新版本后可继续维护。
+            uploads_before_failure = len(log_uploads)
             remark = page.locator('[data-gk="remarks"]').first
             remark.fill('服务端失败时保留的内容')
             remark.blur()
@@ -160,6 +205,8 @@ def main():
             page.locator('#gsave button').filter(has_text='保存').click()
             expect(page.locator('#gsave')).to_contain_text('1 处改动未保存')
             assert page.locator('[data-gk="remarks"]').first.input_value() == '服务端失败时保留的内容'
+            page.wait_for_load_state('networkidle')
+            assert len(log_uploads) == uploads_before_failure
             page.unroute('**/api/edits')
             page.reload(wait_until='networkidle')
             page.locator('#nav .nv[data-k="it"]').click()
@@ -201,9 +248,11 @@ def main():
             expect(admin_page.locator('#gridBody tbody tr')).to_have_count(23)
             admin_page.locator('[data-gk="remarks"]').first.fill('Admin浏览器维护验证')
             admin_page.locator('[data-gk="remarks"]').first.blur()
-            with admin_page.expect_response(lambda r: r.url.endswith('/api/edits') and r.request.method == 'POST') as saved:
+            with admin_page.expect_response(lambda r: r.url.endswith('/api/edits') and r.request.method == 'POST') as saved, admin_page.expect_response(
+                    lambda r: r.url.endswith('/api/log') and r.request.method == 'POST') as logged:
                 admin_page.locator('#gsave button').filter(has_text='保存').click()
             assert saved.value.status == 200
+            check_saved_log(logged.value, rows[0]['id'], 'Admin浏览器维护验证')
             admin_page.locator('#nav .nv[data-k="data"]').click()
             admin_page.get_by_text('IT工程底单', exact=True).click()
             compact_layout(admin_page)
@@ -211,6 +260,12 @@ def main():
             assert admin.request.get(BASE + '/api/it-projects/' + rows[0]['id'] + '/history').status == 200
             assert admin.request.get(BASE + '/api/files/' + str(file_id)).status == 200
             admin_page.screenshot(path=str(OUT / 'it-engineering-admin.png'), full_page=True)
+            field = admin_page.locator('[data-gk="remarks"][data-grk="' + rows[1]['id'] + '"]')
+            field.fill('Admin数据中心日志验收')
+            field.blur()
+            with admin_page.expect_response(lambda r: r.url.endswith('/api/log') and r.request.method == 'POST') as logged:
+                admin_page.locator('#gsave button').filter(has_text='保存').click()
+            check_saved_log(logged.value, rows[1]['id'], 'Admin数据中心日志验收')
             admin_page.get_by_role('button', name='← 底单列表', exact=True).click()
             admin_page.get_by_text('问题闭环底单', exact=True).click()
             with admin_page.expect_download() as issue_download, admin_page.expect_response(
@@ -220,12 +275,22 @@ def main():
             assert issue_archive.value.request.post_data_json['filename'] == '底单_问题闭环底单_2026-10-22.csv'
             assert admin_page.locator('[data-gk="raiseYm"]').input_value() == '2026-08'
             print('导出命名验收通过：底单_问题闭环底单_2026-10-22.xlsx；IT导出同用当天日期，留档同名，问题提出月仍2026-08')
+            check_log_page(admin_page, 'Admin')
             for role in ('PMO', '项目负责人'):
                 other, denied = account(role)
                 assert denied.locator('#nav .nv[data-k="it"]').count() == 0
                 assert not denied.evaluate('window.__DATA__.it_projects.length')
                 assert other.request.get(BASE + '/api/it-projects/' + rows[0]['id'] + '/history').status == 403
-                assert rows[0]['id'] not in denied.content()
+                assert not denied.evaluate('window.__BRIDGE__.rowKeys.it_projects || []')
+                if role == 'PMO':
+                    check_log_page(denied, role)
+                else:
+                    assert denied.locator('#nav .nv[data-k="log"]').count() == 0
+                    assert other.request.get(BASE + '/api/action-log').status == 403
+                    assert rows[0]['id'] not in denied.content()
+            (OUT / 'it-operation-log-uploads.json').write_text(
+                json.dumps(verified_logs, ensure_ascii=False, indent=2), encoding='utf-8')
+            print('IT日志浏览器验收通过：IT部/Admin × IT工程/数据中心四次修改，上传与入库保留明细，Admin/PMO查询、刷新与CSV导出一致，失败保存不新增日志，pageerror=0')
             assert not errors, errors
             print('IT浏览器验收通过：23条、双入口紧凑列宽行高与冻结列、表头排序与键盘、空值末尾、搜索、排序后编辑标识、双入口、编辑、历史转义、新增、跨年、失败保留、xlsx、标准回导、软删、Admin查看编辑与文件历史、2类无权角色隔离；pageerror=0')
         finally:

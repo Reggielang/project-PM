@@ -146,8 +146,12 @@ def test_non_it_payload_writes_files_and_history_never_contain_private_value(it_
     assert all(item["id"] != file_id for item in other.get("/api/files").json()["files"])
     assert client(suffix="2").get(f"/api/files/{file_id}").status_code == 200
     assert it.post("/api/log", json={"entries": [{"pg": "it", "act": "编辑", "det": private}]}).status_code == 200
-    if role != "项目负责人":
-        assert private not in other.get("/api/action-log").text
+    if role == "PMO":
+        assert private in other.get("/api/action-log").text
+        assert private in other.get("/").text
+    else:
+        assert other.get("/api/action-log").status_code == 403
+        assert private not in other.get("/").text
 
 
 def test_history_pagination_and_role_change_are_immediate(it_db):
@@ -232,7 +236,8 @@ def test_admin_can_maintain_it_and_loses_access_when_page_revoked(it_db):
     assert any(row["id"] == file_id for row in admin.get("/api/files").json()["files"])
     private = "ADMIN_IT_PRIVATE_SENTINEL"
     admin.post("/api/log", json={"entries": [{"pg": "data", "act": "编辑", "det": "IT工程底单 · " + private}]})
-    assert private not in client("PMO").get("/api/action-log").text
+    assert private in client("PMO").get("/api/action-log").text
+    assert private in client("PMO").get("/").text
     body = {"site": "内江", "projectName": "Admin新增项目", "reportYm": "2026-10"}
     created = admin.post("/api/rows", json={"dataset": "it_projects", "payload": body})
     assert created.status_code == 200, created.text
@@ -275,3 +280,50 @@ def test_activation_missing_admin_policy_fails_without_updating_it(it_db, tmp_pa
         activate_it_engineering.apply({"IT部": 1, "Admin": 1}, backup_dir=tmp_path)
     g = PermissionDirectory(connect).grant_for("IT部1")
     assert g.effective_pages == ("issues",)
+
+
+@pytest.mark.parametrize("writer_role", ["IT部", "Admin"])
+def test_it_log_details_persist_without_changing_old_logs_or_log_access(it_db, writer_role):
+    old = {"t": "2026/10/22 19:00:00", "who": "原操作人", "pg": "IT工程",
+           "act": "业务操作", "det": "IT工程维护"}
+    engine.append_action_log("old-user", [old, old])
+    before = engine.fetch_action_log("", everyone=True)
+    entries = [
+        {"t": old["t"], "who": writer_role + "1", "pg": page, "act": "底单网格编辑",
+         "det": "IT工程底单 · IT1：整体进度(%) 80 → 90；备注 空 → 新内容"}
+        for page in ("it", "IT工程", "data")
+    ]
+    response = client(writer_role).post("/api/log", json={"entries": entries})
+    assert response.status_code == 200 and response.json() == {"saved": 3}
+    after = engine.fetch_action_log("", everyone=True)
+    assert after[:2] == before and len(after) == 5
+    assert [{k: row[k] for k in entries[0]} for row in after[2:]] == entries
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT `action`, `detail`, `page`, `user_id` "
+                        "FROM `board_action_log` ORDER BY `id`")
+            stored = cur.fetchall()
+        assert [(row["action"], row["detail"], row["page"], row["user_id"]) for row in stored[2:]] == [
+            (entry["act"], entry["det"], entry["pg"], writer_role + "1") for entry in entries]
+        for role in ("Admin", "PMO"):
+            viewer = client(role)
+            result = viewer.get("/api/action-log").json()
+            assert result["total"] == 5
+            assert [row["det"] for row in result["items"][:3]] == [entry["det"] for entry in entries]
+            assert entries[0]["det"] in viewer.get("/").text
+        for role in ("IT部", "项目负责人"):
+            viewer = client(role)
+            assert viewer.get("/api/action-log").status_code == 403
+            assert entries[0]["det"] not in viewer.get("/").text
+        with conn.cursor() as cur:
+            cur.execute("UPDATE `board_role_policies` SET `allowed_pages`=%s "
+                        "WHERE `role` IN ('Admin', 'PMO')", (json.dumps(["data"]),))
+        conn.commit()
+        for role in ("Admin", "PMO"):
+            viewer = client(role)
+            assert viewer.get("/api/action-log").status_code == 403
+            assert entries[0]["det"] not in viewer.get("/").text
+        assert engine.fetch_action_log("", everyone=True) == after
+    finally:
+        conn.close()
