@@ -101,7 +101,7 @@
   function initIT() {
     if (enabled) window.IMPMAP['IT工程底单'] = { key: 'it_projects', m: mapping };
     var style = document.createElement('style');
-    style.textContent = '#gridBox.it-grid .gtbl{table-layout:fixed;width:2492px}' +
+    style.textContent = '#gridBox.it-grid .gtbl{table-layout:fixed;width:2392px}' +
       '#gridBox.it-grid .gtbl th,#gridBox.it-grid .gtbl td{box-sizing:border-box}' +
       '#gridBox.it-grid .gtbl th:nth-child(1),#gridBox.it-grid .gtbl td:nth-child(1)' +
         '{width:36px;min-width:36px;max-width:36px}' +
@@ -110,16 +110,21 @@
       '#gridBox.it-grid .gtbl th:nth-child(3){width:88px}' +
       '#gridBox.it-grid .gtbl th:nth-child(4){width:104px}' +
       '#gridBox.it-grid .gtbl th:nth-child(5){width:192px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(6){width:96px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(6){width:80px}' +
       '#gridBox.it-grid .gtbl th:nth-child(7),#gridBox.it-grid .gtbl th:nth-child(14),' +
         '#gridBox.it-grid .gtbl th:nth-child(15),#gridBox.it-grid .gtbl th:nth-child(16){width:240px}' +
       '#gridBox.it-grid .gtbl th:nth-child(8){width:116px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(9){width:100px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(10){width:120px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(9){width:80px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(10){width:104px}' +
       '#gridBox.it-grid .gtbl th:nth-child(11){width:140px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(12){width:120px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(13),#gridBox.it-grid .gtbl th:nth-child(17){width:112px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(12){width:88px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(13){width:96px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(17){width:112px}' +
       '#gridBox.it-grid .gtbl th:nth-child(18){width:140px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(6),#gridBox.it-grid .gtbl th:nth-child(9),#gridBox.it-grid .gtbl th:nth-child(10),' +
+      '#gridBox.it-grid .gtbl th:nth-child(12),#gridBox.it-grid .gtbl th:nth-child(13){padding:6px 4px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(6) .gsort span,#gridBox.it-grid .gtbl th:nth-child(9) .gsort span,#gridBox.it-grid .gtbl th:nth-child(10) .gsort span,' +
+      '#gridBox.it-grid .gtbl th:nth-child(12) .gsort span,#gridBox.it-grid .gtbl th:nth-child(13) .gsort span{margin-left:3px}' +
       '#gridBox.it-grid .gtbl td.ged input,#gridBox.it-grid .gtbl td.ged select,' +
         '#gridBox.it-grid .gtbl td.ged textarea{min-width:0}' +
       '#gridBox.it-grid .gtbl td.ged textarea{height:38px;overflow:auto}' +
