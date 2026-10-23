@@ -122,6 +122,7 @@
     });
   }
   function percent(n, total) { return total ? (n / total * 100).toFixed(1) : '0.0'; }
+  function countTitle(name, count, total) { return name + '：' + count + ' (' + percent(count, total) + '%)'; }
   function panel(title, subtitle, body) {
     return '<section class="ito-panel"><h2>' + title + '</h2><p class="ito-help">' + subtitle + '</p>' + body + '</section>';
   }
@@ -141,19 +142,22 @@
   }
   function legend(m) {
     return '<div class="ito-legend">' + STATES.map(function (state) {
-      return '<span><i style="background:' + state.color + '"></i>' + state.name + ' ' + m.statuses[state.key] + ' · ' + percent(m.statuses[state.key], m.total) + '%</span>';
+      return '<span title="' + esc(countTitle(state.name, m.statuses[state.key], m.total)) + '"><i style="background:' + state.color + '"></i>' + state.name + ' ' + m.statuses[state.key] + ' · ' + percent(m.statuses[state.key], m.total) + '%</span>';
     }).join('') + '</div>';
   }
   function statusChart(m) {
     var offset = 0;
     var circles = STATES.map(function (state) {
+      if (!m.statuses[state.key]) return '';
       var part = m.total ? m.statuses[state.key] / m.total * 100 : 0;
       var out = '<circle cx="100" cy="100" r="76" pathLength="100" fill="none" stroke="' + state.color +
-        '" stroke-width="26" stroke-dasharray="' + part + ' ' + (100 - part) + '" stroke-dashoffset="' + (-offset) + '"/>';
+        '" stroke-width="26" stroke-dasharray="' + part + ' ' + (100 - part) + '" stroke-dashoffset="' + (-offset) + '"><title>' +
+        esc(countTitle(state.name, m.statuses[state.key], m.total)) + '</title></circle>';
       offset += part; return out;
     }).join('');
     var body = '<svg class="ito-donut" viewBox="0 0 200 200" role="img" aria-label="项目进度状态构成，具体数量见下方图例">' +
-      '<circle cx="100" cy="100" r="76" fill="none" stroke="#e5ebf3" stroke-width="26"/>' +
+      '<circle cx="100" cy="100" r="76" fill="none" stroke="#e5ebf3" stroke-width="26"><title>' +
+      (m.total ? countTitle('进度待补齐', m.statuses.missing, m.total) : '暂无项目') + '</title></circle>' +
       '<g transform="rotate(-90 100 100)">' + circles + '</g><text x="100" y="101" text-anchor="middle" class="ito-donut-n">' + m.total +
       '</text><text x="100" y="120" text-anchor="middle" class="ito-donut-label">在建项目</text></svg>' + legend(m);
     body += '<p class="ito-help">进度待补齐 ' + m.statuses.missing + '；日期待补齐 ' + m.dateMissing + '。进行中、未启动不代表已确认未到期。</p>';
@@ -164,10 +168,12 @@
     var body = m.departments.map(function (d) {
       var parts = STATES.map(function (state) {
         var n = d.counts[state.key];
-        return n ? '<span style="width:' + (n / d.total * 100) + '%;background:' + state.color + '" title="' + state.name + ' ' + n + '">' + n + '</span>' : '';
+        return n ? '<span style="width:' + (n / d.total * 100) + '%;background:' + state.color + '" title="' +
+          esc(d.name + ' · ' + countTitle(state.name, n, d.total)) + '">' + n + '</span>' : '';
       }).join('');
-      if (d.counts.missing) parts += '<span class="ito-missing" style="width:' + (d.counts.missing / d.total * 100) + '%" title="进度待补齐">' + d.counts.missing + '</span>';
-      return '<div class="ito-dept"><span class="ito-dept-name">' + esc(d.name) + '</span><div class="ito-track"><div class="ito-stack" style="width:' + (d.total / max * 100) +
+      if (d.counts.missing) parts += '<span class="ito-missing" style="width:' + (d.counts.missing / d.total * 100) + '%" title="' +
+        esc(d.name + ' · ' + countTitle('进度待补齐', d.counts.missing, d.total)) + '">' + d.counts.missing + '</span>';
+      return '<div class="ito-dept" title="' + esc(d.name + '：' + d.total + ' 个项目，已滞后 ' + d.late + ' 个') + '"><span class="ito-dept-name">' + esc(d.name) + '</span><div class="ito-track"><div class="ito-stack" style="width:' + (d.total / max * 100) +
         '%">' + parts + '</div></div><b>' + d.total + '</b></div>';
     }).join('') || '<p class="ito-empty">暂无项目</p>';
     return panel('各需求部门项目分布', '按滞后项数降序，右侧为部门项目总数；浅灰为进度待补齐。', body + legend(m));
@@ -176,7 +182,7 @@
   function distribution(items, denominator, stage) {
     return items.map(function (item, index) {
       if (stage && index === 5 && !item.count) return '';
-      return '<div class="ito-distribution"><span>' + esc(item.name) + '</span><div class="ito-track"><div style="width:' + percent(item.count, denominator) +
+      return '<div class="ito-distribution" title="' + esc(countTitle(item.name, item.count, denominator)) + '"><span>' + esc(item.name) + '</span><div class="ito-track"><div style="width:' + percent(item.count, denominator) +
         '%;background:' + (stage ? BLUES[index] || '#758094' : '#778fae') + '"></div></div><b>' + item.count + '</b></div>';
     }).join('');
   }
@@ -186,7 +192,8 @@
       var progress = item.progress === null ? '未填' : item.progress + '%';
       var days = item.isLate ? '滞后 ' + item.lateDays + ' 天' : item.dueDay === null ? '日期待补齐' : '—';
       return '<div class="ito-project" data-it-project="' + esc(item.id) + '"><div class="ito-project-name">' + esc(item.name) +
-        '<small>' + esc(item.department) + ' · ' + esc(item.projectStatus) + '</small></div><div class="ito-progress" title="' + esc(progress + ' · ' + days) + '">' +
+        '<small>' + esc(item.department) + ' · ' + esc(item.projectStatus) + '</small></div><div class="ito-progress" title="' +
+        esc(item.name + ' · ' + item.stage + ' · ' + item.projectStatus + ' · ' + progress + ' · ' + days) + '">' +
         '<div class="ito-track"><div style="width:' + (item.progress === null ? 0 : item.progress) + '%;background:' + (state ? state.color : '#d2dae6') + '"></div></div>' +
         '<b>' + esc(progress) + '</b></div><span class="ito-days">' + days + '</span></div>';
     }).join('') || '<p class="ito-empty">暂无项目</p>';
