@@ -42,6 +42,7 @@ from data import spreadsheet
 from data.payload import EDITABLE_DATASETS, build_board_payload
 from data import spend
 from db import engine
+from errors import FinanceInputError
 
 
 router = APIRouter()
@@ -271,6 +272,8 @@ def save_edits(request: Request, body: RowEditBatch):
             status_code=409,
             detail="这一行在你打开之后已被其他人修改，请刷新页面后重新填写。",
         ) from exc
+    except FinanceInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         LOGGER.error("board_edit_save_failed error_type=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="编辑保存失败，请稍后重试。") from exc
@@ -350,6 +353,8 @@ def create_row(request: Request, body: NewRow):
             status_code=409,
             detail=f"{row_key} 这一行已经存在了，换一个再试（同一个项目下的序号不能重复）。",
         ) from exc
+    except FinanceInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         LOGGER.error("board_row_create_failed error_type=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="新增失败，请稍后重试。") from exc
@@ -392,6 +397,8 @@ def delete_row(request: Request, dataset: str, row_key: str, version: int | None
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except FinanceInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         LOGGER.error("board_row_delete_failed dataset=%s error_type=%s", dataset, type(exc).__name__)
         raise HTTPException(status_code=503, detail="删除失败，请稍后重试。") from exc
@@ -464,28 +471,14 @@ SPEND_SOURCES = ("monthly", "projects")
 
 
 def refresh_project_spend(actor: str) -> dict:
-    """按月度投入重算项目的年度支出 / 项目累计支出，写回底单。
-
-    读的是库里的原始行，不带任何可见范围过滤——加和必须看到全部月度行，
-    否则一个科室主任导一次月度底单，别的科室的钱就被算没了。
-    """
-    rows = engine.fetch_dataset_rows_with_keys(SPEND_SOURCES)
-    projects = [row for _key, row in rows.get("projects", [])]
-    monthly = [row for _key, row in rows.get("monthly", [])]
-    outcome = spend.recompute(projects, monthly)
-    written = engine.merge_payload_fields("projects", outcome["updates"], actor)
-    # 成本页顶上的「年度总预算 / 年度已使用」读的是 meta，不跟着项目行走，
-    # 不一起重算的话同一行 KPI 里会有两个月份的数。
-    engine.merge_payload_fields(META_DATASET, {META_DATASET: outcome["meta"]}, actor)
-    report = outcome["report"]
-    if report["orphans"]:
-        # 这些钱挂不到任何项目上，不会出现在任何一张页面上。宁可吵也不能静默。
+    """锁内读取基数与全部月度行，在同一事务写回项目及全所金额。"""
+    result = engine.refresh_finance(actor)
+    if result["orphans"]:
         LOGGER.warning(
             "board_spend_orphan_codes year=%s count=%d amount=%s codes=%s",
-            outcome["year"], len(report["orphans"]), report["orphanAmount"],
-            ",".join(report["orphans"][:20]),
-        )
-    return {"year": outcome["year"], "projects": written, "meta": outcome["meta"], **report}
+            result["year"], len(result["orphans"]), result["orphanAmount"],
+            ",".join(result["orphans"][:20]))
+    return result
 
 
 def _same_locked_value(incoming, stored) -> bool:
@@ -645,6 +638,8 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
                     created_by_name=grant.display_name,
                     content_hash=digest,
                 )
+    except FinanceInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         LOGGER.error("board_import_snapshot_failed dataset=%s error_type=%s", name, type(exc).__name__)
         raise HTTPException(status_code=503, detail="无法保存覆盖前快照，已取消导入。") from exc
@@ -665,6 +660,8 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
                     "整表导入会把那些改动全部覆盖掉，所以这次没有写入。"
                     "请刷新页面看过最新内容之后再导一次。"),
         ) from exc
+    except FinanceInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         LOGGER.error("board_dataset_replace_failed dataset=%s error_type=%s", name, type(exc).__name__)
         raise HTTPException(status_code=503, detail="导入失败，请稍后重试。") from exc

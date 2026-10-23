@@ -3188,9 +3188,11 @@ function projectGridEnv(over) {
   data.bootstrap.flags.edit = opts.edit === undefined ? true : opts.edit;
   data.bootstrap.flags.projectAdmin =
     opts.projectAdmin === undefined ? true : opts.projectAdmin;
-  data.rowKeys = { projects: ['CR287/CA288'] };
-  data.rowVersions = { projects: [1] };
-  data.editableFields = { projects: ['name', 'dept', 'owner', 'stage', 'big'] };
+  data.rowKeys = { projects: opts.projects ? opts.projects.map((row) => row.code) : ['CR287/CA288'] };
+  data.rowVersions = { projects: data.rowKeys.projects.map(() => 1) };
+  data.editableFields = { projects: opts.editableFields || ['name', 'dept', 'owner', 'stage', 'big'] };
+  if (opts.spendSources) data.spendSources = opts.spendSources;
+  if (opts.financeAsOf) data.financeAsOf = opts.financeAsOf;
   /* 新建项目走专用接口，它只认这 6 个字段，多送一个直接 422。 */
   data.createFields = { projects: ['code', 'name', 'big', 'dept', 'owner', 'stage'] };
   data.requiredFields = { projects: ['code', 'name', 'dept', 'owner'] };
@@ -3199,6 +3201,7 @@ function projectGridEnv(over) {
   data.fieldRules = {
     'projects.big': { kind: 'enum', values: ['制剂', '原料药'] },
     name: { kind: 'text', max: 500 },
+    yrB: { kind: 'num' }, yrS: { kind: 'num' }, totS: { kind: 'num' },
   };
 
   const env = makeEnv(data);
@@ -3206,6 +3209,8 @@ function projectGridEnv(over) {
   const reloaded = [];
   const s = env.sandbox;
   s.location = { href: '', reload: () => { reloaded.push(1); } };
+  if (opts.editProject) s.editProject = opts.editProject;
+  if (opts.toast) s.toast = opts.toast;
 
   const impact = opts.impact || {
     code: 'CR287/CA288', name: '卡替拉韦/利匹韦林', exists: true,
@@ -3222,10 +3227,11 @@ function projectGridEnv(over) {
   };
 
   withGrid(env, {
-    IMPMAP: PROJECT_IMPMAP,
+    IMPMAP: opts.IMPMAP || PROJECT_IMPMAP,
     D: {
-      projects: [{ code: 'CR287/CA288', name: '卡替拉韦/利匹韦林',
+      projects: opts.projects || [{ code: 'CR287/CA288', name: '卡替拉韦/利匹韦林',
                    dept: '化学研究一室', owner: '李二永', stage: '申报阶段' }],
+      monthly: opts.monthly || [],
       depts: [{ dept: '化学研究一室' }, { dept: '化学研究二室' }],
       people: [{ name: '杨琳' }, { name: '李二永' }],
     },
@@ -3282,7 +3288,80 @@ test('有编辑权但不是 Admin / PMO：能新增项目，不能删', () => {
   const grid = openProjectGrid(ctx.s);
   assert.ok(grid.indexOf('+ 新增项目') >= 0, '新增只要「编辑/导出」：' + grid.slice(0, 300));
   assert.strictEqual(grid.indexOf('>删除</button>'), -1, '删除要 Admin / PMO 角色');
-  assert.strictEqual(grid.indexOf('<th class="gidx">操作</th>'), -1, '整列都不该出现');
+  assert.ok(grid.includes('>编辑</button>'), '有编辑权应有编辑入口');
+});
+
+
+test('项目底单逐行编辑复用已包装入口：有编辑权非管理用户能编辑不能删除', () => {
+  const edited = [];
+  const ctx = projectGridEnv({
+    edit: true, projectAdmin: false,
+    monthly: [{ code: 'CA288', ym: '2026-09', amt: 70.47 }],
+    editProject: (code) => { edited.push(code); },
+  });
+  const yrS = fakeInput(ctx.env, 'ep_yrS');
+  const totS = fakeInput(ctx.env, 'ep_totS');
+  const grid = openProjectGrid(ctx.s);
+  assert.ok(grid.includes('>编辑</button>'), '每个可编辑项目应有明确入口');
+  assert.ok(grid.includes('<th class="gidx">操作</th>'));
+  assert.ok(!grid.includes('>删除</button>'), '删除仍要求 Admin / PMO');
+  fireButton(ctx.s, grid, '编辑');
+  assert.deepStrictEqual(edited, ['CR287/CA288'], '完整代码传给 window.editProject');
+  assert.strictEqual(yrS.readOnly, true, '底单入口仍经过支出来源锁定包装');
+  assert.strictEqual(totS.readOnly, true);
+});
+
+test('项目底单没有编辑权时不出现逐行编辑入口', () => {
+  const ctx = projectGridEnv({ edit: false, projectAdmin: false });
+  assert.ok(!openProjectGrid(ctx.s).includes('>编辑</button>'));
+});
+
+['新增', '编辑', '删除'].forEach((action) => {
+  ['pending', 'focused'].forEach((draft) => {
+    test('项目底单' + action + '先阻止切换并保留其他行的' +
+      (draft === 'pending' ? '待保存值' : '未失焦输入'), async () => {
+      const edited = [], notices = [];
+      const ctx = projectGridEnv({
+        projects: [
+          { code: 'OTHER', name: '其他项目', dept: '化学研究一室', owner: '杨琳' },
+          { code: 'CR287/CA288', name: '卡替拉韦/利匹韦林',
+            dept: '化学研究一室', owner: '李二永', stage: '申报阶段' },
+        ],
+        editProject: (code) => { edited.push(code); },
+        toast: (message) => { notices.push(message); },
+      });
+      const grid = openProjectGrid(ctx.s);
+      const input = cell('projects', 'CR287/CA288', 'name', 'pending-name');
+      if (draft === 'pending') onGridChange(ctx.s, input);
+      else ctx.s.document.activeElement = input;
+      ctx.s.confirm = () => false;
+      fireButton(ctx.s, grid, action === '新增' ? '+ 新增项目' : action);
+      await tick();
+
+      assert.ok(!ctx.modals.some((modal) => modal.html.includes('id="gNewGo"')),
+        '先处理网格改动，再打开新增表单');
+      assert.deepStrictEqual(edited, [], '不能在其他行草稿未处理时打开编辑');
+      assert.strictEqual(ctx.env.calls.filter((call) =>
+        String(call.url).includes('/api/projects/impact')).length, 0,
+        '不能在其他行草稿未处理时开始删除');
+      assert.strictEqual(ctx.env.calls.filter((call) =>
+        call.url === '/api/edits' || call.url === '/api/projects').length, 0);
+      assert.strictEqual(ctx.reloaded.length, 0);
+      assert.ok(notices.some((message) => /未保存|没保存|先保存/.test(message)),
+        '应说明先保存或主动放弃网格改动');
+      const after = ctx.s.pgData();
+      assert.ok(after.includes('1 处改动未保存'), '阻止或取消后脏状态仍在');
+      assert.ok(after.includes('value="pending-name"'), '阻止或取消后新值仍在格子里');
+      assert.strictEqual(ctx.s.D.projects.find((row) => row.code === 'CR287/CA288').name,
+        '卡替拉韦/利匹韦林', '尚未保存的值不能先写进项目数据');
+
+      saveNow(ctx.s);
+      const changes = ctx.env.calls.filter((call) => call.url === '/api/edits')[0].body.changes;
+      assert.deepStrictEqual(changes, [{
+        dataset: 'projects', rowKey: 'CR287/CA288', patch: { name: 'pending-name' }, version: 1,
+      }], '处理完阻断后仍能明确保存原来的草稿');
+    });
+  });
 });
 
 test('新增项目：按服务端的 payload 形状提交，且值去掉首尾空格', async () => {
@@ -4880,11 +4959,11 @@ test('问题闭环也能导入了，而且说的是「合并」不是「覆盖�
   assert.ok(modal.body.indexOf('>合并导入</button>') >= 0, '按钮也得叫合并');
 });
 
-test('月度支出还是整表覆盖，红按钮不变', () => {
+test('月度支出说明与实际主键合并行为一致', () => {
   const { s } = importEnv();
   const modal = openImport(s, '月度累计支出底单');
-  assert.ok(modal.body.indexOf('替换掉现有的全部 1 行') >= 0, modal.body.slice(0, 400));
-  assert.ok(modal.body.indexOf('>覆盖导入</button>') >= 0);
+  assert.ok(modal.body.includes('未提到的月份原样保留'), modal.body.slice(0, 400));
+  assert.ok(modal.body.includes('>合并导入</button>'));
 });
 
 test('选 .xlsx 时送服务端转 CSV，再走原来那条导入管线', async () => {
@@ -6471,3 +6550,116 @@ test('历史阶段含首尾空白：只聚焦不会改原文或产生草稿', ()
   s.__fireWith('beforeunload', {preventDefault(){blocked=true;}});
   assert.strictEqual(blocked,false);
 });
+
+
+function financeEditEnv() {
+  const impmap = clone(PROJECT_IMPMAP);
+  Object.assign(impmap['项目主数据底单'].m, {'年度预算':'yrB', '年度支出':'yrS', '项目累计支出':'totS'});
+  const ctx = projectGridEnv({
+    IMPMAP: impmap,
+    spendSources: {'CR287/CA288': '2026-09'}, financeAsOf: '2026-09',
+    editableFields: ['name', 'yrB', 'yrS', 'totS'],
+    projects: [{code: 'CR287/CA288', name: '原项目', yrB: 300, yrS: 0, totS: 50}],
+    editProject: (code) => {
+      vm.runInContext('(' + boardFn('editProject') + ')(' + JSON.stringify(code) + ')', ctx.env.context);
+    },
+  });
+  ctx.s.PROJ_FIELDS = [
+    {k:'name', t:'项目名称'}, {k:'yrB', t:'年度预算', ty:'number'},
+    {k:'yrS', t:'年度支出', ty:'number'}, {k:'totS', t:'项目累计支出', ty:'number'},
+  ];
+  ctx.s.projOf = (code) => ctx.s.D.projects.find(row => row.code === code);
+  ctx.s.isBlank = (v) => v == null;
+  ['name','yrB','yrS','totS'].forEach(k => {
+    fakeInput(ctx.env, 'ep_' + k).value = ctx.s.D.projects[0][k];
+  });
+  return ctx;
+}
+
+test('基数为0也锁定弹窗支出，代码不可改，取消不发请求', () => {
+  const ctx = financeEditEnv();
+  fireButton(ctx.s, openProjectGrid(ctx.s), '编辑');
+  const html = ctx.modals[0].html;
+  assert.ok(html.includes('id="gEditGo"'));
+  assert.ok(!html.includes('ep_code'));
+  assert.ok(ctx.s.__elements.ep_yrS.readOnly);
+  assert.ok(!ctx.s.pgData().includes('data-gk="yrS"'), '网格支出也只读');
+  assert.ok(ctx.s.__elements.ep_totS.title.includes('2026-09'));
+  assert.ok(!ctx.s.__elements.ep_yrB.readOnly);
+  fireButton(ctx.s, html, '取消');
+  assert.strictEqual(ctx.env.calls.filter(c => c.url === '/api/edits').length, 0);
+});
+
+test('底单项目弹窗按打开时的版本提交预算，成功更新当前底单', async () => {
+  const ctx = financeEditEnv();
+  fireButton(ctx.s, openProjectGrid(ctx.s), '编辑');
+  ctx.s.__elements.ep_yrB.value = '400';
+  const nativeFetch = ctx.s.fetch;
+  ctx.s.fetch = (url, options) => {
+    if (url !== '/api/edits') return nativeFetch(url, options);
+    nativeFetch(url, options);
+    return Promise.resolve({ok:true, json:() => Promise.resolve({payload:{
+      data:{projects:[{code:'CR287/CA288', name:'原项目', yrB:400, yrS:0, totS:50}], monthly:[]},
+      rowKeys:{projects:['CR287/CA288']}, rowVersions:{projects:[2]},
+      spendSources:{'CR287/CA288':'2026-09'}, financeAsOf:'2026-09',
+    }})});
+  };
+  fireButton(ctx.s, ctx.modals[0].html, '保存');
+  await tick();
+  assert.deepStrictEqual(ctx.env.calls.find(c => c.url === '/api/edits').body, {
+    changes:[{dataset:'projects',rowKey:'CR287/CA288',version:1,patch:{yrB:400}}],with_payload:true,
+  });
+  assert.strictEqual(ctx.s.D.projects[0].yrB,400);
+  assert.ok(ctx.s.pgData().includes('value="400"'));
+  assert.strictEqual(ctx.s.__PMB__.ROW_VERSIONS.projects[0],2);
+});
+
+[409,503].forEach(status => test('项目弹窗HTTP ' + status + '保留填写内容及版本，不自动刷新', async () => {
+  const ctx = financeEditEnv();
+  fireButton(ctx.s, openProjectGrid(ctx.s), '编辑');
+  ctx.s.__elements.ep_yrB.value = '444';
+  let count = 0;
+  ctx.s.closeModal = () => { throw new Error('失败不能关闭弹窗'); };
+  ctx.s.fetch = () => {count++; return Promise.resolve({ok:false,status,
+    json:() => Promise.resolve({detail:'这一行已被其他人修改'})});};
+  fakeInput(ctx.env, 'gEditGo');
+  fireButton(ctx.s, ctx.modals[0].html, '保存');
+  await tick();
+  ctx.s.__runTimers();
+  assert.strictEqual(count,1);
+  assert.strictEqual(ctx.s.__elements.ep_yrB.value,'444');
+  assert.strictEqual(ctx.s.__elements.gEditGo.disabled,false);
+  assert.strictEqual(ctx.reloaded.length,0);
+  assert.strictEqual(ctx.s.D.projects[0].yrB,300);
+}));
+
+test('月度导入明确基数截止月与下月，当月投入采用合并', () => {
+  const {s} = importEnv();
+  s.__PMB__.B.financeAsOf = '2026-09';
+  const modal = openImport(s, '月度累计支出底单');
+  assert.ok(modal.body.includes('2026-09') && modal.body.includes('2026-10'));
+  assert.ok(modal.body.includes('本月投入') && modal.body.includes('>合并导入</button>'));
+});
+
+
+test('新增项目代码可以填写新值，不受已有代码选项限制', () => {
+  const ctx = projectGridEnv();
+  ctx.s.optsFor = token => token === 'CODE' ? ['', 'CR287/CA288'] : null;
+  fireButton(ctx.s, openProjectGrid(ctx.s), '+ 新增项目');
+  assert.ok(ctx.modals[0].html.includes('<input id="gn_code"'));
+  assert.ok(!ctx.modals[0].html.includes('<select id="gn_code"'));
+});
+
+
+['编辑', '删除'].forEach(action => test('同一项目已有pending时阻止' + action + '并保留草稿', async () => {
+  const edited = [], notices = [];
+  const ctx = projectGridEnv({editProject: code => edited.push(code), toast: message => notices.push(message)});
+  const grid = openProjectGrid(ctx.s);
+  onGridChange(ctx.s, cell('projects', 'CR287/CA288', 'name', '本行未保存名称'));
+  fireButton(ctx.s, grid, action);
+  await tick();
+  assert.deepStrictEqual(edited, []);
+  assert.strictEqual(ctx.env.calls.filter(c => String(c.url).includes('/api/projects/impact')).length, 0);
+  assert.ok(ctx.s.pgData().includes('value="本行未保存名称"'));
+  assert.ok(notices.some(m => m.includes('先保存')));
+}));

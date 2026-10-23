@@ -405,6 +405,9 @@
       ? held.patch[col.k] : row[col.k];
     if (dataset === 'it_projects' && col.k === 'projectStatus') v = v || '正常';
 
+    var sourced = dataset === 'projects' && (col.k === 'yrS' || col.k === 'totS') &&
+      B.spendSources && Object.prototype.hasOwnProperty.call(B.spendSources, rk);
+    if (sourced) return '<td class="gro" title="由已确认支出及后续月度投入计算">' + esc(show(v, col)) + '</td>';
     if (col.ro || !rk || !canWrite()) {
       return '<td class="gro" title="' + esc(col.ro ? '这一列不可改' : '这一行不可改') + '">' +
         esc(show(v, col)) + '</td>';
@@ -670,9 +673,9 @@
     });
     replaceInPlace(ROW_KEYS, payload.rowKeys);
     replaceInPlace(ROW_VERSIONS, payload.rowVersions);
-    if (payload.datasetTokens && payload.datasetTokens.it_projects && B.datasetTokens) {
-      B.datasetTokens.it_projects = payload.datasetTokens.it_projects;
-    }
+    if (payload.datasetTokens) replaceInPlace(B.datasetTokens || (B.datasetTokens = {}), payload.datasetTokens);
+    if (payload.spendSources) B.spendSources = payload.spendSources;
+    if (payload.financeAsOf !== undefined) B.financeAsOf = payload.financeAsOf;
     tagRowKeys();
     /* 载入时做过的那几道归一化得重做一遍：新数据是库里的原样，
        负责人还没从项目主数据同步过来，问题分类还没归一，科室还没排序。 */
@@ -839,7 +842,7 @@
         return '<th class="' + (c.ro ? 'gro' : '') + '"' + (order ? ' aria-sort="' + order + '"' : '') +
           ' title="' + esc(c.ro ? '只读列' : hintOf(c)) + '">' + label + '</th>';
       }).join('') +
-      (canDelete(dataset) || dataset === 'it_projects' ? '<th class="gidx">操作</th>' : '') +
+      (canDelete(dataset) || (dataset === 'projects' && canCreate(dataset)) || dataset === 'it_projects' ? '<th class="gidx">操作</th>' : '') +
       '</tr></thead><tbody>';
 
     if (!shown.length) {
@@ -852,9 +855,11 @@
       h += '<tr' + cls + (bad ? ' title="' + esc(bad) + '"' : '') + '>' +
         '<td class="gidx">' + ((G.page - 1) * PAGE_SIZE + i + 1) + '</td>' +
         cols.map(function (c) { return cellHtml(dataset, row, c); }).join('') +
-        (canDelete(dataset) || dataset === 'it_projects'
+        (canDelete(dataset) || (dataset === 'projects' && canCreate(dataset)) || dataset === 'it_projects'
           ? '<td class="gidx">' + (row.__rk
-            ? (canDelete(dataset) ? '<button class="btn gdel" onclick="fire(\'' +
+            ? (dataset === 'projects' && canCreate(dataset) ? '<button class="btn gh" onclick="fire(\'' +
+                window.reg(function () { editProjectRow(row.__rk); }) + '\')">编辑</button> ' : '') +
+              (canDelete(dataset) ? '<button class="btn gdel" onclick="fire(\'' +
               window.reg(function () { removeRow(dataset, row.__rk); }) + '\')">删除</button>' : '') +
               (dataset === 'it_projects' ? ' <button class="btn gh" onclick="fire(\'' +
                 window.reg(function () { PMB.showITHistory(row.__rk, 1); }) + '\')">修改历史</button>' : '')
@@ -968,11 +973,67 @@
     return window.confirm('还有 ' + dirtyCells() + ' 处改动没保存，' + what + '会丢掉它们。继续？');
   }
 
+  function guardProjectDraft() {
+    commitFocused();
+    if (!dirtyRows()) return true;
+    note('请先保存或主动放弃网格中未保存的改动，再新增、编辑或删除项目。');
+    return false;
+  }
+
+  function editProjectRow(code) {
+    if (!canCreate('projects') || !guardProjectDraft() || !window.editProject) return;
+    var before = Object.assign({}, rowOf('projects', code));
+    var version = versionOf('projects', code);
+    var nativeModal = window.modal;
+    // 复用原表单和支出锁定包装，仅替换底单入口的提交按钮：等待服务端成功再关闭。
+    window.modal = function (title, html, wide) {
+      var footer = '<button class="btn" id="gEditGo" onclick="fire(\'' +
+        window.reg(function () { saveProjectRow(code, version, before); }) + '\')">保存</button> ' +
+        '<button class="btn gh" onclick="fire(\'' + window.reg(function () {
+          if (window.closeModal) window.closeModal();
+        }) + '\')">取消</button>';
+      return nativeModal(title, html.replace(/<button[^>]*>保存<\/button>[\s\S]*$/, footer), wide);
+    };
+    try { window.editProject(code); } finally { window.modal = nativeModal; }
+  }
+
+  function saveProjectRow(code, version, before) {
+    var button = document.getElementById('gEditGo');
+    if (button && button.disabled) return;
+    var item = { dataset: 'projects', rowKey: code, patch: {}, before: {}, cols: {} };
+    var wrong = [];
+    (window.PROJ_FIELDS || []).forEach(function (field) {
+      if ((EDITABLE.projects || []).indexOf(field.k) < 0) return;
+      var el = document.getElementById('ep_' + field.k);
+      if (!el || el.readOnly || el.disabled) return;
+      var col = Object.assign({}, colOf('projects', field.k) || {}, field);
+      var value = coerce(col, el.value);
+      if (window.logRaw(before[field.k], field.li) === window.logRaw(value, field.li)) return;
+      var why = valueError('projects', field.k, value);
+      if (why) wrong.push(field.t + ' ' + why);
+      item.patch[field.k] = value; item.before[field.k] = before[field.k]; item.cols[field.k] = col;
+    });
+    if (wrong.length) { note('填得不对：' + wrong.join('；'), true); return; }
+    if (!Object.keys(item.patch).length) { note('没有修改。'); return; }
+    if (button) { button.disabled = true; button.textContent = '保存中…'; }
+    PMB.post('/api/edits', { changes: [{ dataset: 'projects', rowKey: code,
+      version: version, patch: item.patch }], with_payload: true }).then(function (result) {
+      if (result.payload) applyPayload(result.payload);
+      logChange(item);
+      if (window.closeModal) window.closeModal();
+      note('已保存项目 ' + code + '。');
+    }).catch(function (error) {
+      if (button) { button.disabled = false; button.textContent = '保存'; }
+      note('保存失败，填写内容已保留：' + error.message, true);
+    });
+  }
+
   /* 从项目详情弹窗里新增时的上下文：见 addInProject()。放在模块作用域而不是往
      submitRow 的参数里塞——提交按钮是 onclick 里注册好的闭包，改签名要连着改三处。 */
   var NEW_CTX = null;
 
   function addRow(dataset, opts) {
+    if (dataset === 'projects' && !guardProjectDraft()) return;
     NEW_CTX = opts || null;
     /* lock：预填并锁死（从项目详情页进来时的项目代码——这一行只能挂在这个项目上）。
        fill：预填但可改（关键节点的序号给个 max+1，填重了服务端会按唯一主键顶回来）。 */
@@ -1017,6 +1078,9 @@
       }
       var pre = Object.prototype.hasOwnProperty.call(fill, c.k) ? fill[c.k]
         : (c.opts && seed[c.k] != null ? seed[c.k] : null);
+      if (dataset === 'projects' && c.k === 'code') {
+        return '<label class="f">' + esc(c.t) + need + '<input id="gn_code" value=""></label>';
+      }
       if (c.dl) {
         /* 有选项、但不锁死：下拉给的是提示，打一个全新的名字同样提交得了。 */
         return '<label class="f">' + esc(c.t) + need +
@@ -1230,6 +1294,7 @@
   }
 
   function removeProject(code) {
+    if (!guardProjectDraft()) return;
     /* 项目删除是级联的：连带它名下的进度、目标、节点、问题、风险与关键指标台账。
        确认框里得先摊开这些数字——没有具体数字的确认框等于没有确认框。那套流程
        在 bridge-projects.js 里，这里只借过来用，不再抄一份。 */
@@ -1286,7 +1351,7 @@
      为准」，点错一次就把别人当天的填报全抹了。 */
   var IMPORTABLE = {
     it_projects: { mode: 'merge', tip: '按记录标识合并，文件未提到的 {n} 行原样保留。' },
-    monthly: { mode: 'replace', tip: '这份文件会<b>替换掉现有的全部 {n} 行</b>，不是追加。' },
+    monthly: { mode: 'merge', tip: '按「项目代码 + 月份」合并；未提到的月份原样保留，同一项目同月重导会更新金额。' },
     issues: { mode: 'merge', tip: '按「项目代码 + 问题类别 + 问题描述」<b>合并</b>：' +
       '对得上的更新，对不上的新增，库里现有的 {n} 行里没被这份文件提到的<b>原样保留</b>。' },
   };
@@ -1311,6 +1376,10 @@
     h += '<div class="hint" style="border-left:3px solid #d9534f">' +
       '别的人这会儿可能正在这张表上改。你打开页面之后如果有人动过它，这次导入会被拒绝，' +
       '刷新看过最新内容再导一次。</div>';
+    if (dataset === 'monthly' && B.financeAsOf) {
+      h += '<div class="hint">已确认截至 ' + esc(B.financeAsOf) + ' 的支出；请从 ' +
+        esc(new Date(Number(B.financeAsOf.slice(0, 4)), Number(B.financeAsOf.slice(5, 7)), 1).toLocaleDateString('sv-SE').slice(0, 7)) + ' 起导入各月的本月投入，同一项目同月重导会更新金额。</div>';
+    }
     h += '<input type="hidden" id="impType" value="' + esc(type) + '">';
     h += '<div style="margin:10px 0"><button class="btn gh" onclick="fire(\'' +
       window.reg(function () { window.csvTemplate(type); }) +

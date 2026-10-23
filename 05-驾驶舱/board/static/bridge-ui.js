@@ -143,23 +143,23 @@
 
   /* ---------- 7. 支出两列置灰：值由服务端加和得出 ---------- */
 
-  /* 「年度支出」「项目累计支出」现在是服务端按月度投入算出来写进底单的（data/spend.py），
-     手填进去，下次导月度支出就被重算顶掉，而且不报错、不提示。所以只要这个项目在月度
-     底单里有行，这两格一律置灰；一行都没有的项目（AM059-A 这种）照旧能手填。 */
+  /* 服务端来源标志同时覆盖已确认基数和月度投入，明确0基数也锁定支出。 */
   var SPEND_FIELDS = [
     { id: 'ep_yrS', label: '年度支出' },
     { id: 'ep_totS', label: '项目累计支出' }
   ];
 
   /* 项目主数据把两个立项合成一个代码，月度底单按财务的成本代码分开记。
-     和服务端 data/spend.py 的 MERGED_CODES 是同一张表，改一处要改两处。 */
+     旧页面未下发来源标志时的兼容判断；新页面以服务端标志为准。 */
   var MERGED_CODES = {
     'CR287/CA288': ['CR287', 'CA288'],
-    'MT002-2/3': ['MT002-2', 'MT002-3']
+    'MT002-2/3': ['MT002-2']
   };
 
   function hasMonthlyRow(code) {
-    var codes = MERGED_CODES[code] || [code];
+    if (B.spendSources) return Object.prototype.hasOwnProperty.call(B.spendSources, code);
+    var known = ((window.D || {}).projects || []).map(function (p) { return p.code; });
+    var codes = [code].concat((MERGED_CODES[code] || []).filter(function (raw) { return known.indexOf(raw) < 0; }));
     var rows = (window.D || {}).monthly || [];
     for (var i = 0; i < rows.length; i++) {
       if (codes.indexOf(rows[i].code) >= 0) return true;
@@ -178,13 +178,14 @@
         if (!input) return;
         input.readOnly = true;
         input.style.cssText += ';background:#eef2f6;color:#6b7c8f;cursor:not-allowed';
-        input.title = '由服务端按月度支出底单的各月投入加和得出，在这里改了下次导入会被重算顶掉';
+        var cutoff = B.spendSources && B.spendSources[code];
+        input.title = cutoff ? '已确认截至 ' + cutoff + ' 的支出，加后续月度投入计算' : '由服务端按月度支出底单的各月投入加和得出，在这里改了下次导入会被重算顶掉';
         var label = input.parentNode;
         if (label && label.insertBefore) {
           var note = document.createElement('span');
           note.className = 'sm muted';
           note.style.marginLeft = '6px';
-          note.textContent = '按月度投入加和';
+          note.textContent = cutoff ? '已确认截至 ' + cutoff + '，后续按月度投入累计' : '按月度投入加和';
           label.insertBefore(note, input);
         }
       });

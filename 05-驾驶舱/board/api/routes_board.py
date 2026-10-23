@@ -261,6 +261,8 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
     bridge = {
         "bootstrap": build_bootstrap(principal, grant),
         "rowKeys": payload["rowKeys"],
+        "spendSources": payload.get("spendSources", {}),
+        "financeAsOf": payload.get("financeAsOf", ""),
         # 行版本号必须跟着 rowKeys 一起下发。漏了它，bridge.js 的 ROW_VERSIONS 恒为空、
         # 提交编辑时 version 一律是 null，服务端的并发校验就整段跳过——两个人同时开着
         # 同一行的编辑弹窗，后保存的人会拿自己那份过期快照静默抹掉前一个人的全部改动，

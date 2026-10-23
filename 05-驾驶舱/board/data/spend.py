@@ -4,8 +4,8 @@
 口径（2026-09-18 定）：
 
     月度支出底单每行是 **某项目某月的当月投入**（``amt``），不是累计数。
-    年度支出   = Σ 本年度各月投入
-    项目累计支出 = 期初结转（``pre``，上年末的累计） + Σ 底单里的全部月份
+    年度支出   = 已确认的本年度基数 + Σ 基数截止月后的本年度各月投入
+    项目累计支出 = 期初结转（``pre``） + 已确认基数 + Σ 基数之后的全部月份
 
 以前这两格是浏览器里 ``applyMonthly()`` 每次加载现算的：月度底单存的是累计快照，
 取当月那一行盖到项目上，结果**只改内存不落库**——直接查 board_dataset_rows 看到的
@@ -16,15 +16,12 @@
 """
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any, Iterable
 
+from data.projects import SOURCE_CODE_ALIASES
+from errors import FinanceInputError
 
-# 项目主数据把两个立项合成一个代码，月度底单按财务的成本代码分开记。
-# 只有这两个，写死比按 "/" 猜规则可靠（"MT002-2/3" 的第二段不是完整代码）。
-MERGED_CODES: dict[str, tuple[str, ...]] = {
-    "CR287/CA288": ("CR287", "CA288"),
-    "MT002-2/3": ("MT002-2", "MT002-3"),
-}
 
 # 立项预算使用率不在这里。它是比率不是金额，由「累计支出 ÷ 立项总预算」在每个读取点
 # 现算——加和写回它的话，改分母（totB 在可写白名单里）不会触发重算，库里就留下一个
@@ -41,10 +38,47 @@ def _num(value: Any) -> float | None:
         return None
 
 
-def codes_of(project: dict) -> tuple[str, ...]:
-    """这个项目在月度底单里对应哪几个成本代码。"""
+def owner_of(code: str, known: set[str]) -> str | None:
+    """完整代码精确匹配优先，成本金额不能分给多个项目。"""
+    code = str(code or "").strip()
+    if code in known:
+        return code
+    target = SOURCE_CODE_ALIASES.get(code)
+    return target if target in known else None
+
+
+def codes_of(project: dict, known: Iterable[str] = ()) -> tuple[str, ...]:
     code = str(project.get("code") or "").strip()
-    return MERGED_CODES.get(code, (code,)) if code else ()
+    if not code:
+        return ()
+    others = set(known) - {code}
+    return (code,) + tuple(raw for raw, target in SOURCE_CODE_ALIASES.items()
+                           if target == code and raw not in others)
+
+
+def check_monthly(monthly: Iterable[dict], baseline: dict | None) -> None:
+    cutoff = (baseline or {}).get("asOf")
+    if not cutoff:
+        return
+    for row in monthly:
+        ym = str(row.get("ym") or "").strip()[:7]
+        if ym <= cutoff:
+            raise FinanceInputError("财务已确认截至%s，不能重复写入%s的月度投入（%s）。" %
+                             (cutoff, row.get("ym") or "空月份", row.get("code") or "无代码"))
+
+
+def sources(projects: list[dict], monthly: list[dict], baseline: dict | None = None) -> dict[str, str]:
+    known = {str(p.get("code") or "").strip() for p in projects}
+    out = {}
+    for raw in (baseline or {}).get("amounts", {}):
+        owner = owner_of(raw, known)
+        if owner:
+            out[owner] = str(baseline["asOf"])
+    for row in monthly:
+        owner = owner_of(row.get("code"), known)
+        if owner:
+            out.setdefault(owner, "")
+    return out
 
 
 def latest_year(monthly: Iterable[dict]) -> str:
@@ -87,15 +121,29 @@ def meta_totals(totals: dict[str, dict[str, float]], matched: set[str]) -> dict[
     }
 
 
-def recompute(projects: list[dict], monthly: list[dict], year: str = "") -> dict[str, Any]:
+def recompute(projects: list[dict], monthly: list[dict], year: str = "",
+              baseline: dict | None = None) -> dict[str, Any]:
     """算出每个项目该写回去的支出三列。
 
     返回 ``updates``（只含真的变了的项目）和一份对账用的 ``report``：
     月度底单里有、却挂不到任何项目上的代码要报出来——那些钱不会出现在任何一张
     页面上，静默丢掉比数字错了更难发现。
     """
-    year = year or latest_year(monthly)
+    check_monthly(monthly, baseline)
+    cutoff = str((baseline or {}).get("asOf") or "")
+    year = year or max(latest_year(monthly), cutoff[:4])
     totals = totals_by_code(monthly, year)
+    for raw, value in (baseline or {}).get("amounts", {}).items():
+        bucket = totals.setdefault(raw, {"all": 0.0, "year": 0.0})
+        bucket["all"] = float(Decimal(str(bucket["all"])) + Decimal(str(value)))
+        if cutoff[:4] == year:
+            bucket["year"] = float(Decimal(str(bucket["year"])) + Decimal(str(value)))
+    known = {str(p.get("code") or "").strip() for p in projects}
+    claimed: dict[str, list[str]] = {}
+    for raw in totals:
+        owner = owner_of(raw, known)
+        if owner:
+            claimed.setdefault(owner, []).append(raw)
     matched: set[str] = set()
     updates: dict[str, dict[str, float | None]] = {}
     without_month: list[str] = []
@@ -104,7 +152,7 @@ def recompute(projects: list[dict], monthly: list[dict], year: str = "") -> dict
         code = str(project.get("code") or "").strip()
         if not code:
             continue
-        parts = codes_of(project)
+        parts = claimed.get(code, [])
         hit = [totals[part] for part in parts if part in totals]
         matched.update(part for part in parts if part in totals)
         if not hit:
@@ -120,6 +168,8 @@ def recompute(projects: list[dict], monthly: list[dict], year: str = "") -> dict
 
     orphans = sorted(set(totals) - matched)
     months = sorted({str(row.get("ym") or "").strip() for row in monthly if row.get("ym")})
+    if cutoff:
+        months = sorted({m[:7] for m in months} | {cutoff})
     return {
         "year": year,
         "updates": updates,

@@ -18,8 +18,20 @@ class FakeCursor:
         self.conn = conn
         self.result = None
 
-    def execute(self, sql, params):
-        if sql.startswith("SELECT `payload`, `version`"):
+    def execute(self, sql, params=()):
+        if "GET_LOCK" in sql:
+            self.result = {"acquired": 1}
+        elif sql.startswith("SELECT `dataset`, `row_key`, `payload`"):
+            self.result = [{"dataset": ds, "row_key": key, "payload": deepcopy(row)}
+                           for (ds, key), (row, _v) in self.conn.rows.items()
+                           if ds in ("projects", "monthly", "meta")]
+        elif sql.startswith("SELECT `dataset`, `row_key`, `patch`"):
+            self.result = [{"dataset": ds, "row_key": key, "patch": deepcopy(row)}
+                           for (ds, key), row in self.conn.overlays.items()]
+        elif sql.startswith("SELECT `payload` FROM"):
+            row = self.conn.rows.get(tuple(params))
+            self.result = {"payload": deepcopy(row[0])} if row else None
+        elif sql.startswith("SELECT `payload`, `version`"):
             dataset, key = params
             row = self.conn.rows.get((dataset, key))
             self.result = {"payload": deepcopy(row[0]), "version": row[1]} if row else None
@@ -40,6 +52,9 @@ class FakeCursor:
             raise AssertionError(sql)
 
     def fetchone(self):
+        return (self.result[0] if self.result else None) if isinstance(self.result, list) else self.result
+
+    def fetchall(self):
         return self.result
 
     def __enter__(self):
