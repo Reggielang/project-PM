@@ -63,7 +63,7 @@ def _scope_note(identity) -> str:
     if identity.scope == "dept":
         return "牵头科室需包含「%s」" % (identity.department or "（未能识别你的科室）")
     if identity.scope == "own":
-        return "负责人需是「%s」" % (identity.person or "（未能识别你的身份）")
+        return "负责人需包含「%s」" % (identity.person or "（未能识别你的身份）")
     return "需在你的可见范围内"
 
 

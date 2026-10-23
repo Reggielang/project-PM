@@ -8,7 +8,7 @@
 * **直接写基线**（决策 2）：不走 ``board_row_edits`` 覆盖层，直接写
   ``board_dataset_rows.payload``，但逐次写 ``board_row_history`` 留痕。
 
-权限沿用现有权限位（决策 3）：读要任一查看权限，写要「填报任务 / 问题」。
+权限沿用现有权限位（决策 3）：读要任一查看权限，写要「编辑/导出」。
 可见范围一律由服务端从会话认定，前端送什么都不参与判定。
 """
 from __future__ import annotations

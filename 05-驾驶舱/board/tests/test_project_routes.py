@@ -21,6 +21,7 @@ from auth.permissions import (
     PERM_EDIT_EXPORT,
     PERM_VIEW_ALL,
     PERM_VIEW_DEPT,
+    PERM_VIEW_OWN,
     BoardGrant,
 )
 from auth.session import SESSION_COOKIE_NAME, Principal, encode_session
@@ -297,3 +298,23 @@ def test_the_visible_scope_is_computed_from_all_projects_not_just_visible_ones(
     client.request("DELETE", "/api/projects", params={"code": "CR287/CA288"})
     _code, codes, _actor, _name = engine.deleted[0]
     assert "CA288" not in codes, "CA288 是别人科室的在管项目，看不见也不能删"
+
+
+@pytest.mark.parametrize("name", ["张三", "李四"])
+def test_each_co_owner_can_access_project_impact(client, monkeypatch, engine, name):
+    engine.projects=[{"code":"CO1","owner":"张三、李四","team":[],"dept":"化学研究一室"}]
+    _login(client,monkeypatch,[PERM_EDIT_EXPORT,PERM_VIEW_OWN],name=name,role="项目负责人")
+    assert client.get("/api/projects/impact",params={"code":"CO1"}).status_code==200
+
+
+def test_non_owner_cannot_access_co_owned_project(client, monkeypatch, engine):
+    engine.projects=[{"code":"CO1","owner":"张三、李四","team":[],"dept":"化学研究一室"}]
+    _login(client,monkeypatch,[PERM_EDIT_EXPORT,PERM_VIEW_OWN],name="李",role="项目负责人")
+    assert client.get("/api/projects/impact",params={"code":"CO1"}).status_code==404
+
+
+def test_own_scope_can_create_with_self_as_second_co_owner(client, monkeypatch, engine):
+    _login(client,monkeypatch,[PERM_EDIT_EXPORT,PERM_VIEW_OWN],name="李四",role="项目负责人")
+    response=client.post("/api/projects",json=_new(owner="张三、李四"))
+    assert response.status_code==200,response.text
+    assert engine.created[0][2]["team"]==["张三","李四"]

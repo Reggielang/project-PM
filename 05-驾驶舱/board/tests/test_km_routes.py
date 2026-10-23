@@ -454,3 +454,22 @@ def test_alerts_carry_badge_counts(client, monkeypatch, engine):
 def test_alerts_need_a_grant(client, monkeypatch, engine):
     _login(client, monkeypatch, ())
     assert client.get("/api/alerts").status_code == 403
+
+
+@pytest.mark.parametrize("person", ["张三", "李四"])
+@pytest.mark.parametrize("code", ["CO1", "CA288"])
+def test_each_co_owner_can_edit_only_visible_km_rows(client, monkeypatch, engine, person, code):
+    project_code="CO1" if code=="CO1" else "CR287/CA288"
+    monkeypatch.setattr(engine,"fetch_dataset_rows_with_keys",lambda datasets=None:{"projects":[
+        (project_code,{"code":project_code,"owner":"张三、李四","team":[]})]})
+    engine.km["km_ref"]=[("shared-row",{"code":code,"batch_no":"原批号","exp_date":"2027-06-30"})]
+    _login(client,monkeypatch,(PERM_VIEW_OWN,PERM_EDIT_EXPORT),name=person)
+    assert client.get("/api/km/ref",params={"code":code}).status_code==200
+    response=client.patch("/api/km/ref/shared-row",json={"code":code,"values":{"batch_no":"更新批号"}})
+    assert response.status_code==200,response.text
+    assert engine.saved[-1][2]["batch_no"]=="更新批号"
+    assert engine.saved[-1][-1]==person
+    _login(client,monkeypatch,(PERM_VIEW_OWN,PERM_EDIT_EXPORT),name="李")
+    assert client.get("/api/km/ref",params={"code":code}).status_code==404
+    assert client.patch("/api/km/ref/shared-row",json={"code":code,"values":{"batch_no":"越权"}}).status_code==404
+    assert len(engine.saved)==1

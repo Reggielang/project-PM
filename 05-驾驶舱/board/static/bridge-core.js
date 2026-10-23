@@ -560,7 +560,7 @@
     'fixGoalCompletion', 'initMonthlyReport', 'normalizeIssueData', 'syncFromProjects', 'fixStaleHints',
     'fixScopeDeadEnd', 'lockMonthlyFields', 'addDeleteButton', 'addBackToProject', 'guardImport',
     'retypeMonthlyColumns', 'retireCostLedger', 'stopClientSideMonthly', 'pinLatestMonth',
-    'multiSelectFilters', 'sortDepts', 'widenIssueDesc', 'lockRoleSelector',
+    'multiSelectFilters', 'initProjectOwners', 'sortDepts', 'widenIssueDesc', 'lockRoleSelector',
     'addLogout', 'addLogPage', 'initGrid', 'initIT'
   ];
 

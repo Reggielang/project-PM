@@ -133,7 +133,7 @@ def related_codes(code: str, all_project_codes: Iterable[str]) -> set[str]:
     return claimed
 
 
-def _people(value: Any) -> list[str]:
+def people_of(value: Any) -> list[str]:
     """人员字段归一成姓名列表。
 
     CSV 导入按看板的 ``LISTF`` 已经转成数组了，但手工构造或接口直传的行可能还是
@@ -149,7 +149,7 @@ def team_of(project: dict[str, Any]) -> list[str]:
     """项目团队：负责人打头，再依次是工艺、质量、药理，去重保序。"""
     names: list[str] = []
     for field in ("owner",) + TEAM_SOURCES:
-        for name in _people(project.get(field)):
+        for name in people_of(project.get(field)):
             if name not in names:
                 names.append(name)
     return names
@@ -189,6 +189,7 @@ def clean_new_project(payload: dict[str, Any]) -> dict[str, Any]:
         )
 
     row = {field: _text(payload.get(field)) for field in CREATE_FIELDS}
+    row["owner"] = "、".join(dict.fromkeys(people_of(row["owner"])))
     missing = [field for field in REQUIRED_FIELDS if not row[field]]
     if missing:
         labels = {"code": "项目代码", "name": "项目名称", "dept": "牵头科室", "owner": "负责人"}

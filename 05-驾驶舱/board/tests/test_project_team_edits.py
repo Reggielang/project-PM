@@ -211,3 +211,23 @@ def test_payload_filters_removed_member_after_save(monkeypatch):
     assert own["rowKeys"]["projects"] == []
     all_projects = build_board_payload(SCOPE_ALL, None, None)
     assert all_projects["data"]["projects"][0]["code"] == "FD242"
+
+
+def test_co_owner_add_remove_recomputes_team_and_revokes_removed_owner(monkeypatch):
+    original={"code":"CO1","name":"多人项目","owner":"张三","tech":["王五"],"qa":[],"pharm":[],
+              "team":["张三","王五"],"teamN":2}
+    conn=FakeConn({("projects","CO1"):(original,1)})
+    monkeypatch.setattr(engine,"get_conn",lambda:conn)
+    engine.apply_row_edits([{"dataset":"projects","rowKey":"CO1","version":1,
+                             "patch":{"owner":"张三、李四"}}],actor="admin")
+    saved,version=conn.persisted_rows[("projects","CO1")]
+    assert saved["team"]==["张三","李四","王五"] and saved["teamN"]==3
+    data={"projects":[saved],"goals":[{"code":"CO1"}]}
+    for person in ["张三","李四","王五"]:
+        assert filter_datasets(data,SCOPE_OWN,None,person)["goals"]==[{"code":"CO1"}]
+    engine.apply_row_edits([{"dataset":"projects","rowKey":"CO1","version":version,
+                             "patch":{"owner":"张三"}}],actor="admin")
+    saved,_version=conn.persisted_rows[("projects","CO1")]
+    assert saved["team"]==["张三","王五"] and saved["teamN"]==2
+    assert not filter_datasets({"projects":[saved]},SCOPE_OWN,None,"李四")["projects"]
+    assert filter_datasets({"projects":[saved]},SCOPE_OWN,None,"王五")["projects"]==[saved]

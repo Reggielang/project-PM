@@ -252,9 +252,87 @@
      31 个名字里有 21 个不在人员名册（项目管理部、立项管理部、内江基地、北美事业部的人），
      只给名册的话这些人选不回来。 */
   var MULTI = {
+    'projects.owner': { sep: '、', from: 'OWNER' },
     'issues.resp': { sep: '、', from: 'OWNER' },
     'issues.respDept': { sep: '、', from: 'DEPT' }
   };
+
+  function projectOwners(value) {
+    var names = String(value == null ? '' : value).split(/[、,，;；]/);
+    return names.map(function (v) { return v.trim(); }).filter(function (v, i, all) {
+      return v && all.indexOf(v) === i;
+    });
+  }
+
+  function ownerInput(id, value) {
+    var picked = projectOwners(value);
+    var options = multiOptions('projects', 'owner', MULTI['projects.owner']);
+    picked.forEach(function (name) { if (options.indexOf(name) < 0) options.push(name); });
+    var toggle = window.reg(function () {
+      var host = document.getElementById(id).parentNode;
+      host.classList.toggle('open');
+      host.querySelector('.msbtn').setAttribute('aria-expanded', String(host.classList.contains('open')));
+    });
+    return '<span class="msel project-owner" style="width:100%"><input type="hidden" id="' + esc(id) +
+      '" value="' + esc(picked.join('、')) + '">' +
+      '<button type="button" class="msbtn" aria-label="选择项目负责人" aria-expanded="false" onclick="fire(\'' +
+      toggle + '\')"><span class="owner-label">' + esc(picked.join('、') || '请选择') +
+      '</span><i class="msar"></i></button><span class="mpop" style="max-height:220px">' +
+      options.map(function (name) {
+        var pick = window.reg(function () {
+          var input = document.getElementById(id), host = input.parentNode;
+          var current = projectOwners(input.value), at = current.indexOf(name);
+          if (at >= 0) current.splice(at, 1); else current.push(name);
+          input.value = current.join('、');
+          host.querySelector('.owner-label').textContent = input.value || '请选择';
+        });
+        return '<label class="mrow"><input type="checkbox"' + (picked.indexOf(name) >= 0 ? ' checked' : '') +
+          ' onchange="fire(\'' + pick + '\')"><span>' + esc(name) + '</span></label>';
+      }).join('') + '</span></span>';
+  }
+
+  function initProjectOwners() {
+    ((window.D || {}).projects || []).forEach(function (p) { p.owner = projectOwners(p.owner).join('、'); });
+    var nativeField = window.fieldInput;
+    if (nativeField) window.fieldInput = function (id, field, value) {
+      if (id === 'ep_owner' || (id === 'gn_owner' && field.multi)) return ownerInput(id, value);
+      return nativeField.apply(this, arguments);
+    };
+    var nativeVisible = window.visProjects;
+    if (nativeVisible) window.visProjects = function () {
+      var state = window.S || {};
+      if (state.role !== '项目负责人' || window.isAll()) return nativeVisible.apply(this, arguments);
+      return ((window.D || {}).projects || []).filter(function (p) {
+        return state.person && (projectOwners(p.owner).indexOf(state.person) >= 0 ||
+          (p.team || []).indexOf(state.person) >= 0);
+      });
+    };
+    // 原弹窗保存时先更新内存再render；在它渲染前按各位负责人重建团队。
+    var nativeSave = window.saveProject;
+    if (nativeSave) window.saveProject = function (code) {
+      var render = window.render;
+      function syncTeam() {
+        var p = window.projOf(code);
+        if (!p) return;
+        var names = projectOwners(p.owner);
+        ['tech', 'qa', 'pharm'].forEach(function (field) {
+          projectOwners(p[field]).forEach(function (name) { if (names.indexOf(name) < 0) names.push(name); });
+        });
+        p.team = names; p.teamN = names.length;
+      }
+      window.render = function () { syncTeam(); return render && render.apply(this, arguments); };
+      try { return nativeSave.apply(this, arguments); }
+      finally { syncTeam(); window.render = render; }
+    };
+    document.addEventListener('click', function (event) {
+      var target = event && event.target;
+      if (target && target.closest && target.closest('.project-owner')) return;
+      document.querySelectorAll('.project-owner.open').forEach(function (host) {
+        host.classList.remove('open');
+        host.querySelector('.msbtn').setAttribute('aria-expanded', 'false');
+      });
+    });
+  }
 
   /* 哪一格的勾选面板开着。记的是「底单 + 行主键 + 字段」三件套，不是渲染时生成的 id——
      每次 repaint() 都会重画，按 id 记的话面板一改就关。 */
@@ -1765,6 +1843,8 @@
     installAddHere();
   }
 
+  PMB.projectOwners = projectOwners;
+  PMB.init.initProjectOwners = initProjectOwners;
   PMB.init.tagRowKeys = tagRowKeys;
   PMB.init.initGrid = initGrid;
   PMB.grid = {
