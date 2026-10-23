@@ -124,3 +124,30 @@ git diff --check
 ```
 
 OpenSpec用户级全局配置仍提示 `Invalid JSON ... using defaults`；本变更根目录解析正确、严格验证命令退出码0，该警告未作为验证失败。规划、19项实施任务和本记录保留在变更目录；主规格同步与归档由后续操作处理。
+
+## 权限管理名称补齐验收（2026-10-23）
+
+用户确认两个子页面继续共用既有 `it` 授权。`static/permissions.html` 和 `api/pages.py` 的权限自检均显示“IT项目（总览、工程）”。不增加授权项，不改表结构或业务库角色策略。README 新增“新增页面的权限同步要求”，同时按用户要求保存长期记录。
+
+自我攻击：名称改对但撤权只隐藏一个入口、保留数据中心就仍可读写 IT 数据，或旧子视图绕过撤权。证伪方法是在隔离库通过真实权限管理 UI 取消勾选、保存并刷新，再以同一 IT 会话伪造总览和工程状态、请求底单/历史和直接写入；恢复勾选后验证两页可用。
+
+以下命令在 `D:/projects/project-PM/05-驾驶舱/board` 执行；浏览器沿用上文 `127.0.0.1:23318/pm_it_test` 隔离配置，未改业务库。
+
+| 命令 | 本次真实输出 |
+|---|---|
+| `python -X utf8 -m pytest -q` | `789 passed, 53 skipped in 24.83s` |
+| `python -X utf8 -u -m tests.it_projects_browser_check` | 以下完整共享权限输出；其余原有 IT 浏览器验收亦通过，`pageerror=0` |
+| `openspec validate add-it-project-overview-and-lifecycle --strict`（仓库根目录） | `Change 'add-it-project-overview-and-lifecycle' is valid` |
+| `git diff --check`（仓库根目录） | 退出码0，无空白错误；Git 提示 `api/pages.py` 的 LF 将在下次 Git 操作时转为 CRLF |
+
+53 项跳过的原因同上：该次普通回归命令未配置各自独立 MySQL 测试环境。此次共享授权的保存、撤权和恢复通过浏览器在真实隔离 MySQL 中完成；不将 skip 当作集成测试通过。
+
+```text
+IT共享权限验收通过：管理页和权限自检名称一致；单项勾选保存并刷新；撤权保留数据中心但总览/工程及IT数据同时失效，伪造两种视图及写入均拒绝；恢复后两页可用；pageerror=0
+```
+
+浏览器还检查全部已注册页面的权限管理标签均非空、权限自检不回退到英文页面代码，以及 PMO 的 IT 共享权限项不可选。
+
+截图：`05-驾驶舱/board/_work/it-engineering/it-shared-permission-management.png`（隔离夹具，IT部2名成员）。截图在角色成员数据加载完成后另外核验并重新采集，输出为 `权限管理截图核验通过：共享名称、勾选状态、IT部2名成员一致；pageerror=0`。
+
+本变更补充任务完成后为21/21项。本轮未提交、推送、部署、同步主规格或归档；验收服务结束后关闭，本轮启动的隔离 MySQL 容器停止并保留数据。

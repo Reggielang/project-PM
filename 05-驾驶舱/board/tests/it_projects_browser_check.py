@@ -220,6 +220,76 @@ def main():
             assert writes == [], writes
             print('IT菜单验收：父项折叠保留草稿；工程/数据中心取消离开保留，确认离开不自动保存')
 
+        def check_shared_permission(admin, it_context, it_page, row_key):
+            label = 'IT项目（总览、工程）'
+            manager = admin.new_page()
+            manager.on('pageerror', lambda exc: errors.append(str(exc)))
+            manager.goto(BASE + '/admin/permissions', wait_until='networkidle')
+            meta = admin.request.get(BASE + '/api/admin/permissions/meta').json()
+            assert meta['pages'].count('it') == 1
+            assert 'it_overview' not in meta['pages']
+            expect(manager.locator('#pages input')).to_have_count(len(meta['pages']))
+            for item in manager.locator('#pages label').all():
+                assert item.inner_text().strip() not in ('', 'undefined')
+            manager.locator('#roles .role').filter(has_text='PMO').click()
+            expect(manager.get_by_role('checkbox', name=label, exact=True)).to_be_disabled()
+            manager.locator('#roles .role').filter(has_text='IT部').click()
+            shared = manager.get_by_role('checkbox', name=label, exact=True)
+            expect(shared).to_be_checked()
+            expect(manager.locator('#pages input[value="data"]')).to_be_checked()
+            expect(manager.locator('#members .person')).to_have_count(2)
+            expect(manager.locator('#members')).to_contain_text('IT部1')
+            expect(manager.locator('#members')).to_contain_text('IT部2')
+            manager.screenshot(path=str(OUT / 'it-shared-permission-management.png'), full_page=True)
+
+            def save_shared(checked):
+                shared.set_checked(checked)
+                with manager.expect_response(lambda r: '/api/admin/roles/' in r.url and
+                        r.request.method == 'PUT') as saved:
+                    manager.get_by_role('button', name='保存角色权限', exact=True).click()
+                assert saved.value.status == 200, saved.value.text()
+                body = saved.value.request.post_data_json
+                assert ('it' in body['allowedPages']) == checked
+                assert 'data' in body['allowedPages']
+                expect(manager.locator('#save-role-dialog')).to_be_visible()
+                manager.get_by_role('button', name='知道了', exact=True).click()
+                manager.reload(wait_until='networkidle')
+                manager.locator('#roles .role').filter(has_text='IT部').click()
+                if checked:
+                    expect(shared).to_be_checked()
+                else:
+                    expect(shared).not_to_be_checked()
+
+            try:
+                save_shared(False)
+                for view in ('overview', 'engineering'):
+                    engine.save_user_state('IT部1', {'page': 'it', 'f': {'itView': view}})
+                    it_page.goto(BASE, wait_until='networkidle')
+                    expect(it_page.locator('#itNavGroup')).to_have_count(0)
+                    assert not it_page.evaluate('window.__DATA__.it_projects.length')
+                    for field in ('rowKeys', 'rowVersions', 'datasetTokens'):
+                        assert not it_page.evaluate('window.__BRIDGE__.' + field + '.it_projects || null')
+                assert not it_context.request.get(BASE + '/api/datasets').json()['it_projects']
+                assert it_context.request.get(BASE + '/api/it-projects/' + row_key + '/history').status == 403
+                assert it_context.request.post(BASE + '/api/edits', data={'changes': [{
+                    'dataset': 'it_projects', 'rowKey': row_key, 'version': 1,
+                    'patch': {'remarks': '撤权后不应写入'}}]}).status == 403
+                it_page.goto(BASE + '/whoami', wait_until='networkidle')
+                expect(it_page.locator('#pages .perm').filter(has_text=label)).to_contain_text('不可见')
+            finally:
+                save_shared(True)
+            it_page.goto(BASE + '/whoami', wait_until='networkidle')
+            expect(it_page.locator('#pages .perm').filter(has_text=label)).to_contain_text('可见')
+            names = it_page.locator('#pages .perm > span:first-child').all_text_contents()
+            assert len(names) == len(meta['pages']) and not set(names).intersection(meta['pages'])
+            it_page.goto(BASE, wait_until='networkidle')
+            open_engineering(it_page)
+            expect(it_page.locator('#pgTitle')).to_have_text('IT工程')
+            it_page.get_by_role('button', name='IT项目总览', exact=True).click()
+            expect(it_page.locator('#pgTitle')).to_have_text('IT项目总览')
+            manager.close()
+            print('IT共享权限验收通过：管理页和权限自检名称一致；单项勾选保存并刷新；撤权保留数据中心但总览/工程及IT数据同时失效，伪造两种视图及写入均拒绝；恢复后两页可用；pageerror=0')
+
         try:
             context, page = account("IT部")
             check_overview(page, context)
@@ -396,6 +466,7 @@ def main():
                     assert denied.locator('#nav .nv[data-k="log"]').count() == 0
                     assert other.request.get(BASE + '/api/action-log').status == 403
                     assert rows[0]['id'] not in denied.content()
+            check_shared_permission(admin, context, page, rows[0]['id'])
             (OUT / 'it-operation-log-uploads.json').write_text(
                 json.dumps(verified_logs, ensure_ascii=False, indent=2), encoding='utf-8')
             print('IT日志浏览器验收通过：IT部/Admin × IT工程/数据中心四次修改，上传与入库保留明细，Admin/PMO查询、刷新与CSV导出一致，失败保存不新增日志，pageerror=0')

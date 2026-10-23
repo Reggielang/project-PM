@@ -204,7 +204,7 @@ WHOAMI_PAGE = """<!doctype html>
         (granted ? '✓ 有' : '— 无') + '</span></div>';
     }).join('');
     var pageLabels = {overview:'项目总览',progress:'项目进度',cost:'成本分析',staff:'人员效率',
-      issues:'问题闭环',risk:'风险预警',km:'关键指标',data:'数据中心',log:'系统日志'};
+      issues:'问题闭环',risk:'风险预警',km:'关键指标',it:'IT项目（总览、工程）',data:'数据中心',log:'系统日志'};
     document.getElementById('pages').innerHTML = BOOTSTRAP.allPages.map(function (key) {
       var granted = BOOTSTRAP.allowedPages.indexOf(key) >= 0;
       return '<div class="perm"><span>' + esc(pageLabels[key] || key) + '</span><span class="' +
