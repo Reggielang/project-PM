@@ -283,19 +283,31 @@ test('IT工程：非IT配置含it也不能注册入口', () => {
   assert.strictEqual(s.IMPMAP['IT工程底单'], undefined);
 });
 
-for (const role of ['IT部', 'Admin']) test('IT工程：' + role + '日志不存业务字段，问题日志保持原样', () => {
-  const data = clone(BASE);
-  data.bootstrap.configuredRole = role;
-  const env = makeEnv(data);
-  const rows = JSON.parse(env.storage.getItem('pmc_log'));
-  rows.push({pg: 'data', act: '底单编辑', det: 'IT工程底单 · PRIVATE_SENTINEL'});
-  rows.push({pg: 'issues', act: '编辑问题', det: '原有问题日志'});
-  env.storage.setItem('pmc_log', JSON.stringify(rows));
-  assert.ok(!env.storage.getItem('pmc_log').includes('PRIVATE_SENTINEL'));
-  const added = env.calls.filter(c => c.url === '/api/log')[0].body.entries;
-  assert.strictEqual(added[0].det, 'IT工程维护');
-  assert.strictEqual(added[1].det, '原有问题日志');
-});
+for (const role of ['IT部', 'Admin']) for (const pg of ['it', 'IT工程', 'data']) {
+  test('IT工程：' + role + '从' + pg + '保存日志明细，历史和问题日志保持原样', () => {
+    const data = clone(BASE);
+    data.bootstrap.configuredRole = role;
+    const existing = {pg: 'it', who: '其他操作人', act: '业务操作', det: 'IT工程维护'};
+    data.log = [existing];
+    const env = makeEnv(data);
+    const rows = JSON.parse(env.storage.getItem('pmc_log'));
+    const editing = {pg, act: '底单网格编辑',
+      det: 'IT工程底单 · IT1：整体进度(%) 80 → 90；备注 空 → 新内容'};
+    const issue = {pg: 'issues', act: '编辑问题', det: '原有问题日志'};
+    const operations = [editing,
+      {pg, act: '底单新增行', det: 'IT工程底单 · IT2'},
+      {pg, act: '底单删除行', det: 'IT工程底单 · IT3'},
+      {pg, act: '导入底单(合并)', det: 'IT工程底单：更新 1，新增 0'},
+      {pg, act: '导出底单', det: 'IT工程底单（2 行）'}, issue];
+    rows.push(...operations);
+    env.storage.setItem('pmc_log', JSON.stringify(rows));
+    const expected = operations.map(entry => ({...entry, who: data.bootstrap.displayName}));
+    assert.deepStrictEqual(JSON.parse(env.storage.getItem('pmc_log')), [existing, ...expected]);
+    const uploads = env.calls.filter(c => c.url === '/api/log');
+    assert.strictEqual(uploads.length, 1);
+    assert.deepStrictEqual(uploads[0].body.entries, expected);
+  });
+}
 
 console.log('bridge.js');
 

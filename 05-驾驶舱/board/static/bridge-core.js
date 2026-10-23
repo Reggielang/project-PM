@@ -285,13 +285,7 @@
     if (!entries || !entries.length) return raw;
     return JSON.stringify(entries.map(function (entry, index) {
       if (index < lastLogCount) return entry;
-      var added = Object.assign({}, entry, { who: BOOT.displayName });
-      if (['IT部', 'Admin'].indexOf(BOOT.configuredRole) >= 0 &&
-          (entry.pg === 'it' || entry.pg === 'IT工程' || String(entry.det || '').indexOf('IT工程底单') === 0)) {
-        added.act = '业务操作';
-        added.det = 'IT工程维护';
-      }
-      return added;
+      return Object.assign({}, entry, { who: BOOT.displayName });
     }));
   }
 

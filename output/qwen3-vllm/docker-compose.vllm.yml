@@ -1,0 +1,89 @@
+# CPU deployment for Intel Xeon E-2478 (AVX2, no GPU).
+# Sources:
+# https://docs.vllm.ai/en/stable/getting_started/installation/cpu/
+# https://github.com/vllm-project/vllm/blob/v0.32.0/examples/pooling/score/qwen3_reranker_online.py
+# The CPU image includes the official reranker template at the path used below.
+name: qwen3-vllm
+
+services:
+  embedding:
+    image: m.daocloud.io/docker.io/vllm/vllm-openai-cpu:v0.32.0-x86_64
+    restart: unless-stopped
+    shm_size: 4g
+    environment:
+      VLLM_CPU_KVCACHE_SPACE: "4"
+      VLLM_CPU_OMP_THREADS_BIND: "nobind"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    volumes:
+      - type: bind
+        source: /data/apps/models/Qwen3-Embedding-0.6B
+        target: /models/embedding
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "6868:6868"
+    command:
+      - /models/embedding
+      - --served-model-name
+      - Qwen3-Embedding-0.6B
+      - --runner
+      - pooling
+      - --pooler-config
+      - '{"task":"embed","seq_pooling_type":"LAST","use_activation":true}'
+      - --dtype
+      - float32
+      - --max-model-len
+      - "8192"
+      - --max-num-seqs
+      - "1"
+      - --max-num-batched-tokens
+      - "8192"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "6868"
+
+  reranker:
+    image: m.daocloud.io/docker.io/vllm/vllm-openai-cpu:v0.32.0-x86_64
+    restart: unless-stopped
+    shm_size: 4g
+    environment:
+      VLLM_CPU_KVCACHE_SPACE: "4"
+      VLLM_CPU_OMP_THREADS_BIND: "nobind"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    volumes:
+      - type: bind
+        source: /data/apps/models/Qwen-Reranker-0.6B
+        target: /models/reranker
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "6869:6869"
+    command:
+      - /models/reranker
+      - --served-model-name
+      - Qwen3-Reranker-0.6B
+      - --runner
+      - pooling
+      - --pooler-config
+      - '{"task":"classify","seq_pooling_type":"LAST","use_activation":true}'
+      - --hf-overrides
+      - '{"architectures":["Qwen3ForSequenceClassification"],"classifier_from_token":["no","yes"],"is_original_qwen3_reranker":true}'
+      - --chat-template
+      - /vllm-workspace/examples/pooling/score/template/qwen3_reranker.jinja
+      - --dtype
+      - float32
+      - --max-model-len
+      - "8192"
+      - --max-num-seqs
+      - "1"
+      - --max-num-batched-tokens
+      - "8192"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "6869"
