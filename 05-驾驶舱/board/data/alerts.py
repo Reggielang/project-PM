@@ -4,8 +4,8 @@
 规则一律在服务端算，不在浏览器里算：可见范围的唯一防线在服务端，前端算
 等于把判据交给浏览器；将来做钉钉工作通知定时推送时，同一套口径直接复用。
 
-预警完全由各台账的**日期锚点字段**驱动。锚点为空的行永远不会报警——这是
-设计如此，但会单独列成「待补日期」一类，免得填报人以为填了就会提醒。
+预警由日期锚点、完成状态和实际完成记录共同驱动。已兑现的计划不再提醒，
+有效期与尚未完成的进度仍独立判断；同一台账行合并计数并保留全部原因。
 """
 from __future__ import annotations
 
@@ -83,11 +83,11 @@ def _chain_alerts(module: Module, code: str, row_key: str, row: dict,
     what = _chain_label(module)
     chain = km.normalize_chain(row.get(km.chain_field(module)), len(module.chain))
     dates = [parse_date(day) for day in chain]
-    done = [i for i, day in enumerate(chain) if day]
+    done = [i for i, day in enumerate(dates) if day and day <= today]
 
     # ① 跳步：后面的步骤填了日期，前面的没填 —— 台账与实际对不上。
     if done:
-        gaps = [i for i in range(max(done)) if not chain[i]]
+        gaps = [i for i in range(max(done)) if i not in done]
         if gaps:
             names = "、".join(f"第{i + 1}步「{module.chain[i]}」" for i in gaps[:3])
             out.append(_alert(LEVEL_WARN, module, code, row_key,
@@ -96,11 +96,11 @@ def _chain_alerts(module: Module, code: str, row_key: str, row: dict,
 
     # ② 停滞：最近完成的一步离今天太久，链还没走完。
     if done and len(done) < len(module.chain):
-        latest = max((d for d in dates if d), default=None)
+        latest = max((dates[i] for i in done), default=None)
         if latest:
             idle = (today - latest).days
             if idle >= STALL_DAYS:
-                nxt = min(i for i in range(len(module.chain)) if not chain[i])
+                nxt = min(i for i in range(len(module.chain)) if i not in done)
                 level = LEVEL_CRITICAL if nxt == module.chain_gate else LEVEL_WARN
                 out.append(_alert(level, module, code, row_key,
                                   f"{batch} {what}停滞 {idle} 天",
@@ -123,15 +123,39 @@ def _row_name(module: Module, row: dict) -> str:
     return text or "该记录"
 
 
+def _completed_on(value, today: _dt.date) -> bool:
+    day = parse_date(value)
+    return day is not None and day <= today
+
+
+def _fulfilled_anchors(module: Module, row: dict, today: _dt.date) -> set[str]:
+    """只用实际日期/步骤兑现相应计划，不从备注或百分比猜完成。"""
+    chain = km.normalize_chain(row.get(km.chain_field(module)), len(module.chain)) if module.chain else []
+
+    def reached(index):
+        # 后续步骤已完成也能证明此前里程碑已兑现；漏填前序日期仍由跳步规则提醒。
+        return any(_completed_on(day, today) for day in chain[index:])
+
+    if module.key == "ref" and reached(8):  # 签收
+        return {"sug_arrival"}
+    if module.key == "eq":
+        return {"need_date", "promise_date"} if reached(9) else set()  # 到货即兑现到位/交期
+    if module.key == "mat" and (_completed_on(row.get("arrived"), today) or reached(12)):
+        return {"need_date", "eta"}
+    if module.key == "pv" and row.get("status") in ("生产中", "偏差处理中"):
+        return {"start"}
+    if module.key == "be" and reached(13):  # 临床报告
+        return {"end_plan"}
+    return set()
+
+
 def _generic_alerts(module: Module, code: str, row_key: str, row: dict,
                     today: _dt.date) -> list[dict]:
-    """按模块登记的日期锚点自动生成预警。
-
-    12 个专项的规则形状一样（一个主锚点 + 可选的次锚点 + 可选的进度链），
-    所以不逐个手写：判据全部来自 ``Module`` 上的登记，改字段定义即改规则。
-    """
-    # 状态已经落地的行不再盯——已入库的物料、已关闭的 CAPA 不该天天响。
-    if module.status_field and str(row.get(module.status_field) or "") in module.done_states:
+    """已完成事项消警；持续有效期、未完成计划和进度分别判断。"""
+    if module.status_field and str(row.get(module.status_field) or "").strip() in module.done_states:
+        return []
+    actual = {"dev": "actual", "pv": "finish"}.get(module.key)
+    if actual and _completed_on(row.get(actual), today):
         return []
 
     out: list[dict] = []
@@ -139,7 +163,10 @@ def _generic_alerts(module: Module, code: str, row_key: str, row: dict,
     # 方法开发、非临床、稳定性在旧系统里就只有实际完成日、没有计划/截止日，
     # 锚点为空是如实登记，不是漏填——这类专项只按进度链预警。
     anchors = tuple(k for k in (module.anchor_field,) + module.extra_anchors if k)
+    fulfilled = _fulfilled_anchors(module, row, today)
     for index, field_key in enumerate(anchors):
+        if field_key in fulfilled:
+            continue
         label = _label_of(module, field_key)
         when = parse_date(row.get(field_key))
         if when is None:
@@ -164,11 +191,7 @@ def _generic_alerts(module: Module, code: str, row_key: str, row: dict,
     return out
 
 
-# 14 个专项共用一套规则：判据全部来自 Module 上的登记（主锚点 + 次锚点 +
-# 状态机 + 进度链），改字段定义规则就跟着改，不用回头改代码。
-# 2026-09-17 按 8765 真实字段重写后，参比制剂与项目瓶颈也归并进来了——
-# 它们原先要手写，是因为当时的锚点类型特殊（月份）、话术要贴业务；
-# 真实 schema 里两者都是标准的日期锚点 + 状态字段，没有再分开的理由。
+# 各专项共用日期与进度规则，实际完成证据按对应业务里程碑消警。
 RULES = {m.key: _generic_alerts for m in MODULES_BY_KEY.values() if m.enabled}
 
 # 排序：红在前、黄次之、灰最后；同级按专项定义顺序、再按项目代码
@@ -189,7 +212,13 @@ def build_alerts(rows_by_dataset: dict[str, list[tuple[str, dict]]],
         for row_key, row in rows_by_dataset.get(module.dataset, []):
             code = str(row.get("code") or "").strip()
             try:
-                out.extend(rule(module, code, row_key, row, today))
+                reasons = rule(module, code, row_key, row, today)
+                if reasons:
+                    reasons.sort(key=lambda a: _LEVEL_ORDER.get(a["level"], 9))
+                    item = dict(reasons[0])
+                    item["reasons"] = [{k: reason[k] for k in ("level", "title", "detail")}
+                                       for reason in reasons]
+                    out.append(item)
             except Exception as exc:
                 # 单行数据脏不该让整个铃铛挂掉，跳过这一行继续算其余的。
                 # 但要留日志——这个 except 曾经把一个 AttributeError 吞成
