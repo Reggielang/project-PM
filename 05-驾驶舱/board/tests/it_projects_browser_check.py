@@ -2,6 +2,7 @@
 """在固定隔离库及本地HTTP服务上验收IT工程；不用真实钉钉账号。"""
 import io
 import json
+import math
 import os
 import socket
 import subprocess
@@ -120,7 +121,7 @@ def main():
                     headX: head.map(n => n.getBoundingClientRect().x),
                     bodyX: body.map(n => n.getBoundingClientRect().x)};
             }""")
-            assert metrics['widths'][0] <= 44 and metrics['widths'][1] <= 64, metrics
+            assert abs(metrics['widths'][0] - 36) < 1 and abs(metrics['widths'][1] - 88) < 1, metrics
             assert metrics['rowHeight'] <= 64, metrics
             assert all(abs(a-b) < 1 for a,b in zip(metrics['headX'], metrics['bodyX'])), metrics
             wrap.evaluate('(node) => node.scrollLeft = 400')
@@ -145,6 +146,7 @@ def main():
             expect(page.locator('#pgTitle')).to_have_text('IT项目总览')
             expect(page.locator('#itNavGroup .nv.on')).to_have_count(1)
             records = context.request.get(BASE + '/api/datasets').json()['it_projects']
+            records = [r for r in records if (r.get('projectStatus') or '正常') == '正常']
             progress = [r['progressPct'] for r in records if isinstance(r.get('progressPct'), (int, float))]
             expected = {'total': str(len(records)), 'completed': str(sum(v == 100 for v in progress)),
                         'averageProgress': f'{sum(progress)/len(progress):.1f}%'}
@@ -219,6 +221,306 @@ def main():
                 assert page.locator('[data-gk="remarks"]').first.input_value() == original
             assert writes == [], writes
             print('IT菜单验收：父项折叠保留草稿；工程/数据中心取消离开保留，确认离开不自动保存')
+
+        def check_it_views(page, context):
+            # 原23行、日志及授权流程已经完成；以下夹具仅作用于固定隔离库。
+            for key, record, version in engine.fetch_dataset_rows_with_versions(('it_projects',))['it_projects']:
+                engine.soft_delete_row('it_projects', key, 'test', version=version)
+            fixture = []
+            for index in range(55):
+                fixture.append({'id': f'VIEW-CD-{index:02d}', 'sourceNo': str(1000 + index),
+                    'site': ' 成都 ' if index == 1 else '成都',
+                    'projectName': 'IT视图验收-同名项目' if index == 0 else f'IT视图验收-成都未完成-{index:02d}',
+                    'priority': '高' if index % 2 == 0 else '中', 'progressPct': index,
+                    'requestDept': '成都需求部', 'currentStage': '测试与验证', 'projectStatus': '正常',
+                    'dueText': '2026-10-01', 'reportYm': '2026-12',
+                    'currentDone': 'CD_MONTH_SENTINEL "<script>window.IT_VIEWS_XSS=1</script>\n第二行' if index == 0 else f'成都独有完成{index}',
+                    'nextPlan': 'CD_PLAN_SENTINEL "次月"\n完整原文' if index == 0 else f'成都独有计划{index}',
+                    'remarks': f'成都原备注{index}', 'completionCriteria': '按URS完成\n验收'})
+            fixture.extend([
+                {'id': 'VIEW-CD-DONE', 'sourceNo': '2001', 'site': '成都',
+                 'projectName': 'IT视图验收-成都已完成', 'progressPct': 100, 'projectStatus': '正常'},
+                {'id': 'VIEW-CD-MISSING', 'sourceNo': '', 'site': '成都',
+                 'projectName': 'IT视图验收-成都未填进度', 'projectStatus': '正常'},
+                {'id': 'VIEW-NJ-PAUSE', 'sourceNo': '3001', 'site': '内江',
+                 'projectName': 'IT视图验收-同名项目', 'progressPct': 65, 'projectStatus': '项目暂停',
+                 'currentDone': 'NJ_MONTH_SENTINEL "已暂停"\n完整原文', 'nextPlan': 'NJ_PLAN_SENTINEL <内江计划>'},
+                {'id': 'VIEW-NJ-STOP', 'sourceNo': '3002', 'site': '内江',
+                 'projectName': 'IT视图验收-同名项目', 'progressPct': 45, 'projectStatus': '项目终止',
+                 'currentDone': 'NJ_STOP_SENTINEL', 'nextPlan': '内江收尾'},
+                {'id': 'VIEW-OTHER', 'sourceNo': '4001', 'site': '成都研发中心',
+                 'projectName': 'IT视图验收-其他基地', 'progressPct': 10, 'projectStatus': '正常'},
+                {'id': 'VIEW-EMPTY', 'sourceNo': '4002', 'site': '',
+                 'projectName': 'IT视图验收-空基地', 'progressPct': 20, 'projectStatus': '正常'},
+            ])
+            for record in fixture:
+                record.setdefault('requestDept', '内江需求部' if record['site'] == '内江' else '成都需求部')
+                record.setdefault('currentStage', '测试与验证')
+                record.setdefault('priority', '高')
+                record.setdefault('dueText', '2026-09-28' if record['site'] == '内江' else '2026-10-01')
+                record.setdefault('reportYm', '2026-12')
+                record.setdefault('currentDone', '独立完成原文')
+                record.setdefault('nextPlan', '独立计划原文')
+                record.setdefault('completionCriteria', '按URS完成\n验收')
+                engine.create_dataset_row('it_projects', record['id'], record, 'test')
+
+            def records_by_id():
+                return {r['id']: r for r in context.request.get(BASE + '/api/datasets').json()['it_projects']}
+
+            def version_of(key):
+                return page.evaluate("""key => {
+                    const bridge = window.__BRIDGE__;
+                    return bridge.rowVersions.it_projects[bridge.rowKeys.it_projects.indexOf(key)];
+                }""", key)
+
+            def field(key, name):
+                return page.locator('[data-gk="' + name + '"][data-grk="' + key + '"]')
+
+            def grid_ids():
+                return page.locator('[data-gk="projectName"]').evaluate_all(
+                    '(nodes) => nodes.map(node => node.dataset.grk)')
+
+            def open_entry(entry):
+                if entry == 'engineering':
+                    open_engineering(page)
+                else:
+                    page.locator('#nav .nv[data-k="data"]').click()
+                    page.get_by_text('IT工程底单', exact=True).click()
+                expect(page.locator('#gsite')).to_have_value('')
+                expect(page.locator('#gprogress')).to_have_value('')
+
+            page.reload(wait_until='networkidle')
+            for entry in ('engineering', 'data'):
+                open_entry(entry)
+                expect(page.locator('[data-gsort="sourceNo"], [data-gk="sourceNo"]')).to_have_count(0)
+                expect(page.locator('#gridBody [data-gsort]')).to_have_count(15)
+                page.locator('#gsite').select_option('成都')
+                page.locator('#gprogress').select_option('lt100')
+                expect(page.locator('#gcount')).to_have_text('共 55 行（筛选自 61 行）')
+                assert set(grid_ids()).issubset({r['id'] for r in fixture[:55]})
+                progress_sort = page.locator('[data-gsort="progressPct"]')
+                if progress_sort.locator('..').get_attribute('aria-sort') != 'ascending':
+                    progress_sort.click()
+                page.locator('#gridBody .gpage').get_by_role('button', name='下一页 ›', exact=True).click()
+                assert len(grid_ids()) == 5
+                page.locator('#gsite').select_option('内江')
+                expect(page.locator('#gcount')).to_have_text('共 2 行（筛选自 61 行）')
+                assert set(grid_ids()) == {'VIEW-NJ-PAUSE', 'VIEW-NJ-STOP'}
+                expect(page.locator('#gridBody td.gidx').first).to_have_text('1')
+                page.locator('#gsite').select_option('成都')
+                page.locator('#gq').fill('成都未完成-01')
+                expect(page.locator('#gcount')).to_have_text('共 1 行（筛选自 61 行）')
+                assert grid_ids() == ['VIEW-CD-01']
+                page.locator('#gq').fill('')
+                expect(page.locator('#gcount')).to_have_text('共 55 行（筛选自 61 行）')
+                page.locator('#gprogress').select_option('100')
+                assert grid_ids() == ['VIEW-CD-DONE']
+                page.locator('#gprogress').select_option('')
+                expect(page.locator('#gcount')).to_have_text('共 57 行（筛选自 61 行）')
+                page.locator('#gprogress').select_option('lt100')
+                # 尚未失焦的输入，在过滤掉该行后仍要按原标识和版本保存。
+                target = 'VIEW-CD-00'
+                before, version = records_by_id(), version_of(target)
+                draft = '筛选隐藏草稿-' + entry
+                field(target, 'remarks').focus()
+                field(target, 'remarks').fill(draft)
+                page.locator('#gsite').select_option('内江')
+                assert target not in grid_ids()
+                expect(page.locator('#gsave')).to_contain_text('1 处改动未保存')
+                assert records_by_id() == before
+                with page.expect_response(lambda r: r.url.endswith('/api/edits') and r.request.method == 'POST') as saved:
+                    page.locator('#gsave button').filter(has_text='保存').click()
+                assert saved.value.status == 200, saved.value.text()
+                assert saved.value.request.post_data_json['changes'] == [{
+                    'dataset': 'it_projects', 'rowKey': target, 'patch': {'remarks': draft}, 'version': version}]
+                expect(page.locator('#gsave')).to_contain_text('改动会先攒着')
+                after = records_by_id()
+                assert after[target] == {**before[target], 'remarks': draft}
+                assert all(after[k] == value for k, value in before.items() if k != target)
+                # 服务端拒绝时，隐藏的草稿、版本和原数据都保留。
+                page.locator('#gsite').select_option('成都')
+                unchanged, version = records_by_id(), version_of(target)
+                field(target, 'remarks').fill('筛选隐藏失败草稿-' + entry)
+                page.locator('#gsite').select_option('内江')
+                page.route('**/api/edits', lambda route: route.fulfill(status=503,
+                    content_type='application/json', body='{"detail":"隐藏草稿验收失败"}'))
+                with page.expect_response(lambda r: r.url.endswith('/api/edits') and r.request.method == 'POST') as failed:
+                    page.locator('#gsave button').filter(has_text='保存').click()
+                assert failed.value.status == 503
+                expect(page.locator('#gsave')).to_contain_text('1 处改动未保存')
+                page.unroute('**/api/edits')
+                assert records_by_id() == unchanged
+                page.locator('#gsite').select_option('成都')
+                assert field(target, 'remarks').input_value() == '筛选隐藏失败草稿-' + entry
+                assert version_of(target) == version
+                page.once('dialog', lambda dialog: dialog.accept())
+                page.get_by_role('button', name='放弃修改', exact=True).click()
+                expect(page.locator('#gsave')).to_contain_text('改动会先攒着')
+
+            # 实际Excel下载必须包含全部55条匹配，而不是当前50条；源序号与ID不丢。
+            page.locator('#gsite').select_option('成都')
+            page.locator('#gprogress').select_option('lt100')
+            with page.expect_download(), page.expect_response(
+                    lambda r: r.url.endswith('/api/files') and r.request.method == 'POST') as archived:
+                page.get_by_role('button', name='⬇ 导出 Excel', exact=True).click()
+            exported_id = archived.value.json()['fileId']
+            response = context.request.get(BASE + '/api/files/' + str(exported_id) + '?fmt=xlsx')
+            assert response.status == 200
+            workbook = load_workbook(io.BytesIO(response.body()), data_only=True)
+            exported = list(workbook.active.values)
+            headers = exported[0]
+            assert len(exported) == 56 and '序号' in headers and '记录标识' in headers
+            exported_ids = {r[headers.index('记录标识')] for r in exported[1:]}
+            assert exported_ids == {r['id'] for r in fixture[:55]}
+            source_numbers = {r[headers.index('记录标识')]: str(r[headers.index('序号')]) for r in exported[1:]}
+            assert source_numbers == {r['id']: r['sourceNo'] for r in fixture[:55]}
+            workbook.close()
+
+            # 50改100的草稿保存前仍在原筛选，保存成功才移出并能从100%找回。
+            target = 'VIEW-CD-00'
+            version = version_of(target)
+            field(target, 'progressPct').fill('100')
+            field(target, 'progressPct').blur()
+            assert target in grid_ids()
+            assert records_by_id()[target]['progressPct'] == 0
+            with page.expect_response(lambda r: r.url.endswith('/api/edits') and r.request.method == 'POST') as saved:
+                page.locator('#gsave button').filter(has_text='保存').click()
+            assert saved.value.status == 200
+            assert saved.value.request.post_data_json['changes'][0]['version'] == version
+            page.wait_for_function("""key => !Array.from(document.querySelectorAll('[data-gk="projectName"]'))
+                .some(node => node.dataset.grk === key)""", arg=target)
+            page.locator('#gprogress').select_option('100')
+            assert set(grid_ids()) == {target, 'VIEW-CD-DONE'}
+            # 还原进度用于后续已逾期项目状态往返验证。
+            field(target, 'progressPct').fill('0')
+            field(target, 'progressPct').blur()
+            with page.expect_response(lambda r: r.url.endswith('/api/edits') and r.request.method == 'POST') as saved:
+                page.locator('#gsave button').filter(has_text='保存').click()
+            assert saved.value.status == 200
+            expect(page.locator('#gsave')).to_contain_text('改动会先攒着')
+
+            def panel(title):
+                return page.locator('.ito-panel').filter(has=page.get_by_role('heading', name=title, exact=True))
+
+            def assert_overview(site):
+                current = list(records_by_id().values())
+                scoped = [r for r in current if not site or r.get('site', '').strip() == site]
+                normal = [r for r in scoped if (r.get('projectStatus') or '正常') == '正常']
+                paused = [r for r in scoped if r.get('projectStatus') == '项目暂停']
+                stopped = [r for r in scoped if r.get('projectStatus') == '项目终止']
+                valid = [r['progressPct'] for r in normal if type(r.get('progressPct')) in (int, float)
+                         and math.isfinite(r['progressPct']) and 0 <= r['progressPct'] <= 100]
+                due = datetime(2026, 10, 22)
+                late = [r for r in normal if type(r.get('progressPct')) in (int, float)
+                        and r['progressPct'] < 100 and datetime.strptime(r['dueText'], '%Y-%m-%d') < due]
+                late_days = [(due - datetime.strptime(r['dueText'], '%Y-%m-%d')).days for r in late]
+                expected = {'total': str(len(normal)), 'completed': str(sum(v == 100 for v in valid)),
+                    'averageProgress': f'{sum(valid)/len(valid):.1f}%' if valid else '—',
+                    'highPriority': str(sum(r.get('priority') == '高' for r in normal)),
+                    'lateCount': str(len(late)), 'averageLate': f'{sum(late_days)/len(late_days):.1f}' if late_days else '0.0'}
+                for key, value in expected.items():
+                    expect(page.locator('[data-it-metric="' + key + '"]')).to_have_text(value)
+                expect(page.locator('.ito-scope')).to_contain_text(
+                    f'当前区域全部 {len(scoped)} 个项目：正常 {len(normal)}、暂停 {len(paused)}、终止 {len(stopped)}')
+                expect(panel('项目进度全景').locator('.ito-project')).to_have_count(len(normal))
+                expect(panel(f'暂停项目（{len(paused)}）').locator('.ito-project')).to_have_count(len(paused))
+                expect(panel(f'终止项目（{len(stopped)}）').locator('.ito-project')).to_have_count(len(stopped))
+                assert {node.get_attribute('data-it-project') for node in page.locator('.ito-project').all()} == {r['id'] for r in scoped}
+                if scoped:
+                    expect(page.locator('.ito-table tbody tr')).to_have_count(len(scoped))
+                assert not page.locator('.it-overview').get_by_text('NaN', exact=True).count()
+                assert page.evaluate('window.IT_VIEWS_XSS') is None
+                for item in page.locator('.ito-independent').all():
+                    expect(item.locator('.ito-days')).to_have_text('不纳入滞后统计')
+                    title = item.locator('.ito-progress').get_attribute('title')
+                    assert '不纳入滞后统计' in title and '滞后 24 天' not in title
+                    color = item.locator('.ito-track > div').evaluate('(node) => getComputedStyle(node).backgroundColor')
+                    assert color != 'rgb(185, 33, 39)'
+                return scoped, normal
+
+            # 工程筛选不带入总览，总览区域也不覆盖工程控件。
+            page.get_by_role('button', name='IT项目总览', exact=True).click()
+            expect(page.locator('#itOverviewSite')).to_have_value('')
+            assert_overview('')
+            before = records_by_id()
+            page.locator('#itOverviewSite').select_option('内江')
+            scoped, normal = assert_overview('内江')
+            assert len(scoped) == 2 and not normal
+            expect(page.locator('.ito-risk')).to_have_count(0)
+            all_text = page.locator('.it-overview').text_content()
+            titles = page.locator('[title]').evaluate_all('(nodes) => nodes.map(node => node.title).join("\\n")')
+            assert 'CD_MONTH_SENTINEL' not in all_text + titles and '成都独有完成' not in all_text + titles
+            assert records_by_id() == before
+            open_engineering(page)
+            expect(page.locator('#gsite')).to_have_value('')
+            expect(page.locator('#gprogress')).to_have_value('')
+            page.locator('#gsite').select_option('成都')
+            page.get_by_role('button', name='IT项目总览', exact=True).click()
+            expect(page.locator('#itOverviewSite')).to_have_value('内江')
+            page.reload(wait_until='networkidle')
+            expect(page.locator('#itOverviewSite')).to_have_value('')
+            assert_overview('')
+            page.locator('#itOverviewSite').select_option('成都')
+            scoped, normal = assert_overview('成都')
+            assert len(scoped) == 57 and len(normal) == 57
+            all_text = page.locator('.it-overview').text_content()
+            titles = page.locator('[title]').evaluate_all('(nodes) => nodes.map(node => node.title).join("\\n")')
+            assert 'NJ_MONTH_SENTINEL' not in all_text + titles and 'NJ_PLAN_SENTINEL' not in all_text + titles
+            for width in (1600, 1280, 768, 390):
+                page.set_viewport_size({'width': width, 'height': 1000})
+                expect(page.locator('#itOverviewSite')).to_be_visible()
+                item = page.locator('[data-it-project="VIEW-CD-00"]')
+                title = item.locator('.ito-progress').get_attribute('title')
+                assert '本月完成（2026-12）' in title and '次月计划（2027-01）' in title
+                assert 'CD_MONTH_SENTINEL "<script>window.IT_VIEWS_XSS=1</script>\n第二行' in title
+                assert 'CD_PLAN_SENTINEL "次月"\n完整原文' in title
+                detail = page.locator('.ito-table tbody tr').filter(has_text='CD_MONTH_SENTINEL')
+                detail.locator('summary').filter(has_text='查看原文与依据').focus()
+                page.keyboard.press('Enter')
+                expect(detail.locator('.ito-source').first).to_contain_text('第二行')
+                expect(detail.locator('.ito-source').nth(1)).to_contain_text('完整原文')
+                detail.locator('summary').filter(has_text='查看原文与依据').click()
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+                page.locator('.ito-heading').scroll_into_view_if_needed()
+                page.screenshot(path=str(OUT / f'it-views-overview-{width}.png'), full_page=False)
+            page.set_viewport_size({'width': 1600, 'height': 1000})
+
+            # 保存项目状态往返后，统计与实际记录同步，其他业务字段及稳定身份不变。
+            for status in ('项目暂停', '项目终止', '正常'):
+                open_engineering(page)
+                page.locator('#gq').fill('IT视图验收-同名项目')
+                page.locator('#gsite').select_option('成都')
+                before, version = records_by_id()[target], version_of(target)
+                field(target, 'projectStatus').select_option(status)
+                with page.expect_response(lambda r: r.url.endswith('/api/edits') and r.request.method == 'POST') as saved:
+                    page.locator('#gsave button').filter(has_text='保存').click()
+                assert saved.value.status == 200
+                assert saved.value.request.post_data_json['changes'] == [{
+                    'dataset': 'it_projects', 'rowKey': target, 'patch': {'projectStatus': status}, 'version': version}]
+                assert records_by_id()[target] == {**before, 'projectStatus': status}
+                page.get_by_role('button', name='IT项目总览', exact=True).click()
+                page.locator('#itOverviewSite').select_option('成都')
+                assert_overview('成都')
+                selected = page.locator('[data-it-project="' + target + '"]')
+                expect(selected.locator('small')).to_contain_text(status)
+                if status != '正常':
+                    expect(selected.locator('.ito-days')).to_have_text('不纳入滞后统计')
+                else:
+                    expect(selected.locator('.ito-days')).to_have_text('滞后 21 天')
+
+            # 区域无匹配时仍可使用筛选恢复；刷新重置条件。
+            for key, record, version in engine.fetch_dataset_rows_with_versions(('it_projects',))['it_projects']:
+                if record.get('site') == '内江':
+                    engine.soft_delete_row('it_projects', key, 'test', version=version)
+            page.reload(wait_until='networkidle')
+            page.locator('#itOverviewSite').select_option('内江')
+            assert_overview('内江')
+            expect(page.locator('.it-overview')).to_contain_text('当前区域暂无项目')
+            page.locator('#itOverviewSite').select_option('')
+            assert_overview('')
+            page.locator('.ito-heading').scroll_into_view_if_needed()
+            page.screenshot(path=str(OUT / 'it-views-final.png'), full_page=False)
+            print('IT视图优化验收通过：双入口基地/进度/搜索交集、翻页复位、55条筛选全量xlsx与源序号/ID、隐藏焦点草稿正确写行版本、失败原文保留、保存后重算、区域全页联动与独立条件、正常/暂停/终止分组及状态恢复、空正常与空区域、2026-12跨年月度原文与转义、1600/1280/768/390布局；pageerror=0')
 
         def check_shared_permission(admin, it_context, it_page, row_key):
             label = 'IT项目（总览、工程）'
@@ -303,7 +605,10 @@ def main():
             page.set_viewport_size({'width': 1600, 'height': 1000})
             print('IT紧凑布局：' + json.dumps(layout, ensure_ascii=False))
             expect(page.locator('#gcount')).not_to_contain_text('可改')
-            expect(page.locator('#gridBody [data-gsort]')).to_have_count(16)
+            expect(page.locator('#gridBody [data-gsort]')).to_have_count(15)
+            expect(page.locator('[data-gsort="sourceNo"], [data-gk="sourceNo"]')).to_have_count(0)
+            expect(page.locator('#gridBody th').nth(0)).to_have_text('#')
+            expect(page.locator('#gridBody th').nth(1)).to_contain_text('所属基地')
             page.locator('[data-gsort="progressPct"]').click()
             values = [float(value) for value in page.locator('[data-gk="progressPct"]').evaluate_all(
                 '(nodes) => nodes.map(node => node.value)') if value]
@@ -315,24 +620,21 @@ def main():
                 '(nodes) => nodes.map(node => node.value)') if value]
             assert values == sorted(values, reverse=True)
             expect(page.locator('th[aria-sort="descending"]')).to_contain_text('整体进度')
-            page.locator('[data-gsort="sourceNo"]').click()
-            sequence = page.locator('[data-gk="sourceNo"]').evaluate_all('(nodes) => nodes.map(node => node.value)')
-            assert sequence[-1] == ''
-            assert [int(value) for value in sequence if value] == sorted(int(value) for value in sequence if value)
+            expect(page.locator('[data-gsort="sourceNo"]')).to_have_count(0)
             page.locator('#gq').fill('MES系统')
             expect(page.locator('#gridBody tbody tr')).to_have_count(1)
             page.locator('#gq').fill('')
             expect(page.locator('#gridBody tbody tr')).to_have_count(23)
-            assert page.locator('[data-gk="remarks"]').first.input_value() == rows[0]["remarks"]
-            assert page.locator('[data-gk="progressPct"]').first.input_value() == "80"
+            assert page.locator('[data-gk="remarks"][data-grk="' + rows[0]['id'] + '"]').input_value() == rows[0]["remarks"]
+            assert page.locator('[data-gk="progressPct"][data-grk="' + rows[0]['id'] + '"]').input_value() == "80"
             page.screenshot(path=str(OUT / "it-engineering-desktop.png"), full_page=True)
             # 两个入口共享同一份记录。
-            first = page.locator('[data-gk="remarks"]').first
+            first = page.locator('[data-gk="remarks"][data-grk="' + rows[0]['id'] + '"]')
             first.fill("浏览器验收\n<script>window.IT_XSS=1</script>")
             page.locator('[data-gsort="projectName"]').click()
             first = page.locator('[data-gk="remarks"][data-grk="' + rows[0]['id'] + '"]')
             assert first.input_value() == "浏览器验收\n<script>window.IT_XSS=1</script>"
-            page.locator('[data-gsort="sourceNo"]').click()
+            page.locator('[data-gsort="projectName"]').click()
             with page.expect_response(lambda r: r.url.endswith('/api/edits') and r.request.method == 'POST') as saved, page.expect_response(
                     lambda r: r.url.endswith('/api/log') and r.request.method == 'POST') as logged:
                 page.locator('#gsave button').filter(has_text='保存').click()
@@ -342,9 +644,10 @@ def main():
             page.locator('#nav .nv[data-k="data"]').click()
             assert page.get_by_text('风险预警底单', exact=True).count() == 0
             page.get_by_text('IT工程底单', exact=True).click()
-            assert page.locator('[data-gk="remarks"]').first.input_value().startswith('浏览器验收')
+            edited_row = page.locator('[data-gk="remarks"][data-grk="' + rows[0]['id'] + '"]')
+            assert edited_row.input_value().startswith('浏览器验收')
             # 历史完整、只读，业务文本按文本渲染。
-            page.get_by_role('button', name='修改历史', exact=True).first.click()
+            edited_row.locator('xpath=ancestor::tr').get_by_role('button', name='修改历史', exact=True).click()
             page.locator('#mask details').first.wait_for(state='visible', timeout=15000)
             page.locator('#mask details').first.locator('summary').click()
             expect(page.locator('#mask')).to_contain_text('<script>window.IT_XSS=1</script>')
@@ -408,7 +711,7 @@ def main():
                 page.get_by_role('button', name='合并导入', exact=True).click()
             assert imported.value.status == 200, imported.value.text()
             page.wait_for_load_state('networkidle')
-            page.wait_for_function("(window.D.it_projects || []).length === 24")
+            page.wait_for_function("((window.D || {}).it_projects || []).length === 24")
             current = context.request.get(BASE + '/api/datasets').json()['it_projects']
             assert len(current) == 24 and current[0]['progressPct'] == 80
             assert current[0]['remarks'] == '浏览器验收\n<script>window.IT_XSS=1</script>'
@@ -467,6 +770,7 @@ def main():
                     assert other.request.get(BASE + '/api/action-log').status == 403
                     assert rows[0]['id'] not in denied.content()
             check_shared_permission(admin, context, page, rows[0]['id'])
+            check_it_views(page, context)
             (OUT / 'it-operation-log-uploads.json').write_text(
                 json.dumps(verified_logs, ensure_ascii=False, indent=2), encoding='utf-8')
             print('IT日志浏览器验收通过：IT部/Admin × IT工程/数据中心四次修改，上传与入库保留明细，Admin/PMO查询、刷新与CSV导出一致，失败保存不新增日志，pageerror=0')

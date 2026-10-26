@@ -54,7 +54,7 @@
     });
   };
 
-  var expanded = null;
+  var expanded = null, overviewSite = '';
   function itView() {
     window.S.f = window.S.f || {};
     var view = window.S.f.itView === 'overview' ? 'overview' : 'engineering';
@@ -101,30 +101,29 @@
   function initIT() {
     if (enabled) window.IMPMAP['IT工程底单'] = { key: 'it_projects', m: mapping };
     var style = document.createElement('style');
-    style.textContent = '#gridBox.it-grid .gtbl{table-layout:fixed;width:2392px}' +
+    style.textContent = '#gridBox.it-grid .gtbl{table-layout:fixed;width:2336px}' +
       '#gridBox.it-grid .gtbl th,#gridBox.it-grid .gtbl td{box-sizing:border-box}' +
       '#gridBox.it-grid .gtbl th:nth-child(1),#gridBox.it-grid .gtbl td:nth-child(1)' +
         '{width:36px;min-width:36px;max-width:36px}' +
       '#gridBox.it-grid .gtbl th:nth-child(2),#gridBox.it-grid .gtbl td:nth-child(2)' +
-        '{width:56px;min-width:56px;max-width:56px;left:36px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(3){width:88px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(4){width:104px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(5){width:192px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(6){width:80px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(7),#gridBox.it-grid .gtbl th:nth-child(14),' +
-        '#gridBox.it-grid .gtbl th:nth-child(15),#gridBox.it-grid .gtbl th:nth-child(16){width:240px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(8){width:116px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(9){width:80px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(10){width:104px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(11){width:140px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(12){width:88px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(13){width:96px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(17){width:112px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(18){width:140px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(6),#gridBox.it-grid .gtbl th:nth-child(9),#gridBox.it-grid .gtbl th:nth-child(10),' +
-      '#gridBox.it-grid .gtbl th:nth-child(12),#gridBox.it-grid .gtbl th:nth-child(13){padding:6px 4px}' +
-      '#gridBox.it-grid .gtbl th:nth-child(6) .gsort span,#gridBox.it-grid .gtbl th:nth-child(9) .gsort span,#gridBox.it-grid .gtbl th:nth-child(10) .gsort span,' +
-      '#gridBox.it-grid .gtbl th:nth-child(12) .gsort span,#gridBox.it-grid .gtbl th:nth-child(13) .gsort span{margin-left:3px}' +
+        '{width:88px;min-width:88px;max-width:88px;left:36px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(3){width:104px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(4){width:192px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(5){width:80px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(6),#gridBox.it-grid .gtbl th:nth-child(13),' +
+        '#gridBox.it-grid .gtbl th:nth-child(14),#gridBox.it-grid .gtbl th:nth-child(15){width:240px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(7){width:116px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(8){width:80px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(9){width:104px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(10){width:140px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(11){width:88px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(12){width:96px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(16){width:112px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(17){width:140px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(5),#gridBox.it-grid .gtbl th:nth-child(8),#gridBox.it-grid .gtbl th:nth-child(9),' +
+      '#gridBox.it-grid .gtbl th:nth-child(11),#gridBox.it-grid .gtbl th:nth-child(12){padding:6px 4px}' +
+      '#gridBox.it-grid .gtbl th:nth-child(5) .gsort span,#gridBox.it-grid .gtbl th:nth-child(8) .gsort span,#gridBox.it-grid .gtbl th:nth-child(9) .gsort span,' +
+      '#gridBox.it-grid .gtbl th:nth-child(11) .gsort span,#gridBox.it-grid .gtbl th:nth-child(12) .gsort span{margin-left:3px}' +
       '#gridBox.it-grid .gtbl td.ged input,#gridBox.it-grid .gtbl td.ged select,' +
         '#gridBox.it-grid .gtbl td.ged textarea{min-width:0}' +
       '#gridBox.it-grid .gtbl td.ged textarea{height:38px;overflow:auto}' +
@@ -148,6 +147,13 @@
     }
     if (!enabled) return;
     PMB.itOverview.installStyles();
+    document.addEventListener('change', function (event) {
+      if (!event.target || event.target.id !== 'itOverviewSite') return;
+      overviewSite = event.target.value;
+      window.render();
+      var select = document.getElementById('itOverviewSite');
+      if (select) select.focus({ preventScroll: true });
+    });
     var nativeTemplate = window.csvTemplate;
     window.csvTemplate = function (type, mode) {
       if (type !== 'IT工程底单') return nativeTemplate.apply(this, arguments);
@@ -173,7 +179,7 @@
         node.classList.toggle('on', node.dataset.k === 'it');
       });
       document.getElementById('wrap').innerHTML = view === 'overview'
-        ? PMB.itOverview.html(PMB.itOverview.calculate(window.D.it_projects || [], PMB.exportDate()))
+        ? PMB.itOverview.html(PMB.itOverview.calculate(window.D.it_projects || [], PMB.exportDate(), overviewSite))
         : '<div class="it-engineering">' +
         '<p class="hint">按每行的汇报月份维护当月完成与次月计划；跨月前的内容可从“修改历史”查看。</p>' +
         PMB.grid.html('it_projects') + '</div>';

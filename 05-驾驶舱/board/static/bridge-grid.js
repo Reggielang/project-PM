@@ -35,7 +35,7 @@
   var RULES = B.fieldRules || {};
 
   var PAGE_SIZE = 50;
-  var G = { sheet: '', page: 1, q: '', sort: '', desc: false };
+  var G = { sheet: '', page: 1, q: '', sort: '', desc: false, site: '', progress: '' };
 
   /* 攒着还没保存的改动：'dataset\u0000rowKey' → { dataset, rowKey, patch, before, cols } */
   var pending = {};
@@ -789,6 +789,15 @@
 
   function visibleRows(dataset) {
     var rows = (window.D || {})[dataset] || [];
+    if (dataset === 'it_projects') {
+      rows = rows.filter(function (row) {
+        if (G.site && String(row.site || '').trim() !== G.site) return false;
+        if (!G.progress) return true;
+        var progress = row.progressPct;
+        return typeof progress === 'number' && isFinite(progress) && progress >= 0 && progress <= 100 &&
+          (G.progress === '100' ? progress === 100 : progress < 100);
+      });
+    }
     var q = G.q.trim().toLowerCase();
     if (q) {
       var cols = colsOf(dataset);
@@ -841,18 +850,27 @@
   function countText(dataset) {
     var all = ((window.D || {})[dataset] || []).length;
     var shown = visibleRows(dataset).length;
-    return '共 ' + shown + ' 行' + (G.q ? '（筛选自 ' + all + ' 行）' : '') +
+    return '共 ' + shown + ' 行' + (G.q || (dataset === 'it_projects' && (G.site || G.progress)) ? '（筛选自 ' + all + ' 行）' : '') +
       (dataset === 'it_projects' ? '' : '　可改 ' + (EDITABLE[dataset] || []).length + ' 列');
   }
 
   function gridHtml(dataset) {
-    var cols = colsOf(dataset);
+    var cols = colsOf(dataset).filter(function (c) { return dataset !== 'it_projects' || c.k !== 'sourceNo'; });
     if (!cols.length) return '<div class="empty">这张底单还没有列定义，无法在页面上编辑。</div>';
 
     var h = '<div id="gridBox"' + (dataset === 'it_projects' ? ' class="it-grid"' : '') + '>';
     h += '<div class="gbar">' +
       '<button class="btn gh" onclick="fire(\'' + window.reg(closeSheet) + '\')">← 底单列表</button>' +
       '<input id="gq" placeholder="搜索本表…" value="' + esc(G.q) + '">' +
+      (dataset === 'it_projects'
+        ? '<label class="gfilter">所属基地 <select id="gsite" aria-label="所属基地筛选">' +
+          ['', '成都', '内江'].map(function (site) {
+            return '<option value="' + site + '"' + (G.site === site ? ' selected' : '') + '>' + (site || '全部') + '</option>';
+          }).join('') + '</select></label><label class="gfilter">整体进度 <select id="gprogress" aria-label="整体进度筛选">' +
+          [['', '全部'], ['lt100', '&lt;100%'], ['100', '100%']].map(function (option) {
+            return '<option value="' + option[0] + '"' + (G.progress === option[0] ? ' selected' : '') + '>' + option[1] + '</option>';
+          }).join('') + '</select></label>'
+        : '') +
       '<span class="sm muted" id="gcount">' + countText(dataset) + '</span>' +
       '<span class="gsp"></span>' +
       (canCreate(dataset)
@@ -889,7 +907,7 @@
   }
 
   function bodyHtml(dataset) {
-    var cols = colsOf(dataset);
+    var cols = colsOf(dataset).filter(function (c) { return dataset !== 'it_projects' || c.k !== 'sourceNo'; });
     var rows = visibleRows(dataset);
     var pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
     if (G.page > pages) G.page = pages;
@@ -1561,6 +1579,8 @@
     G.sheet = dataset;
     G.page = 1;
     G.q = '';
+    G.site = '';
+    G.progress = '';
     pending = {};
     errors = {};
     badRows = {};
@@ -1574,6 +1594,8 @@
     errors = {};
     badRows = {};
     G.sheet = '';
+    G.site = '';
+    G.progress = '';
     if (window.S.page === 'it' && (BOOT.allowedPages || []).indexOf('data') >= 0) window.S.page = 'data';
     if (window.render) window.render();
   }
@@ -1686,6 +1708,7 @@
     var css =
       '.gbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}' +
       '.gbar .gsp,.gsave .gsp{flex:1}' +
+      '.gfilter{display:inline-flex;align-items:center;gap:6px;font-size:12px}.gfilter select{font:inherit;padding:4px 8px;border:1px solid #cfe2f5;border-radius:4px;background:#fff;color:inherit}' +
       '.gbar #gq{padding:4px 8px;font-size:12px;border:1px solid #cfe2f5;border-radius:4px;min-width:180px}' +
       '.gsave{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;' +
       'padding:7px 10px;border:1px solid #eef4fa;border-radius:4px;background:#fbfcfd}' +
@@ -1779,6 +1802,15 @@
     }, true);
     document.addEventListener('change', function (e) {
       var el = e && e.target;
+      if (el && G.sheet === 'it_projects' && (el.id === 'gsite' || el.id === 'gprogress')) {
+        commitFocused();
+        if (el.id === 'gsite') G.site = el.value;
+        else G.progress = el.value;
+        G.page = 1;
+        repaintBody();
+        refreshBar();
+        return;
+      }
       if (el && el.dataset && el.dataset.gk) onCellChange(el);
     });
     /* 中文输入法在候选阶段也会一路抛 input 事件（e.isComposing = true）。
@@ -1848,7 +1880,11 @@
   PMB.init.tagRowKeys = tagRowKeys;
   PMB.init.initGrid = initGrid;
   PMB.grid = {
-    html: function (dataset) { G.sheet = dataset; return gridHtml(dataset); },
+    html: function (dataset) {
+      if (G.sheet !== dataset) { G.site = ''; G.progress = ''; }
+      G.sheet = dataset;
+      return gridHtml(dataset);
+    },
     open: openSheet,
     active: function () { return G.sheet; }
   };
