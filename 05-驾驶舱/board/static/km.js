@@ -278,7 +278,7 @@
       cols.map(function (f) { return '<th>' + esc(f.label) + '</th>'; }).join('') +
       '</tr></thead><tbody>' +
       rows.map(function (r, i) {
-        return '<tr class="kmrow" data-i="' + i + '">' +
+        return '<tr class="kmrow" data-i="' + i + '" data-row-key="' + esc(r.rowKey) + '">' +
           (FLAGS.edit ? '<td class="kmop"><button type="button" class="btn gh km-edit" data-i="' +
             i + '">编辑</button></td>' : '') +
           cols.map(function (f) { return '<td>' + cellHtml(m, f, r) + '</td>'; }).join('') +
@@ -537,7 +537,7 @@
       '<button class="x" type="button" id="kmPanelX" aria-label="关闭">×</button></div>' +
       '<div id="kmAlertFilters" class="kmaf"></div>' +
       '<div class="pb" id="kmPanelBody"></div>' +
-      '<div class="pf">规则由服务端按各台账的日期锚点计算，只列当前可见范围内的事项。</div></div>';
+      '<div class="pf">日期和进度预警按台账行合并计数，展开可查看全部原因。完成状态及实际日期会消除对应提醒；有效期和质量风险仍保留。</div></div>';
     /* 插在「批示意见」之前，和原有三个按钮排在一起。 */
     var anchor = document.getElementById('btnDv');
     if (anchor) top.insertBefore(span, anchor); else top.appendChild(span);
@@ -581,8 +581,18 @@
       ST.proj = a.code; ST.mod = a.module;
       togglePanel(false);
       window.S.page = PAGE;
-      loadRows(a.module, a.code).then(paint);
-      window.render();
+      loadRows(a.module, a.code, true).then(function () {
+        window.render();
+        var target = $$('#kmLedger .kmrow').filter(function (row) {
+          return row.dataset.rowKey === a.rowKey;
+        })[0];
+        if (target) {
+          target.classList.add('km-alert-row');
+          target.tabIndex = -1;
+          target.scrollIntoView({ block: 'center' });
+          target.focus({ preventScroll: true });
+        }
+      });
       window.scrollTo(0, 0);
       toast('已跳到 ' + a.code + ' 的「' + a.moduleTitle + '」台账');
     };
@@ -667,11 +677,17 @@
     function card(a, grouped) {
       var i = ALERTS.alerts.indexOf(a);
       var col = a.level === 'bad' ? 'var(--bad)' : (a.level === 'warn' ? 'var(--warn)' : 'var(--gray)');
-      return '<button type="button" class="kmal' + (grouped ? ' kmagitem' : '') + '" data-a="' + i + '">' +
+      var reasons = a.reasons || [];
+      var detail = reasons.length > 1 ? '<details class="km-reasons"><summary>查看全部 ' +
+        reasons.length + ' 项原因</summary>' + reasons.map(function (reason) {
+          var level = reason.level === 'bad' ? '红色预警' : (reason.level === 'warn' ? '黄色预警' : '待补日期');
+          return '<div><b>' + level + ' · ' + esc(reason.title) + '</b><br>' + esc(reason.detail) + '</div>';
+        }).join('') + '</details>' : '';
+      return '<div class="km-alert-item"><button type="button" class="kmal' + (grouped ? ' kmagitem' : '') + '" data-a="' + i + '">' +
         '<span class="dot" style="background:' + col + '"></span>' +
         '<span class="tx"><span class="t1">' + esc(a.title) + '</span>' +
         '<span class="t2">' + esc(a.detail) + '</span>' +
-        '<span class="t3">' + a.icon + ' ' + esc(a.moduleTitle) + ' · ' + esc(a.code) + '</span></span></button>';
+        '<span class="t3">' + a.icon + ' ' + esc(a.moduleTitle) + ' · ' + esc(a.code) + '</span></span></button>' + detail + '</div>';
     }
     var html = '';
     if (BELL.scope === 'current') html = shown.map(card).join('');
@@ -927,7 +943,12 @@
       'font-size:11px;color:var(--mut)}',
       '.kmal{display:flex;gap:9px;padding:9px 13px;border:0;border-bottom:1px solid #eef4fa;',
       'cursor:pointer;text-align:left;width:100%;background:none;font:inherit;color:inherit}',
-      '.kmal:hover{background:var(--xlblue)}.kmal:last-child{border-bottom:0}',
+      '.kmal:hover{background:var(--xlblue)}',
+      '.km-alert-item{border-bottom:1px solid #eef4fa}.km-alert-item .kmal{border-bottom:0}',
+      '.km-reasons{padding:0 13px 9px 30px;font-size:11.5px;color:var(--mut)}',
+      '.km-reasons summary{cursor:pointer;color:var(--blue)}',
+      '.km-reasons div{margin-top:7px;line-height:1.6;overflow-wrap:anywhere}',
+      '.km-alert-row{outline:2px solid var(--blue);outline-offset:-2px;background:var(--xlblue)}',
       '.kmag{display:flex;align-items:center;gap:7px;width:100%;padding:10px 12px;',
       'border:0;border-bottom:1px solid var(--line);background:#fff;text-align:left;',
       'font:12px inherit;color:var(--txt);cursor:pointer}',

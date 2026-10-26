@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import datetime as dt
 
+import pytest
+
 from data import alerts, km
 
 
@@ -213,3 +215,128 @@ def test_every_open_module_has_a_rule():
     for module in km.MODULES:
         if module.enabled:
             assert module.key in alerts.RULES, module.key
+
+
+# ---------- 完成证据与同一事项合并 ----------
+
+@pytest.mark.parametrize("key,status", [
+    ("frm", "已完成"), ("frm", "不适用"), ("pv", "已完成"),
+    ("dos", "已定稿"), ("dos", "不适用"),
+    ("dev", "已定稿"), ("dev", "不适用"),
+    ("fda", "已完成"), ("fda", "不适用"),
+])
+def test_terminal_status_clears_even_missing_or_overdue_deadlines(key, status):
+    m = km.MODULES_BY_KEY[key]
+    for deadline in ("", "2020-01-01"):
+        assert alerts.build_alerts(_row(m.dataset, code="AB300", status=status,
+                                       **{m.anchor_field: deadline}), today=TODAY) == []
+
+
+@pytest.mark.parametrize("key,actual", [("dev", "actual"), ("pv", "finish")])
+def test_actual_completion_clears_execution_alerts(key, actual):
+    m = km.MODULES_BY_KEY[key]
+    row = {m.anchor_field: "2020-01-01", actual: "2026-09-10", "status": "进行中"}
+    assert alerts.build_alerts(_row(m.dataset, code="AB300", **row), today=TODAY) == []
+    for invalid in ("待定", "2026-02-30", "2027-01-01"):
+        row[actual] = invalid
+        items = alerts.build_alerts(_row(m.dataset, code="AB300", **row), today=TODAY)
+        assert len(items) == 1
+        assert items[0]["level"] == "bad"
+        assert "实际完成日" not in items[0]["title"]
+
+
+@pytest.mark.parametrize("key", ["dos", "dev", "fda", "frm", "rp"])
+def test_progress_or_notes_do_not_replace_completion_evidence(key):
+    m = km.MODULES_BY_KEY[key]
+    items = alerts.build_alerts(_row(m.dataset, code="AB300", status="进行中",
+                                    pct=100, note="已完成", progress="已完成",
+                                    **{m.anchor_field: "2020-01-01"}), today=TODAY)
+    assert items[0]["level"] == "bad"
+
+
+def test_material_arrival_clears_delivery_dates_but_keeps_remaining_chain_stall():
+    row = dict(code="AB300", name="物料", need_date="2020-01-01", eta="2020-01-01",
+               arrived="2026-01-01", steps=["2026-01-01"] * 13 + [""])
+    items = alerts.build_alerts(_row("km_material", **row), today=TODAY)
+    assert len(items) == 1
+    assert "停滞" in items[0]["title"]
+    assert "登记关联/备案" in items[0]["detail"]
+    row["steps"][-1] = "2026-09-10"
+    assert alerts.build_alerts(_row("km_material", **row), today=TODAY) == []
+
+
+def test_reference_receipt_clears_arrival_but_preserves_expiry():
+    items = alerts.build_alerts(
+        _ref(exp_date="2020-01-01", sug_arrival="2020-01-01",
+             steps=["2026-09-10"] * 10), today=TODAY)
+    assert len(items) == 1
+    assert items[0]["title"] == "第1批 已过有效期至"
+    assert len(items[0]["reasons"]) == 1
+
+
+def test_clinical_report_step_clears_end_plan_but_preserves_approval_expiry():
+    items = alerts.build_alerts(_row("km_clinical", code="AB300", name="BE",
+        ec_expiry="2020-01-01", end_plan="2020-01-01",
+        steps=["2026-09-10"] * 14), today=TODAY)
+    assert len(items) == 1
+    assert items[0]["title"].endswith("已过批件到期日")
+    assert len(items[0]["reasons"]) == 1
+
+
+@pytest.mark.parametrize("status", ["生产中", "偏差处理中"])
+def test_started_production_clears_start_date(status):
+    assert alerts.build_alerts(_row("km_pv", code="AB300", status=status,
+        start="2020-01-01", steps=["2026-09-10"] * 4), today=TODAY) == []
+
+
+def test_preproduction_approvals_alone_do_not_mean_production_has_started():
+    items = alerts.build_alerts(_row("km_pv", code="AB300", status="未开始",
+        start="2020-01-01", steps=["2026-09-10"] * 4), today=TODAY)
+    assert items[0]["level"] == "bad"
+
+
+def test_completed_equipment_clears_old_delivery_dates():
+    assert alerts.build_alerts(_row("km_equipment", code="AB300",
+        need_date="2020-01-01", promise_date="2020-01-01",
+        steps=["2026-09-10"] * 12), today=TODAY) == []
+
+
+def test_each_ledger_row_counts_once_with_all_reasons_and_worst_severity():
+    row = dict(code="AB300", name="注射笔", need_date="2026-09-20",
+               promise_date="2026-01-01", steps=["2026-01-01"] * 6 + [""] * 6)
+    items = alerts.build_alerts(_row("km_equipment", **row), today=TODAY)
+    assert len(items) == 1
+    assert items[0]["rowKey"] == "km-9"
+    assert items[0]["level"] == "bad"
+    reasons = items[0]["reasons"]
+    assert len(reasons) == 3
+    assert {r["level"] for r in reasons} == {"bad", "warn"}
+    assert any("停滞" in r["title"] for r in reasons)
+    assert any("供应商承诺交期" in r["title"] for r in reasons)
+    assert any("需求到位日期" in r["title"] for r in reasons)
+    assert alerts.counts(items) == {"bad": 1, "warn": 0, "gray": 0, "badge": 1}
+    items = alerts.build_alerts({"km_equipment": [("one", row), ("two", row)]}, today=TODAY)
+    assert len(items) == 2
+
+
+def test_equipment_receipt_clears_both_dates_but_not_installation_stall():
+    row = dict(code="AB300", name="产线", need_date="2020-01-01", promise_date="2020-01-01",
+               steps=["2026-01-01"] * 10 + [""] * 2)
+    items = alerts.build_alerts(_row("km_equipment", **row), today=TODAY)
+    assert len(items) == 1
+    assert "停滞" in items[0]["title"]
+    assert "安装调试" in items[0]["detail"]
+    assert len(items[0]["reasons"]) == 1
+    row["steps"][9] = ""  # FAT发货不等于到货，仍须保留两个日期原因。
+    items = alerts.build_alerts(_row("km_equipment", **row), today=TODAY)
+    assert len(items[0]["reasons"]) == 3
+
+
+@pytest.mark.parametrize("day", ["待定", "2026-02-30", "2027-01-01"])
+def test_invalid_or_future_step_is_not_completion_evidence(day):
+    items = alerts.build_alerts(_row("km_equipment", code="AB300",
+        need_date="2020-01-01", promise_date="2020-01-01",
+        steps=[day] * 12), today=TODAY)
+    assert len(items) == 1
+    assert len(items[0]["reasons"]) == 2
+    assert items[0]["level"] == "bad"

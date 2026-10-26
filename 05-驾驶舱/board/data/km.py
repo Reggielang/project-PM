@@ -255,7 +255,7 @@ MODULES: tuple[Module, ...] = (
     ),
     Module(
         key="eq", dataset="km_equipment", title="生产设备评估与建设", icon="🏭",
-        anchor_field="need_date", anchor_label="需求到位日期 · 到期前 1 个月转黄、已过期转红；另盯 供应商承诺交期",
+        anchor_field="need_date", anchor_label="需求到位日期与供应商承诺交期 · 到货后消除日期预警；安装调试及4Q验证另按建设进度提醒",
         enabled=True,
         extra_anchors=("promise_date",), chain=EQ_STEPS, chain_gate=6,
         fields=(
@@ -266,8 +266,8 @@ MODULES: tuple[Module, ...] = (
             Field("urs_status", "URS状态", kind="enum", options=("未起草", "已起草", "已批准",)),
             Field("vendors_engaged", "已技术交流供应商数", kind="num", hint="建议 ≥2 家，单一来源在 AR-D08 会被标风险"),
             Field("tender", "采购方式", hint="招标 / 比价 / 单一来源"),
-            Field("need_date", "需求到位日期", kind="date", required=True, hint="驱动预警"),
-            Field("promise_date", "供应商承诺交期", kind="date", hint="晚于需求日会自动标「逾期风险」；次锚点，同样会预警"),
+            Field("need_date", "需求到位日期", kind="date", required=True, hint="第10步「到货」及后续步骤记录完成日期后消警"),
+            Field("promise_date", "供应商承诺交期", kind="date", hint="到货前按交期预警；第10步「到货」及后续步骤记录完成日期后消警"),
             Field("vendor_note", "供应商生产/反馈进度与风险备注", kind="longtext"),
             Field("steps", "建设进度", kind="chain"),
         ),
@@ -327,7 +327,7 @@ MODULES: tuple[Module, ...] = (
         key="frm", dataset="km_formula", title="处方 / 工艺开发", icon="⚗️",
         anchor_field="finish", anchor_label="完成时间 · 到期前 1 个月转黄、已过期转红",
         enabled=True,
-        status_field="status", done_states=("已完成",),
+        status_field="status", done_states=("已完成", "不适用",),
         summary="另有「处方工艺-反应步骤」及总览/制剂/制剂类型三个章节，待接入",
         fields=(
             Field("name", "研究项目", required=True, hint="必填，本表内唯一"),
@@ -342,7 +342,7 @@ MODULES: tuple[Module, ...] = (
         key="pv", dataset="km_pv", title="生产预试与验证", icon="🏗️",
         anchor_field="start", anchor_label="预计生产开始 · 到期前 1 个月转黄、已过期转红",
         enabled=True,
-        status_field="status", chain=PV_STEPS,
+        status_field="status", done_states=("已完成",), chain=PV_STEPS,
         fields=(
             Field("batch_no", "批号", required=True, hint="必填，本表内唯一"),
             Field("seg", "所属段", kind="enum", options=("", "原料药", "制剂", "辅料/包材", "不区分",), hint="原料药 / 制剂 / 辅料包材"),
@@ -452,15 +452,15 @@ MODULES: tuple[Module, ...] = (
     ),
     Module(
         key="dev", dataset="km_device", title="器械验证", icon="🧩",
-        anchor_field="plan", anchor_label="计划完成日 · 到期前 1 个月转黄、已过期转红；另盯 实际完成日",
+        anchor_field="plan", anchor_label="计划完成日 · 到期前 1 个月转黄、已过期转红；已定稿、不适用或填写实际完成日后消警",
         enabled=True,
-        extra_anchors=("actual",), status_field="status",
+        status_field="status", done_states=("已定稿", "不适用",),
         fields=(
             Field("task", "DHF 文件", required=True, hint="必填，本表内唯一"),
             Field("stage", "阶段", kind="enum", options=("Design and Development plan", "Design Inputs", "Design Outputs", "Design Verification", "Design Validation（美国）", "Design Validation（欧洲）", "Design Transfer", "Risk Management",)),
             Field("owner", "负责人"),
             Field("plan", "计划完成日", kind="date", hint="可后补；逾期未定稿报 P1；临期 14 天内进度不足 80% 报 P2；驱动预警"),
-            Field("actual", "实际完成日", kind="date", hint="次锚点，同样会预警"),
+            Field("actual", "实际完成日", kind="date", hint="实际完成记录，日期不晚于今天时消除计划完成预警"),
             Field("pct", "进度%", kind="num", hint="0-100 的整数，不要写百分号"),
             Field("status", "状态", kind="enum", options=("未开始", "撰写中", "内审中", "已定稿", "不适用",)),
             Field("note", "时序要求与备注", kind="longtext", hint="系统预置的时序约束写在这里；改动前先确认不影响追溯链"),
@@ -470,7 +470,7 @@ MODULES: tuple[Module, ...] = (
         key="fda", dataset="km_fda", title="FDA 迎检", icon="🛂",
         anchor_field="due", anchor_label="完成期限 · 到期前 1 个月转黄、已过期转红",
         enabled=True,
-        status_field="status",
+        status_field="status", done_states=("已完成", "不适用",),
         summary="另有「FDA缺陷整改」子台账（类型/编号/缺陷/CAPA/答复期限/关闭日期）与「检查信息」章节，待接入",
         fields=(
             Field("area", "检查域", kind="enum", options=("批记录与生产", "质量体系与QA", "实验室与QC", "数据完整性", "设施设备与公用系统", "物料与仓储", "验证与确认", "变更与偏差CAPA", "文件与SOP", "人员与培训", "翻译与陪同", "其他",)),

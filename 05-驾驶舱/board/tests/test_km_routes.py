@@ -473,3 +473,48 @@ def test_each_co_owner_can_edit_only_visible_km_rows(client, monkeypatch, engine
     assert client.get("/api/km/ref",params={"code":code}).status_code==404
     assert client.patch("/api/km/ref/shared-row",json={"code":code,"values":{"batch_no":"越权"}}).status_code==404
     assert len(engine.saved)==1
+
+
+def test_saved_completion_clears_only_matching_alert_and_get_is_read_only(client, monkeypatch, engine):
+    engine.km["km_fda"] = [
+        ("done-next", {"code": "AB300", "title": "待关闭", "due": "2020-01-01", "status": "进行中"}),
+        ("still-open", {"code": "AB300", "title": "仍有风险", "due": "2020-01-01", "status": "进行中"}),
+    ]
+    _login(client, monkeypatch, (PERM_VIEW_ALL, PERM_EDIT_EXPORT))
+    before = client.get("/api/alerts").json()
+    assert before["counts"]["badge"] == 2
+    assert engine.saved == [] and engine.deleted == []
+
+    def save(dataset, row_key, payload, actor, actor_name=""):
+        engine.saved.append((dataset, row_key, payload, actor, actor_name))
+        engine.km[dataset] = [(key, dict(payload) if key == row_key else row)
+                              for key, row in engine.km[dataset]]
+    monkeypatch.setattr(engine, "save_km_row", save)
+    result = client.patch("/api/km/fda/done-next",
+                          json={"code": "AB300", "values": {"status": "已完成"}})
+    assert result.status_code == 200, result.text
+    after = client.get("/api/alerts").json()
+    assert after["counts"]["badge"] == 1
+    assert [a["rowKey"] for a in after["alerts"]] == ["still-open"]
+    assert len(engine.saved) == 1 and engine.deleted == []
+
+
+def test_merged_alerts_keep_scope_and_do_not_merge_stability_quality_risks(client, monkeypatch, engine):
+    engine.km["km_equipment"] = [
+        (key, {"code": code, "name": "同名设备", "need_date": "2020-01-01",
+               "promise_date": "2020-01-01", "steps": ["2020-01-01"] * 6 + [""] * 6})
+        for key, code in [("visible", "SE322"), ("hidden", "AB300")]
+    ]
+    quality = [
+        {"level": "bad", "module": "stb", "code": "SE322", "rowKey": "长期",
+         "title": metric, "detail": "超限"}
+        for metric in ["含量", "杂质"]
+    ]
+    monkeypatch.setattr(routes_km.km_specialty, "fetch_stability_alerts", lambda codes: quality)
+    _login(client, monkeypatch, (PERM_VIEW_OWN,))
+    payload = client.get("/api/alerts").json()
+    assert payload["counts"]["badge"] == 3
+    assert all(a["code"] == "SE322" for a in payload["alerts"])
+    assert len(payload["alerts"][0]["reasons"]) == 3
+    assert [a["title"] for a in payload["alerts"][1:]] == ["含量", "杂质"]
+    assert engine.saved == [] and engine.deleted == []
