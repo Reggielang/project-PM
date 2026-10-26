@@ -58,37 +58,41 @@
     if (item.stage === '阶段待确认') add(1, '阶段待确认', '当前阶段：' + (row.currentStage || '未填'));
     if (item.department === '未填需求部门') add(1, '需求部门未填', '需求部门：未填');
     if (item.isLate && item.reason.category === '未填写原因') add(2, '滞后原因待确认', '三列原文没有命中具体归因词组');
-    if (item.projectStatus === '项目暂停' || item.projectStatus === '项目终止') {
-      add(2, item.projectStatus + '安排待确认', '保留当前阶段，请在下次例会确认恢复或收尾安排');
-    }
     return risks;
   }
   function counts() { return {completed: 0, running: 0, notStarted: 0, late: 0, missing: 0}; }
   function priority(row) { var at = ['高', '中', '低'].indexOf(row.priority); return at < 0 ? 3 : at; }
-  function calculate(rows, baseDate) {
+  function calculate(rows, baseDate, site) {
+    site = site || '';
+    rows = rows.filter(function (row) { return !site || String(row.site || '').trim() === site; });
     var base = day(baseDate), statuses = counts(), departments = new Map();
     var stages = STAGES.map(function (name) { return {name: name, count: 0}; });
     stages.push({name: '阶段待确认', count: 0});
-    var model = {baseDate: baseDate, total: rows.length, completed: 0, lateCount: 0,
+    var model = {baseDate: baseDate, site: site, scopedTotal: rows.length, total: 0, paused: [], terminated: [], completed: 0, lateCount: 0,
       validProgress: 0, averageProgress: null, highPriority: 0, highLate: 0,
       averageLate: 0, maxLate: 0, dateMissing: 0, statuses: statuses, stages: stages};
     model.reasons = REASONS.map(function (r) { return {name: r.name, count: 0}; });
     model.reasons.push({name: '未填写原因', count: 0});
     var progressSum = 0, lateSum = 0;
-    model.rows = rows.map(function (row, index) {
+    model.allRows = rows.map(function (row, index) {
       var progress = typeof row.progressPct === 'number' && isFinite(row.progressPct) &&
         row.progressPct >= 0 && row.progressPct <= 100 ? row.progressPct : null;
       var due = day(row.dueText), valid = progress !== null;
-      var late = valid && progress < 100 && due !== null && due < base;
+      var projectStatus = row.projectStatus || '正常', normal = projectStatus === '正常';
+      var late = normal && valid && progress < 100 && due !== null && due < base;
       var status = !valid ? 'missing' : progress === 100 ? 'completed' : late ? 'late' : progress > 0 ? 'running' : 'notStarted';
       var item = {row: row, id: String(row.id || row.__rk || index), name: row.projectName || '未填项目名',
         department: String(row.requestDept || '').trim() || '未填需求部门', stage: stageOf(row.currentStage),
-        projectStatus: row.projectStatus || '正常', progress: progress, dueDay: due, status: status,
+        projectStatus: projectStatus, progress: progress, dueDay: due, status: normal ? status : null,
         isLate: late, lateDays: late ? base - due : 0};
       item.reason = late ? reasonOf(row) : null;
       if (late) model.reasons.filter(function (r) { return r.name === item.reason.category; })[0].count++;
-      item.risks = risksOf(item, base);
+      item.risks = normal ? risksOf(item, base) : [];
       item.riskLevel = item.risks.reduce(function (level, risk) { return Math.min(level, risk.level); }, 3);
+      if (!normal) {
+        (projectStatus === '项目暂停' ? model.paused : model.terminated).push(item);
+        return item;
+      }
       statuses[status]++;
       if (valid) { model.validProgress++; progressSum += progress; }
       if (due === null) model.dateMissing++;
@@ -101,6 +105,8 @@
       department.total++; department.counts[status]++; if (late) department.late++;
       return item;
     });
+    model.rows = model.allRows.filter(function (item) { return item.projectStatus === '正常'; });
+    model.total = model.rows.length;
     model.completed = statuses.completed;
     if (model.validProgress) model.averageProgress = progressSum / model.validProgress;
     if (model.lateCount) model.averageLate = lateSum / model.lateCount;
@@ -111,6 +117,10 @@
       return Number(b.isLate) - Number(a.isLate) || b.lateDays - a.lateDays ||
         priority(a.row) - priority(b.row) || a.id.localeCompare(b.id);
     });
+    [model.paused, model.terminated].forEach(function (items) {
+      items.sort(function (a, b) { return priority(a.row) - priority(b.row) || a.id.localeCompare(b.id); });
+    });
+    model.allRows = model.rows.concat(model.paused, model.terminated);
     model.risks = model.rows.filter(function (item) { return item.risks.length; }).slice().sort(function (a, b) {
       return a.riskLevel - b.riskLevel || b.lateDays - a.lateDays || a.id.localeCompare(b.id);
     });
@@ -128,7 +138,7 @@
   }
   function cards(m) {
     var values = [
-      ['total', '在建项目', m.total, '底表全部未软删记录'],
+      ['total', '正常状态项目', m.total, '当前区域的正常状态记录'],
       ['completed', '已完成（进度 100%）', m.completed, '占 ' + percent(m.completed, m.total) + '%'],
       ['averageProgress', '平均整体进度', m.averageProgress === null ? '—' : m.averageProgress.toFixed(1) + '%', '按 ' + m.validProgress + ' 个有效项目计算'],
       ['highPriority', '高优先级项目', m.highPriority, '其中 ' + m.highLate + ' 个已滞后'],
@@ -159,7 +169,7 @@
       '<circle cx="100" cy="100" r="76" fill="none" stroke="#e5ebf3" stroke-width="26"><title>' +
       (m.total ? countTitle('进度待补齐', m.statuses.missing, m.total) : '暂无项目') + '</title></circle>' +
       '<g transform="rotate(-90 100 100)">' + circles + '</g><text x="100" y="101" text-anchor="middle" class="ito-donut-n">' + m.total +
-      '</text><text x="100" y="120" text-anchor="middle" class="ito-donut-label">在建项目</text></svg>' + legend(m);
+      '</text><text x="100" y="120" text-anchor="middle" class="ito-donut-label">正常状态项目</text></svg>' + legend(m);
     body += '<p class="ito-help">进度待补齐 ' + m.statuses.missing + '；日期待补齐 ' + m.dateMissing + '。进行中、未启动不代表已确认未到期。</p>';
     return panel('项目状态构成', '四种进度状态互斥；未完成项目中滞后优先判定。进度未填单独说明。', body);
   }
@@ -186,42 +196,61 @@
         '%;background:' + (stage ? BLUES[index] || '#758094' : '#778fae') + '"></div></div><b>' + item.count + '</b></div>';
     }).join('');
   }
-  function panorama(m) {
-    var body = m.rows.map(function (item) {
+  function monthlyLabels(row) {
+    var month = row.reportYm || '', next = '月份待确认';
+    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      var year = Number(month.slice(0, 4)), number = Number(month.slice(5)) + 1;
+      if (number === 13) { year++; number = 1; }
+      next = year + '-' + (number < 10 ? '0' : '') + number;
+    } else month = month ? '月份无效：' + month : '月份未填';
+    return {month: month, done: '本月完成（' + month + '）', plan: '次月计划（' + next + '）'};
+  }
+  function progressRows(items, independent) {
+    return items.map(function (item) {
       var state = STATES.filter(function (s) { return s.key === item.status; })[0];
-      var progress = item.progress === null ? '未填' : item.progress + '%';
-      var days = item.isLate ? '滞后 ' + item.lateDays + ' 天' : item.dueDay === null ? '日期待补齐' : '—';
-      return '<div class="ito-project" data-it-project="' + esc(item.id) + '"><div class="ito-project-name">' + esc(item.name) +
-        '<small>' + esc(item.department) + ' · ' + esc(item.projectStatus) + '</small></div><div class="ito-progress" title="' +
-        esc(item.name + ' · ' + item.stage + ' · ' + item.projectStatus + ' · ' + progress + ' · ' + days) + '">' +
-        '<div class="ito-track"><div style="width:' + (item.progress === null ? 0 : item.progress) + '%;background:' + (state ? state.color : '#d2dae6') + '"></div></div>' +
+      var progress = item.progress === null ? '未填' : item.progress + '%', labels = monthlyLabels(item.row);
+      var days = independent ? '不纳入滞后统计' : item.isLate ? '滞后 ' + item.lateDays + ' 天' : item.dueDay === null ? '日期待补齐' : '—';
+      var title = item.name + ' · ' + item.stage + ' · ' + item.projectStatus + ' · ' + progress + ' · ' + days +
+        '\n汇报月份：' + labels.month + '\n' + labels.done + '：' + (item.row.currentDone || '未填') +
+        '\n' + labels.plan + '：' + (item.row.nextPlan || '未填');
+      return '<div class="ito-project' + (independent ? ' ito-independent' : '') + '" data-it-project="' + esc(item.id) + '"><div class="ito-project-name">' + esc(item.name) +
+        '<small>' + esc(item.department) + ' · ' + esc(item.projectStatus) +
+        (independent ? ' · 完成时间：' + esc(item.row.dueText || '未填') : '') + '</small></div><div class="ito-progress" title="' + esc(title) + '">' +
+        '<div class="ito-track"><div style="width:' + (item.progress === null ? 0 : item.progress) + '%;background:' +
+        (independent ? '#778fae' : state ? state.color : '#d2dae6') + '"></div></div>' +
         '<b>' + esc(progress) + '</b></div><span class="ito-days">' + days + '</span></div>';
     }).join('') || '<p class="ito-empty">暂无项目</p>';
-    return panel('项目进度全景', '滞后项目排在最前；条长为整体进度原值，百分比直接标注。暂停、终止独立显示。', body);
+  }
+  function panorama(m) {
+    return panel('项目进度全景', '仅正常状态项目；滞后项目排在最前。条长为整体进度原值，百分比直接标注。', progressRows(m.rows, false)) +
+      panel('暂停项目（' + m.paused.length + '）', '不纳入主统计、滞后原因和交付风险；保留原始进度与计划日，请在例会确认恢复安排。', progressRows(m.paused, true)) +
+      panel('终止项目（' + m.terminated.length + '）', '不纳入主统计、滞后原因和交付风险；保留原始进度与计划日，请在例会确认收尾安排。', progressRows(m.terminated, true));
   }
   function evidence(item) {
     var body = item.reason ? '<b>' + esc(item.reason.category) + '（辅助判断）</b>' : '未纳入滞后原因分析';
     if (item.reason) body += item.reason.matches.map(function (hit) {
       return '<div class="ito-hit">' + esc(hit.field) + ' · 命中“' + esc(hit.word) + '”</div>';
     }).join('');
-    return '<details><summary>查看原文与依据</summary>' + body + SOURCES.map(function (source) {
-      return '<div class="ito-source"><b>' + source.name + '</b><pre>' + esc(item.row[source.key] || '未填') + '</pre></div>';
+    var labels = monthlyLabels(item.row);
+    return '<details><summary>查看原文与依据</summary><p>汇报月份：' + esc(labels.month) + '</p>' + body + SOURCES.map(function (source) {
+      var label = source.key === 'currentDone' ? labels.done : source.key === 'nextPlan' ? labels.plan : source.name;
+      return '<div class="ito-source"><b>' + esc(label) + '</b><pre>' + esc(item.row[source.key] || '未填') + '</pre></div>';
     }).join('') + '</details>';
   }
   function detailTable(m) {
-    var headings = ['在建项目', '需求部门', '当前阶段', '项目状态', '整体进度', '计划完成时间原文', '进度状态', '滞后天数', '汇报月份', '原因与三列原文'];
-    var rows = m.rows.map(function (item) {
-      var state = STATES.filter(function (s) { return s.key === item.status; })[0];
-      return '<tr><td>' + esc(item.name) + '</td><td>' + esc(item.department) + '</td><td>' + esc(item.stage) +
+    var headings = ['在建项目', '所属基地', '需求部门', '当前阶段', '项目状态', '整体进度', '计划完成时间原文', '进度状态', '滞后天数', '汇报月份', '原因与三列原文'];
+    var rows = m.allRows.map(function (item) {
+      var state = STATES.filter(function (s) { return s.key === item.status; })[0], normal = item.projectStatus === '正常';
+      return '<tr><td>' + esc(item.name) + '</td><td>' + esc(item.row.site || '未填') + '</td><td>' + esc(item.department) + '</td><td>' + esc(item.stage) +
         '<details><summary>阶段原文</summary><pre>' + esc(item.row.currentStage || '未填') + '</pre></details></td><td>' + esc(item.projectStatus) +
         '</td><td>' + (item.progress === null ? '未填' : item.progress + '%') + '</td><td>' + esc(item.row.dueText || '未填') +
-        '</td><td>' + (state ? state.name : '进度待补齐') + (item.dueDay === null && item.progress !== 100 ? '<small>滞后情况待确认</small>' : '') +
-        '</td><td>' + (item.isLate ? item.lateDays + ' 天' : '—') + '</td><td>' + esc(item.row.reportYm || '未填') + '</td><td>' + evidence(item) + '</td></tr>';
+        '</td><td>' + esc(normal ? (state ? state.name : '进度待补齐') : item.projectStatus) + (normal && item.dueDay === null && item.progress !== 100 ? '<small>滞后情况待确认</small>' : '') +
+        '</td><td>' + (normal ? (item.isLate ? item.lateDays + ' 天' : '—') : '不纳入滞后统计') + '</td><td>' + esc(item.row.reportYm || '未填') + '</td><td>' + evidence(item) + '</td></tr>';
     }).join('');
     return panel('项目明细', '可核对计划时间、独立项目状态、阶段原文和归因依据。未完整填写日期的项目不计算滞后天数。',
       '<div class="ito-table-wrap" tabindex="0" aria-label="项目明细，可横向滚动"><table class="ito-table"><thead><tr>' + headings.map(function (h) {
         return '<th scope="col">' + h + '</th>';
-      }).join('') + '</tr></thead><tbody>' + (rows || '<tr><td colspan="10">暂无项目</td></tr>') + '</tbody></table></div>');
+      }).join('') + '</tr></thead><tbody>' + (rows || '<tr><td colspan="' + headings.length + '">暂无项目</td></tr>') + '</tbody></table></div>');
   }
   function riskPanel(m) {
     var levels = ['严重', '警示', '关注'];
@@ -233,17 +262,21 @@
     }).join('');
     if (!m.risks.length) body += '<p class="ito-empty">当前未触发提示</p>';
     body += '<details class="ito-rules"><summary>查看风险触发规则</summary><p>严重：正常项目已滞后；或正常、高优先级、有效进度不足100%，计划在基准日起 7 个自然日内到期（含当天）。</p>' +
-      '<p>警示：进度待补齐、日期不完整、阶段待确认或需求部门未填。</p><p>关注：滞后但未填写原因；项目暂停或终止，需在下次例会确认恢复或收尾安排。</p>' +
-      '<p>暂停、终止保留滞后事实，不触发正常交付的严重提示。一个项目以最高等级排列，并保留全部触发依据。</p></details>';
+      '<p>警示：进度待补齐、日期不完整、阶段待确认或需求部门未填。</p><p>关注：正常状态项目滞后但未填写原因。</p>' +
+      '<p>暂停、终止不纳入主统计、原因分析和任何风险提示，另列核对。一个项目以最高等级排列，并保留全部触发依据。</p></details>';
     return panel('风险提示', '由固定规则按当前数据实时触发，非人工填写。按严重、警示、关注排列。', body);
   }
   function html(m) {
     return '<div class="it-overview"><header class="ito-heading"><h1>IT 进度 · 在建项目总览</h1><p class="ito-help">数据源：IT工程底表（IT 信息技术室在建项目进度汇总清单）。以项目为单位，所有数字由当前保存记录现场聚合。</p>' +
-      '<div class="ito-baseline">统计基准日 <b>' + esc(m.baseDate) + '</b> · Asia/Shanghai</div></header>' + cards(m) +
-      (m.total ? '' : '<p class="ito-empty">暂无项目</p>') + '<div class="ito-grid">' + statusChart(m) + departmentChart(m) + '</div><div class="ito-grid">' +
+      '<div class="ito-baseline">统计基准日 <b>' + esc(m.baseDate) + '</b> · Asia/Shanghai</div>' +
+      '<label class="ito-site">区域 <select id="itOverviewSite" aria-label="总览区域">' +
+      ['', '内江', '成都'].map(function (site) { return '<option value="' + site + '"' + (m.site === site ? ' selected' : '') + '>' + (site || '全部') + '</option>'; }).join('') +
+      '</select></label><p class="ito-help ito-scope">当前区域全部 ' + m.scopedTotal + ' 个项目：正常 ' + m.total + '、暂停 ' + m.paused.length +
+      '、终止 ' + m.terminated.length + '。主指标与图表仅统计正常状态项目。</p></header>' + cards(m) +
+      (m.scopedTotal ? '' : '<p class="ito-empty">当前区域暂无项目</p>') + '<div class="ito-grid">' + statusChart(m) + departmentChart(m) + '</div><div class="ito-grid">' +
       panel('生命周期阶段分布', '按当前阶段归并：需求与方案 → 开发与实施 → 测试与验证 → 上线试运行 → 验收。颜色深浅表示先后，不代表好坏。', distribution(m.stages, m.total, true)) +
       panel('滞后原因分析', '原表没有滞后原因字段；从当月完成、次月计划、备注中按关键词辅助判断，无可归因文字单列未填写原因。', distribution(m.reasons, m.lateCount, false)) +
-      '</div>' + panorama(m) + riskPanel(m) + detailTable(m) + '<p class="ito-help">统计范围包含全部未软删项目（含已完成、暂停、终止）；未填进度不按0计算，月份文本或待定不推算日期。原因分类只作辅助判断。</p></div>';
+      '</div>' + panorama(m) + riskPanel(m) + detailTable(m) + '<p class="ito-help">主统计仅含当前区域正常状态项目，暂停、终止另列；未填进度不按0计算，月份文本或待定不推算日期。原因分类只作辅助判断。</p></div>';
   }
   function installStyles() {
     if (document.getElementById('itOverviewStyle')) return;
@@ -253,6 +286,8 @@
       '.ito-heading{margin-bottom:16px}.ito-heading h1{font-size:22px;line-height:1.4;margin:0 0 8px}' +
       '.ito-help{font-size:12px;line-height:1.7;color:#617894;margin:8px 0;overflow-wrap:anywhere}' +
       '.ito-baseline{font-size:12px;color:#617894}.ito-baseline b{color:#245780}' +
+      '.ito-site{display:inline-flex;align-items:center;gap:8px;margin-top:12px;font-size:12px}.ito-site select{font:inherit;padding:4px 8px;border:1px solid #cfe2f5;border-radius:4px;background:#fff;color:inherit}' +
+      '.ito-independent .ito-days{color:#617894}' +
       '.ito-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin:16px 0}' +
       '.ito-kpi,.ito-panel{border:1px solid #dce8f4;border-radius:12px;background:#fff;box-shadow:0 2px 8px #17324e06}' +
       '.ito-kpi{padding:16px;min-width:0}.ito-label{font-size:12px;color:#617894}.ito-kpi strong{display:block;font-size:30px;line-height:1.5;margin:4px 0}' +

@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
 """用真实 IT 总览模块验证原生悬停提示，不连接数据库。"""
 import math
+import re
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
 
 def main():
+    Path('_work/it-engineering').mkdir(parents=True, exist_ok=True)
     source = Path('static/bridge-it-overview.js').read_text(encoding='utf-8')
     rows = [
         {'id': 'A', 'projectName': '项目 "A" <img src=x onerror=alert(1)>', 'progressPct': 100,
@@ -17,9 +19,20 @@ def main():
          'dueText': '2026-10-20', 'remarks': '等待供应商'},
         {'id': 'E', 'projectName': '项目E', 'progressPct': None, 'requestDept': '生产 "一部" <测试>'},
     ]
+    rows += [
+        {'id': 'P', 'projectName': '暂停核对项目', 'progressPct': 65, 'projectStatus': '项目暂停',
+         'site': '成都', 'dueText': '2026-10-01'},
+        {'id': 'T', 'projectName': '终止核对项目', 'progressPct': None, 'projectStatus': '项目终止',
+         'site': '内江', 'dueText': '2026-10-01'},
+    ]
+    rows[1]['site'] = '内江'
     for row in rows:
         row.setdefault('dueText', '2026-12-01')
         row['currentStage'] = '系统测试'
+        row.setdefault('site', '成都')
+        row['reportYm'] = '2026-12'
+        row['currentDone'] = '本月原文 "含引号" <b>已完成</b>\n第二行完成'
+        row['nextPlan'] = "次月原文 'A&B' <script>bad()</script>\n第二行计划"
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel='msedge', headless=True)
         try:
@@ -33,11 +46,11 @@ def main():
             page.add_script_tag(content=source)
             page.evaluate('window.__PMB__.itOverview.installStyles()')
 
-            def render(records):
-                page.evaluate('''rows => {
+            def render(records, site=''):
+                page.evaluate('''({records,site}) => {
                     const o = window.__PMB__.itOverview;
-                    document.getElementById('wrap').innerHTML = o.html(o.calculate(rows, '2026-10-23'));
-                }''', records)
+                    document.getElementById('wrap').innerHTML = o.html(o.calculate(records, '2026-10-23',site));
+                }''', {'records': records, 'site': site})
 
             def ring_hover(angle, expected):
                 ring = page.locator('.ito-donut')
@@ -56,7 +69,7 @@ def main():
             render(rows)
             expected = ['已完成：1 (20.0%)', '进行中：1 (20.0%)', '未启动：1 (20.0%)',
                         '已滞后：1 (20.0%)', '进度待补齐：1 (20.0%)']
-            for width in (1600, 768, 390):
+            for width in (1600, 1280, 768, 390, 320):
                 page.set_viewport_size({'width': width, 'height': 1000})
                 for angle, title in zip((36, 108, 180, 252, 324), expected):
                     ring_hover(angle, title)
@@ -77,12 +90,46 @@ def main():
             expect(page.locator('.ito-distribution').filter(has_text='供应商与资源')).to_have_attribute(
                 'title', '供应商与资源：1 (100.0%)')
             expect(page.locator('[data-it-project="D"] .ito-progress')).to_have_attribute(
-                'title', '项目D · 测试与验证 · 正常 · 20% · 滞后 3 天')
+                'title', '项目D · 测试与验证 · 正常 · 20% · 滞后 3 天\n汇报月份：2026-12\n'
+                '本月完成（2026-12）：' + rows[3]['currentDone'] + '\n次月计划（2027-01）：' + rows[3]['nextPlan'])
+            for key in ('P', 'T'):
+                bar = page.locator('[data-it-project="' + key + '"]')
+                expect(bar.locator('.ito-progress')).to_have_attribute(
+                    'title', re.compile('不纳入滞后统计.*2026-12.*2027-01', re.S))
+                assert 'b92127' not in bar.locator('.ito-track > div').get_attribute('style')
+            expect(page.locator('.ito-scope')).to_contain_text('全部 7')
+            expect(page.locator('.ito-scope')).to_contain_text('正常 5、暂停 1、终止 1')
+            # 触屏与键盘从明细读取完整月度内容，不依赖title。
+            page.set_viewport_size({'width': 390, 'height': 1000})
+            detail = page.locator('.ito-table tbody tr').filter(has_text='暂停核对项目')
+            summary = detail.get_by_text('查看原文与依据', exact=True)
+            summary.focus()
+            summary.press('Enter')
+            expect(detail.locator('.ito-source').nth(0)).to_contain_text('本月完成（2026-12）')
+            expect(detail.locator('.ito-source').nth(0).locator('pre')).to_have_text(rows[-2]['currentDone'])
+            expect(detail.locator('.ito-source').nth(1)).to_contain_text('次月计划（2027-01）')
+            expect(detail.locator('.ito-source').nth(1).locator('pre')).to_have_text(rows[-2]['nextPlan'])
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            page.screenshot(path='_work/it-engineering/it-overview-monthly-mobile.png', full_page=True)
+            page.set_viewport_size({'width': 1600, 'height': 1000})
             expect(page.locator('img')).to_have_count(0)
             output = Path('_work/it-engineering/it-overview-hover.png')
             output.parent.mkdir(parents=True, exist_ok=True)
             page.locator('.it-overview').scroll_into_view_if_needed()
             page.screenshot(path=str(output), full_page=True)
+            # 直接计算模块的区域结果；完整页面切换事件由IT工程浏览器脚本覆盖。
+            render(rows, '内江')
+            expect(page.locator('#itOverviewSite')).to_have_value('内江')
+            expect(page.locator('[data-it-metric="total"]')).to_have_text('1')
+            expect(page.locator('[data-it-project]')).to_have_count(2)
+            expect(page.locator('[data-it-project="A"]')).to_have_count(0)
+            expect(page.locator('[data-it-project="B"]')).to_have_count(1)
+            expect(page.locator('[data-it-project="T"]')).to_have_count(1)
+            render(rows[-2:])
+            expect(page.locator('[data-it-metric="total"]')).to_have_text('0')
+            expect(page.locator('[data-it-project]')).to_have_count(2)
+            expect(page.locator('.ito-risk-count')).to_contain_text('共 0 个项目')
+            expect(page.locator('.ito-scope')).to_contain_text('全部 2')
             render([rows[0]])
             expect(page.locator('.ito-donut > g circle')).to_have_count(1)
             for angle in (0, 90, 180, 270):
@@ -94,7 +141,7 @@ def main():
             ring_hover(90, '暂无项目')
             assert not errors, errors
             print('IT悬停验收通过：环图5种扇区命中、图例、部门分段、阶段/原因、项目进度；'
-                  '1600/768/390宽度、0值/100%/空表及文本转义；pageerror=0')
+                  '1600/1280/768/390/320宽度、区域范围、暂停终止另列、跨年月度原文、触屏键盘、0值/100%/空表及文本转义；pageerror=0')
         finally:
             browser.close()
 

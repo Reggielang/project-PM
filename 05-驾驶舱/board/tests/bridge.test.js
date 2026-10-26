@@ -266,6 +266,7 @@ for (const role of ['IT部', 'Admin']) test('IT工程：给' + role + '注册入
   assert.strictEqual(s.NAV[0].k, 'it');
   const mapping = s.IMPMAP['IT工程底单'].m;
   assert.strictEqual(Object.keys(mapping).length, 17);
+  assert.strictEqual(mapping['序号'], 'sourceNo');
   assert.strictEqual(mapping['项目状态'], 'projectStatus');
   assert.strictEqual(mapping['整体进度(%)'], 'progressPct');
   assert.strictEqual(mapping['汇报月份'], 'reportYm');
@@ -3904,7 +3905,7 @@ function itGridEnv(rows) {
   data.bootstrap.configuredRole = 'Admin';
   data.bootstrap.allowedPages = ['it', 'data'];
   data.allowedDatasets = ['it_projects'];
-  data.editableFields = { it_projects: ['sourceNo', 'projectName', 'priority', 'currentStage', 'projectStatus', 'progressPct', 'remarks'] };
+  data.editableFields = { it_projects: ['sourceNo', 'site', 'projectName', 'priority', 'currentStage', 'projectStatus', 'progressPct', 'remarks'] };
   data.rowKeys = { it_projects: rows.map(r => r.id) };
   data.rowVersions = { it_projects: rows.map((r, i) => i + 7) };
   data.fieldRules = {
@@ -3933,7 +3934,7 @@ function sortITGrid(s, field) {
 }
 
 function itGridOrder(html) {
-  return Array.from(html.matchAll(/<input[^>]*data-grk="([^"]+)"[^>]*data-gk="sourceNo"/g), m => m[1]);
+  return Array.from(html.matchAll(/<input[^>]*data-grk="([^"]+)"[^>]*data-gk="projectName"/g), m => m[1]);
 }
 
 test('IT工程：去掉可改列数，所有业务表头支持排序', () => {
@@ -3941,7 +3942,9 @@ test('IT工程：去掉可改列数，所有业务表头支持排序', () => {
   const html = openGrid(s, 'IT工程底单');
   assert.ok(html.includes('共 3 行'));
   assert.ok(!html.includes('可改 5 列'));
-  assert.strictEqual((html.match(/data-gsort=/g) || []).length, 16);
+  assert.strictEqual((html.match(/data-gsort=/g) || []).length, 15);
+  assert.ok(!html.includes('data-gsort="sourceNo"') && !html.includes('data-gk="sourceNo"'));
+  assert.ok(html.includes('<th class="gidx">#</th>'));
   const dept = withGrid(deptEnv(), {D: {depts: DEPT_ROWS()}});
   assert.ok(!openGrid(dept, '科室编制底单').includes('data-gsort='), '其他底单保持原样');
 });
@@ -3974,20 +3977,21 @@ test('IT工程模板命名：空白和全量模板包含导出日期', () => {
 test('IT工程排序：数字按数值、空值末尾、优先级和中文按含义排列', () => {
   const {s} = itGridEnv(IT_SORT_ROWS());
   openGrid(s, 'IT工程底单');
-  assert.deepStrictEqual(itGridOrder(sortITGrid(s, 'sourceNo')), ['IT2', 'IT10', 'IT0']);
-  assert.deepStrictEqual(itGridOrder(sortITGrid(s, 'sourceNo')), ['IT10', 'IT2', 'IT0']);
   assert.deepStrictEqual(itGridOrder(sortITGrid(s, 'progressPct')), ['IT2', 'IT10', 'IT0']);
-  assert.ok(sortITGrid(s, 'progressPct').includes('aria-sort="descending"'));
+  const descending = sortITGrid(s, 'progressPct');
+  assert.deepStrictEqual(itGridOrder(descending), ['IT10', 'IT2', 'IT0']);
+  assert.ok(descending.includes('aria-sort="descending"'));
   assert.deepStrictEqual(itGridOrder(sortITGrid(s, 'priority')), ['IT2', 'IT10', 'IT0']);
   assert.deepStrictEqual(itGridOrder(sortITGrid(s, 'projectName')), ['IT2', 'IT0', 'IT10']);
   assert.deepStrictEqual(s.D.it_projects.map(r => r.id), ['IT10', 'IT2', 'IT0'], '不重排原始数据');
 });
 
 test('IT工程排序：先排全部记录再分页，搜索保留排序', () => {
-  const rows = Array.from({length: 55}, (_, i) => ({id: 'IT' + (55 - i), sourceNo: String(55 - i)}));
+  const rows = Array.from({length: 55}, (_, i) => ({id: 'IT' + (55 - i),
+    sourceNo: String(55 - i), projectName: '项目' + (55 - i), progressPct: 55 - i}));
   const {s} = itGridEnv(rows);
   openGrid(s, 'IT工程底单');
-  const order = itGridOrder(sortITGrid(s, 'sourceNo'));
+  const order = itGridOrder(sortITGrid(s, 'progressPct'));
   assert.strictEqual(order.length, 50);
   assert.strictEqual(order[0], 'IT1');
   assert.strictEqual(order[49], 'IT50');
@@ -3998,7 +4002,7 @@ test('IT工程排序：先排全部记录再分页，搜索保留排序', () => 
 test('IT工程排序后编辑：保留未保存内容，仍提交原记录标识和版本', () => {
   const {env, s} = itGridEnv(IT_SORT_ROWS());
   openGrid(s, 'IT工程底单');
-  sortITGrid(s, 'sourceNo');
+  sortITGrid(s, 'progressPct');
   onGridChange(s, cell('it_projects', 'IT10', 'projectName', '阿阿项目'));
   const html = sortITGrid(s, 'projectName');
   assert.strictEqual(itGridOrder(html)[0], 'IT10', '以格子中待保存的新值排序');
@@ -4007,6 +4011,205 @@ test('IT工程排序后编辑：保留未保存内容，仍提交原记录标识
   saveNow(s);
   assert.deepStrictEqual(env.calls.filter(c => c.url === '/api/edits')[0].body.changes,
     [{dataset: 'it_projects', rowKey: 'IT10', patch: {projectName: '阿阿项目'}, version: 7}]);
+});
+
+
+function filterITGrid(s, id, value) {
+  onGridChange(s, {id: id, value: value, dataset: {}});
+  return s.pgData();
+}
+
+const IT_FILTER_ROWS = () => [
+  {id: 'CD0', sourceNo: '26', site: '成都', projectName: '成都零进度', progressPct: 0},
+  {id: 'CD99', sourceNo: '27', site: ' 成都 ', projectName: '成都开发', progressPct: 99.5},
+  {id: 'CD100', sourceNo: '28', site: '成都', projectName: '成都已完成', progressPct: 100},
+  {id: 'CDM', sourceNo: '', site: '成都', projectName: '成都未填', progressPct: null},
+  {id: 'NJ50', sourceNo: '30', site: '内江', projectName: '内江开发', progressPct: 50},
+  {id: 'OTHER', sourceNo: '31', site: '成都研发中心', projectName: '其他基地', progressPct: 50},
+  {id: 'EMPTY', sourceNo: '', site: '', projectName: '基地未填', progressPct: 50},
+];
+
+test('IT工程：工程与数据中心共用筛选控件，默认全部，其他底单不带IT条件', () => {
+  const {s} = itGridEnv(IT_FILTER_ROWS());
+  const html = openGrid(s, 'IT工程底单');
+  const engineering = s.__PMB__.grid.html('it_projects');
+  for (const current of [html, engineering]) {
+    for (const id of ['gsite', 'gprogress']) {
+      const select = new RegExp('<select[^>]*id="' + id + '"[^>]*>[\\s\\S]*?</select>').exec(current);
+      assert.ok(select, id + '应为可操作下拉');
+      assert.ok(/<option value=""[^>]*>[^<]*全部/.test(select[0]), '默认全部必须可选');
+    }
+  }
+  assert.deepStrictEqual(itGridOrder(html), IT_FILTER_ROWS().map(r => r.id));
+  s.D.depts = DEPT_ROWS();
+  const other = openGrid(s, '科室编制底单');
+  assert.ok(!other.includes('id="gsite"') && !other.includes('id="gprogress"'));
+});
+
+test('IT工程筛选：基地精确匹配、进度区间和搜索取交集，未填不当零', () => {
+  const {s} = itGridEnv(IT_FILTER_ROWS());
+  openGrid(s, 'IT工程底单');
+  assert.deepStrictEqual(itGridOrder(filterITGrid(s, 'gsite', '成都')), ['CD0', 'CD99', 'CD100', 'CDM']);
+  assert.deepStrictEqual(itGridOrder(filterITGrid(s, 'gprogress', 'lt100')), ['CD0', 'CD99']);
+  s.__fireWith('compositionend', {target: {id: 'gq', value: '开发'}});
+  assert.deepStrictEqual(itGridOrder(s.pgData()), ['CD99']);
+  s.__fireWith('compositionend', {target: {id: 'gq', value: ''}});
+  assert.deepStrictEqual(itGridOrder(filterITGrid(s, 'gprogress', '100')), ['CD100']);
+  assert.deepStrictEqual(itGridOrder(filterITGrid(s, 'gprogress', '')), ['CD0', 'CD99', 'CD100', 'CDM']);
+  assert.deepStrictEqual(itGridOrder(filterITGrid(s, 'gsite', '')), IT_FILTER_ROWS().map(r => r.id));
+});
+
+test('IT工程筛选：保存前无效或空进度只在全部，不匹配未完成或已完成', () => {
+  const rows = [null, '', undefined, '100', true, -1, 101, NaN, Infinity]
+    .map((progressPct, i) => ({id: 'BAD' + i, site: '成都', projectName: '旧值' + i, progressPct}));
+  const {s} = itGridEnv(rows);
+  openGrid(s, 'IT工程底单');
+  assert.strictEqual(itGridOrder(s.pgData()).length, rows.length);
+  for (const value of ['lt100', '100']) {
+    const html = filterITGrid(s, 'gprogress', value);
+    assert.deepStrictEqual(itGridOrder(html), []);
+    assert.ok(html.includes('没有匹配的行'));
+  }
+});
+
+test('IT工程筛选：先排序后分页，切换条件回第一页并显示匹配及原始行数', () => {
+  const rows = Array.from({length: 55}, (_, i) => ({id: 'IT' + (55 - i),
+    site: i < 52 ? '成都' : '内江', projectName: '项目' + (55 - i), progressPct: 55 - i}));
+  const {s} = itGridEnv(rows);
+  openGrid(s, 'IT工程底单');
+  sortITGrid(s, 'progressPct');
+  fireButton(s, s.pgData(), '下一页');
+  assert.strictEqual(itGridOrder(s.pgData()).length, 5);
+  const html = filterITGrid(s, 'gsite', '内江');
+  assert.deepStrictEqual(itGridOrder(html), ['IT1', 'IT2', 'IT3']);
+  assert.ok(html.includes('共 3 行') && html.includes('筛选自 55 行'));
+  assert.ok(/<td class="gidx">1<\/td>/.test(html), '筛选后默认行号从第一页1开始');
+  const empty = filterITGrid(s, 'gprogress', '100');
+  assert.ok(empty.includes('共 0 行') && empty.includes('没有匹配的行'));
+  filterITGrid(s, 'gsite', '');
+  assert.strictEqual(itGridOrder(filterITGrid(s, 'gprogress', '')).length, 50);
+});
+
+test('IT工程筛选导出：包含跨页全部匹配记录及源序号，草稿值不混入', () => {
+  const rows = Array.from({length: 55}, (_, i) => ({id: 'MATCH' + i,
+    sourceNo: String(100 + i), site: '成都', projectName: '匹配' + i, progressPct: 55 - i}));
+  rows.push({id: 'NJ', sourceNo: '999', site: '内江', projectName: '不导出内江', progressPct: 20},
+    {id: 'DONE', sourceNo: '998', site: '成都', projectName: '不导出完成', progressPct: 100});
+  const {env, s} = itGridEnv(rows);
+  openGrid(s, 'IT工程底单');
+  filterITGrid(s, 'gsite', '成都');
+  filterITGrid(s, 'gprogress', 'lt100');
+  sortITGrid(s, 'progressPct');
+  onGridChange(s, cell('it_projects', 'MATCH0', 'projectName', '未保存名字'));
+  vm.runInContext(boardFn('q') + '\n' + boardFn('csvForType'), env.context);
+  fireButton(s, s.pgData(), '导出 Excel');
+  const exported = env.calls.find(c => c.url === '/api/files').body;
+  const csv = exported.content.split('\n');
+  const headers = csv[0].split(',');
+  assert.strictEqual(csv.length, 56, '导出全部55条匹配，不只当前50条');
+  assert.ok(headers.includes('序号') && headers.includes('记录标识'));
+  assert.ok(csv[1].includes('MATCH54') && csv[55].includes('MATCH0'), '导出沿用当前排序');
+  assert.ok(csv[55].includes('100'), '源表序号保持原值，不能替换为显示行号');
+  assert.ok(!exported.content.includes('未保存名字') && exported.content.includes('匹配0'));
+  assert.ok(!exported.content.includes('不导出内江') && !exported.content.includes('不导出完成'));
+  assert.strictEqual(env.calls.filter(c => c.url === '/api/edits').length, 0);
+});
+
+test('IT工程隐藏源序号只影响表格，新增表单仍有原业务字段', () => {
+  const {s} = itGridEnv(IT_FILTER_ROWS());
+  const html = openGrid(s, 'IT工程底单');
+  assert.ok(!html.includes('data-gk="sourceNo"') && !html.includes('data-gsort="sourceNo"'));
+  assert.strictEqual(s.IMPMAP['IT工程底单'].m['序号'], 'sourceNo');
+  fireButton(s, html, '+ 新增一行');
+  assert.ok(s.__modal.body.includes('id="gn_sourceNo"'), '源字段仍可选填');
+  assert.ok(s.__modal.body.includes('>序号'), '新增仍使用中文字段名');
+});
+
+test('IT工程筛选：焦点中的文字先保留，隐藏行仍按原记录与版本保存', () => {
+  const {env, s} = itGridEnv(IT_FILTER_ROWS());
+  openGrid(s, 'IT工程底单');
+  s.document.activeElement = cell('it_projects', 'CD0', 'projectName', '焦点尚未失焦的改动');
+  const html = filterITGrid(s, 'gsite', '内江');
+  s.document.activeElement = null;
+  assert.deepStrictEqual(itGridOrder(html), ['NJ50']);
+  assert.ok(html.includes('1 处改动未保存'), '隐藏草稿仍计入状态条');
+  assert.strictEqual(env.calls.filter(c => c.url === '/api/edits').length, 0);
+  saveNow(s);
+  assert.deepStrictEqual(env.calls.filter(c => c.url === '/api/edits')[0].body.changes,
+    [{dataset: 'it_projects', rowKey: 'CD0', patch: {projectName: '焦点尚未失焦的改动'}, version: 7}]);
+});
+
+test('IT工程筛选：隐藏行的校验错误仍阻止保存并能找回原输入', () => {
+  const {env, s} = itGridEnv(IT_FILTER_ROWS());
+  openGrid(s, 'IT工程底单');
+  onGridChange(s, cell('it_projects', 'CD0', 'progressPct', '101'));
+  const hidden = filterITGrid(s, 'gsite', '内江');
+  assert.deepStrictEqual(itGridOrder(hidden), ['NJ50'], '错误所在成都行确实被隐藏');
+  assert.ok(hidden.includes('1 处填得不对'));
+  assert.strictEqual(/fire\('(r\d+)'\)">保存/.exec(hidden), null, '隐藏错误不能放行保存');
+  const restored = filterITGrid(s, 'gsite', '成都');
+  assert.ok(/data-grk="CD0"[^>]*data-gk="progressPct"[^>]*value="101"/.test(restored));
+  assert.strictEqual(env.calls.filter(c => c.url === '/api/edits').length, 0);
+});
+
+test('IT工程筛选：进度草稿保存前不改变归属，保存后才按服务端结果重算', async () => {
+  const rows = [{id: 'CD', site: '成都', projectName: '从50改100', progressPct: 50},
+    {id: 'NJ', site: '内江', projectName: '内江项目', progressPct: 20}];
+  const {env, s} = itGridEnv(rows);
+  openGrid(s, 'IT工程底单');
+  filterITGrid(s, 'gsite', '成都');
+  filterITGrid(s, 'gprogress', 'lt100');
+  onGridChange(s, cell('it_projects', 'CD', 'progressPct', '100'));
+  assert.deepStrictEqual(itGridOrder(s.pgData()), ['CD'], '未保存仍按原50%归属');
+  assert.ok(/data-gk="progressPct"[^>]*value="100"/.test(s.pgData()), '格子显示草稿100%');
+  const fetch = s.fetch;
+  s.fetch = (url, options) => {
+    if (url !== '/api/edits') return fetch(url, options);
+    env.calls.push({url, body: JSON.parse(options.body)});
+    return Promise.resolve({ok: true, json: () => Promise.resolve({saved: 1,
+      payload: {data: {it_projects: [{...rows[0], progressPct: 100}, rows[1]]},
+        rowKeys: {it_projects: ['CD', 'NJ']}, rowVersions: {it_projects: [8, 8]}}})});
+  };
+  saveNow(s);
+  await tick();
+  assert.deepStrictEqual(itGridOrder(s.pgData()), []);
+  assert.deepStrictEqual(itGridOrder(filterITGrid(s, 'gprogress', '100')), ['CD']);
+  assert.strictEqual(s.D.it_projects[0].__rk, 'CD');
+  assert.strictEqual(s.__PMB__.ROW_VERSIONS.it_projects[0], 8);
+});
+
+test('IT工程筛选：保存冲突后隐藏草稿仍可找回，已保存行和版本未变', async () => {
+  const {env, s} = itGridEnv(IT_FILTER_ROWS());
+  openGrid(s, 'IT工程底单');
+  onGridChange(s, cell('it_projects', 'CD0', 'projectName', '冲突后保留这段输入'));
+  filterITGrid(s, 'gsite', '内江');
+  const fetch = s.fetch;
+  s.fetch = (url, options) => url === '/api/edits'
+    ? Promise.resolve({ok: false, status: 409, json: () => Promise.resolve({detail: '版本冲突'})})
+    : fetch(url, options);
+  saveNow(s);
+  await tick();
+  const hidden = s.pgData();
+  assert.deepStrictEqual(itGridOrder(hidden), ['NJ50']);
+  assert.ok(hidden.includes('1 处改动未保存'));
+  const restored = filterITGrid(s, 'gsite', '成都');
+  assert.ok(restored.includes('冲突后保留这段输入') && restored.includes('gbadrow'));
+  assert.strictEqual(s.D.it_projects.find(r => r.id === 'CD0').projectName, '成都零进度');
+  assert.strictEqual(s.__PMB__.ROW_VERSIONS.it_projects[0], 7);
+});
+
+test('IT工程筛选：重新打开或切换其他底单后恢复全部，不污染其他行集', () => {
+  const {s} = itGridEnv(IT_FILTER_ROWS());
+  openGrid(s, 'IT工程底单');
+  filterITGrid(s, 'gsite', '内江');
+  filterITGrid(s, 'gprogress', '100');
+  assert.deepStrictEqual(itGridOrder(s.pgData()), []);
+  assert.strictEqual(itGridOrder(openGrid(s, 'IT工程底单')).length, IT_FILTER_ROWS().length);
+  filterITGrid(s, 'gsite', '成都');
+  s.D.depts = DEPT_ROWS();
+  const other = openGrid(s, '科室编制底单');
+  assert.ok(other.includes('共 3 行') && !other.includes('id="gsite"'));
+  assert.strictEqual(itGridOrder(openGrid(s, 'IT工程底单')).length, IT_FILTER_ROWS().length);
 });
 
 test('行的身份钉在行对象上，排过序也认得出自己是库里的哪一行', () => {
