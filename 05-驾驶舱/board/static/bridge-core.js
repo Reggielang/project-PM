@@ -138,7 +138,7 @@
     PMB.targetPage = target;
     /* 原版 boot() 只认识七个内置 key。仅有动态页时先用安全的占位 key 完成同步
        启动，等 km/log 安装后再显示目标页；主内容在此期间不可见。 */
-    var preloadPage = (target === 'km' || target === 'log' || target === 'it') ? 'overview' : target;
+    var preloadPage = (target === 'km' || target === 'log' || target === 'it' || target === 'engineering') ? 'overview' : target;
     if (allowed) {
       document.documentElement.style.visibility = 'hidden';
     }
@@ -321,7 +321,7 @@
       body.filename = PMB.lastImport.filename;
       PMB.lastImport = null;
     }
-    put('/api/datasets/' + encodeURIComponent(name), body).then(function (result) {
+    var pendingImport = put('/api/datasets/' + encodeURIComponent(name), body).then(function (result) {
       /* 换上写完之后的新指纹，否则同一个页面连导两次，第二次会拿着旧指纹去比，
          撞上自己刚造成的变化，报一个「被别人改过」的假冲突。 */
       if (result.token) DATASET_TOKENS[name] = result.token;
@@ -334,8 +334,10 @@
         return;
       }
       notify(done);
-      if (name === 'it_projects') location.reload(); // 取回服务端生成的标识与版本。
+      if (name === 'it_projects' || name === 'engineering_worklist') location.reload(); // 取回服务端生成的标识与版本。
     });
+    // 工程部导入被拒时，请求助手已显示原因，保留原页面数据等待重试。
+    if (name === 'engineering_worklist') pendingImport.catch(function () {});
   }
 
   function install() {
@@ -561,7 +563,7 @@
     'fixScopeDeadEnd', 'lockMonthlyFields', 'addDeleteButton', 'addBackToProject', 'guardImport',
     'retypeMonthlyColumns', 'retireCostLedger', 'stopClientSideMonthly', 'pinLatestMonth',
     'multiSelectFilters', 'initProjectOwners', 'sortDepts', 'widenIssueDesc', 'lockRoleSelector',
-    'addLogout', 'addLogPage', 'initGrid', 'initIT'
+    'addLogout', 'addLogPage', 'initGrid', 'initIT', 'initEngineering'
   ];
 
   preload();

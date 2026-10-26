@@ -203,7 +203,7 @@ def test_bootstrap_returns_role_and_permission_flags(client, monkeypatch):
     assert payload["flags"]["direct"] is False
     assert "configAi" not in payload["flags"], "AI 配置已改由后端 env 下发"
     assert len(payload["allPermissions"]) == 6, "填报与导入导出两位已合并成「编辑/导出」"
-    assert len(payload["allPages"]) == 10
+    assert len(payload["allPages"]) == 11
     assert "it" not in payload["allowedPages"]
     assert "log" in payload["allowedPages"]
 
@@ -602,8 +602,8 @@ def test_payload_no_longer_ships_an_edit_layer_to_the_browser(monkeypatch):
 
     result = payload_module.build_board_payload("all", None, None)
     assert result["data"]["projects"][0]["name"] == "改过的名字"
-    assert result["edits"] == {name: {} for name in payload_module.EDITABLE_DATASETS if name != "it_projects"}
-    assert set(result["edits"]) == set(payload_module.EDITABLE_DATASETS) - {"it_projects"}
+    assert result["edits"] == {name: {} for name in payload_module.EDITABLE_DATASETS if name not in {"it_projects", "engineering_worklist"}}
+    assert set(result["edits"]) == set(payload_module.EDITABLE_DATASETS) - {"it_projects", "engineering_worklist"}
 
 
 def test_row_keys_for_people_and_depts_follow_the_visible_scope(monkeypatch):

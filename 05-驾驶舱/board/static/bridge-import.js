@@ -230,6 +230,7 @@
        issues   code+cat+desc(66) risks   code+type+desc(31)
      nodes 没有唯一键，但它本来就不在 IMPMAP 里，不可导入。 */
   var MERGE_KEYS = {
+    engineering_worklist: ['id'],
     it_projects: ['id'],
     projects: ['code'],
     goals: ['code', 'goal'],
@@ -243,7 +244,7 @@
   };
 
   function rowKeyOfImport(dataset, row) {
-    if (dataset === 'it_projects' && !row.id) return null;
+    if ((dataset === 'it_projects' || dataset === 'engineering_worklist') && !row.id) return null;
     var fields = MERGE_KEYS[dataset];
     if (!fields) return null;
     return fields.map(function (f) {
@@ -388,6 +389,14 @@
       if ((window.D || {})[dataset] === beforeRef) return result;
 
       var incoming = (window.D || {})[dataset] || [];
+      if (dataset === 'engineering_worklist') {
+        // 服务端在同一事务中合并，原样提交文件行以保留重复/未知ID校验。
+        if (window.persist) window.persist(dataset);
+        window.D[dataset] = beforeRef;
+        if (window.render) window.render();
+        notify('工程部工作清单：正在校验并保存 ' + incoming.length + ' 行，成功后刷新。');
+        return result;
+      }
       var merged = mergeImported(dataset, before, incoming);
       /* 源文件是 Excel 另存出来的，月份还带着 26-Aug 这种写法。落库前统一一次，
          否则下次打开又得靠载入时那次归一兜着，库里始终是脏的。 */

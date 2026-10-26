@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 PAGE_ORDER = (
-    "overview", "progress", "cost", "staff", "issues", "risk", "km", "it", "data", "log",
+    "overview", "progress", "cost", "staff", "issues", "risk", "km", "it", "engineering", "data", "log",
 )
 BUSINESS_PAGES = frozenset(PAGE_ORDER)
 DIRECTIVE_PAGES = frozenset(PAGE_ORDER[:6] + ("data",))
 LOG_ROLES = frozenset(("Admin", "项目管理员(PMO)"))
 IT_ROLES = frozenset(("IT部", "Admin"))
+ENGINEERING_ROLES = frozenset(("工程部", "Admin"))
 
 # 原版项目详情弹窗可从多个页面打开，所需底单是这些页面的共享数据。
 PROJECT_DETAIL_DATASETS = frozenset((
@@ -23,6 +24,7 @@ PAGE_DATASETS = {
     "risk": PROJECT_DETAIL_DATASETS | {"achieve", "people", "depts", "monthly"},
     "km": frozenset(("projects",)),
     "it": frozenset(("it_projects",)),
+    "engineering": frozenset(("engineering_worklist",)),
     "data": PROJECT_DETAIL_DATASETS | {"achieve", "cost", "people", "depts", "monthly", "directives"},
     "log": frozenset(),
 }
@@ -40,6 +42,7 @@ META_FIELDS_BY_PAGE = {
     "risk": META_BUDGET_FIELDS | {"issueCats"},
     "km": frozenset(),
     "it": frozenset(),
+    "engineering": frozenset(),
     "data": META_BUDGET_FIELDS | {"msName", "subtypes", "issueCats", "directors", "generated"},
     "log": frozenset(),
 }
@@ -53,6 +56,7 @@ def visible_pages(allowed_pages, board_role: str, scope: str, role: str = "") ->
         page for page in PAGE_ORDER
         if page in allowed and (page != "log" or board_role in LOG_ROLES)
         and (page != "it" or role in IT_ROLES)
+        and (page != "engineering" or role in ENGINEERING_ROLES)
     )
 
 
@@ -65,7 +69,9 @@ def datasets_for_pages(pages) -> frozenset[str]:
 
 def datasets_for_role(pages, role: str) -> frozenset[str]:
     """页面依赖与专属底单授权取交集；数据中心不是全表授权。"""
-    result = datasets_for_pages(pages) - {"it_projects"}
+    result = datasets_for_pages(pages) - {"it_projects", "engineering_worklist"}
+    if role == "工程部":
+        return frozenset(("engineering_worklist",)) if "engineering" in pages else frozenset()
     if role == "IT部":
         # 问题页仍需要项目代码等共享只读数据；data页只增补可维护底单。
         result = datasets_for_pages(tuple(p for p in pages if p != "data")) - {"it_projects"}
@@ -73,6 +79,8 @@ def datasets_for_role(pages, role: str) -> frozenset[str]:
             result |= {"issues"}
     if role in IT_ROLES and "it" in pages:
         result |= {"it_projects"}
+    if role in ENGINEERING_ROLES and "engineering" in pages:
+        result |= {"engineering_worklist"}
     return frozenset(result)
 
 

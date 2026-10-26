@@ -279,11 +279,13 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         # 不能只靠不下发，接口是敞开的。
         "editableFields": {name: sorted(editable_fields_for(name, with_locked=grant.can_edit_priority))
                            for name in EDITABLE_FIELDS if name in allowed_datasets
-                           and (grant.role != "IT部" or name in {"issues", "it_projects"})},
+                           and (grant.role != "IT部" or name in {"issues", "it_projects"})
+                           and (grant.role != "工程部" or name == "engineering_worklist")},
         "allowedDatasets": sorted(allowed_datasets),
         "writableDatasets": sorted(name for name in EDITABLE_FIELDS if name in allowed_datasets
                                    and grant.can_edit and
-                                   (grant.role != "IT部" or name in {"issues", "it_projects"})),
+                                   (grant.role != "IT部" or name in {"issues", "it_projects"})
+                                   and (grant.role != "工程部" or name == "engineering_worklist")),
         # 被角色锁掉的列，网格页拿它在「灰底列不可改」那句说明里点出原因。
         # 只是话术，规则仍然只有服务端一份（ROLE_LOCKED_FIELDS）——前端再抄一份判断，
         # 改了规则忘了改这边，用户看到的就是一句对不上的解释。能改的人拿到的是空的。
@@ -315,6 +317,8 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         # 主键缺一半就会建出一条挂不上任何统计的行（row_key 变成 "P1|"），
         # 页面上还看不出问题出在哪。
         "requiredFields": {
+            **({"engineering_worklist": ["workItem"]}
+               if "engineering_worklist" in allowed_datasets else {}),
             **({"projects": list(project_rules.REQUIRED_FIELDS)}
                if "projects" in allowed_datasets else {}),
             **({"goals": ["code", "goal"]} if "goals" in allowed_datasets else {}),

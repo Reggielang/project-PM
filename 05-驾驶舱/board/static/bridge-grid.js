@@ -49,6 +49,7 @@
   function qid(dataset, rowKey) { return dataset + '\u0000' + rowKey; }
   function cid(dataset, rowKey, field) { return dataset + '\u0000' + rowKey + '\u0000' + field; }
   function count(obj) { return Object.keys(obj).length; }
+  function hasStableId(dataset) { return dataset === 'it_projects' || dataset === 'engineering_worklist'; }
 
   /* ---------- 1. 行身份 ---------- */
 
@@ -181,6 +182,7 @@
   /* 引用类字段的下拉：选项是活的（项目号、科室、人名随底单变），
      由看板的 optsFor() 现算。值域固定的那些不在这儿——它们走 ENUM_RULES。 */
   var SPEC = {
+    'engineering_worklist.owner': {},
     code: { o: ['CODE'] },
     dept: { o: ['DEPT'] }, respDept: { o: ['DEPT'] },
     owner: { o: ['OWNER'] }, resp: { o: ['OWNER'] }, director: { o: ['OWNER'] }
@@ -403,7 +405,7 @@
     if (!cfg) return [];
     var writable = EDITABLE[dataset] || [];
     return Object.keys(cfg.m).filter(function (label) {
-      return dataset !== 'it_projects' || cfg.m[label] !== 'id';
+      return !hasStableId(dataset) || cfg.m[label] !== 'id';
     }).map(function (label) {
       var k = cfg.m[label];
       var spec = SPEC[dataset + '.' + k] || SPEC[k] || {};
@@ -434,7 +436,7 @@
       else if (dataset === 'it_projects' && rule.kind === 'month') col.ty = 'month';
       else if (rule.kind === 'month' && !col.o) col.o = monthOpts(dataset, k);
       else if (rule.kind === 'num' || rule.kind === 'int') col.ty = 'number';
-      if (!col.o && !col.ty && !col.li && rule.kind !== 'enum' && SAMPLED[k]) {
+      if (!col.o && !col.ty && !col.li && rule.kind !== 'enum' && SAMPLED[k] && dataset !== 'engineering_worklist') {
         var opts = sampleOpts(dataset, k);
         if (opts) col.o = opts;
       }
@@ -807,7 +809,7 @@
         });
       });
     }
-    if (dataset !== 'it_projects' || !G.sort) return rows;
+    if (!hasStableId(dataset) || !G.sort) return rows;
     var field = G.sort, rule = ruleFor(dataset, field);
     function value(row) {
       var held = pending[qid(dataset, row.__rk)];
@@ -851,14 +853,14 @@
     var all = ((window.D || {})[dataset] || []).length;
     var shown = visibleRows(dataset).length;
     return '共 ' + shown + ' 行' + (G.q || (dataset === 'it_projects' && (G.site || G.progress)) ? '（筛选自 ' + all + ' 行）' : '') +
-      (dataset === 'it_projects' ? '' : '　可改 ' + (EDITABLE[dataset] || []).length + ' 列');
+      (hasStableId(dataset) ? '' : '　可改 ' + (EDITABLE[dataset] || []).length + ' 列');
   }
 
   function gridHtml(dataset) {
-    var cols = colsOf(dataset).filter(function (c) { return dataset !== 'it_projects' || c.k !== 'sourceNo'; });
+    var cols = colsOf(dataset).filter(function (c) { return !hasStableId(dataset) || c.k !== 'sourceNo'; });
     if (!cols.length) return '<div class="empty">这张底单还没有列定义，无法在页面上编辑。</div>';
 
-    var h = '<div id="gridBox"' + (dataset === 'it_projects' ? ' class="it-grid"' : '') + '>';
+    var h = '<div id="gridBox"' + (dataset === 'it_projects' ? ' class="it-grid"' : dataset === 'engineering_worklist' ? ' class="engineering-grid"' : '') + '>';
     h += '<div class="gbar">' +
       '<button class="btn gh" onclick="fire(\'' + window.reg(closeSheet) + '\')">← 底单列表</button>' +
       '<input id="gq" placeholder="搜索本表…" value="' + esc(G.q) + '">' +
@@ -894,6 +896,10 @@
        里面）原地不动。整块重建的话，中文输入法打到一半的拼音会跟着旧的 input 一起
        消失——候选还没上屏，DOM 就没了，表现是「这个框打不了中文」。 */
     h += '<div id="gridBody">' + bodyHtml(dataset) + '</div>';
+    if (dataset === 'engineering_worklist') {
+      h += '<div class="hint">改动需保存后生效。旧内容可从每行的“修改历史”查看。</div>';
+      return h + '</div>';
+    }
     if (dataset === 'it_projects') {
       h += '<div class="hint">改动需保存后生效。旧月份和旧内容可从每行的“修改历史”查看。</div>';
       return h + '</div>';
@@ -907,7 +913,7 @@
   }
 
   function bodyHtml(dataset) {
-    var cols = colsOf(dataset).filter(function (c) { return dataset !== 'it_projects' || c.k !== 'sourceNo'; });
+    var cols = colsOf(dataset).filter(function (c) { return !hasStableId(dataset) || c.k !== 'sourceNo'; });
     var rows = visibleRows(dataset);
     var pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
     if (G.page > pages) G.page = pages;
@@ -916,7 +922,7 @@
     var h = '<div class="gwrap"><table class="gtbl"><thead><tr><th class="gidx">#</th>' +
       cols.map(function (c) {
         var label = esc(c.t), order = '';
-        if (dataset === 'it_projects') {
+        if (hasStableId(dataset)) {
           order = G.sort === c.k ? (G.desc ? 'descending' : 'ascending') : 'none';
           var sort = window.reg(function () {
             commitFocused();
@@ -938,7 +944,7 @@
         return '<th class="' + (c.ro ? 'gro' : '') + '"' + (order ? ' aria-sort="' + order + '"' : '') +
           ' title="' + esc(c.ro ? '只读列' : hintOf(c)) + '">' + label + '</th>';
       }).join('') +
-      (canDelete(dataset) || (dataset === 'projects' && canCreate(dataset)) || dataset === 'it_projects' ? '<th class="gidx">操作</th>' : '') +
+      (canDelete(dataset) || (dataset === 'projects' && canCreate(dataset)) || hasStableId(dataset) ? '<th class="gidx">操作</th>' : '') +
       '</tr></thead><tbody>';
 
     if (!shown.length) {
@@ -951,14 +957,14 @@
       h += '<tr' + cls + (bad ? ' title="' + esc(bad) + '"' : '') + '>' +
         '<td class="gidx">' + ((G.page - 1) * PAGE_SIZE + i + 1) + '</td>' +
         cols.map(function (c) { return cellHtml(dataset, row, c); }).join('') +
-        (canDelete(dataset) || (dataset === 'projects' && canCreate(dataset)) || dataset === 'it_projects'
+        (canDelete(dataset) || (dataset === 'projects' && canCreate(dataset)) || hasStableId(dataset)
           ? '<td class="gidx">' + (row.__rk
             ? (dataset === 'projects' && canCreate(dataset) ? '<button class="btn gh" onclick="fire(\'' +
                 window.reg(function () { editProjectRow(row.__rk); }) + '\')">编辑</button> ' : '') +
               (canDelete(dataset) ? '<button class="btn gdel" onclick="fire(\'' +
               window.reg(function () { removeRow(dataset, row.__rk); }) + '\')">删除</button>' : '') +
-              (dataset === 'it_projects' ? ' <button class="btn gh" onclick="fire(\'' +
-                window.reg(function () { PMB.showITHistory(row.__rk, 1); }) + '\')">修改历史</button>' : '')
+              (hasStableId(dataset) ? ' <button class="btn gh" onclick="fire(\'' +
+                window.reg(function () { if (dataset === 'engineering_worklist') PMB.showEngineeringHistory(row.__rk, 1); else PMB.showITHistory(row.__rk, 1); }) + '\')">修改历史</button>' : '')
             : '') + '</td>'
           : '') +
         '</tr>';
@@ -1285,7 +1291,7 @@
     PMB.post('/api/rows', { dataset: dataset, payload: payload }).then(function (result) {
       var rowKey = result && result.rowKey;
       if (!rowKey) return;
-      if (dataset === 'it_projects') payload.id = rowKey;
+      if (hasStableId(dataset)) payload.id = rowKey;
       /* 本地补上这一行，顺带把 rowKey / 版本号登记好，新行立刻就能继续改。
          服务端给的版本号是 1（append_dataset_row 的默认值）。 */
       var rows = (window.D || {})[dataset] || ((window.D || {})[dataset] = []);
@@ -1446,6 +1452,7 @@
      其余各张都能在网格里逐行改，不留整表覆盖的入口——那是「这张表从现在起以这份
      为准」，点错一次就把别人当天的填报全抹了。 */
   var IMPORTABLE = {
+    engineering_worklist: {mode: 'merge', tip: '按记录标识合并，文件未提到的 {n} 行原样保留；空值不覆盖已有内容。'},
     it_projects: { mode: 'merge', tip: '按记录标识合并，文件未提到的 {n} 行原样保留。' },
     monthly: { mode: 'merge', tip: '按「项目代码 + 月份」合并；未提到的月份原样保留，同一项目同月重导会更新金额。' },
     issues: { mode: 'merge', tip: '按「项目代码 + 问题类别 + 问题描述」<b>合并</b>：' +
@@ -1596,7 +1603,7 @@
     G.sheet = '';
     G.site = '';
     G.progress = '';
-    if (window.S.page === 'it' && (BOOT.allowedPages || []).indexOf('data') >= 0) window.S.page = 'data';
+    if ((window.S.page === 'it' || window.S.page === 'engineering') && (BOOT.allowedPages || []).indexOf('data') >= 0) window.S.page = 'data';
     if (window.render) window.render();
   }
 
@@ -1607,6 +1614,7 @@
     if (nativeTbl) {
       window.tbl = function (id, cols, rows, options) {
         if (id === 'ds') {
+          if (BOOT.configuredRole === '工程部') rows = [];
           if (BOOT.configuredRole === 'IT部') {
             rows = rows.filter(function (row) {
               return ['issues', 'it_projects'].indexOf(datasetOf(row.n)) >= 0;
@@ -1614,6 +1622,9 @@
           }
           if (B.allowedDatasets && B.allowedDatasets.indexOf('it_projects') >= 0) {
             rows = rows.concat([{ n: 'IT工程底单', c: ((window.D || {}).it_projects || []).length }]);
+          }
+          if (B.allowedDatasets && B.allowedDatasets.indexOf('engineering_worklist') >= 0) {
+            rows = rows.concat([{n: '工程部工作清单', c: ((window.D || {}).engineering_worklist || []).length}]);
           }
           /* 「下载模板」整列去掉：模板是给整表导入用的，而导入已经收进各底单的
              详情页了。留着它只会把人往「下载 → 改 → 回导」那条老路上引。 */

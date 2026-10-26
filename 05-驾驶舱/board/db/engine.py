@@ -349,6 +349,13 @@ def _lock_it_projects(cur):
         raise RuntimeError("IT工程正在写入，请稍后重试。")
 
 
+def _lock_engineering_worklist(cur):
+    # 各工程部写入路径共用；独立连接关闭时释放锁。
+    cur.execute("SELECT GET_LOCK(%s, 10) AS acquired", ("pmboard_dataset_engineering_worklist",))
+    if cur.fetchone()["acquired"] != 1:
+        raise RuntimeError("工程部工作清单正在写入，请稍后重试。")
+
+
 
 # ---------- 财务写入：同一连接加锁、校验并重算 ----------
 
@@ -453,6 +460,8 @@ def soft_delete_row(dataset: str, row_key: str, actor: str, actor_name: str = ""
                 _lock_finance(cur)
             if dataset == "it_projects":
                 _lock_it_projects(cur)
+            if dataset == "engineering_worklist":
+                _lock_engineering_worklist(cur)
             cur.execute(
                 "SELECT `payload`, `version` FROM `board_dataset_rows` "
                 "WHERE `dataset` = %s AND `row_key` = %s AND `deleted_at` IS NULL FOR UPDATE",
@@ -497,6 +506,11 @@ def _token_of(cur, dataset: str) -> str:
     四个一起取，上面任何一种写法都会让指纹变化。软删的行也算进来，
     因为「删掉一行」本身就是一次需要被看见的改动。
     """
+    if dataset == "engineering_worklist":
+        cur.execute("SELECT `row_key`, `version`, `deleted_at` FROM `board_dataset_rows` "
+                    "WHERE `dataset` = %s ORDER BY `row_key`", (dataset,))
+        content = json.dumps(cur.fetchall(), ensure_ascii=False, sort_keys=True, default=str)
+        return hashlib.sha256(content.encode("utf-8")).hexdigest()
     cur.execute(
         "SELECT COUNT(*) AS `n`, COALESCE(MAX(`id`), 0) AS `max_id`, "
         "COALESCE(MAX(`version`), 0) AS `max_v`, "
@@ -688,6 +702,159 @@ def it_project_history(row_key: str, page: int = 1) -> dict | None:
             cur.execute(
                 "SELECT `id`, `actor`, `actor_name`, `created_at`, `patch_before`, `patch_after` "
                 "FROM `board_row_history` WHERE `dataset` = 'it_projects' AND `row_key` = %s "
+                "ORDER BY `created_at` DESC, `id` DESC LIMIT 50 OFFSET %s", (row_key, (page - 1) * 50))
+            items = []
+            for row in cur.fetchall():
+                decode = lambda v: json.loads(v) if isinstance(v, str) else v
+                items.append({"id": row["id"], "actor": row["actor_name"] or row["actor"],
+                              "createdAt": row["created_at"].isoformat(),
+                              "before": decode(row["patch_before"]), "after": decode(row["patch_after"])})
+            return {"items": items, "page": page, "total": total, "pageSize": 50}
+    finally:
+        conn.close()
+
+
+def merge_engineering_worklist(rows: list[dict], actor: str, expect_token: str,
+                               actor_name: str = "") -> int:
+    """按标识合并工程清单；指纹、快照、行与历史均在同一事务内。"""
+    import uuid
+    from data.datasets import EDITABLE_FIELDS, patch_errors
+
+    dataset = "engineering_worklist"
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            _lock_engineering_worklist(cur)
+            if not expect_token or _token_of(cur, dataset) != expect_token:
+                raise DatasetChanged(dataset, *_last_writer(cur, dataset))
+            cur.execute("SELECT `row_key`,`payload`,`deleted_at`,`row_index` FROM `board_dataset_rows` "
+                        "WHERE `dataset` = %s ORDER BY `row_index` FOR UPDATE", (dataset,))
+            stored = {r["row_key"]: r for r in cur.fetchall()}
+            prepared, seen = [], set()
+            for row in rows:
+                values = {k: v for k, v in row.items() if k != "id"}
+                if set(values) - EDITABLE_FIELDS[dataset]:
+                    raise ValueError("工程部文件包含未登记字段。")
+                identifier = row.get("id")
+                if identifier:
+                    if not isinstance(identifier, str) or len(identifier) != 32:
+                        raise ValueError("记录标识无效，请使用标准导出格式。")
+                    try:
+                        identifier = uuid.UUID(hex=identifier).hex
+                    except ValueError as exc:
+                        raise ValueError("记录标识无效。") from exc
+                    if identifier not in stored or stored[identifier]["deleted_at"] is not None:
+                        raise ValueError("记录标识不存在或已软删，不能导入恢复。")
+                else:
+                    identifier = uuid.uuid4().hex
+                if identifier in seen:
+                    raise ValueError("文件包含重复记录标识。")
+                seen.add(identifier)
+                before = _decode(stored[identifier]["payload"]) if identifier in stored else None
+                after = {**(before or {}), **{k: v for k, v in values.items() if v is not None and v != ""},
+                         "id": identifier}
+                if not str(after.get("workItem") or "").strip():
+                    raise ValueError("工程部工作清单必填：项目")
+                bad = patch_errors(dataset, after)
+                if bad:
+                    raise ValueError(f"工程部字段校验失败：{bad}")
+                prepared.append((identifier, before, after))
+            previous = [_decode(r["payload"]) for r in stored.values() if r["deleted_at"] is None]
+            if prepared and previous:
+                content = json.dumps(previous, ensure_ascii=False)
+                digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+                cur.execute("SELECT `content_hash` FROM `board_files` WHERE `kind` = 'snapshot' "
+                            "AND `dataset` = %s ORDER BY `id` DESC LIMIT 1", (dataset,))
+                latest = cur.fetchone()
+                if not latest or latest["content_hash"] != digest:
+                    cur.execute("INSERT INTO `board_files` (`kind`,`dataset`,`filename`,`content_text`,"
+                                "`row_count`,`created_by`,`created_by_name`,`content_hash`) "
+                                "VALUES ('snapshot',%s,%s,%s,%s,%s,%s,%s)",
+                                (dataset,"覆盖前快照_工程部工作清单.json",content,len(previous),actor,actor_name,digest))
+            next_index = max((r["row_index"] for r in stored.values()), default=-1) + 1
+            for identifier, before, after in prepared:
+                content = json.dumps(after, ensure_ascii=False)
+                if before is None:
+                    cur.execute("INSERT INTO `board_dataset_rows` (`dataset`,`row_key`,`row_index`,`payload`,`updated_by`) "
+                                "VALUES (%s,%s,%s,%s,%s)", (dataset,identifier,next_index,content,actor))
+                    next_index += 1
+                else:
+                    cur.execute("UPDATE `board_dataset_rows` SET `payload`=%s, `updated_by`=%s, `version`=`version`+1 "
+                                "WHERE `dataset`=%s AND `row_key`=%s", (content,actor,dataset,identifier))
+                cur.execute("DELETE FROM `board_row_edits` WHERE `dataset`=%s AND `row_key`=%s", (dataset,identifier))
+                cur.execute("INSERT INTO `board_row_history` "
+                            "(`dataset`,`row_key`,`patch_before`,`patch_after`,`actor`,`actor_name`) VALUES (%s,%s,%s,%s,%s,%s)",
+                            (dataset,identifier,json.dumps(before,ensure_ascii=False) if before is not None else None,
+                             content,actor,actor_name))
+        conn.commit()
+        return len(prepared)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def initialize_engineering_worklist(rows: list[dict], source: dict | None = None) -> dict:
+    """一次性初装，含软删行的存在检查与写入在同一把底单锁内。"""
+    conn = get_conn()
+    lock_name = "pmboard_dataset_engineering_worklist"
+    locked = False
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT GET_LOCK(%s, 10) AS acquired", (lock_name,))
+            locked = cur.fetchone()["acquired"] == 1
+            if not locked:
+                raise RuntimeError("工程部工作清单底单正在写入，请稍后重试。")
+            cur.execute("SELECT COUNT(*) AS n FROM `board_dataset_rows` WHERE `dataset` = 'engineering_worklist'")
+            existing = int(cur.fetchone()["n"])
+            if existing:
+                return {"state": "already_initialized", "rows": existing}
+            for index, row in enumerate(rows):
+                body = json.dumps(row, ensure_ascii=False)
+                cur.execute(
+                    "INSERT INTO `board_dataset_rows` "
+                    "(`dataset`, `row_key`, `row_index`, `payload`, `updated_by`) "
+                    "VALUES ('engineering_worklist', %s, %s, %s, 'engineering-initialization')",
+                    (row["id"], index, body))
+                cur.execute(
+                    "INSERT INTO `board_row_history` "
+                    "(`dataset`, `row_key`, `patch_before`, `patch_after`, `actor`, `actor_name`) "
+                    "VALUES ('engineering_worklist', %s, NULL, %s, 'engineering-initialization', '工程部初装')",
+                    (row["id"], body))
+            cur.execute(
+                "INSERT INTO `board_action_log` (`user_id`,`actor_name`,`action`,`detail`,`page`) "
+                "VALUES ('engineering-initialization','工程部初装','工程部清单初装',%s,'工程部')",
+                (json.dumps({"rows": len(rows), "source": source or {
+                    "sheet": "2#楼施工详细计划表", "progressHeader": "进度（10.23）"}}, ensure_ascii=False),))
+        conn.commit()
+        return {"state": "initialized", "rows": len(rows)}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        try:
+            if locked:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT RELEASE_LOCK(%s)", (lock_name,))
+        finally:
+            conn.close()
+
+
+def engineering_worklist_history(row_key: str, page: int = 1) -> dict | None:
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM `board_dataset_rows` WHERE `dataset` = 'engineering_worklist' "
+                        "AND `row_key` = %s", (row_key,))
+            if cur.fetchone() is None:
+                return None
+            cur.execute("SELECT COUNT(*) AS n FROM `board_row_history` "
+                        "WHERE `dataset` = 'engineering_worklist' AND `row_key` = %s", (row_key,))
+            total = int(cur.fetchone()["n"])
+            cur.execute(
+                "SELECT `id`, `actor`, `actor_name`, `created_at`, `patch_before`, `patch_after` "
+                "FROM `board_row_history` WHERE `dataset` = 'engineering_worklist' AND `row_key` = %s "
                 "ORDER BY `created_at` DESC, `id` DESC LIMIT 50 OFFSET %s", (row_key, (page - 1) * 50))
             items = []
             for row in cur.fetchall():
@@ -1049,6 +1216,8 @@ def apply_row_edits(changes: list[dict[str, Any]], actor: str, actor_name: str =
                 _lock_finance(cur)
             if any(item["dataset"] == "it_projects" for item in changes):
                 _lock_it_projects(cur)
+            if any(item["dataset"] == "engineering_worklist" for item in changes):
+                _lock_engineering_worklist(cur)
             for change in changes:
                 dataset = change["dataset"]
                 row_key = change["rowKey"]
@@ -1222,6 +1391,8 @@ def create_dataset_row(dataset: str, row_key: str, payload: dict[str, Any],
                 _check_finance_rows(cur, dataset, [(row_key, payload)])
             if dataset == "it_projects":
                 _lock_it_projects(cur)
+            if dataset == "engineering_worklist":
+                _lock_engineering_worklist(cur)
             # 唯一索引上的 FOR UPDATE：命中就锁住那一行，没命中则锁住间隙，
             # 并发建同一个代码的第二个请求会等在这里，而不是双双通过检查。
             cur.execute(
@@ -1785,19 +1956,22 @@ def latest_snapshot_hash(dataset: str) -> str | None:
     return record["content_hash"] if record else None
 
 
-def _file_visibility(owner: str | None, it_access: bool) -> tuple[str, list]:
-    ordinary = "(`dataset` IS NULL OR `dataset` <> 'it_projects')"
+def _file_visibility(owner: str | None, it_access: bool, engineering_access: bool = False) -> tuple[str, list]:
+    ordinary = "(`dataset` IS NULL OR `dataset` NOT IN ('it_projects','engineering_worklist'))"
     params = []
     if owner:
         ordinary += " AND `created_by` = %s"
         params.append(owner)
+    special = []
     if it_access:
-        return f"(`dataset` = 'it_projects' OR ({ordinary}))", params
-    return ordinary, params
+        special.append("`dataset` = 'it_projects'")
+    if engineering_access:
+        special.append("`dataset` = 'engineering_worklist'")
+    return "(" + " OR ".join(special + ["(" + ordinary + ")"]) + ")", params
 
 
 def list_files(limit: int = 100, owner: str | None = None, *,
-               it_access: bool = False) -> list[dict[str, Any]]:
+               it_access: bool = False, engineering_access: bool = False) -> list[dict[str, Any]]:
     """只返回元数据，不带文件内容。``owner`` 非空时只列该人自己的留档。"""
     columns = (
         "SELECT `id`, `kind`, `dataset`, `filename`, `row_count`, `created_by_name`, "
@@ -1806,7 +1980,7 @@ def list_files(limit: int = 100, owner: str | None = None, *,
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            where, params = _file_visibility(owner, it_access)
+            where, params = _file_visibility(owner, it_access, engineering_access)
             cur.execute(f"{columns} WHERE {where} ORDER BY `id` DESC LIMIT %s", (*params, int(limit)))
             return list(cur.fetchall())
     finally:
@@ -1814,12 +1988,12 @@ def list_files(limit: int = 100, owner: str | None = None, *,
 
 
 def fetch_file(file_id: int, owner: str | None = None, *,
-               it_access: bool = False) -> dict[str, Any] | None:
+               it_access: bool = False, engineering_access: bool = False) -> dict[str, Any] | None:
     """``owner`` 非空时，别人创建的留档一律当作不存在。"""
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            where, params = _file_visibility(owner, it_access)
+            where, params = _file_visibility(owner, it_access, engineering_access)
             cur.execute(
                 "SELECT `id`, `kind`, `dataset`, `filename`, `content_text`, `content_xlsx`, `content_hash` "
                 f"FROM `board_files` WHERE `id` = %s AND ({where})", (int(file_id), *params))
