@@ -128,20 +128,23 @@ class RecordingEngine:
                 return row.get("content_hash")
         return None
 
-    def list_files(self, limit=100, owner=None, *, it_access=False):
+    def list_files(self, limit=100, owner=None, *, it_access=False, engineering_access=False):
         return [
             dict(row, id=index + 1, created_at=None,
                  xlsx_bytes=len(row.get("content_xlsx") or b""))
             for index, row in enumerate(self.files)
             if ((row.get("dataset") == "it_projects" and it_access) or
-                (row.get("dataset") != "it_projects" and
+                (row.get("dataset") == "engineering_worklist" and engineering_access) or
+                (row.get("dataset") not in {"it_projects", "engineering_worklist"} and
                  (owner is None or row.get("created_by") == owner)))
         ]
 
-    def fetch_file(self, file_id, owner=None, *, it_access=False):
+    def fetch_file(self, file_id, owner=None, *, it_access=False, engineering_access=False):
         if not (1 <= file_id <= len(self.files)):
             return None
         row = self.files[file_id - 1]
+        if row.get("dataset") == "engineering_worklist":
+            return dict(row, id=file_id) if engineering_access else None
         if row.get("dataset") == "it_projects":
             return dict(row, id=file_id) if it_access else None
         if owner is not None and row.get("created_by") != owner:

@@ -20,7 +20,7 @@ from db import engine
 # routes_state 的 _check_dataset(editable_only=True) 认的就是它。
 EDITABLE_DATASETS = ("projects", "goals", "issues", "risks",
                      "tasks", "monthly", "people", "depts", "nodes", "deviation",
-                     "achieve", "it_projects")
+                     "achieve", "it_projects", "engineering_worklist")
 
 
 def build_board_payload(scope: str, department: str | None, person: str | None,
@@ -33,7 +33,7 @@ def build_board_payload(scope: str, department: str | None, person: str | None,
     ``edits`` 恒为空，保留这个字段只是为了不改动 bridge.js 预载的形状。
     """
     if allowed_datasets is None:
-        allowed_datasets = frozenset(DATASET_NAMES) - {"it_projects"}
+        allowed_datasets = frozenset(DATASET_NAMES) - {"it_projects", "engineering_worklist"}
     # 只读 V6 的 12 张底单 + meta。V8 的关键指标台账同在 board_dataset_rows 里，
     # 不限范围的话它们会跟着被读出来再丢掉，首屏白读一遍全库。
     versioned = engine.fetch_dataset_rows_with_versions(DATASET_NAMES + (META_DATASET,))
@@ -41,8 +41,9 @@ def build_board_payload(scope: str, department: str | None, person: str | None,
     versions = {name: {key: v for key, _row, v in rows} for name, rows in versioned.items()}
     pairs = {name: grouped.get(name, []) for name in DATASET_NAMES}
     # 无调用方明确授权时默认排除专属表，不能由scope=all获得IT内容。
-    if "it_projects" not in allowed_datasets:
-        pairs["it_projects"] = []
+    for name in ("it_projects", "engineering_worklist"):
+        if name not in allowed_datasets:
+            pairs[name] = []
     visible = filter_dataset_pairs(pairs, scope, department, person)
     # depts / people 上没有项目号，filter_dataset_pairs 够不着它们。这一刀必须落在
     # pairs 上而不是只落在 data 上：rowKeys 由 pairs 生成，而写侧校验只认 rowKeys，

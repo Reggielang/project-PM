@@ -914,6 +914,29 @@ python -m scripts.activate_it_engineering --apply
 本地验收脚本 `python -m tests.it_projects_browser_check` 使用 `PM_ACCESS_TEST_PORT/PASSWORD` 指向的隔离库 `pm_it_test`，并要求本地服务环境 `PM_MYSQL_DB=pm_it_test`；自行启动并关闭18777端口服务，通过模拟会话验证页面及接口，截图在 `board/_work/it-engineering/`。这不代表真实账号、生产部署或全员授权已验收。
 
 
+## 工程部工作清单
+
+左侧“工程部”与数据中心“工程部工作清单”维护同一份记录。保留源表的序号、区域、项目名称、重要等级、项目、负责部门、负责人、预计完成时间、完成比例和进度说明；新增只要求“项目”内容，其他字段可空。源序号不重复显示在网格中，表单、历史和标准文件仍保留。完成比例使用0–100，时间可填日期或TBD文本，负责人姓名原样保存。每个工作项持续维护一行，旧内容查看修改历史；编辑和软删带版本，冲突不覆盖他人。
+
+权限独立于IT：只有工程部、Admin角色且获“工程部”页面授权时可读，维护及导出还需“编辑/导出”；从数据中心进入另需数据中心授权。Admin通过现有角色管理手工加入人员，不按Excel姓名或钉钉部门自动授权。工程部不会因此获得IT或其他底单维护权。权限管理、权限自检与菜单使用同一“工程部”名称；撤页或转出角色后，下一请求同时失去清单、历史及文件访问。
+
+在 `05-驾驶舱/board/` 下执行，默认仅预演：
+
+```powershell
+python -m scripts.load_engineering_worklist
+python -m scripts.activate_engineering_worklist
+
+# 只有在目标库明确、核对预演并获准实际启用后执行
+python -m scripts.load_engineering_worklist --apply
+python -m scripts.activate_engineering_worklist --apply
+```
+
+默认源为 `assets/成都研发基地工程项目工作清单（成都工程部）.xlsx`，工作表“2#楼施工详细计划表”第3–5行共3条，完成比例由0–1换算为50、0、0；空区域、序号、项目名称及TBD文本不补造。原“进度（10.23）”列名记入初装来源审计。已有记录（含软删）时初装返回 `already_initialized`，不重置人工数据。权限首次启用备份在 `board/_work/permissions/engineering-worklist-before-*.json`；不修改成员，重复运行不会恢复后续人工撤销的权限。
+
+日常使用系统标准格式导出及回导，含全部10个业务字段及记录标识，完成比例已为0–100，不再乘100。按ID合并，空格不清空已有内容，文件未提及行保留，无ID作为新行，重复/未知/软删ID拒绝。导入先核对底单指纹并在同一事务中留存快照、写行和历史；旧指纹须刷新后重试，不覆盖并发修改。
+
+本地浏览器验收命令 `python -m tests.engineering_worklist_browser_check` 只允许本机 `pm_engineering_test` 隔离库，使用模拟会话并自行管理18778端口服务；截图及结果在 `board/_work/engineering-worklist/`，不能据此认定生产部署、真实账号或业务初装已完成。
+
 ## 2026年1–9月年度财务覆盖与项目编辑
 
 项目主数据底单顶部可“新增项目”，每行有“编辑”按钮，Admin/PMO继续使用原有“删除”确认流程。有未保存的网格改动时，先保存或主动放弃；焦点尚未移出的输入也计入待保存。编辑弹窗的项目代码不可改，保存携带打开时的行版本；失败或409冲突时保留填写内容，可先记录新值再刷新核对。新建项目先填基本信息，建好后可从编辑弹窗补年度预算。

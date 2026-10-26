@@ -12,7 +12,7 @@ const assert = require('assert');
    data/board_html.py 的 BRIDGE_SCRIPTS 一致——有用例盯着这两处别漂。 */
 const BRIDGE_FILES = ['bridge-core.js', 'bridge-ai.js', 'bridge-import.js',
                       'bridge-projects.js', 'bridge-ui.js',
-                      'bridge-log.js', 'bridge-grid.js', 'bridge-it-overview.js', 'bridge-it.js'];
+                      'bridge-log.js', 'bridge-grid.js', 'bridge-it-overview.js', 'bridge-it.js', 'bridge-engineering.js'];
 const BRIDGE = BRIDGE_FILES
   .map((name) => fs.readFileSync(path.join(__dirname, '..', 'static', name), 'utf8'))
   .join(String.fromCharCode(10));
@@ -3899,6 +3899,90 @@ function deptEnv(extra) {
   Object.assign(data.bootstrap.flags, extra || {});
   return makeEnv(data);
 }
+
+function engineeringGridEnv(rows, role = '工程部') {
+  const data = clone(BASE);
+  data.bootstrap.configuredRole = role;
+  data.bootstrap.allowedPages = ['engineering', 'data'];
+  data.allowedDatasets = ['engineering_worklist'];
+  data.editableFields = {engineering_worklist: ['sourceNo', 'area', 'projectName', 'importance', 'workItem', 'responsibleDept', 'owner', 'dueText', 'progressPct', 'progressNote']};
+  data.createFields = data.editableFields;
+  data.requiredFields = {engineering_worklist: ['workItem']};
+  data.deletableDatasets = ['engineering_worklist'];
+  data.rowKeys = {engineering_worklist: rows.map(r => r.id)};
+  data.rowVersions = {engineering_worklist: rows.map((r, i) => i + 7)};
+  data.fieldRules = {
+    'engineering_worklist.progressPct': {kind: 'num', min: 0, max: 100},
+    'engineering_worklist.workItem': {kind: 'text', max: 2000},
+    'engineering_worklist.progressNote': {kind: 'text', max: 2000},
+  };
+  const env = makeEnv(data);
+  env.sandbox.NAV = [{k: 'data', t: '数据中心'}];
+  return {env, s: withGrid(env, {D: {engineering_worklist: rows}})};
+}
+
+for (const role of ['工程部', 'Admin']) test('工程部：' + role + '注册独立页面及11列标准映射', () => {
+  const {env, s} = engineeringGridEnv([], role);
+  assert.strictEqual(s.__PMB__.targetPage, 'engineering');
+  assert.strictEqual(JSON.parse(env.storage.getItem('pmc_state_v4')).page, 'overview');
+  assert.ok(s.NAV.some(item => item.k === 'engineering'));
+  const mapping = s.IMPMAP['工程部工作清单'].m;
+  assert.strictEqual(Object.keys(mapping).length, 11);
+  assert.strictEqual(mapping['项目名称'], 'projectName');
+  assert.strictEqual(mapping['项目'], 'workItem');
+  assert.strictEqual(mapping['进度说明'], 'progressNote');
+  assert.strictEqual(mapping['记录标识'], 'id');
+  assert.ok(!s.NAV.some(item => item.k === 'it'));
+});
+
+for (const role of ['IT部', 'PMO']) test('工程部：' + role + '伪造页面代码仍不能注册入口', () => {
+  const {s} = engineeringGridEnv([], role);
+  assert.ok(!s.NAV.some(item => item.k === 'engineering'));
+  assert.strictEqual(s.IMPMAP['工程部工作清单'], undefined);
+});
+
+const ENGINEERING_ROWS = () => [
+  {id: 'E10', sourceNo: '10', projectName: '张项目', importance: '10', workItem: '通风整改', dueText: '2025.04.30（TBD）', progressPct: 100, progressNote: '第一行\n第二行'},
+  {id: 'E2', sourceNo: '2', projectName: '阿项目', importance: '2', workItem: '设备处理', progressPct: 20},
+  {id: 'E0', sourceNo: '', projectName: '波项目', importance: '', workItem: '新建配电房', progressPct: null},
+];
+
+test('工程部：两个入口同字段，隐藏源序号与ID，不套用IT字段及筛选', () => {
+  const {s} = engineeringGridEnv(ENGINEERING_ROWS());
+  const fromData = openGrid(s, '工程部工作清单');
+  const fromPage = s.__PMB__.grid.html('engineering_worklist');
+  for (const html of [fromData, fromPage]) {
+    assert.ok(html.includes('共 3 行'));
+    assert.ok(!html.includes('>序号<') && !html.includes('>记录标识<'));
+    assert.ok(!html.includes('当前阶段') && !html.includes('id="gsite"'));
+    assert.ok(html.includes('2025.04.30（TBD）'));
+    assert.ok(html.includes('修改历史'));
+    assert.strictEqual((html.match(/data-gsort=/g) || []).length, 9);
+  }
+});
+
+test('工程部：排序与跨页草稿保存保持原记录标识及版本', () => {
+  const rows = Array.from({length: 55}, (_, i) => ({id: 'E' + (55 - i),
+    workItem: '工作项' + (55 - i), projectName: '项目' + (55 - i), importance: String(55 - i), progressPct: 55 - i}));
+  const {env, s} = engineeringGridEnv(rows);
+  openGrid(s, '工程部工作清单');
+  onGridChange(s, cell('engineering_worklist', 'E55', 'progressNote', '第一页草稿'));
+  const sorted = itGridOrder(sortITGrid(s, 'importance'));
+  assert.strictEqual(sorted.length, 50);
+  assert.strictEqual(sorted[0], 'E1');
+  assert.strictEqual(sorted[49], 'E50');
+  const next = s.pgData().match(/onclick="fire\('([^']+)'\)"[^>]*>下一页 ›/);
+  assert.ok(next, '存在第二页入口');
+  s.fire(next[1]);
+  assert.ok(s.pgData().includes('第一页草稿'));
+  onGridChange(s, cell('engineering_worklist', 'E51', 'progressNote', '第二页草稿'));
+  saveNow(s);
+  assert.deepStrictEqual(env.calls.filter(c => c.url === '/api/edits')[0].body.changes,
+    [{dataset: 'engineering_worklist', rowKey: 'E55', patch: {progressNote: '第一页草稿'}, version: 7},
+     {dataset: 'engineering_worklist', rowKey: 'E51', patch: {progressNote: '第二页草稿'}, version: 11}]);
+  assert.strictEqual(s.D.engineering_worklist[0].id, 'E55');
+});
+
 
 function itGridEnv(rows) {
   const data = clone(BASE);

@@ -155,6 +155,8 @@ def _writable(principal, grant) -> dict:
         "rowKeys": {name: set(keys) for name, keys in payload["rowKeys"].items()},
         "itRows": dict(zip(payload["rowKeys"].get("it_projects", []),
                            payload["data"].get("it_projects", []))),
+        "engineeringVersions": dict(zip(payload["rowKeys"].get("engineering_worklist", []),
+                                         payload.get("rowVersions", {}).get("engineering_worklist", []))),
         "itVersions": dict(zip(payload["rowKeys"].get("it_projects", []),
                                payload.get("rowVersions", {}).get("it_projects", []))),
         "codes": {str(row.get("code")) for row in payload["data"].get("projects", []) if row.get("code")},
@@ -208,6 +210,11 @@ def _check_row_visible(dataset: str, row_key: str, scope: dict) -> None:
         raise HTTPException(status_code=403, detail="这一行不在你的可见范围内，无法修改。")
 
 
+def _check_engineering_required(row: dict) -> None:
+    if not str(row.get("workItem") or "").strip():
+        raise HTTPException(status_code=422, detail="工程部工作清单必填：项目")
+
+
 def _check_it_required(row: dict) -> None:
     for field in ("site", "projectName", "reportYm"):
         if not str(row.get(field) or "").strip():
@@ -241,6 +248,13 @@ def save_edits(request: Request, body: RowEditBatch):
     for change in body.changes:
         _check_dataset(change.dataset, editable_only=True)
         check_dataset_write(grant, change.dataset)
+        if change.dataset == "engineering_worklist":
+            if change.version is None:
+                raise HTTPException(status_code=422, detail="工程部编辑需携带行版本，请刷新后重试。")
+            if change.row_key in scope["engineeringVersions"] and change.version != scope["engineeringVersions"][change.row_key]:
+                raise HTTPException(status_code=409, detail="这一行已被其他人修改，请刷新后重试。")
+            if change.patch and "workItem" in change.patch:
+                _check_engineering_required(change.patch)
         if change.dataset == "it_projects" and change.version is None:
             raise HTTPException(status_code=422, detail="IT工程编辑需携带行版本，请刷新后重试。")
         _check_row_visible(change.dataset, change.row_key, scope)
@@ -321,6 +335,9 @@ def create_row(request: Request, body: NewRow):
     check_dataset_write(grant, body.dataset)
     _check_fields(body.dataset, body.payload, creating=True,
                   with_locked=grant.can_edit_priority)
+    if body.dataset == "engineering_worklist":
+        _check_engineering_required(body.payload)
+        body.payload["id"] = uuid.uuid4().hex
     if body.dataset == "it_projects":
         _check_it_required(body.payload)
         body.payload["id"] = uuid.uuid4().hex
@@ -370,7 +387,7 @@ def create_row(request: Request, body: NewRow):
 # achieve 跟着「年度目标类型可维护」一起加进来：这张表的行从此是人建出来的，
 # 误建一行就会在所有科室的达成明细里多出一行，只能靠改名遮盖——和 issues 当初
 # 开删除是同一个理由。软删不级联，挂在它下面的年度目标行不受影响。
-DELETABLE_DATASETS = ("issues", "risks", "nodes", "achieve", "it_projects")
+DELETABLE_DATASETS = ("issues", "risks", "nodes", "achieve", "it_projects", "engineering_worklist")
 
 
 @router.delete("/api/rows/{dataset}/{row_key}")
@@ -379,6 +396,8 @@ def delete_row(request: Request, dataset: str, row_key: str, version: int | None
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _check_dataset(dataset, editable_only=True)
     check_dataset_write(grant, dataset)
+    if dataset == "engineering_worklist" and version is None:
+        raise HTTPException(status_code=422, detail="工程部删除需携带行版本，请刷新后重试。")
     if dataset == "it_projects" and version is None:
         raise HTTPException(status_code=422, detail="IT工程删除需携带行版本，请刷新后重试。")
     if dataset not in DELETABLE_DATASETS:
@@ -412,6 +431,16 @@ def save_user_state(request: Request, body: UserState):
     principal, _grant = require_grant(request)
     engine.save_user_state(principal.user_id, body.state)
     return {"status": "saved"}
+
+
+@router.get("/api/engineering-worklist/{row_key}/history")
+def engineering_worklist_history(request: Request, row_key: str, page: int = Query(default=1, ge=1)):
+    _principal, grant = require_grant(request)
+    check_dataset_page(grant, "engineering_worklist")
+    result = engine.engineering_worklist_history(row_key, page)
+    if result is None:
+        raise HTTPException(status_code=404, detail="工程部工作项不存在。")
+    return result
 
 
 @router.get("/api/it-projects/{row_key}/history")
@@ -557,6 +586,33 @@ def parse_xlsx(request: Request, body: XlsxUpload):
     return {"csv": text, "sheet": sheet, "rows": text.count("\n")}
 
 
+def _import_engineering_worklist(principal, grant, body: DatasetRows):
+    if not body.base_token:
+        raise HTTPException(status_code=422, detail="工程部导入需携带底单指纹，请刷新后重试。")
+    for row in body.rows:
+        _check_fields("engineering_worklist", {k: v for k, v in row.items() if k != "id"},
+                      creating=True, with_locked=grant.can_edit_priority)
+    try:
+        written = engine.merge_engineering_worklist(body.rows, principal.user_id, body.base_token, grant.display_name)
+    except engine.DatasetChanged as exc:
+        raise HTTPException(status_code=409, detail="底单已被其他人修改，请刷新后重新导入。") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        LOGGER.error("engineering_import_failed error_type=%s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="快照或导入保存失败，本次没有写入，请稍后重试。") from exc
+    file_id = None
+    if body.source_text:
+        try:
+            file_id = _archive(kind="import", category="dataset", dataset="engineering_worklist",
+                               filename=body.filename or "导入_工程部工作清单.csv", content=body.source_text,
+                               row_count=written, principal=principal, grant=grant)
+        except Exception as exc:
+            LOGGER.error("engineering_import_archive_failed error_type=%s", type(exc).__name__)
+    return {"dataset": "engineering_worklist", "rows": written, "fileId": file_id, "spend": None,
+            "token": engine.dataset_tokens(("engineering_worklist",))["engineering_worklist"]}
+
+
 @router.put("/api/datasets/{name}")
 def replace_dataset(request: Request, name: str, body: DatasetRows):
     """整表导入：调用方明确要求替换整张底单，覆盖是预期行为。"""
@@ -564,8 +620,10 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
     _check_dataset(name)
     check_page(grant, "data")
     check_dataset_page(grant, name)
-    if grant.role == "IT部":
+    if grant.role in {"IT部", "工程部"}:
         check_dataset_write(grant, name)
+    if name == "engineering_worklist":
+        return _import_engineering_worklist(principal, grant, body)
     if name == "it_projects" and not body.base_token:
         raise HTTPException(status_code=422, detail="IT工程导入需携带底单指纹，请刷新后重试。")
     dataset = DATASETS_BY_NAME[name]
@@ -723,7 +781,13 @@ def archive_export(request: Request, body: FileArchive):
     """导出留档：内容由浏览器送来，服务端存原文并另存 xlsx。"""
     permission = PERM_EXPORT_MONTHLY if body.category == "report" else PERM_EDIT_EXPORT
     principal, grant = require_permission(request, permission)
-    if grant.role == "IT部":
+    if grant.role == "工程部" and (body.category != "dataset" or body.dataset != "engineering_worklist"):
+        raise HTTPException(status_code=403, detail="工程部仅可导出工程部工作清单。")
+    if body.dataset == "engineering_worklist":
+        if body.category != "dataset":
+            raise HTTPException(status_code=403, detail="工程部清单须使用底单导出。")
+        check_dataset_write(grant, body.dataset)
+    elif grant.role == "IT部":
         if body.category != "dataset" or body.dataset not in {"issues", "it_projects"}:
             raise HTTPException(status_code=403, detail="IT部仅可导出问题闭环与IT工程底单。")
         check_dataset_write(grant, body.dataset)
@@ -757,7 +821,8 @@ def list_archived_files(request: Request, limit: int = 100):
     check_page(grant, "data")
     owner = None if grant.can_view_all else principal.user_id
     rows = engine.list_files(limit=max(1, min(int(limit), 500)), owner=owner,
-                             it_access="it_projects" in grant.allowed_datasets)
+                             it_access="it_projects" in grant.allowed_datasets,
+                             engineering_access="engineering_worklist" in grant.allowed_datasets)
     return {
         "files": [
             {
@@ -779,15 +844,18 @@ def list_archived_files(request: Request, limit: int = 100):
 def download_archived_file(request: Request, file_id: int, fmt: str = "xlsx"):
     """下载一份留档。留档可能是全量底单，因此非全量可见的人只能取回自己的。"""
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
-    if "it_projects" not in grant.allowed_datasets:
+    if not {"it_projects", "engineering_worklist"}.intersection(grant.allowed_datasets):
         check_page(grant, "data")
     owner = None if grant.can_view_all else principal.user_id
     record = engine.fetch_file(file_id, owner=owner,
-                               it_access="it_projects" in grant.allowed_datasets)
+                               it_access="it_projects" in grant.allowed_datasets,
+                             engineering_access="engineering_worklist" in grant.allowed_datasets)
     if record is None:
         raise HTTPException(status_code=404, detail="留档不存在。")
-    if record["dataset"] != "it_projects":
+    if record["dataset"] not in {"it_projects", "engineering_worklist"}:
         check_page(grant, "data")
+    else:
+        check_dataset_page(grant, record["dataset"])
     name = record["filename"]
     if fmt == "xlsx" and record["content_xlsx"]:
         return Response(

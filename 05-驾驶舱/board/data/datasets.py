@@ -26,6 +26,10 @@ META_ROW_KEY = "meta"
 # 编辑下次加载就凭空消失。issues/risks 的 code 是「这条问题挂在哪个项目」的引用字段，
 # 表单里本来就能改，所以允许——但要另外校验改成的项目在不在可写范围内。
 EDITABLE_FIELDS: dict[str, frozenset[str]] = {
+    "engineering_worklist": frozenset({
+        "sourceNo", "area", "projectName", "importance", "workItem",
+        "responsibleDept", "owner", "dueText", "progressPct", "progressNote",
+    }),
     "it_projects": frozenset({
         "sourceNo", "site", "requestDept", "projectName", "priority",
         "completionCriteria", "dueText", "itOwner", "businessOwner", "currentStage", "projectStatus",
@@ -144,7 +148,7 @@ def creatable_fields_for(dataset: str, *, with_locked: bool) -> frozenset[str]:
     """
     item = DATASETS_BY_NAME.get(dataset)
     keys = frozenset(item.key_fields) if item else frozenset()
-    if dataset == "it_projects":
+    if dataset in {"it_projects", "engineering_worklist"}:
         keys = frozenset()  # 标识由服务端生成，不是新增表单输入项。
     return (editable_fields_for(dataset, with_locked=with_locked)
             | keys | CREATE_ONLY_FIELDS.get(dataset, frozenset()))
@@ -235,6 +239,9 @@ ENUM_RULES: dict[str, dict] = {
 }
 
 FIELD_RULES: dict[str, dict] = {
+    "engineering_worklist.progressPct": {"kind": "num", "min": 0, "max": 100},
+    "engineering_worklist.workItem": {"kind": "text", "max": _TEXT_LONG},
+    "engineering_worklist.progressNote": {"kind": "text", "max": _TEXT_LONG},
     "it_projects.progressPct": {"kind": "num", "min": 0, "max": 100},
     "it_projects.reportYm": {"kind": "month"},
     "it_projects.completionCriteria": {"kind": "text", "max": _TEXT_LONG},
@@ -349,6 +356,8 @@ def field_error(dataset: str, field: str, value) -> str:
         # bool 是 int 的子类，True 会被当成 1 悄悄存进去。
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return f"要填数字，收到的是 {type(value).__name__}"
+        if dataset == "engineering_worklist" and field == "progressPct" and not 0 <= value <= 100:
+            return "完成比例须为0–100的有限数值"
         if kind == "int" and float(value) != int(value):
             return "要填整数"
         if "min" in rule and value < rule["min"]:
@@ -422,6 +431,7 @@ class Dataset:
 
 
 DATASETS: tuple[Dataset, ...] = (
+    Dataset("engineering_worklist", ("id",), False),
     Dataset("it_projects", ("id",), False),
     Dataset("projects", ("code",), True),
     Dataset("tasks", (), True),

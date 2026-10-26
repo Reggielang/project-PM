@@ -68,7 +68,7 @@
 <script>
 (function(){
   'use strict';
-  var pageLabels={overview:'项目总览',progress:'项目进度',cost:'成本分析',staff:'人员效率',issues:'问题闭环',risk:'风险预警',km:'关键指标',it:'IT项目（总览、工程）',data:'数据中心',log:'系统日志'};
+  var pageLabels={overview:'项目总览',progress:'项目进度',cost:'成本分析',staff:'人员效率',issues:'问题闭环',risk:'风险预警',km:'关键指标',it:'IT项目（总览、工程）',engineering:'工程部',data:'数据中心',log:'系统日志'};
   var viewCodes={all:'查看全部项目',dept:'查看本科室项目',own:'查看本人项目'};
   var operationCodes=['编辑/导出','下达批示','导出月度报告'];
   var roles=[],selectedRole=null,selectedPerson=null,originalPermissions=[],initialScope='own';
@@ -116,7 +116,7 @@
     el('issue-scope-note').hidden=role.role!=='IT部';
     document.querySelectorAll('input[name="operation"]').forEach(function(box){box.checked=role.permissions.indexOf(box.value)>=0});
     document.querySelectorAll('input[name="page"]').forEach(function(box){
-      box.disabled=box.value==='it'&&['IT部','Admin'].indexOf(role.role)<0;
+      box.disabled=(box.value==='it'&&['IT部','Admin'].indexOf(role.role)<0)||(box.value==='engineering'&&['工程部','Admin'].indexOf(role.role)<0);
       box.checked=!box.disabled&&role.allowedPages.indexOf(box.value)>=0;
     });
     el('all-issue-categories').checked=role.issueCategories===null;

@@ -131,6 +131,8 @@ def check_dataset_page(grant: BoardGrant, dataset: str) -> None:
 
 def check_dataset_write(grant: BoardGrant, dataset: str) -> None:
     check_dataset_page(grant, dataset)
+    if grant.role == "工程部" and dataset != "engineering_worklist":
+        raise HTTPException(status_code=403, detail="工程部仅可维护工程部工作清单。")
     if grant.role == "IT部" and dataset not in {"issues", "it_projects"}:
         raise HTTPException(status_code=403, detail="IT部仅可维护问题闭环与IT工程底单。")
 
