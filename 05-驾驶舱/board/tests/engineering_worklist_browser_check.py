@@ -95,7 +95,7 @@ def verify():
             response = context.request.get(BASE+f'/api/files/{file_id}?fmt=xlsx')
             workbook = load_workbook(io.BytesIO(response.body()),data_only=True)
             values = list(workbook.active.values)
-            assert len(values)==5 and len(values[0])==11 and '记录标识' in values[0]
+            assert len(values)==5 and len(values[0])==9 and '记录标识' in values[0]
             assert float(values[1][values[0].index('完成比例(%)')]) == 50
             workbook.close()
             csv = context.request.get(BASE+f'/api/files/{file_id}?fmt=csv').body().decode('utf-8-sig')
@@ -160,7 +160,7 @@ def verify():
             logs = engine.fetch_action_log('',everyone=True)
             assert any(r.get('act')=='底单网格编辑' and '进度说明' in r.get('det','') and key in r.get('det','') for r in logs)
             assert not errors,errors
-            result={"state":"PASS","sourceRows":3,"standardColumns":11,"pageerror":len(errors),
+            result={"state":"PASS","sourceRows":3,"standardColumns":9,"pageerror":len(errors),
                     "checked":"双入口、填报、历史、导入导出、取消/确认删除、管理保存回显、独立权限、只读及旧会话撤权"}
             (OUT/'browser-result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
             print(json.dumps(result,ensure_ascii=False),flush=True)

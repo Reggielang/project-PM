@@ -27,7 +27,7 @@ META_ROW_KEY = "meta"
 # 表单里本来就能改，所以允许——但要另外校验改成的项目在不在可写范围内。
 EDITABLE_FIELDS: dict[str, frozenset[str]] = {
     "engineering_worklist": frozenset({
-        "sourceNo", "area", "projectName", "importance", "workItem",
+        "sourceNo", "importance", "workItem",
         "responsibleDept", "owner", "dueText", "progressPct", "progressNote",
     }),
     "it_projects": frozenset({
