@@ -9,7 +9,7 @@ def test_engineering_dataset_fields_and_identity():
     dataset = DATASETS_BY_NAME["engineering_worklist"]
     assert dataset.key_fields == ("id",) and not dataset.scoped
     assert EDITABLE_FIELDS[dataset.name] == frozenset({
-        "sourceNo", "area", "projectName", "importance", "workItem",
+        "sourceNo", "importance", "workItem",
         "responsibleDept", "owner", "dueText", "progressPct", "progressNote"})
     assert not field_error(dataset.name, "dueText", "2025.04.30（TBD）")
     assert not field_error(dataset.name, "workItem", "完整长文本" * 100)
@@ -95,7 +95,9 @@ def engineering_api(monkeypatch):
 
 def test_engineering_create_requires_work_item_and_generates_id(engineering_api):
     client, recorder, _ = engineering_api
-    for bad in [{}, {"workItem": " "}, {"workItem": "新任务", "id": "forged"}]:
+    for bad in [{}, {"workItem": " "}, {"workItem": "新任务", "id": "forged"},
+                {"workItem": "新任务", "area": "成都"},
+                {"workItem": "新任务", "projectName": "多余字段"}]:
         assert client.post("/api/rows", json={"dataset": "engineering_worklist", "payload": bad}).status_code == 422
     response = client.post("/api/rows", json={"dataset": "engineering_worklist", "payload": {"workItem": "新任务"}})
     assert response.status_code == 200, response.text

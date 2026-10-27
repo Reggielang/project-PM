@@ -3905,7 +3905,7 @@ function engineeringGridEnv(rows, role = '工程部') {
   data.bootstrap.configuredRole = role;
   data.bootstrap.allowedPages = ['engineering', 'data'];
   data.allowedDatasets = ['engineering_worklist'];
-  data.editableFields = {engineering_worklist: ['sourceNo', 'area', 'projectName', 'importance', 'workItem', 'responsibleDept', 'owner', 'dueText', 'progressPct', 'progressNote']};
+  data.editableFields = {engineering_worklist: ['sourceNo', 'importance', 'workItem', 'responsibleDept', 'owner', 'dueText', 'progressPct', 'progressNote']};
   data.createFields = data.editableFields;
   data.requiredFields = {engineering_worklist: ['workItem']};
   data.deletableDatasets = ['engineering_worklist'];
@@ -3921,14 +3921,14 @@ function engineeringGridEnv(rows, role = '工程部') {
   return {env, s: withGrid(env, {D: {engineering_worklist: rows}})};
 }
 
-for (const role of ['工程部', 'Admin']) test('工程部：' + role + '注册独立页面及11列标准映射', () => {
+for (const role of ['工程部', 'Admin']) test('工程部：' + role + '注册独立页面及9列标准映射', () => {
   const {env, s} = engineeringGridEnv([], role);
   assert.strictEqual(s.__PMB__.targetPage, 'engineering');
   assert.strictEqual(JSON.parse(env.storage.getItem('pmc_state_v4')).page, 'overview');
   assert.ok(s.NAV.some(item => item.k === 'engineering'));
   const mapping = s.IMPMAP['工程部工作清单'].m;
-  assert.strictEqual(Object.keys(mapping).length, 11);
-  assert.strictEqual(mapping['项目名称'], 'projectName');
+  assert.strictEqual(Object.keys(mapping).length, 9);
+  assert.ok(!('区域' in mapping) && !('项目名称' in mapping));
   assert.strictEqual(mapping['项目'], 'workItem');
   assert.strictEqual(mapping['进度说明'], 'progressNote');
   assert.strictEqual(mapping['记录标识'], 'id');
@@ -3948,7 +3948,7 @@ const ENGINEERING_ROWS = () => [
 ];
 
 test('工程部：两个入口同字段，隐藏源序号与ID，不套用IT字段及筛选', () => {
-  const {s} = engineeringGridEnv(ENGINEERING_ROWS());
+  const {env, s} = engineeringGridEnv(ENGINEERING_ROWS());
   const fromData = openGrid(s, '工程部工作清单');
   const fromPage = s.__PMB__.grid.html('engineering_worklist');
   for (const html of [fromData, fromPage]) {
@@ -3957,8 +3957,19 @@ test('工程部：两个入口同字段，隐藏源序号与ID，不套用IT字�
     assert.ok(!html.includes('当前阶段') && !html.includes('id="gsite"'));
     assert.ok(html.includes('2025.04.30（TBD）'));
     assert.ok(html.includes('修改历史'));
-    assert.strictEqual((html.match(/data-gsort=/g) || []).length, 9);
+    assert.strictEqual((html.match(/data-gsort=/g) || []).length, 7);
+    assert.ok(!html.includes('区域') && !html.includes('项目名称'));
   }
+  fireButton(s, fromData, '+ 新增一行');
+  assert.ok(!s.__modal.body.includes('gn_area') && !s.__modal.body.includes('gn_projectName'));
+  assert.ok(s.__modal.body.includes('gn_workItem'));
+  ['q', 'csvForType'].forEach(name => vm.runInContext(boardFn(name), env.context));
+  const csv = s.csvForType('工程部工作清单', s.D.engineering_worklist);
+  const headers = csv.split('\n')[0].split(',');
+  assert.strictEqual(headers.length, 9);
+  assert.ok(!headers.includes('区域') && !headers.includes('项目名称'));
+  assert.ok(!csv.includes('张项目'));
+  assert.strictEqual(s.D.engineering_worklist[0].projectName, '张项目');
 });
 
 test('工程部：排序与跨页草稿保存保持原记录标识及版本', () => {
@@ -3967,7 +3978,7 @@ test('工程部：排序与跨页草稿保存保持原记录标识及版本', ()
   const {env, s} = engineeringGridEnv(rows);
   openGrid(s, '工程部工作清单');
   onGridChange(s, cell('engineering_worklist', 'E55', 'progressNote', '第一页草稿'));
-  const sorted = itGridOrder(sortITGrid(s, 'importance'));
+  const sorted = Array.from(sortITGrid(s, 'importance').matchAll(/<textarea[^>]*data-grk="([^"]+)"[^>]*data-gk="workItem"/g), m => m[1]);
   assert.strictEqual(sorted.length, 50);
   assert.strictEqual(sorted[0], 'E1');
   assert.strictEqual(sorted[49], 'E50');

@@ -4,7 +4,7 @@
 
 ## 1. 字段与只读源表解析
 
-- [x] 1.1 在 `data/datasets.py` 登记 `engineering_worklist`、稳定ID、10个业务字段及可写字段；新增 `tests/test_engineering_worklist.py` 验证只有项目内容必填、0–100及未填进度、TBD文本和不可修改ID，运行 `python -m pytest tests/test_engineering_worklist.py -q`。
+- [x] 1.1 在 `data/datasets.py` 登记 `engineering_worklist`、稳定ID、原始10列与日常8个业务字段及可写字段；新增 `tests/test_engineering_worklist.py` 验证只有项目内容必填、0–100及未填进度、TBD文本和不可修改ID，运行 `python -m pytest tests/test_engineering_worklist.py -q`。
 - [x] 1.2 编写 `scripts/load_engineering_worklist.py` 的只读解析及默认预演，精确读取指定工作表第3–5行，保留空字段、姓名原文及原进度表头；以真实源文件测试3条记录、50/0/0比例及TBD，运行 `python -m scripts.load_engineering_worklist`，输出不得包含数据库写入。
 
 ## 2. 角色、页面与管理配置
@@ -30,7 +30,7 @@
 - [x] 4.2 接入 `bridge-grid.js` 的字段控件与布局：隐藏重复源序号、项目内容/进度说明多行输入、文本完成时间、0–100进度和记录标识保护；浏览器验证长文本及换行完整，两个入口横向滚动、窄屏和控件可操作。
 - [x] 4.3 实现工程部搜索、数字/中文排序、空值置后、分页及行数；保留全部跨页草稿、原ID和版本，离页取消与保存失败不丢输入；扩展 `tests/bridge.test.js` 验证排序翻页后仍写原行和保存全部草稿。
 - [x] 4.4 接入新增表单、版本保存、软删确认及只读历史弹窗；浏览器验证仅项目必填、取消删除不发写请求、保存冲突保留草稿，新增和历史在工程页面/数据中心互相可见。
-- [x] 4.5 接通 `bridge-import.js`、标准模板及导出入口，保持10个业务字段及ID、0–100进度、跨页搜索排序结果和北京时间文件名；桥接及实际文件往返验证不混入未保存草稿，不按序号猜测合并，也不自动复活软删行。
+- [x] 4.5 接通 `bridge-import.js`、标准模板及导出入口，保持8个日常业务字段及ID（共9列，不含区域、项目名称）、0–100进度、跨页搜索排序结果和北京时间文件名；桥接及实际文件往返验证不混入未保存草稿，不按序号猜测合并，也不自动复活软删行。
 
 ## 5. 一次性初装与隔离验收
 
@@ -43,3 +43,8 @@
 - [x] 6.1 运行 `python -m pytest tests/test_engineering_worklist.py tests/test_it_projects.py tests/test_page_access.py tests/test_permission_management.py tests/test_state_routes.py -q` 及 `node tests/bridge.test.js`，必要时按新失败补充相关回归；记录实际命令、通过/失败/跳过数，确认IT共享授权、数据中心、日志及原有底单行为未退化。
 - [x] 6.2 更新 `README.md` 的工程部角色/页面、3条源表初装、默认预演与显式执行、标准导入导出及备份核对说明；交付实施后的验证证据，并明确实际数据库启用、成员配置和部署状态，未经指令不执行生产初装、授予真实成员或部署。
 - [x] 6.3 在仓库根运行 `openspec validate add-engineering-worklist --strict` 和 `git diff --check`；核对规格/设计/代码/测试一致且所有任务有真实证据后才勾选，不自动同步主规格、归档、提交、推送或部署。
+
+## 7. 用户确认去掉两列（2026-10-27）
+
+- [x] 7.1 从工程部表格、新增表单、历史弹窗和标准导入导出移除区域、项目名称，同步服务端可写/可新增字段与表格列宽；保留已有初装记录和完整历史，不做数据库迁移。
+- [x] 7.2 运行工程部字段/API及桥接定向验证，核对两个入口、新增表单和9列标准文件，更新实际验证证据，不重跑全量或MySQL套件。

@@ -1,5 +1,41 @@
 # 工程部工作清单实施验证
 
+## 2026-10-27：按用户确认去掉区域、项目名称
+
+表格、新增表单、历史弹窗、标准模板及导入导出均移除两列；服务端可写/可新增字段同步收口，标准文件由11列调整为9列（8个业务字段及记录标识）。已有业务数据、初装原文和完整历史保留；未执行数据库写入、迁移、初装、权限变更或部署。
+
+本次只运行以下定向验证，未运行全量、MySQL或完整浏览器套件。命令在 `05-驾驶舱/board/` 执行。
+
+| 命令 | 真实输出 |
+| --- | --- |
+| `python -X utf8 -m pytest tests/test_engineering_worklist.py -q -k 'dataset_fields_and_identity or source_retains_blank_fields or create_requires_work_item' --tb=short` | `3 passed, 32 deselected, 2 warnings in 1.39s` |
+| `powershell -NoProfile -ExecutionPolicy Bypass -File _work/engineering-worklist/check-engineering-columns.ps1` | `6 passed, 0 failed` |
+
+桥接定向命令只在内存中筛选现有名称以“工程部：”开头的6项检查；不新增产品配置，不写入Node文件。它校验工程部/Admin映射、越权入口、两个网格入口、新增表单缺少两项输入、真实 `csvForType` 的9列表头、旧原文仍保留及跨页草稿/版本。首次执行发现旧排序测试以已移除的项目名称控件定位行（`5 passed, 1 failed`），已改为用保留的项目内容控件定位，最终6项通过。Python的2条警告来自只读解析原Excel的扩展格式；未保存或修改源工作簿。
+
+定向Node命令如下，先等待本文件现有检查注册完毕，再执行筛选结果；避免原自定义运行器在尚未注册工程部检查时结束。
+
+```powershell
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+@'
+const fs = require('fs');
+const path = require('path');
+const Module = require('module');
+const filename = path.resolve('tests/bridge.test.js');
+const source = fs.readFileSync(filename, 'utf8')
+  .replace('TESTS.push({ name, fn });', 'if (name.startsWith("工程部：")) TESTS.push({ name, fn });')
+  .replace('async function main() {', 'async function main() { await Promise.resolve();');
+const checks = new Module(filename, module);
+checks.filename = filename;
+checks.paths = Module._nodeModulePaths(path.dirname(filename));
+checks._compile(source, filename);
+'@ | node
+```
+
+---
+
+后续状态（2026-10-26）：用户追加授权后，已在业务库完成工程部策略启用和3条源记录初装。[实际执行与读回记录](../../references/history/2026-10-26-engineering-worklist-initialization.md)。下文“未启用业务库”是此前本地交付时的历史边界。
+
 日期：2026-10-26。变更：`add-engineering-worklist`，24/24项完成。实现了独立工程部页面、共享底单、手工角色授权、行版本与历史、标准导入导出及默认预演的初装/权限启用工具。
 
 ## 实际验证命令与输出

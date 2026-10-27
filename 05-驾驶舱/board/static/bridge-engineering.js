@@ -5,7 +5,7 @@
   var boot = PMB.BOOT || {};
   var enabled = ['工程部', 'Admin'].indexOf(boot.configuredRole) >= 0 && (boot.allowedPages || []).indexOf('engineering') >= 0;
   var mapping = {
-    '序号': 'sourceNo', '区域': 'area', '项目名称': 'projectName', '重要等级': 'importance',
+    '序号': 'sourceNo', '重要等级': 'importance',
     '项目': 'workItem', '负责部门': 'responsibleDept', '负责人': 'owner', '预计完成时间': 'dueText',
     '完成比例(%)': 'progressPct', '进度说明': 'progressNote', '记录标识': 'id'
   };
@@ -50,19 +50,17 @@
     if (!enabled) return;
     window.IMPMAP['工程部工作清单'] = {key: 'engineering_worklist', m: mapping};
     var style = document.createElement('style');
-    style.textContent = '#gridBox.engineering-grid .gtbl{table-layout:fixed;width:1844px}' +
+    style.textContent = '#gridBox.engineering-grid .gtbl{table-layout:fixed;width:1496px}' +
       '#gridBox.engineering-grid .gtbl th,#gridBox.engineering-grid .gtbl td{box-sizing:border-box}' +
       '#gridBox.engineering-grid .gtbl th:nth-child(1),#gridBox.engineering-grid .gtbl td:nth-child(1){width:36px;min-width:36px;max-width:36px}' +
-      '#gridBox.engineering-grid .gtbl th:nth-child(2),#gridBox.engineering-grid .gtbl td:nth-child(2){width:88px;min-width:88px;max-width:88px;left:36px}' +
-      '#gridBox.engineering-grid .gtbl th:nth-child(3){width:160px}' +
-      '#gridBox.engineering-grid .gtbl th:nth-child(4){width:80px}' +
-      '#gridBox.engineering-grid .gtbl th:nth-child(5){width:320px}' +
-      '#gridBox.engineering-grid .gtbl th:nth-child(6){width:190px}' +
-      '#gridBox.engineering-grid .gtbl th:nth-child(7){width:130px}' +
-      '#gridBox.engineering-grid .gtbl th:nth-child(8){width:150px}' +
-      '#gridBox.engineering-grid .gtbl th:nth-child(9){width:100px}' +
-      '#gridBox.engineering-grid .gtbl th:nth-child(10){width:360px}' +
-      '#gridBox.engineering-grid .gtbl th:nth-child(11){width:130px}' +
+      '#gridBox.engineering-grid .gtbl th:nth-child(2),#gridBox.engineering-grid .gtbl td:nth-child(2){width:80px;min-width:80px;max-width:80px;left:36px}' +
+      '#gridBox.engineering-grid .gtbl th:nth-child(3){width:320px}' +
+      '#gridBox.engineering-grid .gtbl th:nth-child(4){width:190px}' +
+      '#gridBox.engineering-grid .gtbl th:nth-child(5){width:130px}' +
+      '#gridBox.engineering-grid .gtbl th:nth-child(6){width:150px}' +
+      '#gridBox.engineering-grid .gtbl th:nth-child(7){width:100px}' +
+      '#gridBox.engineering-grid .gtbl th:nth-child(8){width:360px}' +
+      '#gridBox.engineering-grid .gtbl th:nth-child(9){width:130px}' +
       '#gridBox.engineering-grid .gtbl td.ged input,#gridBox.engineering-grid .gtbl td.ged textarea{min-width:0}' +
       '#gridBox.engineering-grid .gtbl td.ged textarea{height:38px;overflow:auto}' +
       '#gridBox.engineering-grid .gtbl td.ged textarea:focus{height:90px}' +
