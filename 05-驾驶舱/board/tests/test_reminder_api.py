@@ -222,3 +222,61 @@ def test_问题提醒默认仍使用当前周(monkeypatch):
     response = TestClient(app).post("/internal/issue-reminders", json={}, headers=_headers())
     assert response.json()["week"] == "2026-W43"
     assert commands[0][-2:] == ["--week", "2026-W43"]
+
+
+
+@pytest.mark.parametrize("body", [{}, {"commit": True}])
+def test_km_weekly_notification_auth_default_preview_and_child_period(monkeypatch, body):
+    import json
+    calls = []
+    payload = {"week": "2026-W46", "checked_week": "2026-W45",
+               "deadline": "2026-11-15T23:59:00+08:00", "committed": body.get("commit", False),
+               "output": "项目 P1：必须本周内更新"}
+
+    def fake_run(command, **kwargs):
+        calls.append((command, kwargs))
+        return subprocess.CompletedProcess(command, 0, json.dumps(payload, ensure_ascii=False), "")
+
+    monkeypatch.setattr(routes_reminder.subprocess, "run", fake_run)
+    client = TestClient(app)
+    url = "/internal/km-weekly-update-reminders"
+    denied = client.post(url, json=body)
+    assert denied.status_code == 403 and "P1" not in denied.text and not calls
+    response = client.post(url, json=body, headers=_headers())
+    assert response.status_code == 200 and response.json() == payload
+    assert response.headers["Cache-Control"] == "no-store"
+    command, kwargs = calls[0]
+    assert command[1] == "scripts/push_km_weekly_update.py"
+    assert ("--commit" in command) == body.get("commit", False)
+    assert kwargs["cwd"] == routes_reminder.BOARD_ROOT and kwargs["timeout"] == 900
+
+
+def test_km_weekly_notification_no_internal_key_does_not_execute(monkeypatch):
+    monkeypatch.setattr(config, "PM_API_KEY", "")
+    monkeypatch.setattr(routes_reminder.subprocess, "run", lambda *_a, **_k: pytest.fail("不应启动任务"))
+    response = TestClient(app).post("/internal/km-weekly-update-reminders", json={"commit": True}, headers={"X-API-Key": "x"})
+    assert response.status_code == 503
+
+
+@pytest.mark.parametrize("body", [{"week": "2026-W45"}, {"month": "2026-09"},
+                                  {"deadline": "2030-01-01"}, {"commit": "true"}, {"commit": 1}])
+def test_km_weekly_notification_rejects_overrides_and_non_boolean_commit(monkeypatch, body):
+    monkeypatch.setattr(routes_reminder.subprocess, "run", lambda *_a, **_k: pytest.fail("不应启动任务"))
+    response = TestClient(app).post("/internal/km-weekly-update-reminders", json=body, headers=_headers())
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("exit_code,output,status", [(75, "", 409), (1, "发送失败", 500),
+                                                     (0, "not-json", 500), (0, "[]", 500), (0, "{}", 500)])
+def test_km_weekly_notification_maps_failure_busy_and_bad_results(monkeypatch, exit_code, output, status):
+    monkeypatch.setattr(routes_reminder.subprocess, "run",
+                        lambda command, **_k: subprocess.CompletedProcess(command, exit_code, output, "失败详情"))
+    response = TestClient(app).post("/internal/km-weekly-update-reminders", json={"commit": True}, headers=_headers())
+    assert response.status_code == status
+
+
+def test_km_weekly_notification_timeout(monkeypatch):
+    def fail(command, **_kwargs): raise subprocess.TimeoutExpired(command, 900)
+    monkeypatch.setattr(routes_reminder.subprocess, "run", fail)
+    response = TestClient(app).post("/internal/km-weekly-update-reminders", json={}, headers=_headers())
+    assert response.status_code == 504

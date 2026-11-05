@@ -978,3 +978,77 @@ python scripts/refresh_annual_finance.py --restore <快照ID> --apply
 关键指标14个专项台账每行最左侧提供“编辑”按钮，横向滚动时操作列保留，单击进入该行原编辑弹窗，保存后刷新台账。不再需要寻找双击入口。仍要求“关键指标”页面授权、对应项目可见范围及“编辑/导出”权限；只读人员没有编辑、新增和保存按钮，直接构造请求仍会在服务端拒绝。本次不改变角色策略或扩大项目范围。
 
 本地回归与真实浏览器验证见 [负责人多选与关键指标编辑验证](openspec/references/history/2026-10-23-project-owners-and-km-edit-verification.md)。应用版本需重新部署后生效，无专项数据执行命令。
+
+
+## 关键指标周度更新通知
+
+每周一北京时间 10:30，按**具体关键指标条目**检查上一完整自然周的更新记录，仅提醒当前有日期/进度预警且未更新的事项。预警包括逾期、临期、停滞/跳步和缺少主日期；不适用、已完成或已有有效实际完成证据的执行事项按现有规则排除。到货已完成时，不再催交期，但尚未完成的后续进度及有效期风险继续独立判断。
+
+通知要求在**通知当周周日 23:59 前完成信息更新**，不是要求研发事项本身当周结束。例如 2026-11-09 执行时检查 2026-W45（11 月 2 日至 11 月 8 日），要求 11 月 15 日 23:59 前更新。
+
+| 更新判定 | 处理 |
+|---|---|
+| 上周已写入该专项的该条目 | 跳过 |
+| 本周任务快照前已补填该条目，含其他人员代填 | 跳过 |
+| 只更新了项目主数据、年度目标、同项目其他专项/条目 | 不抵扣该条目 |
+| 只有独立章节、处方档案、稳定性子项或附件更新 | 不抵扣主台账条目；这些独立数据不在本次检查范围内 |
+| 空台账、无日期锚点且没有其他预警、无预警条目 | 不凭空生成催办任务 |
+
+按项目负责人汇总，一人每个通知周一条。共同负责的项目分别进入各负责人的消息；无法唯一匹配账号时沿用现有代转收件人。未填负责人、无法关联在管项目的条目只在任务输出列出。默认预演可核对每条 `dataset|row_key`、项目、专项和预警原因；通知正文按项目/专项汇总，提供已配置的驾驶舱链接。
+
+### 预演和正式调用
+
+服务器先部署包含新脚本与接口的版本。仓库部署不会自动安装 cron。先在服务器仓库运行默认预演：
+
+```bash
+cd "$HOME/project-server/project-PM/05-驾驶舱"
+docker compose --env-file ../.env exec -T board-web python scripts/push_km_weekly_update.py --show-text
+```
+
+也可从内部接口预演；以下命令仅从现有 `.env` 读取请求头，不发送通知：
+
+```bash
+/usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 930 --config - -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:8000/internal/km-weekly-update-reminders
+```
+
+CLI 仅显式传 `--commit`、HTTP 仅传布尔值 `{"commit":true}` 才正式发送。请求不接受历史周、月份、自定义截止时间或字符串形式的 `commit`。CLI/HTTP 结果都包含 `week`（通知周）、`checked_week`（检查周）、`deadline`（北京时间截止时间）、`committed`、`output`。CLI 的 `--show-text` 会在 `output` 中包含汇总消息正文；默认预演不调用发送接口、不写推送记录。
+
+```bash
+# 正式发送，执行前先核对预演名单和截止日期：
+docker compose --env-file ../.env exec -T board-web python scripts/push_km_weekly_update.py --commit
+```
+
+### 每周一 10:30 的 cron
+
+表达式为 `30 10 * * 1`，按服务器时区解释。当前服务器为北京时间（UTC+08:00）。以 `hy` 执行 `crontab -e`，新增以下**独立一行**，保留原项目提醒和问题提醒任务：
+
+```cron
+30 10 * * 1 ( /usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 930 --config - -H 'Content-Type: application/json' --data '{"commit":true}' http://127.0.0.1:8000/internal/km-weekly-update-reminders ) >> "$HOME/board_km_weekly_update.log" 2>&1
+```
+
+`BOARD_PORT` 与 8000 不同时，替换 URL 端口。停用时在 `hy` 的 `crontab -e` 中仅注释或删除这条关键指标任务行。服务器代码和定时任务需要分别确认，单有上述文档不表示任务已经启用。
+
+正式发送使用独立类型 `km-weekly-update`，按**通知周 + 类型 + 收件人**成功去重，不占用原项目和问题提醒的名额。同周重跑只处理尚未成功且仍有待办的收件人，下一周仍符合条件可再次通知。并发占用时 CLI 返回 75、HTTP 返回 409；HTTP 子进程超时返回 504，任务失败返回 500。
+
+### 服务器只读验收与发送留痕
+
+| 验收项 | 查看方式与通过条件 |
+|---|---|
+| 运行版本 | 核对实际运行容器内的新脚本、接口及发布版本，不能以本机文件代替 |
+| 候选准确性 | 对照默认预演逐条核对预警原因、完成/不适用排除样本，以及 `(dataset,row_key)` 的上周/本周历史；用物理主表的 `project_code` 确认项目归属 |
+| 写入时间交叉检查 | 比对 `board_row_history.created_at` 与对应主表的 `updated_at`，发现历史缺失时先核对，不把业务实际变化强行推断成数据库写入 |
+| 周期与正文 | 同一业务快照下 CLI 与接口的通知周、检查周、截止日期及候选一致；核对最长汇总消息和驾驶舱链接 |
+| 预演没有发送 | 核对 `committed=false`，并确认预演没有新增该类型发送记录；空候选和未填负责人不能产生空通知 |
+| 首次正式运行 | 核对 `$HOME/board_km_weekly_update.log`、完整原文、涉及条目标识和实际成功/失败数；同周重跑应跳过成功账号 |
+
+发送台账可按如下只读查询核对：
+
+```sql
+SELECT week, ok, COUNT(*) AS n, MIN(sent_at) AS first_sent, MAX(sent_at) AS last_sent
+FROM board_push_log
+WHERE kind = 'km-weekly-update'
+GROUP BY week, ok
+ORDER BY last_sent DESC;
+```
+
+成功表示钉钉接口受理，不能证明已读或已完成更新。发送与数据库留痕无法作为一个事务原子提交；出现“结果没记进库”时，先核对实际受理情况再重跑，以免重复通知。任务取得快照后刚发生的更新，可能尚未反映在本次消息中。候选数随运行快照变化，规划阶段观察到的 227 条预警不作为固定验收数量。

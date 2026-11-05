@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import re
+import math
 from dataclasses import dataclass
 from datetime import date
 
@@ -26,6 +27,9 @@ META_ROW_KEY = "meta"
 # 编辑下次加载就凭空消失。issues/risks 的 code 是「这条问题挂在哪个项目」的引用字段，
 # 表单里本来就能改，所以允许——但要另外校验改成的项目在不在可写范围内。
 EDITABLE_FIELDS: dict[str, frozenset[str]] = {
+    "staff_efficiency_depts": frozenset({"capacityNote"}),
+    "staff_efficiency_projects": frozenset({"stageFactor", "difficultyFactor", "workloadFactor",
+        "formulationPeople", "qualityPeople", "projectTotal", "remark"}),
     "engineering_worklist": frozenset({
         "sourceNo", "importance", "workItem",
         "responsibleDept", "owner", "dueText", "progressPct", "progressNote",
@@ -327,6 +331,12 @@ FIELD_RULES: dict[str, dict] = {
     "actProg": {"kind": "text", "max": _TEXT_LONG},
 }
 
+for _field in ("stageFactor", "difficultyFactor", "workloadFactor", "formulationPeople", "qualityPeople", "projectTotal"):
+    FIELD_RULES["staff_efficiency_projects." + _field] = {"kind": "num", "min": 0}
+FIELD_RULES["staff_efficiency_projects.stageFactor"]["max"] = 1
+FIELD_RULES["staff_efficiency_projects.remark"] = {"kind": "text", "max": _TEXT_LONG}
+FIELD_RULES["staff_efficiency_depts.capacityNote"] = {"kind": "text", "max": _TEXT_LONG}
+
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
 MULTI_SEP = "、"
@@ -358,6 +368,8 @@ def field_error(dataset: str, field: str, value) -> str:
             return f"要填数字，收到的是 {type(value).__name__}"
         if dataset == "engineering_worklist" and field == "progressPct" and not 0 <= value <= 100:
             return "完成比例须为0–100的有限数值"
+        if dataset == "staff_efficiency_projects" and not math.isfinite(value):
+            return "要填有限数值"
         if kind == "int" and float(value) != int(value):
             return "要填整数"
         if "min" in rule and value < rule["min"]:
@@ -420,6 +432,11 @@ def patch_errors(dataset: str, patch: dict | None, *, previous: dict | None = No
         reason = field_error(dataset, field, value)
         if reason:
             found[field] = reason
+    if dataset == "staff_efficiency_projects" and "workloadFactor" in patch:
+        value = patch["workloadFactor"]
+        limit = {"申报": 0.5, "发补": 1}.get((previous or {}).get("stageCategory"))
+        if limit is not None and isinstance(value, (int, float)) and value > limit:
+            found["workloadFactor"] = f"该阶段工作量系数不能大于 {limit}"
     return found
 
 
@@ -431,6 +448,8 @@ class Dataset:
 
 
 DATASETS: tuple[Dataset, ...] = (
+    Dataset("staff_efficiency_depts", ("dept",), False),
+    Dataset("staff_efficiency_projects", ("dept", "sourceCode"), False),
     Dataset("engineering_worklist", ("id",), False),
     Dataset("it_projects", ("id",), False),
     Dataset("projects", ("code",), True),
