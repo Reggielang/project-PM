@@ -1,6 +1,7 @@
 """PM 内部提醒推送入口；由独立 CLI 完成分组、发送与去重。"""
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -76,3 +77,33 @@ def push_project_inactivity(request: Request, response: Response, body: ProjectI
         raise HTTPException(status_code=500, detail={"output": result.stdout, "error": result.stderr})
     response.headers["Cache-Control"] = "no-store"
     return {"week": week, "committed": body.commit, "output": result.stdout}
+
+
+
+class KmWeeklyUpdatePushRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    commit: bool = Field(default=False, strict=True)
+
+
+@router.post("/internal/km-weekly-update-reminders", include_in_schema=False)
+def push_km_weekly_update(request: Request, response: Response, body: KmWeeklyUpdatePushRequest):
+    require_internal(request)
+    command = [sys.executable, "scripts/push_km_weekly_update.py"]
+    if body.commit:
+        command.append("--commit")
+    try:
+        result = subprocess.run(command, cwd=BOARD_ROOT, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=900, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(status_code=504, detail="Reminder task timed out.") from exc
+    if result.returncode == 75:
+        raise HTTPException(status_code=409, detail="Reminder task is already running.")
+    if result.returncode != 0:
+        raise HTTPException(status_code=500, detail={"output": result.stdout, "error": result.stderr})
+    try:
+        payload = json.loads(result.stdout)
+        payload = {key: payload[key] for key in ("week", "checked_week", "deadline", "committed", "output")}
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=500, detail="Invalid reminder task result.") from exc
+    response.headers["Cache-Control"] = "no-store"
+    return payload
