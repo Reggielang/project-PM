@@ -111,7 +111,9 @@
     stages.forEach(function (stage, i) {
       cols.push({k:counts[i],t:i < 3 ? stage + '项目数' : stage,cls:'num',r:function (r) { return drillCell(r, display(r[counts[i]]), stage); }});
     });
-    cols.push({k:'totalN',t:'总跟进项目数',cls:'num'},
+    cols.push({k:'totalN',t:'总跟进项目数',cls:'num',r:function(r){
+        return button(display(r.totalN),function(){ratio.locate(r.dept==='__all__'?'':r.dept,'');},'gh staff-ratio-link');
+      }},
       {k:'weightedProjects',t:'综合项目数（各室项目工作量系数之和）',cls:'num',r:function(r){return display(r.weightedProjects,1);}},
       {k:'ratio',t:'人效比（人数/综合项目数）',cls:'num',r:function(r){return drillCell(r,display(r.ratio,2));}},
       {k:'capacityNote',t:'目前可承接新项目情况',r:function(r){return '<span class="staff-ratio-note">' + display(r.capacityNote) + '</span>';}});
