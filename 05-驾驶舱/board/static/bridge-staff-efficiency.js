@@ -106,7 +106,7 @@
       {k:'capacityNote',t:'目前可承接新项目情况',r:function(r){return '<span class="staff-ratio-note">' + display(r.capacityNote) + '</span>';}});
     if (canWrite(DEPTS)) cols.push({k:'_edit',t:'操作',r:function(r){return r._staffKey ? button('编辑承接情况',function(){ratio.edit(DEPTS,r);}) : '—';}});
     var detailCols = [{k:'dept',t:'科室'},{k:'stageCategory',t:'阶段归类'},{k:'sourceCode',t:'项目代码'},
-      {k:'projectName',t:'项目名称'},{k:'sourceStage',t:'9月项目阶段'}];
+      {k:'projectName',t:'项目名称'},{k:'sourceStage',t:'项目阶段'}];
     fields.forEach(function(field){detailCols.push({k:field[0],t:field[1],cls:(field[0]==='remark'?'':'num') + (field[0]==='workloadFactor'?' staff-ratio-workload':'')});});
     if (canWrite(PROJECTS)) detailCols.push({k:'_edit',t:'操作',r:function(r){return button('编辑',function(){ratio.edit(PROJECTS,r);});}});
     var scope = PMB.BOOT.scope === 'own' ? '本人项目范围：科室人数取自9月底稿，分母只含本人可见项目，计算值不代表完整科室人效比。' :
@@ -123,31 +123,47 @@
         '0工作量项目计入项目数；项目人数允许小数，空值表示待补。') + '</div></div>';
     return html;
   };
+  var expanded = null;
   function decorateNav() {
-    var parent = document.querySelector('#nav .nv[data-k="staff"]');
-    if (!parent) return;
-    if (!parent._staffRatioBound) {
-      var previous = parent.onclick;
-      parent.onclick = function (event) {
-        if (window.S && window.S.f) window.S.f.staffView = '';
-        if (previous) previous.call(this,event);
-      };
-      parent._staffRatioBound = true;
+    var nav = document.getElementById('nav');
+    if (!nav) return;
+    var group = document.getElementById('staffNavGroup');
+    if (!group) {
+      var item = document.querySelector('#nav > .nv[data-k="staff"]');
+      if (!item) return;
+      group = document.createElement('div');
+      group.id = 'staffNavGroup';
+      group.innerHTML = '<button type="button" class="staff-nav-parent" aria-label="人员" aria-controls="staffNavChildren"><i>☗</i>人员<span class="staff-nav-arrow"></span></button>' +
+        '<div id="staffNavChildren" class="staff-nav-children"><button type="button" class="nv" data-k="staff" data-staff-view="efficiency">人员效率</button>' +
+        '<button type="button" class="nv" data-k="staff" data-staff-view="ratio">人效比</button></div>';
+      item.parentNode.replaceChild(group, item);
+      group.querySelector('.staff-nav-parent').onclick = function () { expanded = !expanded; decorateNav(); };
+      Array.prototype.forEach.call(group.querySelectorAll('[data-staff-view]'), function (button) {
+        button.onclick = function () {
+          window.S.f = window.S.f || {};
+          window.S.f.staffView = button.dataset.staffView === 'ratio' ? 'ratio' : '';
+          window.S.page = 'staff';
+          window.render();
+          window.scrollTo(0, 0);
+        };
+      });
     }
-    var child = document.getElementById('staff-ratio-nav');
-    if (!child) {
-      child = document.createElement('button'); child.id = 'staff-ratio-nav'; child.type = 'button';
-      child.textContent = '人效比'; child.className = 'staff-ratio-nav'; child.onclick = ratio.open;
-      parent.insertAdjacentElement('afterend',child);
-    }
-    var active = window.S.page === 'staff' && window.S.f.staffView === 'ratio';
-    child.classList.toggle('on',active); child.setAttribute('aria-current',active?'page':'false');
+    if (expanded === null) expanded = window.S.page === 'staff';
+    group.querySelector('.staff-nav-parent').setAttribute('aria-expanded', String(expanded));
+    group.querySelector('.staff-nav-arrow').textContent = expanded ? '▼' : '▶';
+    group.querySelector('.staff-nav-children').hidden = !expanded;
+    Array.prototype.forEach.call(group.querySelectorAll('[data-staff-view]'), function (button) {
+      var active = window.S.page === 'staff' &&
+        (button.dataset.staffView === 'ratio') === (window.S.f.staffView === 'ratio');
+      button.classList.toggle('on', active);
+      button.setAttribute('aria-current', active ? 'page' : 'false');
+    });
   }
   function initStaffEfficiency() {
     var allowed = PMB.B.allowedDatasets || [];
     if (allowed.indexOf(DEPTS) < 0 || allowed.indexOf(PROJECTS) < 0) return;
     var style = document.createElement('style');
-    style.textContent = '.staff-ratio-nav{display:block;width:100%;border:0;text-align:left;background:transparent;color:#65768a;padding:9px 18px 9px 44px;cursor:pointer;font:inherit}.staff-ratio-nav:hover,.staff-ratio-nav.on{background:#eaf3fb;color:#1f5c99}.staff-ratio-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}#staff-ratio .tw{overflow:auto}#staff-ratio table{min-width:1660px}#staff-ratio-summary table{min-width:1320px;table-layout:fixed}#staff-ratio-summary th{width:70px;min-width:0}#staff-ratio-summary th:first-child{width:56px}#staff-ratio-summary th:nth-child(10){width:130px}#staff-ratio-summary th:nth-child(11){width:100px}#staff-ratio-summary th:nth-child(12){width:240px}#staff-ratio-summary th:nth-child(13){width:112px}#staff-ratio th{white-space:normal;min-width:78px}#staff-ratio td{vertical-align:top}#staff-ratio .staff-ratio-note{display:block;min-width:240px;white-space:pre-wrap;overflow-wrap:anywhere}#staff-ratio-detail td:nth-child(4),#staff-ratio-detail td:nth-child(5),#staff-ratio-detail td:nth-child(12){min-width:160px;white-space:pre-wrap;overflow-wrap:anywhere}#staff-ratio .staff-ratio-link{border:0;background:transparent;min-height:24px;padding:0 2px;color:#1f5c99;text-decoration:underline}#sr_error{color:#a32929}';
+    style.textContent = '.staff-nav-parent{border:0;background:transparent;color:inherit;display:flex;align-items:center;gap:10px;width:100%;padding:12px 16px;text-align:left;font:inherit;cursor:pointer}.staff-nav-parent .staff-nav-arrow{margin-left:auto;font-size:10px}.staff-nav-children .nv{border:0;background:transparent;color:inherit;font:inherit;width:100%;text-align:left;padding-left:42px;cursor:pointer}.staff-nav-children .nv.on{background:#e9f2fc;color:#1762a8}.staff-nav-parent:focus-visible,.staff-nav-children button:focus-visible{outline:2px solid #237bd0;outline-offset:-2px}.staff-ratio-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}#staff-ratio .tw{overflow:auto}#staff-ratio table{min-width:1660px}#staff-ratio-summary table{min-width:1320px;table-layout:fixed}#staff-ratio-summary th{width:70px;min-width:0}#staff-ratio-summary th:first-child{width:56px}#staff-ratio-summary th:nth-child(10){width:130px}#staff-ratio-summary th:nth-child(11){width:100px}#staff-ratio-summary th:nth-child(12){width:240px}#staff-ratio-summary th:nth-child(13){width:112px}#staff-ratio th{white-space:normal;min-width:78px}#staff-ratio td{vertical-align:top}#staff-ratio .staff-ratio-note{display:block;min-width:240px;white-space:pre-wrap;overflow-wrap:anywhere}#staff-ratio-detail td:nth-child(4),#staff-ratio-detail td:nth-child(5),#staff-ratio-detail td:nth-child(12){min-width:160px;white-space:pre-wrap;overflow-wrap:anywhere}#staff-ratio .staff-ratio-link{border:0;background:transparent;min-height:24px;padding:0 2px;color:#1f5c99;text-decoration:underline}#sr_error{color:#a32929}';
     style.textContent +=
       '#staff-ratio .sec{border-color:#b5c8d9}' +
       '#staff-ratio .sec>h3{border-bottom:1px solid #afc3d7;background:#e4edf6;color:#183e63;border-left:4px solid #245c8c}' +
@@ -175,7 +191,7 @@
       if (window.S.page === 'staff' && window.S.f.staffView === 'ratio') document.getElementById('pgTitle').textContent = '人员效率 · 人效比';
       return result;
     };
-    decorateNav();
+    setTimeout(decorateNav, 0);
   }
   PMB.init.initStaffEfficiency = initStaffEfficiency;
 })(window.__PMB__);
