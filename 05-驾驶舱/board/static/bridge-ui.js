@@ -803,7 +803,7 @@
       var ps = P.filter(function (p) { return (p.dept || '').indexOf(d.dept) >= 0; });
       var gs = visGoals().filter(function (g) { return (g.dept || '').indexOf(d.dept) >= 0; });
       var dn = gs.filter(done).length;
-      return { dept: d.dept, director: d.director, n: d.n, projN: ps.length, _ps: ps,
+      return { dept: d.dept, director: d.director, n: d.n, projN: ps.length,
         eff: d.n ? ps.length / d.n : null, goals: gs.length, done: dn,
         gEff: d.n ? dn / d.n : null, rate: gs.length ? dn / gs.length * 100 : null,
         score: sum(ps, function (p) { return projScore(p); }) };
@@ -816,56 +816,26 @@
       kpi('研发人员', fmt(effN, 0), deps.length + ' 个科室（所级 3 人不计入分母）', '', '人') +
       kpi('人均在研项目', effN ? (P.length / effN).toFixed(2) : '—', P.length + ' 个项目 ÷ ' + effN + ' 人', '', '项/人') +
       kpi('人均完成目标', effN ? (visGoals().filter(done).length / effN).toFixed(2) : '—', '截止 ' + S.asOf, '', '项/人') +
-      (best ? kpi('人效最高科室', esc(best.dept.replace('化学研究', '')), '每人完成 ' + (best.gEff || 0).toFixed(2) + ' 项目标', 'ok') : '') +
+      (best ? kpi('人均目标最高科室', esc(best.dept.replace('化学研究', '')), '每人完成 ' + (best.gEff || 0).toFixed(2) + ' 项目标', 'ok') : '') +
       (topP ? kpi('个人产出第一', esc(topP.name), '完成 ' + topP.done + ' 项 ｜ 参与 ' + topP.n + ' 个项目', 'ok', '',
         function () { personDrill(topP); }) : '') +
       '</div>';
 
-    /* ---- 科室 × 阶段 投入分析 ---- */
-    var stages = sstage.length ? sstage : stagesAll;
-    var cross = deptRows.map(function (d) {
-      var o = { dept: d.dept, director: d.director, n: d.n, _cells: {} };
-      stages.forEach(function (st) {
-        var ps = d._ps.filter(function (p) { return (p.stage || '') === st; });
-        var ppl = {}; ps.forEach(function (p) { (p.team || []).forEach(function (x) { ppl[x] = 1; }); });
-        o._cells[st] = { projs: ps, n: ps.length, people: Object.keys(ppl) };
-      });
-      return o;
-    });
-    var crossCols = [{ k: 'dept', t: '科室' }, { k: 'n', t: '编制', cls: 'num' }];
-    stages.forEach(function (st) {
-      crossCols.push({
-        k: 'st_' + st, t: st, cls: 'ctr',
-        sv: function (r) { return r._cells[st].n; },
-        r: function (r) {
-          var c = r._cells[st];
-          if (!c.n) return '<span class="muted">—</span>';
-          return '<a href="javascript:;" onclick="fire(\'' + reg(function () {
-            drill(r.dept + ' · ' + st + '（' + c.n + ' 个项目 / ' + c.people.length + ' 人）', [
-              { k: 'code', t: '项目代码' }, { k: 'name', t: '项目名称', r: function (x) { return '<span class="el">' + esc(x.name) + '</span>'; } },
-              { k: 'owner', t: '负责人', cls: 'ctr' }, { k: 'teamN', t: '团队人数', cls: 'num' },
-              { k: 'tech', t: '工艺人员', r: function (x) { return '<span class="el2 sm">' + esc((x.tech || []).join('、')) + '</span>'; } },
-              { k: 'qa', t: '质量人员', r: function (x) { return '<span class="el2 sm">' + esc((x.qa || []).join('、')) + '</span>'; } }
-            ], c.projs, { head: '<div class="sumbar">投入人员共 <b>' + c.people.length + '</b> 人：' + esc(c.people.join('、')) + '</div>',
-                          onRow: function (x) { projModal(x.code); } });
-          }) + '\')"><b>' + c.n + '</b> 个<br><span class="sm muted">' + c.people.length + ' 人</span></a>';
-        }
-      });
-    });
-    h += sec('各科室 × 项目阶段 人员投入', tbl('cross', crossCols, cross, {}),
-      '每格为「项目数 / 投入人数」，点击看具体项目与人员（同一人参与多项目只计一次）');
+    h += PMB.staffEfficiency.view();
 
-    h += '<div class="grid2">' +
-      sec('各科室人数与在研项目数', chBar(deptRows.map(function (d) {
-        return { label: d.dept.replace('化学研究', '') + '\n' + d.n + '人', value: d.projN,
-          onClick: function () { drill(d.dept + ' 的在研项目', [
-            { k: 'code', t: '项目代码' }, { k: 'name', t: '项目名称', r: function (x) { return '<span class="el">' + esc(x.name) + '</span>'; } },
-            { k: 'stage', t: '阶段', cls: 'ctr' }, { k: 'owner', t: '负责人', cls: 'ctr' }, { k: 'teamN', t: '团队人数', cls: 'num' }
-          ], d._ps, { onRow: function (x) { projModal(x.code); } }); } };
-      }), { h: 205, dec: 0 }), '柱高=在研项目数，点击看清单') +
-      sec('科室人效比（每人完成目标数）', chHBar(deptRows.slice().sort(by('gEff', true)).map(function (d) {
-        return { label: d.dept, value: d.gEff, color: d.gEff >= avgEff ? '#2e9e6b' : '#e8a33d' };
-      }), { dec: 2, lw: 130, rowh: 25 })) + '</div>';
+    var ratioRows = PMB.staffEfficiency.summary().filter(function (d) { return d.dept !== '__all__'; });
+    var missingRatios = ratioRows.filter(function (d) { return d.ratio == null; });
+    h += '<div class="grid2" id="staff-ratio-charts">' +
+      sec('各科室人数与在研项目数', chBar(ratioRows.map(function (d) {
+        return { label: d.dept + '\n' + d.actualHeadcount + '人', value: d.researchN,
+          onClick: function () { PMB.staffEfficiency.locate(d.dept, '在研'); } };
+      }), { h: 205, dec: 0 }), '人效比总表：现有总人数 / 在研项目数，点击看分表') +
+      sec('科室人效比（人数/综合项目数）', chHBar(ratioRows.filter(function (d) { return d.ratio != null; }).map(function (d) {
+        return { label: d.dept, value: d.ratio, color: '#2f73b6',
+          onClick: function () { PMB.staffEfficiency.locate(d.dept, ''); } };
+      }), { dec: 2, lw: 130, rowh: 25 }) +
+        (missingRatios.length ? '<div class="hint">' + esc(missingRatios.map(function (d) { return d.dept + '：—'; }).join('，')) + '（工作量缺失或综合项目数为0）</div>' : ''),
+      '现有总人数 ÷ 综合项目数，点击看分表') + '</div>';
 
     h += sec('科室效率明细', tbl('dept', [
       { k: 'dept', t: '科室' }, { k: 'director', t: '主任', cls: 'ctr' },
@@ -873,10 +843,10 @@
       { k: 'eff', t: '人均项目', cls: 'num', r: function (r) { return r.eff == null ? '—' : r.eff.toFixed(2); } },
       { k: 'goals', t: '年度目标', cls: 'num' }, { k: 'done', t: '已完成', cls: 'num' },
       { k: 'rate', t: '完成率', cls: 'num', r: function (r) { return bar(r.rate) + ' ' + pc(r.rate); } },
-      { k: 'gEff', t: '人效比', cls: 'num', r: function (r) { return r.gEff == null ? '—' : '<b>' + r.gEff.toFixed(2) + '</b>'; } },
+      { k: 'gEff', t: '人均完成目标数', cls: 'num', r: function (r) { return r.gEff == null ? '—' : '<b>' + r.gEff.toFixed(2) + '</b>'; } },
       { k: 'score', t: '绩效得分', cls: 'num', r: function (r) { return fmt(r.score, 2); } }
     ], deptRows, { sort: 'gEff', onEdit: function (r) { editDept(D.depts.filter(function (d) { return d.dept === r.dept; })[0]); } }),
-      '人效比 = 已完成年度目标数 ÷ 科室人数 ｜ 双击行可改主任 / 编制人数');
+      '人均完成目标数 = 已完成年度目标数 ÷ 科室人数 ｜ 双击行可改主任 / 编制人数');
 
     h += sec('个人负荷与产出（' + people.length + ' 人参与项目）', tbl('ppl', [
       { k: 'name', t: '姓名' }, { k: 'no', t: '工号', cls: 'ctr' }, { k: 'dept', t: '科室' },
