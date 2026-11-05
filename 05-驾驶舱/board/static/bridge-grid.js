@@ -1890,6 +1890,7 @@
   PMB.init.initProjectOwners = initProjectOwners;
   PMB.init.tagRowKeys = tagRowKeys;
   PMB.init.initGrid = initGrid;
+  PMB.applyPayload = applyPayload;
   PMB.grid = {
     html: function (dataset) {
       if (G.sheet !== dataset) { G.site = ''; G.progress = ''; }

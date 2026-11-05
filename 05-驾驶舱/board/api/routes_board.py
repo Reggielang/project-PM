@@ -43,6 +43,7 @@ from data.datasets import (
     editable_fields_for,
 )
 from data import projects as project_rules
+from data import staff_efficiency
 from data.payload import build_board_payload, build_merged_board_data
 from db import engine
 from db.engine import DatabaseNotConfigured
@@ -277,13 +278,16 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         # （ROLE_LOCKED_FIELDS）。别人拿到的这份里没有它们，网格照着 col.ro 自己就把
         # 格子涂灰了，前端一行不用改。写侧另有 _check_fields 把同一刀再落一遍——
         # 不能只靠不下发，接口是敞开的。
-        "editableFields": {name: sorted(editable_fields_for(name, with_locked=grant.can_edit_priority))
+        "editableFields": {name: ([] if name == staff_efficiency.DEPTS and
+                                    not staff_efficiency.can_edit_capacity(grant.role, grant.scope) else
+                                    sorted(editable_fields_for(name, with_locked=grant.can_edit_priority)))
                            for name in EDITABLE_FIELDS if name in allowed_datasets
                            and (grant.role != "IT部" or name in {"issues", "it_projects"})
                            and (grant.role != "工程部" or name == "engineering_worklist")},
         "allowedDatasets": sorted(allowed_datasets),
         "writableDatasets": sorted(name for name in EDITABLE_FIELDS if name in allowed_datasets
                                    and grant.can_edit and
+                                    (name != staff_efficiency.DEPTS or staff_efficiency.can_edit_capacity(grant.role, grant.scope)) and
                                    (grant.role != "IT部" or name in {"issues", "it_projects"})
                                    and (grant.role != "工程部" or name == "engineering_worklist")),
         # 被角色锁掉的列，网格页拿它在「灰底列不可改」那句说明里点出原因。

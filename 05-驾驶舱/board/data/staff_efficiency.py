@@ -114,6 +114,10 @@ def restrict_pairs(pairs: dict, scope: str, department: str | None, master_proje
     return result
 
 
+def can_edit_capacity(role: str, scope: str) -> bool:
+    return role == "Admin" or (role == "科室主任" and scope == "dept")
+
+
 def _round(value: Decimal, places: str) -> float:
     return float(value.quantize(Decimal(places), rounding=ROUND_HALF_UP))
 

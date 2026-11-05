@@ -29,6 +29,7 @@ BRIDGE_SCRIPTS = (
     "bridge-it-overview.js",
     "bridge-it.js",
     "bridge-engineering.js",
+    "bridge-staff-efficiency.js",
 )
 DATA_MARKER = "window.__DATA__="
 SCRIPT_OPEN = "<script>"

@@ -150,6 +150,8 @@ def creatable_fields_for(dataset: str, *, with_locked: bool) -> frozenset[str]:
     新增表单该出哪几格，取的也是这一份（``routes_board`` 下发 ``createFields``）。
     两边各算一份的话，页面上填得进去、保存说不接受——正是这个函数要消灭的症状。
     """
+    if dataset in {"staff_efficiency_depts", "staff_efficiency_projects"}:
+        return frozenset()
     item = DATASETS_BY_NAME.get(dataset)
     keys = frozenset(item.key_fields) if item else frozenset()
     if dataset in {"it_projects", "engineering_worklist"}:

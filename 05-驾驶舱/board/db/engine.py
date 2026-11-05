@@ -841,6 +841,57 @@ def initialize_engineering_worklist(rows: list[dict], source: dict | None = None
             conn.close()
 
 
+
+def initialize_staff_efficiency(source: dict) -> dict:
+    """两份固定底稿原子初装；已有任一底单时保留现值。"""
+    from data.staff_efficiency import DEPTS, PROJECTS
+    from data.datasets import DATASETS_BY_NAME, row_key_for
+    conn = get_conn()
+    lock_name = "pmboard_staff_efficiency_initialization"
+    locked = False
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT GET_LOCK(%s, 10) AS acquired", (lock_name,))
+            locked = cur.fetchone()["acquired"] == 1
+            if not locked:
+                raise RuntimeError("人效比底稿正在初始化，请稍后重试。")
+            cur.execute("SELECT COUNT(*) AS n FROM `board_dataset_rows` WHERE `dataset` IN (%s, %s)", (DEPTS, PROJECTS))
+            existing = int(cur.fetchone()["n"])
+            if existing:
+                return {"state": "already_initialized", "rows": existing}
+            count = 0
+            for dataset, rows in ((DEPTS, source["depts"]), (PROJECTS, source["projects"])):
+                for index, row in enumerate(rows):
+                    key = row_key_for(DATASETS_BY_NAME[dataset], row, index)
+                    body = json.dumps(row, ensure_ascii=False)
+                    cur.execute(
+                        "INSERT INTO `board_dataset_rows` "
+                        "(`dataset`,`row_key`,`row_index`,`payload`,`updated_by`) VALUES (%s,%s,%s,%s,%s)",
+                        (dataset, key, index, body, "staff-efficiency-initialization"))
+                    cur.execute(
+                        "INSERT INTO `board_row_history` "
+                        "(`dataset`,`row_key`,`patch_before`,`patch_after`,`actor`,`actor_name`) VALUES (%s,%s,NULL,%s,%s,%s)",
+                        (dataset, key, body, "staff-efficiency-initialization", "人效比初装"))
+                    count += 1
+            cur.execute(
+                "INSERT INTO `board_action_log` (`user_id`,`actor_name`,`action`,`detail`,`page`) VALUES (%s,%s,%s,%s,%s)",
+                ("staff-efficiency-initialization", "人效比初装", "人效比底稿初装",
+                 json.dumps({"rows": count, "source": source["source"]}, ensure_ascii=False), "staff"))
+        conn.commit()
+        return {"state": "initialized", "rows": count, "departments": len(source["depts"]) - 1,
+                "projects": len(source["projects"])}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        try:
+            if locked:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT RELEASE_LOCK(%s)", (lock_name,))
+        finally:
+            conn.close()
+
+
 def engineering_worklist_history(row_key: str, page: int = 1) -> dict | None:
     conn = get_conn()
     try:
