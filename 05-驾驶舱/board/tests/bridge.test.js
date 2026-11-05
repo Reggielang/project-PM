@@ -12,7 +12,7 @@ const assert = require('assert');
    data/board_html.py 的 BRIDGE_SCRIPTS 一致——有用例盯着这两处别漂。 */
 const BRIDGE_FILES = ['bridge-core.js', 'bridge-ai.js', 'bridge-import.js',
                       'bridge-projects.js', 'bridge-ui.js',
-                      'bridge-log.js', 'bridge-grid.js', 'bridge-it-overview.js', 'bridge-it.js', 'bridge-engineering.js'];
+                      'bridge-log.js', 'bridge-grid.js', 'bridge-it-overview.js', 'bridge-it.js', 'bridge-engineering.js', 'bridge-staff-efficiency.js'];
 const BRIDGE = BRIDGE_FILES
   .map((name) => fs.readFileSync(path.join(__dirname, '..', 'static', name), 'utf8'))
   .join(String.fromCharCode(10));
@@ -6986,4 +6986,37 @@ test('项目负责人编辑及新增表单均为多选，并保留名册外已�
   fireButton(ctx.s,openProjectGrid(ctx.s),'+ 新增项目');
   assert.ok(ctx.modals[0].html.includes('type="checkbox"'));
   assert.ok(!ctx.modals[0].html.includes('<select id="gn_owner"'));
+});
+
+
+test('人效比筛选后的明细保留原行键与读取版本', () => {
+  const env = makeEnv({bootstrap:{scope:'own',flags:{edit:true}},
+    rowKeys:{staff_efficiency_projects:['一室|B','二室|A']},
+    rowVersions:{staff_efficiency_projects:[8,3]}});
+  const w = env.sandbox;
+  w.D = {staff_efficiency_projects:[{dept:'一室',stageCategory:'发补',sourceCode:'B'},
+    {dept:'二室',stageCategory:'在研',sourceCode:'A'}]};
+  w.S = {page:'staff',f:{staffView:'ratio'}};
+  const ratio = w.__PMB__.staffEfficiency;
+  ratio.filter.dept = '二室';
+  const rows = ratio.rows();
+  assert.strictEqual(rows.length,1);
+  assert.strictEqual(rows[0]._staffKey,'二室|A');
+  assert.strictEqual(rows[0]._staffVersion,3);
+  assert.strictEqual(w.D.staff_efficiency_projects.length,2);
+});
+
+test('人效比科室阶段定位不改变总表口径并支持清除', () => {
+  const env = makeEnv({bootstrap:{scope:'dept',flags:{}}});
+  const w = env.sandbox;
+  w.D = {staff_efficiency_summary:[{dept:'一室',totalN:25}],staff_efficiency_projects:[]};
+  w.S = {page:'staff',f:{staffView:'ratio'}};
+  let renders=0; w.render=()=>{renders++;};
+  const ratio = w.__PMB__.staffEfficiency;
+  ratio.locate('一室','发补');
+  assert.strictEqual(ratio.filter.stage,'发补');
+  assert.strictEqual(w.D.staff_efficiency_summary[0].totalN,25);
+  ratio.locate('','');
+  assert.strictEqual(ratio.filter.dept,'');
+  assert.strictEqual(renders,2);
 });

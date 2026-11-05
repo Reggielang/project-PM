@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from data.datasets import DATASET_NAMES, META_DATASET
-from data import spend
+from data import spend, staff_efficiency
 from data.visibility import (
     derive_totals,
     filter_dataset_pairs,
@@ -20,7 +20,8 @@ from db import engine
 # routes_state 的 _check_dataset(editable_only=True) 认的就是它。
 EDITABLE_DATASETS = ("projects", "goals", "issues", "risks",
                      "tasks", "monthly", "people", "depts", "nodes", "deviation",
-                     "achieve", "it_projects", "engineering_worklist")
+                     "achieve", "it_projects", "engineering_worklist",
+                     "staff_efficiency_depts", "staff_efficiency_projects")
 
 
 def build_board_payload(scope: str, department: str | None, person: str | None,
@@ -49,6 +50,9 @@ def build_board_payload(scope: str, department: str | None, person: str | None,
     # pairs 上而不是只落在 data 上：rowKeys 由 pairs 生成，而写侧校验只认 rowKeys，
     # 光裁 data 的话科室主任照样能改别的科室的编制和名册。
     visible = restrict_org_wide_pairs(visible, scope, department)
+    visible = staff_efficiency.restrict_pairs(
+        visible, scope, department, [row for _key, row in pairs.get("projects", [])],
+        {str(row["code"]) for _key, row in visible.get("projects", []) if row.get("code")})
     if issue_all_projects:
         visible["issues"] = list(pairs["issues"])
 
@@ -101,6 +105,9 @@ def build_board_payload(scope: str, department: str | None, person: str | None,
         row_keys = {name: keys for name, keys in row_keys.items() if name in allowed_datasets}
         row_versions = {name: values for name, values in row_versions.items()
                         if name in allowed_datasets}
+    if staff_efficiency.DATASETS <= allowed_datasets:
+        data["staff_efficiency_summary"] = staff_efficiency.summarize(
+            data[staff_efficiency.DEPTS], data[staff_efficiency.PROJECTS], scope)
     # 整表导入用的指纹，一张底单一个。行版本号管的是单行编辑，管不到整表覆盖：
     # 两个人各自开着页面，后导的那份会把先导的整张表抹掉，不报错也不提示。
     dataset_tokens = engine.dataset_tokens(

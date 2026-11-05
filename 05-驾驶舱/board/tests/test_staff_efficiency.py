@@ -112,3 +112,131 @@ def test_code_links_use_exact_codes_existing_splits_and_all_parts():
 def test_lock_file_rejected():
     with pytest.raises(ValueError, match="锁文件"):
         staff.read_workbook(staff.DEFAULT_SOURCE.with_name("~$" + staff.DEFAULT_SOURCE.name))
+
+
+@pytest.fixture
+def scoped_payload(monkeypatch, source):
+    from data import payload
+    rows = {staff.DEPTS: [(r["dept"], r, 2) for r in source["depts"]],
+            staff.PROJECTS: [(r["dept"] + "|" + r["sourceCode"], r, 2) for r in source["projects"]],
+            "projects": [("AB300", {"code": "AB300", "owner": "负责人甲", "dept": "化学研究一室"}, 1),
+                         ("CR287/CA288", {"code": "CR287/CA288", "owner": "乙", "dept": "化学研究一室"}, 1)]}
+    monkeypatch.setattr(payload.engine, "fetch_dataset_rows_with_versions", lambda names: {n: rows.get(n, []) for n in names})
+    monkeypatch.setattr(payload.engine, "fetch_row_edits", lambda: {})
+    monkeypatch.setattr(payload.engine, "dataset_tokens", lambda names: {n: "fingerprint" for n in names})
+    return payload.build_board_payload
+
+
+def test_payload_crops_rows_keys_versions_and_summary(scoped_payload):
+    from auth.page_access import datasets_for_pages
+    allowed = datasets_for_pages(("staff",))
+    assert staff.DATASETS <= allowed
+    assert not staff.DATASETS.intersection(datasets_for_pages(("data",)))
+    own = scoped_payload("own", None, "负责人甲", allowed)
+    assert len(own["data"][staff.PROJECTS]) == 1
+    assert own["rowKeys"][staff.PROJECTS] == ["一室|AB300"]
+    assert own["rowVersions"][staff.PROJECTS] == [2]
+    assert [r["dept"] for r in own["data"][staff.DEPTS]] == ["一室"]
+    assert own["data"]["staff_efficiency_summary"][0]["totalN"] == 1
+    assert own["data"]["staff_efficiency_summary"][0]["weightedProjects"] == 1
+    dept = scoped_payload("dept", "化学研究一室", None, allowed)
+    assert len(dept["data"][staff.PROJECTS]) == 25
+    assert all(k.startswith("一室|") for k in dept["rowKeys"][staff.PROJECTS])
+    assert len(scoped_payload("all", None, None, allowed)["data"][staff.PROJECTS]) == 66
+    for scope, department, person in [("dept", None, None), ("own", None, None), ("none", None, None)]:
+        assert scoped_payload(scope, department, person, allowed)["data"][staff.PROJECTS] == []
+    hidden = scoped_payload("all", None, None, datasets_for_pages(("data",)))
+    assert hidden["data"][staff.PROJECTS] == []
+    assert not hidden["data"].get("staff_efficiency_summary")
+    for key in ["rowKeys", "rowVersions", "datasetTokens", "edits"]:
+        assert staff.PROJECTS not in hidden[key]
+
+
+def test_composite_rows_require_every_visible_project():
+    rows = {staff.DEPTS: [("二室", {"dept": "二室"})], staff.PROJECTS: [
+        ("二室|PA023", {"dept": "二室", "sourceCode": "PA023/PA023-1（美国）"}),
+        ("二室|unknown", {"dept": "二室", "sourceCode": "UNKNOWN"})]}
+    master = [{"code": "PA023"}, {"code": "PA023-1"}]
+    assert not staff.restrict_pairs(rows, "own", None, master, {"PA023"})[staff.PROJECTS]
+    assert len(staff.restrict_pairs(rows, "own", None, master, {"PA023", "PA023-1"})[staff.PROJECTS]) == 1
+    assert len(staff.restrict_pairs(rows, "dept", "化学研究二室", master, set())[staff.PROJECTS]) == 2
+
+
+def grant(role="Admin", edit=True, pages=("staff", "data")):
+    from auth.permissions import BoardGrant, ROLE_TO_BOARD_ROLE
+    view = {"科室主任": "查看本科室项目", "项目负责人": "查看本人项目"}.get(role, "查看全部项目")
+    return BoardGrant("staff-user", "负责人甲", role, ROLE_TO_BOARD_ROLE[role],
+                      frozenset({view, *(["编辑/导出"] if edit else [])}), frozenset(pages))
+
+
+@pytest.fixture
+def staff_api(monkeypatch, scoped_payload):
+    from fastapi.testclient import TestClient
+    from api import deps, routes_state
+    from api.main import app
+    from auth.identity import DepartmentResolver
+    from auth.session import SESSION_COOKIE_NAME, Principal, encode_session
+    from tests.conftest import TEST_SECRET
+    from tests.test_api import FakeDirectory
+    from tests.test_state_routes import RecordingEngine
+    directory = FakeDirectory({"staff-user": grant()})
+    monkeypatch.setattr(deps, "PERMISSIONS", directory)
+    monkeypatch.setattr(deps, "DEPARTMENTS", DepartmentResolver(resolver=lambda people: [
+        {"department_name": "化学研究一室", "lookup_status": "OK"}]))
+    recorder = RecordingEngine()
+    monkeypatch.setattr(routes_state, "engine", recorder)
+    client = TestClient(app)
+    client.cookies.set(SESSION_COOKIE_NAME, encode_session(Principal("staff-user", "负责人甲"), secret=TEST_SECRET, max_age=3600))
+    return client, recorder, directory
+
+
+def test_api_requires_version_rejects_locked_fields_and_limits(staff_api):
+    client, recorder, _ = staff_api
+    change = {"dataset": staff.PROJECTS, "rowKey": "一室|AB300", "patch": {"workloadFactor": 1.2}}
+    assert client.post("/api/edits", json={"changes": [change]}).status_code == 422
+    assert client.post("/api/edits", json={"changes": [{**change, "version": 1}]}).status_code == 409
+    for patch in [{"dept": "二室"}, {"sourceCode": "伪造"}, {"stageCategory": "发补"}, {}, None]:
+        assert client.post("/api/edits", json={"changes": [{**change, "version": 2, "patch": patch}]}).status_code == 422
+    assert client.post("/api/edits", json={"changes": [{**change, "rowKey": "一室|FC181", "version": 2, "patch": {"workloadFactor": 0.6}}]}).status_code == 422
+    assert client.post("/api/edits", json={"changes": [{**change, "version": 2}]}).status_code == 200
+
+
+@pytest.mark.parametrize("role,key,status", [("Admin", "__all__", 200), ("Admin", "二室", 200),
+    ("科室主任", "一室", 200), ("科室主任", "二室", 403), ("科室主任", "__all__", 403),
+    ("项目负责人", "一室", 403), ("PMO", "一室", 403)])
+def test_capacity_write_is_role_and_row_scoped(staff_api, role, key, status):
+    client, _, directory = staff_api
+    directory.grants["staff-user"] = grant(role)
+    change = {"dataset": staff.DEPTS, "rowKey": key, "version": 2, "patch": {"capacityNote": "可承接1个项目"}}
+    assert client.post("/api/edits", json={"changes": [change]}).status_code == status
+
+
+def test_no_edit_no_page_and_out_of_scope_writes_denied(staff_api):
+    client, _, directory = staff_api
+    change = {"dataset": staff.PROJECTS, "rowKey": "一室|AB300", "version": 2, "patch": {"remark": "修改"}}
+    for g in [grant(edit=False), grant(pages=("data",))]:
+        directory.grants["staff-user"] = g
+        assert client.post("/api/edits", json={"changes": [change]}).status_code == 403
+    directory.grants["staff-user"] = grant("项目负责人")
+    assert client.post("/api/edits", json={"changes": [{**change, "rowKey": "一室|CA288"}]}).status_code == 403
+
+
+def test_fixed_baseline_cannot_be_created_replaced_deleted_or_archived(staff_api):
+    client, _, _ = staff_api
+    for ds, key in [(staff.PROJECTS, "一室|AB300"), (staff.DEPTS, "一室")]:
+        assert client.post("/api/rows", json={"dataset": ds, "payload": {}}).status_code == 422
+        assert client.put("/api/datasets/" + ds, json={"rows": []}).status_code == 422
+        assert client.delete("/api/rows/" + ds + "/" + key).status_code == 422
+        assert client.post("/api/files", json={"dataset": ds, "filename": "baseline.csv", "content": "anything"}).status_code == 422
+
+
+def test_bridge_edit_metadata_matches_capacity_role(staff_api, monkeypatch):
+    from api import routes_board
+    from auth.session import Principal
+    monkeypatch.setattr(routes_board.engine, "fetch_user_state", lambda uid: {})
+    monkeypatch.setattr(routes_board.engine, "fetch_shared_state", lambda key: None)
+    for role, editable in [("Admin", True), ("科室主任", True), ("项目负责人", False), ("PMO", False)]:
+        data, bridge = routes_board._bridge_payload(Principal("staff-user", "负责人甲"), grant(role))
+        assert bool(bridge["editableFields"][staff.DEPTS]) == editable
+        assert (staff.DEPTS in bridge["writableDatasets"]) == editable
+        assert not bridge["createFields"].get(staff.PROJECTS)

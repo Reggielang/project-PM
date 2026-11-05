@@ -40,7 +40,7 @@ from data.datasets import (
 from data import projects as project_rules
 from data import spreadsheet
 from data.payload import EDITABLE_DATASETS, build_board_payload
-from data import spend
+from data import spend, staff_efficiency
 from db import engine
 from errors import FinanceInputError
 
@@ -153,6 +153,10 @@ def _writable(principal, grant) -> dict:
         raise HTTPException(status_code=503, detail="暂时无法确认你的可见范围，请稍后重试。") from exc
     return {
         "rowKeys": {name: set(keys) for name, keys in payload["rowKeys"].items()},
+        "staffRows": {name: dict(zip(payload["rowKeys"].get(name, []), payload["data"].get(name, [])))
+                      for name in staff_efficiency.DATASETS},
+        "staffVersions": {name: dict(zip(payload["rowKeys"].get(name, []), payload.get("rowVersions", {}).get(name, [])))
+                          for name in staff_efficiency.DATASETS},
         "itRows": dict(zip(payload["rowKeys"].get("it_projects", []),
                            payload["data"].get("it_projects", []))),
         "engineeringVersions": dict(zip(payload["rowKeys"].get("engineering_worklist", []),
@@ -248,6 +252,18 @@ def save_edits(request: Request, body: RowEditBatch):
     for change in body.changes:
         _check_dataset(change.dataset, editable_only=True)
         check_dataset_write(grant, change.dataset)
+        if change.dataset in staff_efficiency.DATASETS:
+            if change.dataset == staff_efficiency.DEPTS and not staff_efficiency.can_edit_capacity(grant.role, grant.scope):
+                raise HTTPException(status_code=403, detail="承接情况仅管理员和本科室主任可修改。")
+            _check_row_visible(change.dataset, change.row_key, scope)
+            if change.version is None:
+                raise HTTPException(status_code=422, detail="人效比编辑需携带行版本，请刷新后重试。")
+            if change.version != scope["staffVersions"][change.dataset].get(change.row_key):
+                raise HTTPException(status_code=409, detail="这一行已被其他人修改，请刷新后重试。")
+            if not change.patch:
+                raise HTTPException(status_code=422, detail="人效比底稿不能清空，请提交需要修改的字段。")
+            _check_fields(change.dataset, change.patch, with_locked=grant.can_edit_priority,
+                          previous=scope["staffRows"][change.dataset][change.row_key])
         if change.dataset == "engineering_worklist":
             if change.version is None:
                 raise HTTPException(status_code=422, detail="工程部编辑需携带行版本，请刷新后重试。")
@@ -333,6 +349,8 @@ def create_row(request: Request, body: NewRow):
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _check_dataset(body.dataset, editable_only=True)
     check_dataset_write(grant, body.dataset)
+    if body.dataset in staff_efficiency.DATASETS:
+        raise HTTPException(status_code=422, detail="人效比为固定底稿，不能新增项目或科室。")
     _check_fields(body.dataset, body.payload, creating=True,
                   with_locked=grant.can_edit_priority)
     if body.dataset == "engineering_worklist":
@@ -622,6 +640,8 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
     check_dataset_page(grant, name)
     if grant.role in {"IT部", "工程部"}:
         check_dataset_write(grant, name)
+    if name in staff_efficiency.DATASETS:
+        raise HTTPException(status_code=422, detail="人效比为固定底稿，不接受整表替换。")
     if name == "engineering_worklist":
         return _import_engineering_worklist(principal, grant, body)
     if name == "it_projects" and not body.base_token:
@@ -795,6 +815,8 @@ def archive_export(request: Request, body: FileArchive):
         check_page(grant, None if body.category == "report" else "data")
     if body.dataset:
         check_dataset_page(grant, body.dataset)
+        if body.dataset in staff_efficiency.DATASETS:
+            raise HTTPException(status_code=422, detail="人效比暂不提供文件导出或留档入口。")
     try:
         file_id = _archive(
             kind="export",
@@ -835,7 +857,7 @@ def list_archived_files(request: Request, limit: int = 100):
                 "createdAt": row["created_at"].isoformat() if row["created_at"] else None,
                 "xlsxBytes": row["xlsx_bytes"],
             }
-            for row in rows
+            for row in rows if row["dataset"] not in staff_efficiency.DATASETS
         ]
     }
 
@@ -856,6 +878,8 @@ def download_archived_file(request: Request, file_id: int, fmt: str = "xlsx"):
         check_page(grant, "data")
     else:
         check_dataset_page(grant, record["dataset"])
+    if record["dataset"] in staff_efficiency.DATASETS:
+        raise HTTPException(status_code=403, detail="人效比来源文件不可通过通用留档下载。")
     name = record["filename"]
     if fmt == "xlsx" and record["content_xlsx"]:
         return Response(

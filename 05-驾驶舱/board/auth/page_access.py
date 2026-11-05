@@ -19,7 +19,7 @@ PAGE_DATASETS = {
     "overview": PROJECT_DETAIL_DATASETS | {"achieve", "depts"},
     "progress": PROJECT_DETAIL_DATASETS | {"achieve", "depts"},
     "cost": PROJECT_DETAIL_DATASETS | {"depts"},
-    "staff": PROJECT_DETAIL_DATASETS | {"people", "depts"},
+    "staff": PROJECT_DETAIL_DATASETS | {"people", "depts", "staff_efficiency_depts", "staff_efficiency_projects"},
     "issues": PROJECT_DETAIL_DATASETS | {"depts"},
     "risk": PROJECT_DETAIL_DATASETS | {"achieve", "people", "depts", "monthly"},
     "km": frozenset(("projects",)),

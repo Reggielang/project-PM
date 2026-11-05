@@ -563,7 +563,7 @@
     'fixScopeDeadEnd', 'lockMonthlyFields', 'addDeleteButton', 'addBackToProject', 'guardImport',
     'retypeMonthlyColumns', 'retireCostLedger', 'stopClientSideMonthly', 'pinLatestMonth',
     'multiSelectFilters', 'initProjectOwners', 'sortDepts', 'widenIssueDesc', 'lockRoleSelector',
-    'addLogout', 'addLogPage', 'initGrid', 'initIT', 'initEngineering'
+    'addLogout', 'addLogPage', 'initGrid', 'initIT', 'initEngineering', 'initStaffEfficiency'
   ];
 
   preload();
