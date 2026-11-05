@@ -110,7 +110,7 @@ def verify():
             expect(page.locator('#sr_error')).to_be_visible()
             expect(page.locator('#sr_remark')).to_have_value('冲突后保留填写')
             page.get_by_role('button',name='取消',exact=True).click()
-            page.locator('#nav .nv[data-k="staff"]').click()
+            page.locator('#staffNavChildren [data-staff-view="efficiency"]').click()
             expect(page.locator('#pgTitle')).to_have_text('人员效率')
             expect(page.locator('#staff-ratio')).to_have_count(0)
             print('管理员双表、科室/阶段定位、七字段编辑、稳定行键、重算、刷新、人工总人数与409输入保留通过',flush=True)

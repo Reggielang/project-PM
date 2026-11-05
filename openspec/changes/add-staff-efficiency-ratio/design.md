@@ -37,7 +37,7 @@
 | dataset | 稳定主键 | 保存内容 | 可写字段 |
 | --- | --- | --- | --- |
 | `staff_efficiency_depts` | `dept` | 4个科室的短名、编制人数、现有人数、承接说明；另以 `__all__` 行保存源表合计承接说明 | `capacityNote`，并执行角色/范围校验 |
-| `staff_efficiency_projects` | `dept + sourceCode` | 源表项目身份、科室、阶段归类、9月项目阶段、系数、人员、备注及只读权限关联 | `stageFactor`、`difficultyFactor`、`workloadFactor`、`formulationPeople`、`qualityPeople`、`projectTotal`、`remark` |
+| `staff_efficiency_projects` | `dept + sourceCode` | 源表项目身份、科室、阶段归类、项目阶段、系数、人员、备注及只读权限关联 | `stageFactor`、`difficultyFactor`、`workloadFactor`、`formulationPeople`、`qualityPeople`、`projectTotal`、`remark` |
 
 分表只读字段使用 `sourceCode`、`projectName`、`stageCategory`、`sourceStage`；不借用项目主数据的 `code`，防止通用项目同步和删除级联改变底稿。服务端登记专门的范围裁剪，不让它们作为未处理的全所级底单原样下发。
 
@@ -106,7 +106,7 @@
 
 ### 6. 通过独立桥接脚本提供双表与定位
 
-新增 `static/bridge-staff-efficiency.js`，在 `board_html.BRIDGE_SCRIPTS` 和 `bridge-core.js` 的 `INIT_ORDER` 登记，在现有人员效率入口下挂子入口。维持 `S.page='staff'`，以该页的子视图状态选择原视图或人效比，保证已有角色页授权、侧边栏高亮和返回入口兼容。
+新增 `static/bridge-staff-efficiency.js`，在 `board_html.BRIDGE_SCRIPTS` 和 `bridge-core.js` 的 `INIT_ORDER` 登记，将原人员效率侧边栏入口替换为“人员”下拉分组，包含“人员效率”和“人效比”，沿用IT项目的父菜单按钮、箭头、展开/收起与子入口高亮方式。维持 `S.page='staff'`，以该页的子视图状态选择原视图或人效比，保证已有角色页授权、侧边栏高亮和返回入口兼容。
 
 复用现有 `tbl`、`modal`、样式和 `PMB` 请求/应用payload方法：总表在上，分表在下；科室按一至四室，分表按科室、五阶段和源顺序排列。只读列正常展示；可编辑行使用现有编辑交互，表单严格限制到服务端允许的列。表格支持现有横向滚动方式，不新增图表或KPI卡片。
 
