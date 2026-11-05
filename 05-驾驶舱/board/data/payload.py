@@ -108,6 +108,10 @@ def build_board_payload(scope: str, department: str | None, person: str | None,
     if staff_efficiency.DATASETS <= allowed_datasets:
         data["staff_efficiency_summary"] = staff_efficiency.summarize(
             data[staff_efficiency.DEPTS], data[staff_efficiency.PROJECTS], scope)
+        data["staff_efficiency_owner_views"] = staff_efficiency.owner_views(
+            data[staff_efficiency.DEPTS],
+            list(zip(row_keys[staff_efficiency.PROJECTS], data[staff_efficiency.PROJECTS])),
+            [row for _key, row in visible.get("projects", [])])
     # 整表导入用的指纹，一张底单一个。行版本号管的是单行编辑，管不到整表覆盖：
     # 两个人各自开着页面，后导的那份会把先导的整张表抹掉，不报错也不提示。
     dataset_tokens = engine.dataset_tokens(

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 from data.km import SPLIT_PARENT
+from data.projects import people_of
 
 DEPTS = "staff_efficiency_depts"
 PROJECTS = "staff_efficiency_projects"
@@ -152,3 +153,22 @@ def summarize(depts: list[dict], projects: list[dict], scope: str) -> list[dict]
     total["ratio"] = (_round(Decimal(str(total["actualHeadcount"])) / Decimal(str(denominator)), ".01")
                       if denominator else None)
     return rows + [total]
+
+
+def owner_views(depts: list[dict], project_pairs: list[tuple[str, dict]], master_projects: list[dict]) -> list[dict]:
+    """只对已授权底稿与主项目生成负责人筛选投影，不扩展可见范围。"""
+    master = {p['code']: p for p in master_projects if p.get('code')}
+    grouped = {}
+    for key, row in project_pairs:
+        codes = resolve_codes(row.get('sourceCode'), set(master))
+        owners = {name for code in codes for name in people_of(master[code].get('owner'))}
+        for owner in owners:
+            grouped.setdefault(owner, []).append((key, row))
+    views = []
+    for owner in sorted(grouped):
+        pairs = grouped[owner]
+        departments = {row['dept'] for _key, row in pairs}
+        views.append({'owner': owner, 'rowKeys': [key for key, _row in pairs],
+                      'summary': summarize([d for d in depts if d['dept'] in departments],
+                                           [row for _key, row in pairs], 'own')})
+    return views

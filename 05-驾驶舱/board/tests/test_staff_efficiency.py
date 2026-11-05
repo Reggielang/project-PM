@@ -240,3 +240,46 @@ def test_bridge_edit_metadata_matches_capacity_role(staff_api, monkeypatch):
         assert bool(bridge["editableFields"][staff.DEPTS]) == editable
         assert (staff.DEPTS in bridge["writableDatasets"]) == editable
         assert not bridge["createFields"].get(staff.PROJECTS)
+
+
+def test_owner_views_match_exact_links_multiple_owners_and_recompute(source):
+    pairs = [(r['dept'] + '|' + r['sourceCode'], r) for r in source['projects']]
+    master = [{'code':'AB300','owner':'甲、乙'}, {'code':'CR287/CA288','owner':['乙','丙']},
+              {'code':'BU275','owner':'丁'}, {'code':'BU275-A','owner':'不能按前缀匹配'}]
+    views = {v['owner']:v for v in staff.owner_views(source['depts'],pairs,master)}
+    assert set(views) == {'甲','乙','丙','丁'}
+    assert views['甲']['rowKeys'] == ['一室|AB300']
+    assert views['乙']['rowKeys'] == ['一室|AB300','一室|CA288','一室|CR287']
+    assert views['乙']['summary'][0]['totalN'] == 3
+    assert views['乙']['summary'][0]['weightedProjects'] == 5
+    assert views['乙']['summary'][0]['ratio'] == 9.8
+    assert views['甲']['summary'][0]['actualHeadcount'] == 49
+    assert views['甲']['summary'][-1]['capacityNote'] == ''
+    assert views['丁']['rowKeys'] == ['二室|BU275（3.12中美欧）']
+    source['projects'][0]['workloadFactor'] = 1.2
+    updated = staff.owner_views(source['depts'],pairs,master)
+    assert next(v for v in updated if v['owner']=='甲')['summary'][0]['weightedProjects'] == 1.2
+
+
+def test_owner_views_require_complete_composite_links_and_preserve_missing_values():
+    depts = [{'dept':'一室','headcount':10,'actualHeadcount':9}]
+    pairs = [('composite',{'dept':'一室','sourceCode':'A/B','stageCategory':'在研','workloadFactor':None})]
+    assert not staff.owner_views(depts,pairs,[{'code':'A','owner':'甲'}])
+    views = staff.owner_views(depts,pairs,[{'code':'A','owner':'甲、甲'},{'code':'B','owner':'甲、乙'}])
+    assert [v['owner'] for v in views] == ['乙','甲']
+    assert all(v['rowKeys'] == ['composite'] for v in views)
+    assert all(v['summary'][0]['ratio'] is None and v['summary'][0]['missingWorkload']==1 for v in views)
+
+
+def test_owner_views_are_built_after_scope_and_page_authorization(scoped_payload):
+    from auth.page_access import datasets_for_pages
+    allowed = datasets_for_pages(('staff',))
+    own = scoped_payload('own',None,'负责人甲',allowed)['data']['staff_efficiency_owner_views']
+    assert len(own)==1 and own[0]['owner']=='负责人甲'
+    assert own[0]['rowKeys']==['一室|AB300']
+    assert own[0]['summary'][0]['totalN']==1
+    assert {v['owner'] for v in scoped_payload('dept','化学研究一室',None,allowed)['data']['staff_efficiency_owner_views']}=={'负责人甲','乙'}
+    for scope,department,person in [('dept',None,None),('own',None,None),('none',None,None)]:
+        assert scoped_payload(scope,department,person,allowed)['data']['staff_efficiency_owner_views']==[]
+    hidden = scoped_payload('all',None,None,datasets_for_pages(('data',)))
+    assert 'staff_efficiency_owner_views' not in hidden['data']

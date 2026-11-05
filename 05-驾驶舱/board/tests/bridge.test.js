@@ -2128,11 +2128,11 @@ test('项目进度的科室和年度目标都是多选，KPI 小字写明等几�
   assert.ok(html.indexOf("setF('gran'") >= 0, '月度/季度/年度是视图切换，不能跟着变多选');
 });
 
-test('人员效率的项目阶段多选：勾两个阶段，交叉表只出这两列', () => {
+test('人员效率保留阶段多选，并用人效比双表替换投入交叉表', () => {
   const colsSeen = [];
   const env = makeEnv(clone(BASE));
   withPages(env, {
-    tbl: (key, cols) => { colsSeen.push(cols.map((c) => c.t)); return ''; },
+    tbl: (key, cols) => { colsSeen.push({key, titles:Array.from(cols, c => c.t)}); return ''; },
     D: {
       people: [],
       depts: [
@@ -2149,9 +2149,43 @@ test('人员效率的项目阶段多选：勾两个阶段，交叉表只出这�
   });
   const html = env.sandbox.pgStaff();
   assert.ok(html.indexOf('筛选出 <b>2</b> 个项目') >= 0, '「待启动」不该进结果');
-  const cross = Array.from(colsSeen[0]);   /* vm 沙箱里的数组跨 realm，拷出来再比 */
-  assert.deepStrictEqual(cross, ['科室', '编制', '已获批', '发补阶段、已获批'],
-    '交叉表只出勾选的阶段列：' + JSON.stringify(cross));
+  assert.deepStrictEqual(colsSeen.map(c => c.key), ['staffRatioSummary', 'staffRatioDetail', 'dept', 'ppl']);
+  assert.ok(!html.includes('各科室 × 项目阶段 人员投入'));
+  assert.ok(html.includes('各室项目综合工作量人效比'));
+  assert.ok(html.includes('各室项目工作量明细'));
+  assert.ok(!html.includes('返回人员效率'));
+  assert.ok(colsSeen.find(c => c.key === 'dept').titles.includes('人均完成目标数'));
+  assert.ok(!colsSeen.find(c => c.key === 'dept').titles.includes('人效比'));
+});
+
+test('人员效率两图取人效比总表，定位明细且缺失值不画成零', () => {
+  const env = makeEnv(clone(BASE));
+  let bars, ratios;
+  withPages(env, {
+    sec: (title, body, note) => title + body + (note || ''),
+    chBar: rows => { bars = rows; return ''; },
+    chHBar: rows => { ratios = rows; return ''; },
+    D: {people:[], goals:[], projects:[], depts:[{dept:'化学研究一室',n:99,inEff:true}],
+      staff_efficiency_summary:[
+        {dept:'一室',headcount:51,actualHeadcount:49,researchN:13,ratio:2.15},
+        {dept:'二室',headcount:36,actualHeadcount:33,researchN:9,ratio:1.93},
+        {dept:'三室',actualHeadcount:28,researchN:4,ratio:null},
+        {dept:'__all__',actualHeadcount:110,researchN:26,ratio:null}]},
+    S:{f:{},page:'staff',role:'Admin',asOf:'2026-09'}
+  });
+  const html = env.sandbox.pgStaff();
+  assert.deepStrictEqual(Array.from(bars, r => [r.label, r.value]), [['一室\n49人',13],['二室\n33人',9],['三室\n28人',4]]);
+  assert.deepStrictEqual(Array.from(ratios, r => [r.label, r.value]), [['一室',2.15],['二室',1.93]]);
+  assert.strictEqual(ratios[0].color, ratios[1].color, '不套用原年度目标的高低好坏着色');
+  assert.ok(html.includes('三室：—'));
+  const ratio = env.sandbox.__PMB__.staffEfficiency;
+  bars[0].onClick();
+  assert.strictEqual(ratio.filter.dept,'一室');
+  assert.strictEqual(ratio.filter.stage,'在研');
+  ratios[1].onClick();
+  assert.strictEqual(ratio.filter.dept,'二室');
+  assert.strictEqual(ratio.filter.stage,'');
+  assert.ok(html.includes('人均完成目标数 = 已完成年度目标数'));
 });
 
 test('勾选项写进 S.f 并重画；面板在重画后还开着，点外面收起', () => {
@@ -6996,7 +7030,7 @@ test('人效比筛选后的明细保留原行键与读取版本', () => {
   const w = env.sandbox;
   w.D = {staff_efficiency_projects:[{dept:'一室',stageCategory:'发补',sourceCode:'B'},
     {dept:'二室',stageCategory:'在研',sourceCode:'A'}]};
-  w.S = {page:'staff',f:{staffView:'ratio'}};
+  w.S = {page:'staff',f:{}};
   const ratio = w.__PMB__.staffEfficiency;
   ratio.filter.dept = '二室';
   const rows = ratio.rows();
@@ -7010,7 +7044,7 @@ test('人效比科室阶段定位不改变总表口径并支持清除', () => {
   const env = makeEnv({bootstrap:{scope:'dept',flags:{}}});
   const w = env.sandbox;
   w.D = {staff_efficiency_summary:[{dept:'一室',totalN:25}],staff_efficiency_projects:[]};
-  w.S = {page:'staff',f:{staffView:'ratio'}};
+  w.S = {page:'staff',f:{}};
   let renders=0; w.render=()=>{renders++;};
   const ratio = w.__PMB__.staffEfficiency;
   ratio.locate('一室','发补');
@@ -7019,4 +7053,38 @@ test('人效比科室阶段定位不改变总表口径并支持清除', () => {
   ratio.locate('','');
   assert.strictEqual(ratio.filter.dept,'');
   assert.strictEqual(renders,2);
+});
+
+
+test('人效比负责人筛选共用服务端汇总，保留原始行键版本并与定位叠加', () => {
+  const env = makeEnv({bootstrap:{scope:'all',flags:{}},
+    rowKeys:{staff_efficiency_projects:['一室|A','二室|B','一室|C']},
+    rowVersions:{staff_efficiency_projects:[8,3,6]}});
+  const w=env.sandbox, ratio=w.__PMB__.staffEfficiency;
+  w.D={staff_efficiency_projects:[{dept:'一室',sourceCode:'A',stageCategory:'在研'},
+    {dept:'二室',sourceCode:'B',stageCategory:'在研'},{dept:'一室',sourceCode:'C',stageCategory:'发补'}],
+    staff_efficiency_summary:[{dept:'一室',totalN:2}],staff_efficiency_owner_views:[
+      {owner:'甲',rowKeys:['一室|A','一室|C'],summary:[{dept:'一室',totalN:2,ratio:9.8}]},
+      {owner:'乙',rowKeys:['二室|B'],summary:[{dept:'二室',totalN:1,ratio:3.2}]}]};
+  let renders=0;w.render=()=>renders++;
+  ratio.selectOwner('甲');
+  assert.strictEqual(ratio.rows().length,2);
+  assert.strictEqual(ratio.rows()[1]._staffKey,'一室|C');
+  assert.strictEqual(ratio.rows()[1]._staffVersion,6);
+  assert.strictEqual(ratio.summary()[0].ratio,9.8);
+  ratio.locate('一室','发补');
+  assert.strictEqual(ratio.rows().length,1);
+  assert.strictEqual(ratio.summary()[0].totalN,2,'定位不能缩小负责人总表');
+  ratio.selectOwner('乙');
+  assert.strictEqual(ratio.filter.dept,'');
+  assert.strictEqual(ratio.filter.stage,'');
+  assert.strictEqual(ratio.rows()[0]._staffKey,'二室|B');
+  assert.strictEqual(ratio.summary()[0].ratio,3.2);
+  ratio.selectOwner('无权姓名');
+  assert.strictEqual(ratio.rows().length,0);
+  assert.strictEqual(ratio.summary().length,0);
+  ratio.selectOwner('');
+  assert.strictEqual(ratio.rows().length,3);
+  assert.strictEqual(ratio.summary()[0].totalN,2);
+  assert.strictEqual(renders,5);
 });
