@@ -57,8 +57,10 @@
     if (row.dept === '__all__') return '<span class="staff-ratio-total">' + value + '</span>';
     return button(value, function () { ratio.locate(row.dept, stage); }, 'gh staff-ratio-link');
   }
+  function capacityText(row) { return row.capacityAuto ? row.capacityPrediction : row.capacityNote; }
   ratio.edit = function (dataset, row) {
     if (!canWrite(dataset) || !row._staffKey || !row._staffVersion) return;
+    if (dataset === DEPTS) row = Object.assign({}, row, {capacityNote:capacityText(row)});
     var definitions = dataset === DEPTS ? [['capacityNote', '目前可承接新项目情况']] : fields;
     definitions = definitions.filter(function (field) { return writableFields(dataset).indexOf(field[0]) >= 0; });
     if (!definitions.length) return;
@@ -70,6 +72,7 @@
           '<input id="sr_' + key + '" type="number" min="0" step="any"' + (key === 'stageFactor' ? ' max="1"' : '') + ' value="' + esc(row[key]) + '">') + '</label>';
     });
     if (dataset === PROJECTS) html += '<div class="f full muted sm">项目阶段是文字说明，统计仍按阶段归类。项目总人数独立维护，修改两个人员分列不会自动覆盖；阶段系数和难度系数仅作参考。</div>';
+    if (dataset === DEPTS) html += '<div class="f full muted sm">默认承接提示按当年年度目标计算；人工填写后优先显示人工内容，留空恢复AI预测。</div>';
     html += '</div><div id="sr_error" role="alert" class="hint" hidden></div><div class="acts"><button type="button" class="btn gh" onclick="closeModal()">取消</button><button type="button" class="btn" id="sr_save">保存</button></div>';
     window.modal('编辑人效比 · ' + (row.sourceCode || label(row)), html, true);
     var save = document.getElementById('sr_save');
@@ -117,7 +120,7 @@
       }},
       {k:'weightedProjects',t:'综合项目数（各室项目工作量系数之和）',cls:'num',r:function(r){return display(r.weightedProjects,1);}},
       {k:'ratio',t:'人效比（人数/综合项目数）',cls:'num',r:function(r){return drillCell(r,display(r.ratio,2));}},
-      {k:'capacityNote',t:'目前可承接新项目情况',r:function(r){return '<span class="staff-ratio-note">' + display(r.capacityNote) + '</span>';}});
+      {k:'capacityNote',t:'目前可承接新项目情况',r:function(r){return '<span class="staff-ratio-note">' + display(capacityText(r)) + (r.capacityAuto ? '<span class="muted sm">（AI预测）</span>' : '') + '</span>';}});
     if (canWrite(DEPTS)) cols.push({k:'_edit',t:'操作',r:function(r){return r._staffKey ? button('编辑承接情况',function(){ratio.edit(DEPTS,r);}) : '—';}});
     var detailCols = [{k:'dept',t:'科室'},{k:'stageCategory',t:'阶段归类'},{k:'sourceCode',t:'项目代码'},
       {k:'projectName',t:'项目名称'}];
@@ -137,7 +140,8 @@
     if (ratio.filter.owner) scope += ' 当前按负责人筛选：科室人数仍取底稿，项目数与工作量仅统计所选负责人的可见项目，计算值不代表完整科室人效比。';
     var html = '<div id="staff-ratio">' + filterHtml + '<div class="staff-ratio-toolbar"><span class="muted">' + esc(scope) + ' 双表及下方两幅图使用此负责人筛选，不受上方主项目筛选影响。</span></div>' +
       '<div id="staff-ratio-summary">' + window.sec('各室项目综合工作量人效比', window.tbl('staffRatioSummary',cols,summary,{}),
-        '人效比＝现有总人数÷综合项目数；综合项目数仅累加工作量系数。') + '</div>';
+        '人效比＝现有总人数÷综合项目数；承接提示按当前可见主项目和当年年度目标测算，未完成项目≤2可承接。') + '</div>';
+    html += '<div class="muted sm">承接预测：当年年度目标全部完成的项目不计入未完成项目数；无当年目标的项目计未完成。目标年度按首次计划完成日归属，缺少时取最新计划完成日。</div>';
     if (missing.length) html += '<div class="hint" role="status">' + esc(missing.map(function(r){return r.dept + '有' + r.missingWorkload + '条工作量缺失';}).join('，')) + '，对应综合项目数和人效比暂不可计算。</div>';
     var location = ratio.filter.dept ? '当前定位：' + ratio.filter.dept + (ratio.filter.stage ? ' · ' + ratio.filter.stage : '') : '全部可见项目';
     html += '<div id="staff-ratio-detail"><div class="staff-ratio-toolbar"><b>' + esc(location) + '</b>' +

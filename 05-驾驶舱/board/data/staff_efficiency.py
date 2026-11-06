@@ -172,3 +172,41 @@ def owner_views(depts: list[dict], project_pairs: list[tuple[str, dict]], master
                       'summary': summarize([d for d in depts if d['dept'] in departments],
                                            [row for _key, row in pairs], 'own')})
     return views
+
+
+def capacity_predictions(summary: list[dict], master_projects: list[dict], goals: list[dict],
+                         year: int, owner: str | None = None) -> list[dict]:
+    """按已授权主项目及当年年度目标预测，不写回或覆盖人工承接说明。"""
+    master = {p["code"]: p for p in master_projects if p.get("code")}
+    annual_goals = {}
+    for goal in goals:
+        plan = str(goal.get("planFirst") or goal.get("planLast") or "")
+        if plan[:4] != str(year):
+            continue
+        for code in resolve_codes(goal.get("code"), set(master)):
+            annual_goals.setdefault(code, []).append(goal)
+    owners = {}
+    for code, project in master.items():
+        targets = annual_goals.get(code, [])
+        complete = bool(targets) and all(g.get("fin") for g in targets)
+        departments = {DEPARTMENT_NAMES[part.strip()] for part in
+                       re.split(r"[、,，;/；\n]+", str(project.get("dept") or ""))
+                       if part.strip() in DEPARTMENT_NAMES}
+        for name in people_of(project.get("owner")):
+            record = owners.setdefault(name, {"depts": set(), "unfinished": set()})
+            record["depts"].update(departments)
+            if not complete:
+                record["unfinished"].add(code)
+    visible_depts = {row["dept"] for row in summary if row["dept"] != "__all__"}
+    placeholders = {"某项目组，几个什么类型的项目，每月更新，手动补充", "累计可承接新项目几个"}
+    result = []
+    for row in summary:
+        departments = visible_depts if row["dept"] == "__all__" else {row["dept"]}
+        eligible = [name for name in sorted(owners) if (not owner or name == owner)
+                    and owners[name]["depts"] & departments and len(owners[name]["unfinished"]) <= 2]
+        prediction = ("可承接新项目的负责人：\n" + "\n".join(
+            f"{name}（未完成{len(owners[name]['unfinished'])}个项目）" for name in eligible)
+            if eligible else "当前可见范围暂无未完成项目数≤2的负责人")
+        note = str(row.get("capacityNote") or "").strip()
+        result.append(dict(row, capacityPrediction=prediction, capacityAuto=not note or note in placeholders))
+    return result
