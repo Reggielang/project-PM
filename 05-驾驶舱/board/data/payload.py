@@ -2,6 +2,7 @@
 """组装看板数据：MySQL → 按可见范围过滤 → V6 的 window.__DATA__ 形状。"""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from data.datasets import DATASET_NAMES, META_DATASET
@@ -112,6 +113,13 @@ def build_board_payload(scope: str, department: str | None, person: str | None,
             data[staff_efficiency.DEPTS],
             list(zip(row_keys[staff_efficiency.PROJECTS], data[staff_efficiency.PROJECTS])),
             [row for _key, row in visible.get("projects", [])])
+        year = datetime.now(timezone(timedelta(hours=8))).year
+        master_projects = [row for _key, row in visible.get("projects", [])]
+        data["staff_efficiency_summary"] = staff_efficiency.capacity_predictions(
+            data["staff_efficiency_summary"], master_projects, data["goals"], year)
+        for view in data["staff_efficiency_owner_views"]:
+            view["summary"] = staff_efficiency.capacity_predictions(
+                view["summary"], master_projects, data["goals"], year, owner=view["owner"])
     # 整表导入用的指纹，一张底单一个。行版本号管的是单行编辑，管不到整表覆盖：
     # 两个人各自开着页面，后导的那份会把先导的整张表抹掉，不报错也不提示。
     dataset_tokens = engine.dataset_tokens(
