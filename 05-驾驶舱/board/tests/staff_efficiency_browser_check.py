@@ -6,7 +6,6 @@ import socket
 import subprocess
 import sys
 import time
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -66,24 +65,8 @@ def verify():
         try:
             admin,page=account('Admin')
             expect(details(page)).to_have_count(66);expect(summary(page)).to_have_count(5)
-            capacity=summary(page).first.locator('td').nth(11)
-            expect(page.locator('[data-tbl="staffRatioSummary"] th').nth(11)).to_contain_text('目前可承接新项目情况')
-            expect(page.locator('[data-tbl="staffRatioSummary"] th').nth(11)).not_to_contain_text('AI预测')
-            expect(capacity).to_contain_text('（AI预测）')
-            expect(capacity).not_to_contain_text('负责人甲（')
-            year=datetime.now(timezone(timedelta(hours=8))).year
-            completed=admin.request.post(BASE+'/api/edits',data={"changes":[{
-                "dataset":"goals","rowKey":"CAP-TEST1|年度承接预测测试","version":1,
-                "patch":{"fin":f"{year}-01-02"}}],"withPayload":True})
-            assert completed.status==200,completed.text()
-            assert '负责人甲（未完成2个项目）' in completed.json()['payload']['data']['staff_efficiency_summary'][0]['capacityPrediction']
-            page.reload(wait_until='networkidle')
-            expect(capacity).to_contain_text('负责人甲（未完成2个项目）')
-            summary(page).first.get_by_role('button',name='编辑承接情况',exact=True).click()
-            expect(page.locator('#sr_capacityNote')).to_have_value(page.evaluate('window.__DATA__.staff_efficiency_summary[0].capacityPrediction'))
-            page.get_by_role('button',name='取消',exact=True).click()
-            assert page.evaluate('window.__DATA__.staff_efficiency_depts[0].capacityNote')=='某项目组，几个什么类型的项目，每月更新，手动补充'
-
+            expect(summary(page).first.locator('td').nth(11)).to_have_text('某项目组，几个什么类型的项目，每月更新，手动补充')
+            expect(page.locator('#staff-ratio-summary')).not_to_contain_text('AI预测')
             expect(page.locator('[data-tbl="cross"]')).to_have_count(0)
             expect(page.locator('[data-tbl="dept"] th').filter(has_text='人均完成目标数')).to_have_count(1)
             charts=page.locator('#staff-ratio-charts')
@@ -115,8 +98,6 @@ def verify():
             page.set_viewport_size({"width":1440,"height":960})
             owner_filter.select_option(label='负责人甲')
             expect(details(page)).to_have_count(1);expect(summary(page)).to_have_count(2)
-            expect(summary(page).first.locator('td').nth(11)).to_contain_text('负责人甲（未完成2个项目）')
-            expect(summary(page).first.locator('td').nth(11)).not_to_contain_text('其他负责人（')
             expect(summary(page).first.locator('td').nth(10)).to_have_text('49.00')
             expect(charts.locator('svg').nth(1)).to_contain_text('49.00')
             page.screenshot(path=str(OUT/'staff-ratio-owner-filter.png'))
@@ -200,7 +181,6 @@ def verify():
             with dpage.expect_response(lambda r:r.url.endswith('/api/edits')) as response:dpage.locator('#sr_save').click()
             assert response.value.status==200,response.value.text()
             expect(summary(dpage).first).to_contain_text('本室可承接1个改良项目')
-            expect(summary(dpage).first.locator('td').nth(11)).not_to_contain_text('（AI预测）')
             dpage.reload(wait_until='networkidle')
             expect(summary(dpage).first.locator('td').nth(11)).to_have_text('本室可承接1个改良项目')
             assert director.request.post(BASE+'/api/edits',data={"changes":[{"dataset":staff.DEPTS,"rowKey":"二室","version":1,"patch":{"capacityNote":"越权"}}]}).status==403
@@ -230,7 +210,7 @@ def verify():
             print('科室主任范围与承接说明、负责人项目范围与总表只读、编辑撤权及旧会话页面撤权通过',flush=True)
             assert not errors,errors
             result={"state":"PASS","sourceRows":66,"departmentRows":4,"pageErrors":len(errors),
-                    "roles":["Admin","科室主任","项目负责人"],"expectedConflict":409,"screenshots":8,"sourceStageEditable":True,"capacityPrediction":True,"ownerFilter":True,"tablesMatchExistingStyle":True,"singleStaffPage":True,"chartsUseRatioSummary":True}
+                    "roles":["Admin","科室主任","项目负责人"],"expectedConflict":409,"screenshots":8,"sourceStageEditable":True,"manualCapacityOnly":True,"ownerFilter":True,"tablesMatchExistingStyle":True,"singleStaffPage":True,"chartsUseRatioSummary":True}
             (OUT/'browser-result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
             print(json.dumps(result,ensure_ascii=False),flush=True)
         finally:
@@ -244,14 +224,6 @@ def main():
     with connect() as conn,conn.cursor() as cur:
         cur.execute("INSERT INTO board_dataset_rows (dataset,row_key,row_index,payload) VALUES ('depts',%s,0,%s)",
                     ('化学研究一室',json.dumps({'dept':'化学研究一室','director':'一室主任','n':99,'inEff':True})))
-        year=datetime.now(timezone(timedelta(hours=8))).year
-        for index in [1,2]:
-            code=f"CAP-TEST{index}"
-            cur.execute("INSERT INTO board_dataset_rows (dataset,row_key,row_index,payload) VALUES ('projects',%s,%s,%s)",
-                        (code,index,json.dumps({'code':code,'name':code,'owner':'负责人甲','dept':'化学研究一室','team':[]})))
-        cur.execute("INSERT INTO board_dataset_rows (dataset,row_key,row_index,payload) VALUES ('goals',%s,0,%s)",
-                    ('CAP-TEST1|年度承接预测测试',json.dumps({'code':'CAP-TEST1','goal':'年度承接预测测试',
-                    'owner':'负责人甲','dept':'化学研究一室','planFirst':f'{year}-01-01','planLast':f'{year}-12-31','fin':''})))
         conn.commit()
     OUT.mkdir(parents=True,exist_ok=True)
     with (OUT/'server.log').open('w',encoding='utf-8') as log:
