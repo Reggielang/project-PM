@@ -100,7 +100,7 @@ def test_roundtrip_summary_manual_total_versions_and_history(staff_db):
     engine.initialize_staff_efficiency(staff_db)
     c=client()
     change={"dataset":staff.PROJECTS,"rowKey":"一室|AB300","version":1,
-            "patch":{"workloadFactor":1.2,"projectTotal":4}}
+            "patch":{"workloadFactor":1.2,"projectTotal":4,"sourceStage":"在研（临床阶段）\n待补充资料"}}
     response=c.post("/api/edits",json={"changes":[change],"withPayload":True})
     assert response.status_code==200,response.text
     result=response.json()["payload"]
@@ -112,11 +112,14 @@ def test_roundtrip_summary_manual_total_versions_and_history(staff_db):
     reloaded=c.get("/api/datasets").json()
     assert reloaded["staff_efficiency_summary"][0]["ratio"]==2.13
     assert reloaded[staff.PROJECTS][0]["formulationPeople"]==8
+    assert reloaded[staff.PROJECTS][0]["sourceStage"]=="在研（临床阶段）\n待补充资料"
+    assert reloaded[staff.PROJECTS][0]["stageCategory"]=="在研"
     with connect() as conn,conn.cursor() as cur:
         cur.execute("SELECT patch_before,patch_after,actor,actor_name FROM board_row_history WHERE dataset=%s AND row_key=%s ORDER BY id DESC LIMIT 1",(staff.PROJECTS,"一室|AB300"))
         history=cur.fetchone()
         assert json.loads(history["patch_after"])["projectTotal"]==4
         assert history["actor"]=="Admin" and history["actor_name"]=="管理员"
+        assert json.loads(history["patch_after"])["sourceStage"]=="在研（临床阶段）\n待补充资料"
 
 
 def test_bulk_failure_rolls_back_successful_first_row(staff_db):

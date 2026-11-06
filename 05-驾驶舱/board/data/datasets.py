@@ -28,7 +28,7 @@ META_ROW_KEY = "meta"
 # 表单里本来就能改，所以允许——但要另外校验改成的项目在不在可写范围内。
 EDITABLE_FIELDS: dict[str, frozenset[str]] = {
     "staff_efficiency_depts": frozenset({"capacityNote"}),
-    "staff_efficiency_projects": frozenset({"stageFactor", "difficultyFactor", "workloadFactor",
+    "staff_efficiency_projects": frozenset({"sourceStage", "stageFactor", "difficultyFactor", "workloadFactor",
         "formulationPeople", "qualityPeople", "projectTotal", "remark"}),
     "engineering_worklist": frozenset({
         "sourceNo", "importance", "workItem",
@@ -336,6 +336,7 @@ FIELD_RULES: dict[str, dict] = {
 for _field in ("stageFactor", "difficultyFactor", "workloadFactor", "formulationPeople", "qualityPeople", "projectTotal"):
     FIELD_RULES["staff_efficiency_projects." + _field] = {"kind": "num", "min": 0}
 FIELD_RULES["staff_efficiency_projects.stageFactor"]["max"] = 1
+FIELD_RULES["staff_efficiency_projects.sourceStage"] = {"kind": "text", "max": _TEXT_LONG}
 FIELD_RULES["staff_efficiency_projects.remark"] = {"kind": "text", "max": _TEXT_LONG}
 FIELD_RULES["staff_efficiency_depts.capacityNote"] = {"kind": "text", "max": _TEXT_LONG}
 

@@ -5,6 +5,7 @@
   var stages = ['在研', '申报', '发补', '变更/工艺优化/协助调查', '评估调研'];
   var counts = ['researchN', 'declarationN', 'supplementN', 'changeN', 'evaluationN'];
   var fields = [
+    ['sourceStage', '项目阶段'],
     ['stageFactor', '阶段系数'], ['difficultyFactor', '项目难度系数'], ['workloadFactor', '项目工作量系数'],
     ['formulationPeople', '项目人员（制剂/合成/纯化）'], ['qualityPeople', '项目人员（质量）'],
     ['projectTotal', '项目总人数'], ['remark', '备注']
@@ -63,12 +64,12 @@
     if (!definitions.length) return;
     var html = '<div class="hint">' + esc(label(row)) + (row.sourceCode ? ' · ' + esc(row.sourceCode) + ' · ' + esc(row.projectName) : '') + '</div><div class="form">';
     definitions.forEach(function (field) {
-      var key = field[0], text = key === 'remark' || key === 'capacityNote';
+      var key = field[0], text = key === 'sourceStage' || key === 'remark' || key === 'capacityNote';
       html += '<label class="f' + (text ? ' full' : '') + '">' + esc(field[1]) +
         (text ? '<textarea maxlength="2000" id="sr_' + key + '">' + esc(row[key]) + '</textarea>' :
           '<input id="sr_' + key + '" type="number" min="0" step="any"' + (key === 'stageFactor' ? ' max="1"' : '') + ' value="' + esc(row[key]) + '">') + '</label>';
     });
-    if (dataset === PROJECTS) html += '<div class="f full muted sm">项目总人数独立维护，修改两个人员分列不会自动覆盖；阶段系数和难度系数仅作参考。</div>';
+    if (dataset === PROJECTS) html += '<div class="f full muted sm">项目阶段是文字说明，统计仍按阶段归类。项目总人数独立维护，修改两个人员分列不会自动覆盖；阶段系数和难度系数仅作参考。</div>';
     html += '</div><div id="sr_error" role="alert" class="hint" hidden></div><div class="acts"><button type="button" class="btn gh" onclick="closeModal()">取消</button><button type="button" class="btn" id="sr_save">保存</button></div>';
     window.modal('编辑人效比 · ' + (row.sourceCode || label(row)), html, true);
     var save = document.getElementById('sr_save');
@@ -76,7 +77,7 @@
       var patch = {}, valid = true;
       definitions.forEach(function (field) {
         var key = field[0], input = document.getElementById('sr_' + key), value = input.value;
-        var numeric = key !== 'remark' && key !== 'capacityNote';
+        var numeric = key !== 'sourceStage' && key !== 'remark' && key !== 'capacityNote';
         if (numeric) {
           if (!input.reportValidity()) { valid = false; return; }
           value = value === '' ? null : Number(value);
@@ -119,8 +120,8 @@
       {k:'capacityNote',t:'目前可承接新项目情况',r:function(r){return '<span class="staff-ratio-note">' + display(r.capacityNote) + '</span>';}});
     if (canWrite(DEPTS)) cols.push({k:'_edit',t:'操作',r:function(r){return r._staffKey ? button('编辑承接情况',function(){ratio.edit(DEPTS,r);}) : '—';}});
     var detailCols = [{k:'dept',t:'科室'},{k:'stageCategory',t:'阶段归类'},{k:'sourceCode',t:'项目代码'},
-      {k:'projectName',t:'项目名称'},{k:'sourceStage',t:'项目阶段'}];
-    fields.forEach(function(field){detailCols.push({k:field[0],t:field[1],cls:field[0]==='remark'?'':'num'});});
+      {k:'projectName',t:'项目名称'}];
+    fields.forEach(function(field){detailCols.push({k:field[0],t:field[1],cls:field[0]==='remark'||field[0]==='sourceStage'?'':'num'});});
     if (canWrite(PROJECTS)) detailCols.push({k:'_edit',t:'操作',r:function(r){return button('编辑',function(){ratio.edit(PROJECTS,r);});}});
     var scope = PMB.BOOT.scope === 'own' ? '本人项目范围：科室人数取自9月底稿，分母只含本人可见项目，计算值不代表完整科室人效比。' :
       PMB.BOOT.scope === 'dept' ? '本科室范围，按9月底稿统计。' : '全部科室，按9月底稿统计。';
