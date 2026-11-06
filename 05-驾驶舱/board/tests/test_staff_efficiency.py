@@ -20,8 +20,8 @@ def test_real_source_has_only_four_departments_and_66_projects(source):
     assert len(source["source"]["sha256"]) == 64
 
 
-def test_identity_and_exact_seven_fields(source):
-    assert EDITABLE_FIELDS[staff.PROJECTS] == frozenset({"stageFactor", "difficultyFactor", "workloadFactor",
+def test_identity_and_exact_eight_fields(source):
+    assert EDITABLE_FIELDS[staff.PROJECTS] == frozenset({"sourceStage", "stageFactor", "difficultyFactor", "workloadFactor",
         "formulationPeople", "qualityPeople", "projectTotal", "remark"})
     assert EDITABLE_FIELDS[staff.DEPTS] == frozenset({"capacityNote"})
     ds = DATASETS_BY_NAME[staff.PROJECTS]
@@ -70,7 +70,7 @@ def test_source_summary_matches_excel(source):
 def test_saved_workload_changes_summary_but_reference_factors_do_not(source):
     original = staff.summarize(source["depts"], source["projects"], "all")
     row = source["projects"][0]
-    row.update(stageFactor=0.5, difficultyFactor=99, formulationPeople=8, projectTotal=4)
+    row.update(sourceStage="在研（临床阶段，待补充资料）", stageFactor=0.5, difficultyFactor=99, formulationPeople=8, projectTotal=4)
     assert staff.summarize(source["depts"], source["projects"], "all") == original
     row["workloadFactor"] = 1.2
     changed = staff.summarize(source["depts"], source["projects"], "all")
@@ -283,3 +283,27 @@ def test_owner_views_are_built_after_scope_and_page_authorization(scoped_payload
         assert scoped_payload(scope,department,person,allowed)['data']['staff_efficiency_owner_views']==[]
     hidden = scoped_payload('all',None,None,datasets_for_pages(('data',)))
     assert 'staff_efficiency_owner_views' not in hidden['data']
+
+
+def test_source_stage_text_validation():
+    from data.datasets import FIELD_RULES
+    limit = FIELD_RULES["staff_efficiency_projects.sourceStage"]["max"]
+    for value in ["在研（临床阶段）\n补充说明", "", None, "阶" * limit]:
+        assert not patch_errors(staff.PROJECTS, {"sourceStage": value})
+    for value in [12, True, ["在研"], "阶" * (limit + 1)]:
+        assert "sourceStage" in patch_errors(staff.PROJECTS, {"sourceStage": value})
+
+
+def test_source_stage_edit_uses_existing_scope_and_versions(staff_api):
+    client, _, directory = staff_api
+    change = {"dataset": staff.PROJECTS, "rowKey": "一室|AB300", "version": 2,
+              "patch": {"sourceStage": "在研（临床阶段）\n待补充资料"}}
+    for role in ["Admin", "科室主任", "项目负责人"]:
+        directory.grants["staff-user"] = grant(role)
+        assert client.post("/api/edits", json={"changes": [change]}).status_code == 200
+    assert client.post("/api/edits", json={"changes": [{**change,"version":1}]}).status_code == 409
+    assert client.post("/api/edits", json={"changes": [{**change,"version":None}]}).status_code == 422
+    assert client.post("/api/edits", json={"changes": [{**change,"rowKey":"一室|CA288"}]}).status_code == 403
+    for denied in [grant(edit=False), grant(pages=("data",))]:
+        directory.grants["staff-user"] = denied
+        assert client.post("/api/edits", json={"changes": [change]}).status_code == 403

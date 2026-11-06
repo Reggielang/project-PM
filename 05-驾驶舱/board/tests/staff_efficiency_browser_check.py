@@ -121,7 +121,10 @@ def verify():
             page.locator('[data-tbl="staffRatioDetail"] th').filter(has_text='项目代码').click()
             owner_filter.select_option(label='负责人甲')
             project_row(page,'AB300').get_by_role('button',name='编辑',exact=True).click()
-            expect(page.locator('#modal input,#modal textarea')).to_have_count(7)
+            expect(page.locator('#modal input,#modal textarea')).to_have_count(8)
+            stage_text='在研（临床阶段）\n<script>window.STAFF_STAGE_XSS=1</script>'
+            page.locator('#sr_sourceStage').fill(stage_text)
+            page.screenshot(path=str(OUT/'staff-ratio-stage-edit.png'))
             page.locator('#sr_workloadFactor').fill('1.2')
             page.locator('#sr_projectTotal').fill('4')
             page.locator('#sr_remark').fill('浏览器验收 <script>window.STAFF_XSS=1</script>')
@@ -136,10 +139,14 @@ def verify():
             expect(summary(page).first.locator('td').nth(9)).to_have_text('23.0')
             expect(summary(page).first.locator('td').nth(10)).to_have_text('2.13')
             expect(charts.locator('svg').nth(1)).to_contain_text('2.13')
+            expect(project_row(page,'AB300').locator('td').nth(4)).to_have_text(stage_text)
+            assert page.evaluate('window.STAFF_STAGE_XSS') is None
             assert page.evaluate('window.STAFF_XSS') is None
             page.reload(wait_until='networkidle')
             expect(page.locator('#pgTitle')).to_have_text('人员效率')
             expect(project_row(page,'AB300')).to_contain_text('浏览器验收')
+            expect(project_row(page,'AB300').locator('td').nth(4)).to_have_text(stage_text)
+            assert page.evaluate('window.STAFF_STAGE_XSS') is None
             project_row(page,'AB300').get_by_role('button',name='编辑',exact=True).click()
             page.locator('#sr_formulationPeople').fill('8')
             with page.expect_response(lambda r:r.url.endswith('/api/edits')) as response:page.locator('#sr_save').click()
@@ -148,6 +155,7 @@ def verify():
             ab=next(r for r in data[staff.PROJECTS] if r['sourceCode']=='AB300')
             assert ab['projectTotal']==4 and ab['formulationPeople']==8
             project_row(page,'AB300').get_by_role('button',name='编辑',exact=True).click()
+            page.locator('#sr_sourceStage').fill('阶段冲突后保留填写')
             page.locator('#sr_remark').fill('冲突后保留填写')
             updated=admin.request.post(BASE+'/api/edits',data={"changes":[{"dataset":staff.PROJECTS,
                 "rowKey":"一室|AB300","version":3,"patch":{"remark":"其他人先改"}}]})
@@ -156,10 +164,11 @@ def verify():
             assert response.value.status==409
             expect(page.locator('#sr_error')).to_be_visible()
             expect(page.locator('#sr_remark')).to_have_value('冲突后保留填写')
+            expect(page.locator('#sr_sourceStage')).to_have_value('阶段冲突后保留填写')
             page.get_by_role('button',name='取消',exact=True).click()
             expect(page.locator('#pgTitle')).to_have_text('人员效率')
             expect(page.locator('#staff-ratio')).to_have_count(1)
-            print('管理员双表、科室/阶段定位、七字段编辑、稳定行键、重算、刷新、人工总人数与409输入保留通过',flush=True)
+            print('管理员双表、科室/阶段定位、八字段编辑（含项目阶段）、稳定行键、重算、刷新、人工总人数与409输入保留通过',flush=True)
 
             director,dpage=account('科室主任')
             expect(details(dpage)).to_have_count(25);expect(summary(dpage)).to_have_count(2)
@@ -187,7 +196,7 @@ def verify():
             policy('项目负责人',['查看本人项目'],['staff','data'])
             opage.reload(wait_until='networkidle')
             expect(opage.get_by_role('button',name='编辑',exact=True)).to_have_count(0)
-            assert owner.request.post(BASE+'/api/edits',data={"changes":[{"dataset":staff.PROJECTS,"rowKey":"一室|AB300","version":4,"patch":{"remark":"越权"}}]}).status==403
+            assert owner.request.post(BASE+'/api/edits',data={"changes":[{"dataset":staff.PROJECTS,"rowKey":"一室|AB300","version":4,"patch":{"sourceStage":"越权阶段"}}]}).status==403
             policy('项目负责人',['查看本人项目','编辑/导出'],['data'])
             opage.reload(wait_until='networkidle')
             expect(opage.locator('#nav > .nv[data-k="staff"]')).to_have_count(0)
@@ -197,7 +206,7 @@ def verify():
             print('科室主任范围与承接说明、负责人项目范围与总表只读、编辑撤权及旧会话页面撤权通过',flush=True)
             assert not errors,errors
             result={"state":"PASS","sourceRows":66,"departmentRows":4,"pageErrors":len(errors),
-                    "roles":["Admin","科室主任","项目负责人"],"expectedConflict":409,"screenshots":7,"ownerFilter":True,"tablesMatchExistingStyle":True,"singleStaffPage":True,"chartsUseRatioSummary":True}
+                    "roles":["Admin","科室主任","项目负责人"],"expectedConflict":409,"screenshots":8,"sourceStageEditable":True,"ownerFilter":True,"tablesMatchExistingStyle":True,"singleStaffPage":True,"chartsUseRatioSummary":True}
             (OUT/'browser-result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
             print(json.dumps(result,ensure_ascii=False),flush=True)
         finally:
