@@ -20,7 +20,7 @@ from api.deps import (
     principal_from_request,
     require_grant,
 )
-from api.pages import render_auth_page, render_denied_page, render_whoami_page
+from api.pages import render_app_page, render_auth_page, render_denied_page, render_whoami_page
 from auth.permissions import (
     ALL_PERMISSIONS,
     PERM_EXPORT_MONTHLY,
@@ -32,8 +32,9 @@ from auth.permissions import (
 from auth.page_access import DIRECTIVE_PAGES, PAGE_ORDER, meta_for_pages
 from auth.session import Principal, auth_enabled
 from api.routes_state import DELETABLE_DATASETS, SHARED_DIRECTIVES
-from data.board_html import read_static, render_board
+from data.ui_assets import read_ui_asset
 from data.datasets import (
+    DATASETS_BY_NAME,
     DATASET_NAMES,
     EDITABLE_FIELDS,
     FIELD_RULES,
@@ -64,7 +65,7 @@ def _page_headers() -> dict[str, str]:
 
 
 def build_bootstrap(principal: Principal, grant: BoardGrant) -> dict:
-    """bridge.js 启动看板所需的全部身份与权限信息。"""
+    """前端启动所需的身份与权限信息。"""
     identity = board_identity(principal, grant)
     return {
         "userId": identity.user_id,
@@ -144,7 +145,7 @@ def _board_data(grant: BoardGrant, principal: Principal) -> dict:
 
 
 def _visible_directives(stored, projects: list[dict]) -> list[dict]:
-    """批示同样按可见范围裁剪，与 V6 的 dvModal 过滤规则一致。"""
+    """批示按当前可见项目范围裁剪。"""
     rows = stored if isinstance(stored, list) else []
     codes = {str(row.get("code")) for row in projects if row.get("code")}
     return [
@@ -154,13 +155,7 @@ def _visible_directives(stored, projects: list[dict]) -> list[dict]:
 
 
 def _latest_month(data: dict) -> str:
-    """数据里最新的那个月份。
-
-    页头的「截止」下拉已经撤掉，看板永远停在最新一个月——所以这个值必须在预载时
-    就定下来（桥接层跑在 window.__DATA__ 注入之前，读不到 D.monthly，只能服务端算）。
-
-    取月度累计支出里最大的 ym；这张表是空的就退回 meta.asOf（V6 内置数据的成本截止月）。
-    """
+    """使用最新月度支出月份；无记录时沿用元数据中的财务截止月。"""
     months = {
         str(row.get("ym")).strip()
         for row in (data.get("monthly") or [])
@@ -227,8 +222,8 @@ def search_action_log(
     return result
 
 
-def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict]:
-    """组装看板数据与桥接层启动数据。"""
+def _ui_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict]:
+    """组装同一授权上下文中的业务数据和编辑元数据。"""
     identity = board_identity(principal, grant)
     try:
         allowed_datasets = grant.allowed_datasets
@@ -243,7 +238,7 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
                                           grant.issue_all_projects)
         user_state = engine.fetch_user_state(principal.user_id) or {}
         # 日志一律服务端收口：看不到这一页的人，连数据都不下发——只藏页签的话，
-        # 打开开发者工具看 __BRIDGE__ 就能把别人的登录记录和 IP 全读出来。
+        # 打开开发者工具查看响应就能读到别人的登录记录和 IP。
         action_log = (engine.fetch_action_log(principal.user_id, **_log_scope(identity, payload))
                       if "log" in grant.effective_pages else [])
         directives = (engine.fetch_shared_state(SHARED_DIRECTIVES)
@@ -259,12 +254,12 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
             payload[key].pop("people", None)
     data = payload["data"]
     data["meta"] = meta_for_pages(data.get("meta") or {}, grant.effective_pages)
-    bridge = {
+    context = {
         "bootstrap": build_bootstrap(principal, grant),
         "rowKeys": payload["rowKeys"],
         "spendSources": payload.get("spendSources", {}),
         "financeAsOf": payload.get("financeAsOf", ""),
-        # 行版本号必须跟着 rowKeys 一起下发。漏了它，bridge.js 的 ROW_VERSIONS 恒为空、
+        # 行版本号必须跟着 rowKeys 一起下发。漏了它，前端无法提交读取时的版本、
         # 提交编辑时 version 一律是 null，服务端的并发校验就整段跳过——两个人同时开着
         # 同一行的编辑弹窗，后保存的人会拿自己那份过期快照静默抹掉前一个人的全部改动，
         # 而 apply_row_edits 里那段 409 判断永远走不到。
@@ -290,6 +285,12 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
                                     (name != staff_efficiency.DEPTS or staff_efficiency.can_edit_capacity(grant.role, grant.scope)) and
                                    (grant.role != "IT部" or name in {"issues", "it_projects"})
                                    and (grant.role != "工程部" or name == "engineering_worklist")),
+        "importableDatasets": sorted(name for name in {"monthly", "issues", "it_projects", "engineering_worklist"}
+            if name in allowed_datasets and "data" in grant.effective_pages and grant.can_edit
+            and (not DATASETS_BY_NAME[name].scoped or grant.scope == SCOPE_ALL)
+            and (name != "issues" or grant.issue_categories is None)
+            and (grant.role != "IT部" or name in {"issues", "it_projects"})
+            and (grant.role != "工程部" or name == "engineering_worklist")),
         # 被角色锁掉的列，网格页拿它在「灰底列不可改」那句说明里点出原因。
         # 只是话术，规则仍然只有服务端一份（ROLE_LOCKED_FIELDS）——前端再抄一份判断，
         # 改了规则忘了改这边，用户看到的就是一句对不上的解释。能改的人拿到的是空的。
@@ -343,12 +344,12 @@ def _bridge_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict
         "directives": _visible_directives(directives, data.get("projects", [])),
         "defaultMonth": _latest_month(data),
     }
-    return data, bridge
+    return data, context
 
 
 @router.get("/", response_class=HTMLResponse, include_in_schema=False)
 def board_page(request: Request):
-    """渲染 V6 看板，数据与权限由服务端按登录人注入。"""
+    """交付React入口；保留服务端授权及原入口的数据可用性检查。"""
     outcome = _require_page_grant(request)
     if isinstance(outcome, HTMLResponse):
         return outcome
@@ -358,8 +359,8 @@ def board_page(request: Request):
             return RedirectResponse("/admin/permissions", status_code=303)
         return HTMLResponse(content=render_denied_page(principal.display_name),
                             status_code=403, headers=_page_headers())
-    data, bridge = _bridge_payload(principal, grant)
-    return HTMLResponse(content=render_board(data, bridge), headers=_page_headers())
+    _ui_payload(principal, grant)
+    return HTMLResponse(content=render_app_page(), headers=_page_headers())
 
 
 @router.get("/favicon.ico", include_in_schema=False)
@@ -368,14 +369,14 @@ def favicon():
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.get("/static/{name}", include_in_schema=False)
-def board_static(name: str):
-    """桥接脚本等白名单静态资源。"""
-    found = read_static(name)
+@router.get("/static/ui/{asset_path:path}", include_in_schema=False)
+def ui_static(asset_path: str):
+    found = read_ui_asset(asset_path)
     if found is None:
         raise HTTPException(status_code=404, detail="Not found.")
-    content, media_type = found
-    return Response(content=content, media_type=media_type, headers={"Cache-Control": "no-store"})
+    content, media_type, cache = found
+    return Response(content=content, media_type=media_type,
+                    headers={"Cache-Control": cache, "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/whoami", response_class=HTMLResponse, include_in_schema=False)
@@ -396,6 +397,17 @@ def api_bootstrap(request: Request):
     """当前登录人的角色、权限位与可见范围。"""
     principal, grant = require_grant(request)
     return build_bootstrap(principal, grant)
+
+
+@router.get("/api/ui-context")
+def api_ui_context(request: Request, response: Response) -> dict:
+    """新前端读取同一次装配的数据、行身份及授权元数据。"""
+    principal, grant = require_grant(request)
+    if not grant.effective_pages:
+        raise HTTPException(status_code=403, detail="没有可访问的业务页面。")
+    data, context = _ui_payload(principal, grant)
+    response.headers["Cache-Control"] = "no-store"
+    return {"data": data, "context": context}
 
 
 @router.get("/api/datasets")

@@ -74,6 +74,12 @@ def client(role="工程部", suffix="1"):
     return c
 
 
+def _ui_text(viewer):
+    response = viewer.get("/api/ui-context")
+    assert response.status_code == 200, response.text
+    return response.text
+
+
 def test_initialization_race_and_repeat_preserves_edits_and_tombstones(engineering_db):
     with ThreadPoolExecutor(max_workers=2) as pool:
         results=list(pool.map(lambda _:engine.initialize_engineering_worklist(engineering_db),range(2)))
@@ -154,8 +160,8 @@ def test_all_exits_deny_unauthorized_and_old_sessions(engineering_db,role):
     private="ENGINEERING_PRIVATE_SENTINEL"
     c,other=client(),client(role)
     engine.apply_row_edits([{"dataset":DATASET,"rowKey":key,"version":1,"patch":{"progressNote":private}}],"工程部1")
-    assert private not in other.get("/").text
-    assert key not in other.get("/").text
+    assert private not in _ui_text(other)
+    assert key not in _ui_text(other)
     assert not other.get("/api/datasets").json().get(DATASET)
     assert other.get(f"/api/engineering-worklist/{key}/history").status_code==403
     export=c.post("/api/files",json={"category":"dataset","dataset":DATASET,"filename":"工程.csv","content":"项目,进度说明\n测试,"+private})

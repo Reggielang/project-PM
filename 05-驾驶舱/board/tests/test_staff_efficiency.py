@@ -236,7 +236,7 @@ def test_bridge_edit_metadata_matches_capacity_role(staff_api, monkeypatch):
     monkeypatch.setattr(routes_board.engine, "fetch_user_state", lambda uid: {})
     monkeypatch.setattr(routes_board.engine, "fetch_shared_state", lambda key: None)
     for role, editable in [("Admin", True), ("科室主任", True), ("项目负责人", False), ("PMO", False)]:
-        data, bridge = routes_board._bridge_payload(Principal("staff-user", "负责人甲"), grant(role))
+        data, bridge = routes_board._ui_payload(Principal("staff-user", "负责人甲"), grant(role))
         assert bool(bridge["editableFields"][staff.DEPTS]) == editable
         assert (staff.DEPTS in bridge["writableDatasets"]) == editable
         assert not bridge["createFields"].get(staff.PROJECTS)

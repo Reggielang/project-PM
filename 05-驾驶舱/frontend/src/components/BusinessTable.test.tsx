@@ -1,0 +1,17 @@
+import { render, screen, within } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { BoardTheme } from '../app/BoardTheme';
+import { snapshot } from '../test/fixtures';
+import { BusinessTable } from './BusinessTable';
+
+it('目标下钻和滞后清单优先度取项目主数据，空名次排最后且编辑仍绑定原行', async () => {
+  const source = structuredClone(snapshot), edit = vi.fn();
+  source.data.projects = [{ code: 'P1', prio: 2 }, { code: 'P2', prio: 1 }, { code: 'P3', prio: null }];
+  const rows = [{ code: 'P3', name: '无名次', goal: '第三条' }, { code: 'P1', name: '第二名', goal: '第二条' }, { code: 'P2', name: '第一名', goal: '第一条' }];
+  render(<BoardTheme><BusinessTable dataset="goals" source={source} rows={rows} onEdit={edit} /></BoardTheme>);
+  await screen.findByRole('columnheader', { name: /优先度/ });
+  const rendered = screen.getAllByRole('row').filter((row) => within(row).queryByRole('button', { name: /编\s*辑/ }));
+  expect(rendered.map((row) => row.textContent)).toEqual([expect.stringContaining('第一条'), expect.stringContaining('第二条'), expect.stringContaining('第三条')]);
+  within(rendered[0]).getByRole('button', { name: /编\s*辑/ }).click();
+  expect(edit).toHaveBeenCalledWith(rows[2]);
+}, 15000);

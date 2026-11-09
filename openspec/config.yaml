@@ -1,13 +1,14 @@
 schema: spec-driven
 
 context: |
-  项目：药物研究院「项目管理驾驶舱」。V6 单机版看板的服务端化改造——
+  项目：药物研究院「项目管理驾驶舱」。React + Ant Design 前端重构——
   钉钉登录、MySQL 角色策略与成员归属管权限、MySQL 管底单、单容器部署。
 
-  技术栈：FastAPI + MySQL + 原生 JS 桥接层（不改看板页面源码，外挂接管其本地持久化）+
-  Docker 单容器。测试：pytest（服务端）+ node 跑 tests/bridge.test.js（桥接层）。
+  技术栈：React 19 + TypeScript + Ant Design 6 + Vite，FastAPI + MySQL，Docker 多阶段构建、单容器同源服务。
+  测试：Vitest（前端）+ pytest（服务端）+ Python Playwright（浏览器），生产资源用 Linux 构建。
+  旧 V6 副本和外挂桥接实现退役，不保留切换入口或兼容静态路由。
 
-  代码在 05-驾驶舱/board/。文档在 openspec/references/ 下按内容类型分：
+  前端代码在 05-驾驶舱/frontend/，服务端代码在 05-驾驶舱/board/。文档在 openspec/references/ 下按内容类型分：
   requirements/（需求与 URS）、design/（历史设计文档）、history/（任务清单与版本迭代日志）。
   README.md 在仓库根，是运维手册（本地运行、测试、部署、装载、误导入回退）。
 

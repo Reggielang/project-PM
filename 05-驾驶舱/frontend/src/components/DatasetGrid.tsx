@@ -1,0 +1,172 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, App, Button, Empty, Flex, Input, Table, Tooltip, Typography } from 'antd';
+import type { ColumnsType, SortOrder } from 'antd/es/table/interface';
+import { useBoard } from '../app/BoardProvider';
+import { datasets } from '../domain/datasets';
+import type { BoundRow } from '../domain/records';
+import { FieldEditor } from './FieldEditor';
+import { useDatasetDrafts } from './useDatasetDrafts';
+import { RowEditor } from './RowEditor';
+import { DeleteRow } from './DeleteRow';
+import { ImportDataset } from './ImportDataset';
+import { archiveDataset, downloadFile } from '../api/files';
+import { auditEntry, writeAudit } from '../domain/audit';
+import { RowHistory } from './RowHistory';
+import type { BusinessRow } from '../api/types';
+import { addMonth } from '../domain/business';
+
+interface GridProps { dataset: string; onDirtyChange?: (dirty: boolean) => void;
+  rowFilter?: (row: BusinessRow) => boolean; filterKey?: string; createDefaults?: BusinessRow; lockedFields?: string[] }
+
+export function DatasetGrid(props: GridProps) {
+  const { dataset } = props;
+  const { snapshot, refresh } = useBoard();
+  if (!snapshot) return <Empty description="正在读取底单" />;
+  if (!datasets[dataset] || !snapshot.context.allowedDatasets.includes(dataset)) return <Empty description="没有可访问的底单" />;
+  return <LoadedGrid key={dataset} {...props} snapshot={snapshot} refresh={refresh} />;
+}
+
+function LoadedGrid({ dataset, onDirtyChange, rowFilter, filterKey, createDefaults, lockedFields, snapshot, refresh }: GridProps & {
+  snapshot: NonNullable<ReturnType<typeof useBoard>['snapshot']>; refresh: () => Promise<void>;
+}) {
+  const grid = useDatasetDrafts(dataset, snapshot, refresh);
+  const { modal, message } = App.useApp();
+  const [editor, setEditor] = useState<{ row?: BoundRow } | null>(null);
+  const [deleting, setDeleting] = useState<BoundRow | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [history, setHistory] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const exportBusy = useRef(false);
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<{ field?: string; order?: SortOrder }>({});
+  const [page, setPage] = useState(1);
+  useEffect(() => { setPage(1); }, [filterKey]);
+  const definition = datasets[dataset];
+  const writable = snapshot.context.writableDatasets.includes(dataset) && grid.bound.editable && !grid.needsReload;
+  const canCreate = writable && snapshot.context.bootstrap.flags.edit && (snapshot.context.createFields[dataset]?.length ?? 0) > 0;
+  const canDelete = writable && (dataset === 'projects' ? snapshot.context.bootstrap.flags.projectAdmin
+    && snapshot.context.cascadeDeleteDatasets.includes(dataset) : snapshot.context.deletableDatasets.includes(dataset));
+  const canExport = snapshot.context.bootstrap.flags.edit && (snapshot.context.bootstrap.allowedPages.includes('data')
+    || snapshot.context.bootstrap.configuredRole === 'IT部' && ['issues', 'it_projects'].includes(dataset)
+    || snapshot.context.bootstrap.configuredRole === '工程部' && dataset === 'engineering_worklist');
+  function afterDraftCheck(action: () => void) {
+    if (!grid.cells) { action(); return; }
+    modal.confirm({ title: '底单有未保存的修改', content: '继续会放弃当前底单草稿。也可以取消，先保存这些修改。',
+      okText: '放弃并继续', cancelText: '取消', onOk: () => { grid.discard(); action(); } });
+  }
+  async function exportSheet() {
+    if (exportBusy.current || !canExport) return;
+    exportBusy.current = true; setExporting(true);
+    if (grid.cells) void message.warning(`有${grid.cells}处改动尚未保存，导出的是已保存的数据。`);
+    try {
+      const file = await archiveDataset(dataset, filtered.map((row) => row.value));
+      await downloadFile(file.url, file.filename);
+      const warning = await writeAudit([auditEntry(snapshot.context.bootstrap,
+        window.location.hash.slice(2).split('/')[0] || 'data', '导出底单', `${definition.title}（${filtered.length}行）`)]);
+      if (warning) void message.warning(warning);
+    } catch (failure) { void message.error((failure as Error).message); }
+    finally { exportBusy.current = false; setExporting(false); }
+  }
+  const dirty = grid.cells > 0 || !!editor || importing;
+  useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
+  useEffect(() => {
+    if (!editor && !importing) return;
+    const guard = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', guard); return () => window.removeEventListener('beforeunload', guard);
+  }, [editor, importing]);
+  const filtered = useMemo(() => {
+    const result = grid.bound.rows.filter((row) => (!rowFilter || rowFilter(row.value)) && (!query || Object.values(row.value)
+      .some((value) => String(value ?? '').toLocaleLowerCase().includes(query.toLocaleLowerCase()))));
+    if (!sort.field || !sort.order) return result;
+    const field = sort.field;
+    return [...result].sort((a, b) => {
+      const left = a.value[field], right = b.value[field];
+      const emptyLeft = left === null || left === undefined || left === '';
+      const emptyRight = right === null || right === undefined || right === '';
+      if (emptyLeft || emptyRight) return emptyLeft === emptyRight ? 0 : emptyLeft ? 1 : -1;
+      const priority = ['高', '中', '低'];
+      const comparison = field === 'priority' ? priority.indexOf(String(left)) - priority.indexOf(String(right))
+        : typeof left === 'number' && typeof right === 'number' ? left - right
+        : String(left).localeCompare(String(right), 'zh-CN', { numeric: true });
+      return sort.order === 'descend' ? -comparison : comparison;
+    });
+  }, [grid.bound.rows, query, sort, rowFilter]);
+  if (!definition || !snapshot.context.allowedDatasets.includes(dataset)) return <Empty description="没有可访问的底单" />;
+  const stable = ['it_projects', 'engineering_worklist'].includes(dataset);
+  const columns: ColumnsType<BoundRow> = [{ title: '#', key: 'index', width: 48, fixed: 'left',
+    render: (_value, _row, index) => (page - 1) * 50 + index + 1 },
+    ...definition.columns.filter((column) => !stable || !['id', 'sourceNo'].includes(column.field)).map((column, index) => ({
+      title: column.title, key: column.field, dataIndex: ['value', column.field], sorter: true,
+      sortOrder: sort.field === column.field ? sort.order : null,
+      fixed: index === 0 ? 'left' as const : undefined,
+      width: ['priority', 'itOwner', 'businessOwner', 'projectStatus', 'progressPct'].includes(column.field) ? 108
+        : ['desc', 'detail', 'work', 'progressNote', 'currentDone', 'nextPlan', 'completionCriteria'].includes(column.field) ? 260 : 164,
+      render: (_value: unknown, row: BoundRow) => {
+        const key = row.rowKey ?? '';
+        const patch = grid.drafts[key] ?? {};
+        const raw = Object.hasOwn(patch, column.field) ? patch[column.field] : row.value[column.field];
+        const value = dataset === 'it_projects' && column.field === 'projectStatus' && (raw == null || raw === '')
+          ? '正常' : raw;
+        const error = grid.errors[key + '\0' + column.field];
+        const financeLocked = dataset === 'projects' && ['yrS', 'totS'].includes(column.field)
+          && Object.hasOwn(snapshot.context.spendSources, String(row.value.code));
+        const canEdit = writable && !financeLocked && snapshot.context.editableFields[dataset]?.includes(column.field);
+        const text = Array.isArray(value) ? value.join('、') : value === null || value === undefined || value === '' ? '—' : String(value);
+        return <div className={Object.hasOwn(patch, column.field) ? 'grid-cell grid-cell-dirty' : 'grid-cell'}>
+          {canEdit ? <FieldEditor snapshot={grid.baseline} dataset={dataset} field={column.field} title={column.title}
+            rowKey={key} row={{ ...row.value, ...patch }} value={value} error={error}
+            onChange={(next) => grid.edit(row, column.field, next)} />
+            : <Tooltip title={financeLocked ? '由财务基数或月度投入计算，不可手填' : text}>
+              <span className="grid-readonly">{text}</span></Tooltip>}
+          {error && <Typography.Text type="danger">{error}</Typography.Text>}
+          {dataset === 'it_projects' && ['currentDone', 'nextPlan'].includes(column.field) && <Typography.Text type="secondary" className="monthly-cell-label">
+            {column.field === 'currentDone' ? '本月 ' : '次月 '}{/^\d{4}-(0[1-9]|1[0-2])$/.test(String(row.value.reportYm ?? ''))
+              ? column.field === 'currentDone' ? String(row.value.reportYm) : addMonth(String(row.value.reportYm), 1) : '月份待确认'}</Typography.Text>}
+        </div>;
+      },
+    }))];
+  if (canDelete || stable || (writable && dataset === 'projects')) columns.push({ title: '操作', key: 'actions', fixed: 'right', width: stable ? 150 : 146,
+    render: (_value, row) => <Flex gap="small">
+      {dataset === 'projects' && writable && <Button size="small" disabled={grid.saving}
+        onClick={() => afterDraftCheck(() => setEditor({ row }))}>编辑项目</Button>}
+      {canDelete && <Button danger size="small" disabled={grid.saving}
+        onClick={() => afterDraftCheck(() => setDeleting(row))}>删除</Button>}
+      {stable && <Button size="small" disabled={!row.rowKey} onClick={() => setHistory(row.rowKey)}>修改历史</Button>}
+    </Flex> });
+  return <section className="dataset-grid" aria-label={definition.title}>
+    {!grid.bound.editable && <Alert type="warning" title={grid.bound.reason} showIcon />}
+    {snapshot.context.roleLockedNote[dataset] && <Alert type="info" title={snapshot.context.roleLockedNote[dataset]} showIcon />}
+    {grid.warning && <Alert type="warning" title={grid.warning} showIcon />}
+    {grid.error && <Alert type="error" title={grid.error} showIcon action={grid.needsReload
+      ? <Button onClick={() => void grid.reload()}>重新读取</Button> : undefined} />}
+    <Flex className="grid-toolbar" wrap gap="small" justify="space-between" align="center">
+      <Input.Search aria-label="搜索底单" placeholder="搜索底单" className="grid-search" allowClear
+        value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} />
+      <Typography.Text>共 {filtered.length} 行{query ? `（筛选自 ${grid.bound.rows.length} 行）` : ''}</Typography.Text>
+      {canCreate && <Button disabled={grid.saving} onClick={() => afterDraftCheck(() => setEditor({}))}>新增记录</Button>}
+      {snapshot.context.importableDatasets.includes(dataset) && <Button disabled={grid.saving || grid.needsReload}
+        onClick={() => afterDraftCheck(() => setImporting(true))}>导入底单</Button>}
+      {canExport && <Button loading={exporting} onClick={() => void exportSheet()}>导出 Excel</Button>}
+    </Flex>
+    <Table<BoundRow> size="small" bordered columns={columns} dataSource={filtered} scroll={{ x: 'max-content' }}
+      rowKey={(row) => row.rowKey ?? `readonly-${grid.bound.rows.indexOf(row)}`}
+      rowClassName={(row) => grid.failedRows.includes(row.rowKey ?? '') ? 'grid-row-failed' : ''}
+      pagination={{ current: page, pageSize: 50, showSizeChanger: false, onChange: setPage }}
+      onChange={(_pagination, _filters, sorter, extra) => {
+        if (extra.action === 'sort' && !Array.isArray(sorter)) {
+          setSort({ field: String(sorter.columnKey ?? ''), order: sorter.order }); setPage(1);
+        }
+      }} />
+    <Flex className="grid-savebar" wrap gap="small" align="center">
+      <Typography.Text>{grid.cells ? `${grid.cells} 处改动未保存（${Object.keys(grid.drafts).length} 行）` : '改动先暂存，点击保存才写入数据库'}</Typography.Text>
+      <Button disabled={!grid.cells || grid.saving || grid.needsReload} onClick={grid.discard}>放弃修改</Button>
+      <Button type="primary" loading={grid.saving} disabled={!writable || !grid.cells || Object.keys(grid.errors).length > 0}
+        onClick={() => void grid.save()}>保存{grid.cells ? `（${grid.cells}处）` : ''}</Button>
+    </Flex>
+    {editor && <RowEditor dataset={dataset} snapshot={snapshot} row={editor.row} refresh={refresh} onClose={() => setEditor(null)}
+      defaults={createDefaults} lockedFields={lockedFields} />}
+    {deleting && <DeleteRow dataset={dataset} snapshot={snapshot} row={deleting} refresh={refresh} onClose={() => setDeleting(null)} />}
+    {importing && <ImportDataset dataset={dataset} snapshot={snapshot} refresh={refresh} onClose={() => setImporting(false)} />}
+    {history && <RowHistory dataset={dataset} rowKey={history} onClose={() => setHistory(null)} />}
+  </section>;
+}

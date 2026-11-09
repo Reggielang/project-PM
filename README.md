@@ -1,8 +1,8 @@
 # 项目管理驾驶舱（新版）
 
-V6 看板的服务端版本：钉钉登录、MySQL 管授权与底单、单容器部署。
+React 19 + TypeScript + Ant Design 6 前端，FastAPI 与 MySQL 后端，钉钉登录，单容器同源部署。旧 V6 页面和外挂桥接实现已退役。
 权限迁移、切换和回退步骤见 [驾驶舱权限迁移与回退](05-驾驶舱/权限迁移与回退.md)。
-设计与分期见 [openspec/references/design/V6驾驶舱后端改造方案.md](openspec/references/design/V6驾驶舱后端改造方案.md)。
+前端重构方案及验收记录见 [Ant Design 重构](openspec/changes/refactor-frontend-ant-design/design.md)；早期 V6 方案保留在 `openspec/references/design/` 作为历史资料。
 
 本文件在仓库根目录；下表及正文里的 `board/...` 一律相对 `05-驾驶舱/`。
 
@@ -20,7 +20,7 @@ V6 看板的服务端版本：钉钉登录、MySQL 管授权与底单、单容�
 | [`auth/field-level-access`](openspec/specs/auth/field-level-access/spec.md) | 支出两列置灰 |
 | [`board/visibility`](openspec/specs/board/visibility/spec.md) | 不挂项目号的那几张表也要收口；展示的数字一律现算 |
 | [`board/payload`](openspec/specs/board/payload/spec.md) | 截止月跟着导入的数据走 |
-| [`board/bridge`](openspec/specs/board/bridge/spec.md) | 桥接层怎么工作；后台重绘不能踩正开着的弹窗 |
+| [`board/ant-design-frontend`](openspec/changes/refactor-frontend-ant-design/specs/board/ant-design-frontend/spec.md) | 新前端、显式持久化与草稿约束；旧 bridge 规范由本次变更退役 |
 | [`board/grid`](openspec/specs/board/grid/spec.md) | 删除一行 |
 | [`datasets/registry`](openspec/specs/datasets/registry/spec.md) | 数据库表 |
 | [`datasets/row-edit`](openspec/specs/datasets/row-edit/spec.md) | 一条记录只有一个当前值；并发：行版本号 |
@@ -51,9 +51,11 @@ V6 看板的服务端版本：钉钉登录、MySQL 管授权与底单、单容�
 | `board/data/spend.py` | 月度投入 → 项目支出的服务端加和（纯计算，不碰库，方便单测） |
 | `board/data/projects.py` | 新增 / 删除项目的纯逻辑：字段清洗、关联代码展开（拆分项目子代码的认领规则）；另有 `DERIVED_FROM_PROJECT`（派生列跟随规则）与 `SOURCE_CODE_ALIASES`（上游表代码 → 库内代码） |
 | `board/data/visibility.py` | **服务端可见范围过滤**（数据隔离的唯一防线）：按项目裁剪 + `restrict_org_wide()` 收口无项目号的表 + `derive_totals()` 现算汇总 |
-| `board/data/board_html.py` | 把底单注入看板的 `window.__DATA__` |
+| `frontend/src/` | 页面、共用表格、业务纯函数、权限和鉴权界面 |
+| `board/data/ui_entry.py` | 同一应用的首页、登录、拒绝、自检和管理入口 |
+| `board/data/ui_assets.py` | 受控构建资源服务，拒绝穿越与源码/清单下载 |
 | `board/data/payload.py` | 组装首屏三件套：数据 + 行主键 + 行版本号，按可见范围过滤后交给前端 |
-| `board/data/km.py` | 14 张关键指标台账的字段定义（与 V6 底单分开注册，见「关键指标台账」一节） |
+| `board/data/km.py` | 14 张关键指标台账的字段定义（与普通底单分开注册，见「关键指标台账」一节） |
 | `board/data/alerts.py` | 关键指标的到期预警（页头铃铛） |
 | `board/errors.py` | 统一的业务异常类型 |
 | `board/db/engine.py` | MySQL 连接、建表与行读写 |
@@ -68,7 +70,6 @@ V6 看板的服务端版本：钉钉登录、MySQL 管授权与底单、单容�
 | `board/scripts/repair_issue_prio.py` | 从导入留档里回填问题闭环的优先级（2026-09-24 那次导入按字段名判类型，把 26 行的高/中/低解析成了空，一次性） |
 | `board/scripts/normalize_enums.py` | 枚举列的存量值清洗 |
 | `board/scripts/migrate_from_8765.py` | 旧端口那一版的数据迁移（一次性） |
-| `board/scripts/render_probe*.js` | **整页装配探针**：真 board.html + 全部 bridge 文件，看页面真的渲染成什么、改一格真的往服务端发什么。抓的是单测的桩抓不到的那类问题（列名对不上、数据中心 HTML 结构变了接不进去） |
 | `board/scripts/e2e_edit.py` | 编辑保存回写的端到端脚本 |
 | `board/scripts/sync_derived_from_projects.py` | 派生列（owner/name/big/sub）对齐项目主数据。**不加参数就是体检**，列出所有漂移；加 `--commit` 才写 |
 | `board/scripts/load_priority.py` | 导入《化学药物研究所研发优先顺序表》→ 项目优先度两列（名次、排序类别）。名次认不出数字的汇总上报，不落库 |
@@ -78,15 +79,6 @@ V6 看板的服务端版本：钉钉登录、MySQL 管授权与底单、单容�
 | `board/scripts/migrate_goal_key.py` | 年度目标：`--backfill` 用源表目标值回填目标名并对齐子类，`--rekey` 删该列并把主键换成 `项目代码\|年度目标`，同事务改写覆盖层与留痕（一次性） |
 | `board/scripts/migrate_achieve_key.py` | 年度目标类型主键迁移：行序号 → `年度目标\|项目大类`（一次性） |
 | `board/scripts/push_issue_reminder.py` | 问题闭环周提醒的钉钉推送：**默认预演**，`--commit` 真发，`--redirect` 发给自己测试。用法见「问题闭环周提醒」一节 |
-| `board/static/board.html` | **V6 看板副本**，业务代码一行未改 |
-| `board/static/bridge-core.js` | **桥接层核心**：共享状态（`window.__PMB__`）、预载、拦截写入、权限覆盖、启动顺序表 |
-| `board/static/bridge-ai.js` | AI 分析面板与 AI 助手抽屉 |
-| `board/static/bridge-import.js` | 导入前校验、按主键增改、月度支出口径 |
-| `board/static/bridge-projects.js` | 问题 / 风险删除按钮、数据中心的项目主数据管理 |
-| `board/static/bridge-ui.js` | 显示层修补：文案、换行、置灰、筛选多选、科室排序、截止月、派生列跟随项目主数据 |
-| `board/static/bridge-grid.js` | **底单详情页**（类 Excel 网格）：逐格改、攒着一次保存、新增与删除、导入导出 |
-| `board/static/bridge-log.js` | 系统操作日志页 |
-| `board/static/km.js` | 关键指标台账的页签与渲染（不改看板 HTML，往 `NAV` 塞页签 + 包 `render`） |
 | `board/api/` | FastAPI 路由与页面 |
 
 ## MySQL 授权与钉钉身份
@@ -97,53 +89,21 @@ V6 看板的服务端版本：钉钉登录、MySQL 管授权与底单、单容�
 
 旧宜搭「FZ-权限配置表维护」仅供首次迁移的历史只读导出。角色化迁移把原 4 名仅获准“问题闭环”的项目负责人成员归入“IT部”；IT部初始策略为本人项目、可编辑/导出、仅可进入问题闭环，问题类别仅 `IT` 与 `AI相关`。IT部的问题闭环跨全部项目按类别授权，其他底单仍按本人项目过滤；问题页仅额外提供全项目代码清单，不提供其他项目详情。角色管理页可按角色配置问题类别；迁移命令、验收门槛与回退见 [驾驶舱权限迁移与回退](05-驾驶舱/权限迁移与回退.md)。
 
-十个页面 key 为 `overview`、`progress`、`cost`、`staff`、`issues`、`risk`、`km`、`it`、`data`、`log`。系统日志还要求 Admin/PMO 角色。首屏、`/api/datasets`、关键指标、AI、导入文件与通用写入接口继续叠加原有项目范围和操作权限。
+十一个页面 key 为 `overview`、`progress`、`cost`、`staff`、`issues`、`risk`、`km`、`it`、`engineering`、`data`、`log`。系统日志还要求 Admin/PMO 角色。首屏、`/api/datasets`、关键指标、AI、导入文件与通用写入接口继续叠加原有项目范围和操作权限。
 
-## 桥接层怎么工作
+## 新前端如何读取和保存
 
-### 五个文件，一个共享面
+同一个 React 应用承接 `/`、`/admin/permissions` 与 `/whoami`。服务端只向入口注入页面模式、公开登录参数或自检身份；业务数据通过 `GET /api/bootstrap`、`GET /api/ui-context` 按当前授权读取。台账、专项和附件按需读取。页面不依赖 localStorage 拦截、旧全局对象或内置业务样本。
 
-桥接层原本是一个 2750 行的 `bridge.js`，自带 14 个编号分段。2026-09-18 按功能拆成五个：
+| 模块 | 行为 |
+|---|---|
+| `app/BoardProvider` | 身份、完整快照、撤权清理与个人状态串行保存 |
+| `components/DatasetGrid` | 稳定行键/读取版本、跨页草稿、白名单编辑、显式保存和冲突保留 |
+| `features/` | 十一个授权页面及权限管理、认证、月报、AI、共享批示 |
+| `domain/` | 统计、预算、人效比、IT阶段、标准导入合并和月报组装 |
+| `api/` | 同源请求、文件留档及流式协议，不自动重放业务写入 |
 
-| 文件 | 管什么 | 行数 |
-|---|---|---|
-| `bridge-core.js` | 共享状态、预载、拦截写入、权限覆盖、**启动顺序表** | ~470 |
-| `bridge-ai.js` | AI 分析面板 + AI 助手抽屉 | ~860 |
-| `bridge-import.js` | 导入校验、按主键增改、月度支出 | ~405 |
-| `bridge-projects.js` | 删除问题 / 风险、项目主数据管理 | ~260 |
-| `bridge-ui.js` | 显示层修补（文案、换行、置灰、筛选、排序、截止月） | ~850 |
-
-**core 必须第一个加载**——它建 `window.__PMB__`，其余四个都从上面取共享状态，并把自己的启动函数挂回 `PMB.init`。清单在 `data/board_html.py` 的 `BRIDGE_SCRIPTS`。
-
-`bridge.test.js` 按同样的顺序把五个文件拼起来丢进一个 vm 上下文，与浏览器等价；
-`test_api.py` 有一条用例盯着两份清单别漂——漂了测试照样全绿，只是绿的那份不是线上跑的。
-
-### 三层：预载 / 拦截 / 后置
-
-看板所有持久化都走 localStorage，桥接层在不改看板代码的前提下把它接到后端：
-
-| 阶段 | 时机 | 做什么 |
-|---|---|---|
-| 预载 | 看板脚本**之前** | 把服务端的状态/编辑/日志写进 localStorage，看板顶层的同步初始化直接读到正确数据；清掉本地残留的导入覆盖层 |
-| 拦截 | 安装后持续 | 包装 `localStorage.setItem`，把写入按键分发到对应接口 |
-| 后置 | `DOMContentLoaded` | 按当前 MySQL 授权覆盖 `isAll/canEdit/canDirect`，角色选择器换成只读文本 |
-
-localStorage 键与接口的对应：
-
-| 键 | 接口 | 需要的权限位 |
-|---|---|---|
-| `pmc_edits_v4` | `POST /api/edits`（按行增量） | 编辑/导出 |
-| 新增行（下标越界） | `POST /api/rows` | 编辑/导出 |
-| `pmc_ov_<表>` | `PUT /api/datasets/<表>`（连同原始 CSV 留档） | 编辑/导出 |
-| 导出（`dl()`） | `POST /api/files` | 按文件名前缀：底单类走「编辑/导出」，月报类走「导出月度报告」 |
-| `pmc_directives` | `PUT /api/shared/directives` | 下达批示 |
-| `pmc_state_v4` | `PUT /api/user-state` | 无（按人隔离） |
-| `pmc_log` | `POST /api/log`（只补发新增条目） | 无（actor 由服务端认定） |
-
-身份展示、署名字段锁定、编辑按行增量提交的判定规则见
-[`auth/field-level-access`](openspec/specs/auth/field-level-access/spec.md) 与
-[`datasets/row-edit`](openspec/specs/datasets/row-edit/spec.md)；
-操作日志只有 Admin / PMO 看得到，见 [`datasets/row-edit`](openspec/specs/datasets/row-edit/spec.md)。
+业务接口、范围和字段权限继续由服务端执行。个人状态保留原 `page` 和 `f` 键；IT总览/工程共用 `it` 授权，工程部使用独立 `engineering` 授权。后台刷新完整快照不会重置已打开表单的读取版本与输入。金额继续取既有财务来源，月报月份独立于财务截止月。
 
 ### 写入的三道校验
 
@@ -222,10 +182,7 @@ localStorage 键与接口的对应：
 
 ### 展示的数字一律现算，不读快照
 
-页面拿到的 `window.__DATA__` 整个来自数据库：`render_board()` 把模板里那一行赋值**整行替换**
-成当前登录人可见的数据，看板 HTML 里原本内置的 287KB 种子已于 2026-09-18 清空。
-localStorage 也不是数据源——桥接层 `preload()` 每次用服务端的值无条件覆盖页签、编辑、
-日志、批示，并清掉本地残留的导入覆盖层。
+页面通过 `GET /api/ui-context` 读取当前登录人可见的数据和编辑元数据。业务数据全部来自数据库，前端构建包不包含内置种子；旧 localStorage 编辑和导入覆盖层不再读取或提交。个人页签、筛选、日志与批示继续使用已有服务端接口。
 
 底单只是导入导出的桥梁，**库里的行才是唯一真源**。凡是能从行算出来的汇总，
 `derive_totals()`（`data/visibility.py`）在每次组装 payload 时现算一遍，覆盖 `meta` 里存着的
@@ -325,10 +282,10 @@ ai- + sha256(模型名 + 页签 + 截止月 + scope + 科室 + 本人)[:32]
 
 | 接口 | 做什么 | 谁调 |
 |---|---|---|
-| `GET /api/ai/analysis?page=&asOf=` | **只读**上次的结论，任何情况下都不调模型；没有就返回 `{content: null}` | 面板渲染（`bridge-ai.js` 的 `loadCached`） |
+| `GET /api/ai/analysis?page=&asOf=` | **只读**上次的结论，任何情况下都不调模型；没有就返回 `{content: null}` | 面板渲染（`features/ai/AnalysisPanel`） |
 | `POST /api/ai/analyze` | 拼 prompt、调模型、写缓存；`refresh=false` 时先看缓存 | 只有「重新分析」按钮，恒带 `refresh=true` |
 
-### prompt 怎么拼（`bridge-ai.js`）
+### prompt 怎么拼（`frontend/src/domain/ai.ts`）
 
 看板原来那版 prompt 只塞了 `aiFacts()` —— 七行口径摘要（截止月、可见项目数、年度目标、成本、
 问题数、风险数），六个页签发出去的是同一段文字，模型拿不到本页的明细，只能写「建议加强管理」
@@ -457,7 +414,7 @@ resp: text/event-stream，事件 delta / error / done
 | 表 | 存什么 | 谁在写 |
 |---|---|---|
 | `board_dataset_rows` | 13 张底单的**基线行**，全表一张，用 `dataset` 区分 | 只有首次装载和整表导入 |
-| `board_row_edits` | 行编辑**覆盖层**，对应 V6 的 `EDITS` | 行内编辑（增量） |
+| `board_row_edits` | 历史行编辑覆盖层，日常编辑不再写入 | 行内编辑（增量） |
 | `board_row_history` | 每次编辑的改动前后值，只增不改 | 编辑时自动留痕 |
 | `board_user_state` | 每人的页签 / 月份 / 筛选 | `PUT /api/user-state` |
 | `board_action_log` | 填报操作日志 | `POST /api/log`（只补发新增条目） |
@@ -563,9 +520,7 @@ CSV→xlsx 转换失败只记日志、不影响原文留档——原文才是可
 2. **展示的数字从行现算，不从快照读**。能由底单行推出来的汇总一律现算
    （`derive_totals()`），`meta` 里存着的同名字段只当历史遗留。唯一的例外是
    `yearBudget`——财务给的盘子，没有任何一张表能推出它。
-3. **`row_index` 决定下发顺序**。V6 对 `issues` / `risks` 用数组下标做编辑键，服务端下发时
-   按 `(dataset, row_index)` 排序，并由桥接层用 `rowKeys` 映射表在下面与 `row_key` 之间换算。
-   顺序变了，编辑就会写到别的行上。
+3. **先绑定稳定行身份，再排序和分页**。`GET /api/ui-context` 的行、`rowKeys`、`rowVersions` 顺序一致；新前端在任何显示排序前绑定它们。缺失或重复映射使整表只读，禁止通过显示下标猜主键。
 
 ## 装载底单
 
@@ -577,31 +532,57 @@ CSV→xlsx 转换失败只记日志、不影响原文留档——原文才是可
 
 ```bash
 cd board
-python scripts/load_board_data.py            # 预检，不写库
-python scripts/load_board_data.py --apply    # 实际装载，写完回读核对行数
+python scripts/load_board_data.py --template <已有完整历史模板.html>            # 预检，不写库
+python scripts/load_board_data.py --template <已有完整历史模板.html> --apply    # 实际装载，写完回读核对行数
 ```
 
 装载是「先删该 dataset 再整表写入」的单事务操作，重复执行是幂等的。
 
 ## 本地运行
 
-```bash
+前端要求 Node 22、npm 11（锁文件使用 npm 11.21.2），服务端使用项目 Python 环境。以下命令相对 `05-驾驶舱/` 执行：
+
+```powershell
+# 终端一：后端，读取根目录 .env
 cd board
-BOARD_AUTH_ENABLED=false BOARD_SESSION_SECRET=dev \
-  python -m uvicorn api.main:app --host 127.0.0.1 --port 8123
+python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+
+# 终端二：前端开发服务，同源代理 /api、/auth 等路径到8000
+cd frontend
+npm ci --no-audit --no-fund
+npm run dev
 ```
 
-`BOARD_AUTH_ENABLED=false` 会跳过钉钉登录并以全权限的「本地开发」身份运行，**仅限本地**。
-真实登录需要在项目根 `.env` 中配置钉钉 SSO 与 MySQL 凭据，见 `.env.example`。
+访问开发服务的 `/static/ui/`。真实登录还需根 `.env` 中正确的回调与 MySQL 配置。Python 入口要求已生成 `board/static/ui/index.html`；正式镜像由 Linux 构建阶段自动生成和复制。开发状态下用 Vite 页面访问；本机 Node 写出的生产产物可能被 DLP 加密，不能直接复制进镜像。
 
 ## 测试
 
-```bash
-cd board && python -m pytest tests/ -q      # 服务端用例
-cd board && node tests/bridge.test.js       # 桥接层用例（需要 node）
+```powershell
+# 05-驾驶舱/frontend
+npm run typecheck
+npm run test -- --maxWorkers=2
+npm run build
+
+# 05-驾驶舱/board
+python -m pytest tests -q -p no:cacheprovider
+# 自动新建临时MySQL，固定隔离库，结束后移除；包含两浏览器会话，需先启动前端
+python tests/ant_mysql_check.py
+# 前端已在5196启动时，运行全部新界面合成API浏览器验收
+python tests/ant_browser_check.py
 ```
 
-普通单元测试不触达钉钉或宜搭；设置 `PM_ACCESS_TEST_PORT` 的集成用例只连接显式指定的隔离 MySQL。
+普通测试不连接业务库、不请求真实模型或钉钉；数据库用例需显式配置隔离库，否则跳过。浏览器使用本机 Edge 和 Python Playwright，覆盖1440/1280/768宽度。完整命令和真实输出见 [实施与验证记录](openspec/changes/refactor-frontend-ant-design/implementation-notes.md)，截图在本地 `output/ant-design-frontend/`。
+
+## 前端构建与应用版本回退
+
+`05-驾驶舱/Dockerfile` 的 Node 阶段执行锁文件安装、类型检查和 Vite 构建；最终 Python 镜像只包含构建资源，通过 `/static/ui/assets/...` 与 API 同源提供服务，无 Node 运行服务。入口 HTML 与上下文 JSON 使用 `no-store`，带内容哈希资源使用长期 immutable 缓存；入口或资源缺失不会回退到旧页面。`.dockerignore` 排除本机 `node_modules`、`dist`、本机构建资源与环境配置。
+
+```powershell
+# 05-驾驶舱/
+docker build -t pm-board-ant-design:<应用版本> .
+```
+
+本次不修改业务表结构、迁移文件或数据口径。上线前保留上一版完整镜像；应用回退时使用上一镜像及原环境/挂载重建容器，不需要回滚业务数据。新前端没有旧页面兼容路由、V6副本或切换开关。生产部署、提交和推送需按实际发布安排另行执行。
 
 ## 部署
 
@@ -609,8 +590,7 @@ cd board && node tests/bridge.test.js       # 桥接层用例（需要 node）
 # 服务器上，仓库根目录已配好 .env 后：
 05-驾驶舱/deploy.sh
 
-# 首次部署还要装载底单（把看板内置数据灌进 MySQL）：
-cd 05-驾驶舱 && docker compose --env-file ../.env run --rm board-web python scripts/load_board_data.py --apply
+# 前端重构使用现有MySQL数据，不运行初装/财务重装载脚本。
 ```
 
 手动启动等价于：
@@ -639,7 +619,7 @@ cd 05-驾驶舱 && docker compose --env-file ../.env up -d --build
 
 | 路径 | 说明 | 需要的权限位 |
 |---|---|---|
-| `GET /` | 未登录→登录壳页；无权限→403 页；已授权→注入数据与桥接层的 V6 看板 | 任一查看权限 |
+| `GET /` | 未登录→登录壳页；无权限→403 页；已授权→React应用壳，按授权读取JSON快照 | 任一查看权限 |
 | `GET /whoami` | 权限自检页，排查权限问题用 | 同上 |
 | `GET /api/bootstrap` | 当前登录人的角色、权限位、可见范围 | 同上 |
 | `GET /api/datasets` | 底单数据，按页面依赖及项目范围裁剪 | 至少一个业务页面 |
@@ -884,7 +864,7 @@ python scripts/push_project_inactivity.py --commit                     # 发送�
 
 图表沿用其他驾驶舱的原生悬停提示：环图与图例显示状态、数量和占比，部门分段按本部门计算占比，阶段和原因按各自统计范围计算；正常及暂停、终止的进度条均追加汇报月份、本月完成、次月计划的完整多行原文，月份取每条记录的汇报月份，跨年按自然月递推；未填或无效月份明示，不按当前月份代填。正常项目提示实际滞后天数，暂停、终止注明不纳入滞后。
 
-阶段颜色的深浅只表示先后。正常项目进度全景直接标注原始百分比、滞后优先排序，暂停与终止各自另列；窄屏的下方明细仍能读取天数和原因证据，不依赖鼠标悬浮。总览测试在 `05-驾驶舱/board` 下运行 `node tests/it-overview.test.js`；真实浏览器脚本同时覆盖1600/1280/768/390宽度。
+阶段颜色的深浅只表示先后。正常项目进度全景直接标注原始百分比、滞后优先排序，暂停与终止各自另列；窄屏的下方明细仍能读取天数和原因证据，不依赖鼠标悬浮。总览纯逻辑和组件测试位于 `frontend/src/domain/itOverview.test.ts` 与 `features/it/ItOverview.test.tsx`；新的浏览器验收覆盖1440/1280/768宽度。
 
 工程筛选以已保存值判定归属，修改50%为100%时保存前仍留在原筛选中；切换条件不自动保存、不丢弃隐藏行草稿，保存仍提交全部待保存行。导出包含当前基地、进度、搜索条件下全部分页的匹配记录及标准字段，有草稿时仍导出保存前内容。工程筛选与总览区域互不串用；同一次页面重绘保留条件，重新打开底单或刷新总览回到全部，不跨用户持久化。
 
@@ -911,7 +891,7 @@ python -m scripts.activate_it_engineering --apply
 
 日常导入使用系统标准导出格式，保留“记录标识”和“汇报月份”；原始双行表头Excel使用上述专项初装流程。“整体进度(%)”在标准导出中已是0–100，回导不再乘100。没有标识的行会作为新记录分配标识；按标识合并后，文件未提到的行及空白格对应的原值保留，清空内容请直接编辑单元格。导入携带底单指纹，过期会被拒绝，覆盖前保留IT专属快照。IT导出、留档和快照也仅向获准IT部或Admin成员开放，其他角色不能下载这些内容。
 
-本地验收脚本 `python -m tests.it_projects_browser_check` 使用 `PM_ACCESS_TEST_PORT/PASSWORD` 指向的隔离库 `pm_it_test`，并要求本地服务环境 `PM_MYSQL_DB=pm_it_test`；自行启动并关闭18777端口服务，通过模拟会话验证页面及接口，截图在 `board/_work/it-engineering/`。这不代表真实账号、生产部署或全员授权已验收。
+新的界面验收使用 `tests/ant_business_browser_check.py`；IT数据库用例由 `tests/ant_mysql_check.py` 显式指向临时隔离库执行。截图在根目录 `output/ant-design-frontend/`；这些本地结果不代表生产部署或真实账号已验收。
 
 
 ## 工程部工作清单
@@ -1091,15 +1071,14 @@ python -m scripts.load_staff_efficiency --apply
 
 ```powershell
 python -m pytest tests/test_staff_efficiency.py tests/test_page_access.py tests/test_visibility.py tests/test_state_routes.py -q -p no:cacheprovider
-node tests/bridge.test.js
+npm --prefix ../frontend run test -- staff.test.ts fields.test.ts --maxWorkers=2
 
 # 需预先配置本机隔离MySQL，测试库固定为pm_staff_efficiency_test
 # PM_ACCESS_TEST_HOST=127.0.0.1，PM_ACCESS_TEST_PORT与PM_ACCESS_TEST_PASSWORD取隔离实例配置
 python -m pytest tests/test_staff_efficiency_mysql.py -q -p no:cacheprovider
 
-# 浏览器验收还须让PM_MYSQL_HOST/PORT/USER/PASS/DB指向同一隔离库
-# BOARD_AUTH_ENABLED=true，BOARD_SESSION_SECRET=test-secret，BOARD_SESSION_SECURE=false
-python -m tests.staff_efficiency_browser_check
+# 另一个终端先启动Vite（5196端口）；浏览器使用合成接口，无需数据库配置
+python tests/ant_business_browser_check.py
 ```
 
-数据库和浏览器验收只允许本机 `pm_staff_efficiency_test`，使用合成账号；不得指向业务库。浏览器截图与结果保存在 `board/_work/staff-efficiency/`，不代表生产部署或真实钉钉账号验收。若停用此功能，回退应用代码并保留新增底单与历史，不通过删除数据回退。
+数据库验收只允许本机 `pm_staff_efficiency_test`；浏览器使用合成接口与账号，不指向业务库。浏览器截图与结果保存在根目录 `output/ant-design-frontend/business/`，不代表生产部署或真实钉钉账号验收。若停用此功能，回退应用代码并保留新增底单与历史，不通过删除数据回退。
