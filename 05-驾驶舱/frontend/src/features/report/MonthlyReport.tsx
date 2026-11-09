@@ -30,25 +30,22 @@ export function MonthlyReport({ snapshot, onClose }: { snapshot: UiSnapshot; onC
     } catch (failure) { setError((failure as Error).message); }
     finally { busy.current = false; setExporting(''); }
   }
-  return <Modal open title="月度工作报告" width={1000} onCancel={onClose} footer={<Space wrap>
-    <Button disabled={!allowed || !!exporting} loading={exporting === 'doc'} onClick={() => void exportReport('doc')}>导出 Word（.doc）</Button>
+  return <Modal open centered className="monthly-report-modal" title={model.title} width={1240} onCancel={onClose} footer={<Space wrap>
+    <Button type="primary" disabled={!allowed || !!exporting} loading={exporting === 'doc'} onClick={() => void exportReport('doc')}>导出 Word（.doc）</Button>
     <Button disabled={!allowed || !!exporting} loading={exporting === 'csv'} onClick={() => void exportReport('csv')}>导出数据明细（.csv）</Button>
-    <Button onClick={onClose}>关闭</Button>
   </Space>}>
-    <Space wrap><Typography.Text>报告月份</Typography.Text><DatePicker picker="month" aria-label="报告月份"
+    <Space className="report-summary" wrap><Typography.Text>报告月份</Typography.Text><DatePicker picker="month" aria-label="报告月份"
       value={dayjs(month)} format="YYYY-MM" allowClear={false} inputReadOnly disabled={!!exporting}
       disabledDate={(date) => date.format('YYYY-MM') > defaultReportMonth(now)}
-      onChange={(date) => { if (date) setMonth(date.format('YYYY-MM')); }} /></Space>
+      onChange={(date) => { if (date) setMonth(date.format('YYYY-MM')); }} /><span>范围：{model.scope} ｜ 生成时间 {model.generatedAt}</span></Space>
     {error && <Alert type="error" showIcon title={error} />}
     <Typography className="monthly-report-preview">
-      <Typography.Title level={3}>{model.title}</Typography.Title>
-      <Typography.Paragraph type="secondary">汇宇制药 · 药物研究院　范围：{model.scope}　生成时间：{model.generatedAt}</Typography.Paragraph>
       <Typography.Paragraph type="secondary">按当前记录生成，非历史快照</Typography.Paragraph>
-      {model.sections.map((section) => <section key={section.title}>
+      {model.sections.map((section, index) => <section key={section.title}>
         <Typography.Title level={5}>{section.title}</Typography.Title>
         {section.paragraphs.map((paragraph) => <Typography.Paragraph key={paragraph}>{paragraph}</Typography.Paragraph>)}
         {section.items.length ? <ol>{section.items.map((item, index) => <li key={index}>{item.map((line, i) => <div key={i}>{line}</div>)}</li>)}</ol>
-          : !section.paragraphs.length && <Typography.Paragraph type="secondary">无</Typography.Paragraph>}
+          : index < model.sections.length - 1 && <Typography.Paragraph type="secondary">无</Typography.Paragraph>}
       </section>)}
     </Typography>
   </Modal>;

@@ -22,7 +22,7 @@ export function RoleEditor({ role, meta, onSaved, onDirty }: {
         allowedPages: values.pages, issueCategories: values.allCategories ? null : values.categories,
       } });
       setSaved(true); onDirty(false);
-      modal.success({ title: '角色权限已保存', content: `“${original.role}”的权限已更新，影响 ${original.memberCount} 名成员。`, okText: '知道了' });
+      modal.success({ centered: true, width: 420, className: 'permission-save-dialog', icon: <div className="permission-save-icon">✓</div>, title: '角色权限已保存', content: `“${original.role}”的权限已更新。${original.memberCount ? `${original.memberCount} 名成员已生效。` : '当前暂无成员，之后加入的成员将使用新权限。'}`, okText: '知道了' });
       await onSaved();
     } catch (failure) { setError((failure as Error).message || '请检查表单。'); }
     finally { busy.current = false; setSaving(false); }
@@ -35,14 +35,14 @@ export function RoleEditor({ role, meta, onSaved, onDirty }: {
     {error && <Alert type="error" showIcon title={error} />}
     {saved && <Alert type="success" title="角色权限已保存。" action={<Button onClick={() => void onSaved().catch((failure: Error) => setError(failure.message))}>重新读取</Button>} />}
     <Form.Item label="项目范围" name="scope"><Select options={[{ value: 'none', label: '无项目权限' }, { value: 'own', label: '本人项目' }, { value: 'dept', label: '本科室项目' }, { value: 'all', label: '全部项目' }]} /></Form.Item>
-    {original.role === 'IT部' && <Alert type="info" title="IT部获准访问问题闭环时，可查看全部项目的所选类别；项目范围仅用于其他页面和底单。" />}
+    {original.role === 'IT部' && <Typography.Paragraph type="secondary">IT 部获准访问问题闭环时，可查看全部项目的所选类别；上方项目范围仅用于其他页面和底单。</Typography.Paragraph>}
     <Form.Item label="操作权限" name="operations"><Checkbox.Group options={operationCodes} /></Form.Item>
-    <Form.Item label="可见业务页面（系统日志仅Admin/PMO生效）" name="pages"><Checkbox.Group options={meta.pages.map((page) => ({ value: page,
+    <Form.Item label="可见业务页面（系统日志仅 Admin/PMO 生效）" name="pages"><Checkbox.Group options={meta.pages.map((page) => ({ value: page,
       label: page === 'it' ? 'IT项目（总览、工程）' : pageLabels[page] ?? page,
       disabled: page === 'it' && !['IT部', 'Admin'].includes(original.role) || page === 'engineering' && !['工程部', 'Admin'].includes(original.role),
     }))} /></Form.Item>
     <Form.Item label="问题闭环类别数据权限" name="allCategories" valuePropName="checked"><Checkbox>不限类别</Checkbox></Form.Item>
     <Form.Item name="categories"><Checkbox.Group disabled={allCategories || saving || saved} options={meta.issueCategories} /></Form.Item>
-    <Space wrap><Button type="primary" loading={saving} onClick={() => void save()}>保存角色权限</Button><Typography.Text type="secondary">将影响 {original.memberCount} 名成员；不选类别表示无类别权限。</Typography.Text></Space>
+    <Space wrap><Button type="primary" loading={saving} onClick={() => void save()}>保存角色权限</Button><Typography.Text type="secondary">将影响 {original.memberCount} 名成员</Typography.Text></Space>
   </Form>;
 }

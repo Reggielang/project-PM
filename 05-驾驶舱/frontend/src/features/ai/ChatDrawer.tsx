@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Drawer, Flex, Input, Space, Tag, Typography } from 'antd';
+import { Alert, Button, Drawer, Flex, Input, Tag } from 'antd';
 import { startChat, type ChatTurn } from '../../api/chat';
 import type { UiSnapshot } from '../../api/types';
 import { chatContext } from '../../domain/ai';
@@ -17,13 +17,13 @@ export function ChatDrawer({ source, page, open, onClose }: { source: UiSnapshot
   useEffect(() => { controller.current?.abort(); completed.current = []; setMessages([]); setError(''); }, [identity]);
   useEffect(() => { if (open) end.current?.scrollIntoView?.({ block: 'end' }); }, [messages, open]);
   function close() { controller.current?.abort(); onClose(); }
-  async function send() {
-    const text = question.trim();
+  async function send(override?: string) {
+    const text = (override ?? question).trim();
     if (!text || text.length > 1000 || controller.current) return;
     const active = new AbortController(); controller.current = active;
     const scopeAtSend = identityRef.current;
     const history = completed.current.slice(-12);
-    setError(''); setRunning(true); setQuestion('');
+    setError(''); setRunning(true); if (!override) setQuestion('');
     setMessages((before) => [...before, { role: 'user', content: text }, { role: 'assistant', content: '', state: 'running' }]);
     const update = (content: string, state: Message['state']) => setMessages((before) => {
       if (scopeAtSend !== identityRef.current) return before;
@@ -43,20 +43,20 @@ export function ChatDrawer({ source, page, open, onClose }: { source: UiSnapshot
       if (scopeAtSend === identityRef.current) setError(active.signal.aborted ? '生成已停止，部分回答未进入完成历史。' : `回答未完整生成：${(failure as Error).message}`);
     } finally { if (controller.current === active) { controller.current = null; setRunning(false); } }
   }
-  return <Drawer open={open} title="AI 助手" onClose={close} size={560} styles={{ body: { display: 'flex', flexDirection: 'column', gap: 12 } }}>
-    <Typography.Text type="secondary">基于当前账号可见范围的看板数据。回答边生成边显示。</Typography.Text>
-    <Space wrap>{examples.map((example) => <Button key={example} size="small" disabled={running} onClick={() => setQuestion(example)}>{example}</Button>)}</Space>
-    <div className="ai-chat-messages" aria-live="polite">{messages.map((item, i) => <div key={i} className={`ai-chat-message ${item.role}`}>
-      <Typography.Text strong>{item.role === 'user' ? '我' : 'AI 助手'}</Typography.Text>
-      {item.state === 'running' && <Tag color="blue">生成中</Tag>}{item.state === 'incomplete' && <Tag color="orange">未完成</Tag>}
+  return <Drawer aria-label="AI 助手" open={open} className="ai-chat-original" title={<><b>🤖 AI 助手</b><p>只读当前可见范围内的看板数据；结论仅供参考，不写回底单。</p></>} onClose={close} size={520} styles={{ body: { display: 'flex', flexDirection: 'column', padding: 0 } }}>
+    <div className="ai-chat-examples">{examples.map((example) => <Button key={example} size="small" disabled={running} onClick={() => void send(example)}>{example}</Button>)}</div>
+    <div className="ai-chat-messages" aria-live="polite">
+      <div className="ai-chat-note">可以问项目进度、预算超支、年度目标、问题闭环、风险和人员编制。我只看得到你当前可见范围内的数据（{source.context.bootstrap.displayName || '当前账号'}·{source.context.bootstrap.role || '—'}）。</div>
+      {messages.map((item, i) => <div key={i} className={`ai-chat-message ${item.role}`}>
+      {item.state === 'incomplete' && <Tag color="orange">未完成</Tag>}
       {item.role === 'user' ? <div style={{ whiteSpace: 'pre-wrap' }}>{item.content}</div> : <SafeMarkdown content={item.content || (item.state === 'running' ? '正在生成…' : '未返回正文')} />}
     </div>)}<div ref={end} /></div>
     {error && <Alert showIcon type="warning" title={error} />}
-    <Input.TextArea aria-label="向AI提问" value={question} count={{ show: true, max: 1000 }} autoSize={{ minRows: 3, maxRows: 8 }}
+    <div className="ai-chat-footer"><Input.TextArea aria-label="向AI提问" value={question} maxLength={1000} placeholder="问点什么…（Enter 发送，Shift+Enter 换行）" rows={2}
       disabled={running} onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => {
         if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); }
       }} />
-    <Flex justify="space-between" wrap gap="small"><Button disabled={running || !messages.length} onClick={() => { completed.current = []; setMessages([]); setError(''); }}>清空对话</Button>
-      <Space>{running && <Button onClick={() => controller.current?.abort()}>停止生成</Button>}<Button type="primary" disabled={running || !question.trim() || question.trim().length > 1000} onClick={() => void send()}>发送</Button></Space></Flex>
+    <Flex align="center" gap={8}>{running ? <Button onClick={() => controller.current?.abort()}>停止生成</Button> : <Button type="primary" onClick={() => void send()}>发送</Button>}
+      <Button aria-label="清空对话" onClick={() => { controller.current?.abort(); completed.current = []; setMessages([]); setError(''); }}>清空</Button><span className="detail-muted">最多 1000 字</span></Flex></div>
   </Drawer>;
 }

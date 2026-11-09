@@ -28,8 +28,8 @@ describe('新建与项目编辑弹窗', { timeout: 15000 }, () => {
     render(<BoardTheme><RowEditor dataset="projects" snapshot={snapshot} refresh={refresh} onClose={close} /></BoardTheme>);
     fireEvent.change(await screen.findByRole('textbox', { name: '项目代码 新增' }), { target: { value: 'P-NEW' } });
     fireEvent.change(screen.getByRole('textbox', { name: '项目名称 新增' }), { target: { value: '新增项目' } });
-    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
-    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+    fireEvent.click(screen.getByRole('button', { name: /新\s*增/ }));
+    fireEvent.click(screen.getByRole('button', { name: /新\s*增/ }));
     await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
     expect(fetcher.mock.calls.filter(([url]) => url !== '/api/log')).toHaveLength(1);
     expect(fetcher.mock.calls.filter(([url]) => url === '/api/log')).toHaveLength(1);
@@ -49,7 +49,7 @@ describe('新建与项目编辑弹窗', { timeout: 15000 }, () => {
     fireEvent.change(await screen.findByRole('textbox', { name: '所属基地 新增' }), { target: { value: '成都' } });
     fireEvent.change(screen.getByRole('textbox', { name: '在建项目 新增' }), { target: { value: '合成新增IT项目' } });
     fireEvent.change(screen.getByRole('textbox', { name: '汇报月份 新增' }), { target: { value: '2026-11' } });
-    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+    fireEvent.click(screen.getByRole('button', { name: /新\s*增/ }));
     await waitFor(() => expect(close).toHaveBeenCalledOnce());
     const sent = fetcher.mock.calls.find(([url]) => url === '/api/rows');
     expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ dataset: 'it_projects', payload: {
@@ -90,8 +90,41 @@ describe('新建与项目编辑弹窗', { timeout: 15000 }, () => {
     const fetcher = vi.spyOn(globalThis, 'fetch');
     const close = vi.fn();
     render(<BoardTheme><RowEditor dataset="projects" snapshot={snapshot} refresh={vi.fn()} onClose={close} /></BoardTheme>);
-    fireEvent.click(await screen.findByRole('button', { name: /取\s*消/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /关\s*闭/ }));
     expect(close).toHaveBeenCalledTimes(1);
     expect(fetcher).not.toHaveBeenCalled();
   });
+  it('业务问题删除入口先确认，取消零写入，确认仅按原行版本删除一次', async () => {
+    const source = structuredClone(snapshot);
+    source.context.writableDatasets.push('issues'); source.context.deletableDatasets.push('issues');
+    source.context.editableFields.issues = ['prog', 'status', 'targetYm', 'prio', 'inPerf', 'detail'];
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => new Response(url === '/api/log' ? '{"saved":1}' : '{"ok":true}'));
+    const close = vi.fn();
+    render(<BoardTheme><RowEditor business dataset="issues" snapshot={source} row={{ rowKey:'I1',version:4,value:{code:'P1',cat:'IT',desc:'合成问题',prog:20} }} refresh={vi.fn().mockResolvedValue(undefined)} onClose={close} /></BoardTheme>);
+    fireEvent.click(screen.getByRole('button', { name:'删除这条问题' }));
+    fireEvent.click(await screen.findByRole('button', { name:/取\s*消/ }));
+    expect(fetcher).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name:'删除这条问题' }));
+    const confirm = await screen.findByRole('button', { name:'确认删除' });
+    fireEvent.click(confirm); fireEvent.click(confirm);
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(fetcher.mock.calls.filter(([,init]) => init?.method === 'DELETE')).toHaveLength(1);
+    expect(fetcher.mock.calls[0][0]).toBe('/api/rows/issues/I1?version=4');
+  });
+
+  it('人效分母标记按原位置展示，服务端派生字段不进入保存请求', async () => {
+    const source = structuredClone(snapshot);
+    source.context.writableDatasets.push('depts');source.context.editableFields.depts=['director','n'];
+    source.context.fieldRules.n={kind:'int',min:0,max:100000};
+    const fetcher = vi.spyOn(globalThis,'fetch').mockImplementation(async (url) => new Response(url==='/api/log' ? '{"saved":1}' : '{"ok":true}'));
+    const close=vi.fn();
+    render(<BoardTheme><RowEditor business dataset="depts" snapshot={source} row={{rowKey:'D1',version:2,value:{dept:'一室',director:'张三',n:3,inEff:true}}} refresh={vi.fn().mockResolvedValue(undefined)} onClose={close} /></BoardTheme>);
+    expect(await screen.findByRole('combobox',{name:'是否计入人效分母 D1'})).toBeDisabled();
+    fireEvent.change(screen.getByRole('textbox',{name:'总人数（人效比分母） D1'}),{target:{value:'4'}});
+    fireEvent.click(screen.getByRole('button',{name:/保\s*存/}));
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    const call=fetcher.mock.calls.find(([url])=>url==='/api/edits');
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({changes:[{dataset:'depts',rowKey:'D1',version:2,patch:{n:4}}]});
+  });
+
 });

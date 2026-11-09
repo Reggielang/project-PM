@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """权限/系统日志合成API浏览器验收；不修改真实角色和成员。"""
 import copy
+from ant_visual_capture import capture_state, visual_cases
 import json
 from pathlib import Path
 import re
@@ -68,7 +69,7 @@ def main():
             expect(page.get_by_role("button", name="保存角色权限")).to_be_visible()
             assert not any(path == "/api/ui-context" for _, path, _ in calls), "无业务页面Admin不应读取业务快照"
             assert not writes
-            page.get_by_role("button", name="IT部 · 2人", exact=True).click()
+            page.get_by_role("button", name=re.compile(r"IT部\s*2\s*人")).click()
             expect(page.get_by_role("checkbox", name="IT项目（总览、工程）", exact=True)).to_be_enabled()
             expect(page.get_by_role("checkbox", name="工程部", exact=True)).to_be_disabled()
             page.get_by_role("checkbox", name=re.compile("不限类别$")).uncheck()
@@ -76,12 +77,13 @@ def main():
                 page.set_viewport_size({"width": width, "height": 1000}); page.screenshot(path=str(OUT / f"permissions-{width}.png"), full_page=True)
             page.get_by_role("button", name="保存角色权限", exact=True).click()
             expect(page.get_by_role("dialog", name="角色权限已保存")).to_be_visible()
+            capture_state(page, OUT, "role-save-feedback")
             page.get_by_role("button", name="知道了", exact=True).click()
             assert writes[0][1]["issueCategories"] == [] and writes[0][1]["expectedVersion"] == 7
             page.get_by_role("textbox", name="搜索人员").fill("合成")
             expect(page.get_by_role("button", name="合成成员 · synth-user").last).to_be_visible()
             page.get_by_role("button", name="合成成员 · synth-user").last.click()
-            member = page.get_by_role("dialog", name="成员授权 · 合成成员", exact=True)
+            member = page.get_by_role("region", name="成员授权 · 合成成员", exact=True)
             member.get_by_role("textbox", name="看板匹配姓名").fill("合成成员(3)")
             member.get_by_role("button", name="保存成员", exact=True).click()
             expect(member.get_by_text("成员版本冲突", exact=True)).to_be_visible()
@@ -89,6 +91,8 @@ def main():
             assert writes[-1][1]["expectedVersion"] == 8
             member.get_by_role("button", name="撤销授权", exact=True).click()
             confirm = page.get_by_role("dialog", name="确定撤销 synth-user 的驾驶舱授权？")
+            expect(confirm).to_be_visible()
+            capture_state(page, OUT, "revoke-member-confirm")
             confirm.get_by_role("button", name=re.compile(r"取\s*消")).click()
             assert len(writes) == 2
             member.get_by_role("button", name="撤销授权", exact=True).click()
@@ -109,17 +113,27 @@ def main():
             page.get_by_role("button", name=re.compile(r"查\s*询")).click()
             expect(page.get_by_text("合成查询操作人", exact=True)).to_be_visible()
             assert any(parse_qs(query).get("actor") == ["指定姓名"] for _, path, query in calls if path == "/api/action-log")
-            page.get_by_role("cell", name="完整合成详情 <img src=x>", exact=True).dblclick()
-            expect(page.get_by_role("dialog", name="日志详情").get_by_text("完整合成详情 <img src=x>", exact=True)).to_be_visible()
-            page.get_by_role("dialog", name="日志详情").get_by_role("button", name=re.compile(r"关\s*闭")).last.click()
+            expect(page.get_by_role("cell", name="完整合成详情 <img src=x>", exact=True)).to_be_visible()
+            assert page.locator('main img').count() == 0
             with page.expect_download() as download_info: page.get_by_role("button", name="导出已加载日志", exact=True).click()
             download = download_info.value; path = OUT / download.suggested_filename; download.save_as(path)
             content = path.read_text(encoding="utf-8-sig")
             assert "原加载操作人" in content and "合成查询操作人" not in content
-            for width in (1440, 1280, 768):
-                page.set_viewport_size({"width": width, "height": 1000}); page.screenshot(path=str(OUT / f"log-{width}.png"), full_page=True)
+            for label, expected_page in [('末页 »',3),('上一页',2),('« 首页',1),('下一页',2)]:
+                page.get_by_role('button',name=label,exact=True).click()
+                expect(page.get_by_text('合成查询操作人',exact=True)).to_be_visible()
+                query=[query for _,path,query in calls if path=='/api/action-log'][-1]
+                assert parse_qs(query).get('page') == [str(expected_page)]
+                assert parse_qs(query).get('actor') == ['指定姓名']
+            for direction in ['desc','asc']:
+                page.get_by_role('columnheader',name='时间',exact=True).click()
+                expect(page.get_by_text('合成查询操作人',exact=True)).to_be_visible()
+                query=parse_qs([query for _,path,query in calls if path=='/api/action-log'][-1])
+                assert query['page']==['1'] and query['sort']==['t'] and query['direction']==[direction]
+                assert query['actor']==['指定姓名']
+            capture_state(page, OUT, 'log-populated')
             assert not errors and not unexpected, (errors, unexpected)
-            result = {"checks": ["无业务页面Admin管理入口", "打开零写入", "类别空选与不限不同", "IT双页共用授权和工程独立", "成员409保留输入", "撤销取消零写入", "最后Admin错误反馈", "日志服务端显式检索", "完整日志安全文本", "原已加载日志导出", "三种宽度"], "synthetic_writes": len(writes), "page_errors": errors, "console_errors": console_errors, "unexpected_requests": unexpected}
+            result = {"checks": ["无业务页面Admin管理入口", "打开零写入", "类别空选与不限不同", "IT双页共用授权和工程独立", "成员409保留输入", "撤销取消零写入", "最后Admin错误反馈", "日志服务端显式检索", "原首页/前后页/末页及条件保持", "排序先降序再升序并回首页", "完整日志安全文本", "原已加载日志导出", "三种宽度"], "visual_cases":visual_cases,"synthetic_writes": len(writes), "page_errors": errors, "console_errors": console_errors, "unexpected_requests": unexpected}
             (OUT / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
             print("Ant Design permissions and log browser checks: PASS"); print(json.dumps(result, ensure_ascii=False))
         except Exception:

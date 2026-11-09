@@ -58,10 +58,10 @@ export function reportDoc(model: MonthlyReportModel) {
     + '.sub{text-align:center;color:#666;font-size:9.5pt;margin-bottom:16pt}'
     + 'h5{font-size:12pt;color:#1f5c99;border-bottom:1px solid #cfe2f5;padding-bottom:3pt;margin:16pt 0 6pt}'
     + 'ol{margin:4pt 0;padding-left:18pt}li{margin:4pt 0}p{margin:4pt 0}.muted{color:#888}';
-  const body = '<div class="rpt"><p class="muted">按当前记录生成，非历史快照</p>' + model.sections.map((section) =>
+  const body = '<div class="rpt"><p class="muted">按当前记录生成，非历史快照</p>' + model.sections.map((section, index) =>
     `<h5>${escapeText(section.title)}</h5>${section.paragraphs.map((paragraph) => `<p>${escapeText(paragraph)}</p>`).join('')}`
     + (section.items.length ? `<ol>${section.items.map((item) => `<li>${item.map(escapeText).join('<br>')}</li>`).join('')}</ol>`
-      : section.paragraphs.length ? '' : '<p class="muted">无</p>')).join('') + '</div>';
+      : index === model.sections.length - 1 ? '' : '<p class="muted">无</p>')).join('') + '</div>';
   const content = `<html><head><meta charset="utf-8"><title>${escapeText(model.title)}</title><style>${css}</style></head><body>`
     + `<h1>${escapeText(model.title)}</h1><div class="sub">汇宇制药 · 药物研究院　｜　范围：${escapeText(model.scope)}　｜　生成时间：${escapeText(model.generatedAt)}</div>${body}</body></html>`;
   return { filename: `月度工作报告_${model.month}.doc`, mime: 'application/msword', content };

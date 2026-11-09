@@ -1,44 +1,40 @@
-import { Empty } from 'antd';
+import { chartAction } from './SvgCharts';
 
-interface GanttItem { key: string; label: string; start?: unknown; end?: unknown; fin?: unknown; color?: string; onClick?: () => void }
-function timestamp(value: unknown) {
-  if (!value) return null;
-  const date = new Date(String(value).slice(0, 10) + 'T00:00:00Z');
-  return Number.isFinite(date.getTime()) ? date.getTime() : null;
-}
-export function GanttChart({ rows, cutoff, granularity = 'month' }: { rows: GanttItem[]; cutoff: string; granularity?: 'month' | 'quarter' | 'year' }) {
-  if (!rows.length) return <Empty description="暂无进度记录" />;
-  const values = rows.flatMap((row) => [timestamp(row.start), timestamp(row.end), timestamp(row.fin)]).filter((value): value is number => value !== null);
-  const [year, month] = cutoff.split('-').map(Number);
-  const current = /^\d{4}-\d{2}$/.test(cutoff) ? Date.UTC(year, month, 0) : null;
-  if (current !== null) values.push(current);
-  const minDate = new Date(values.length ? Math.min(...values) : Date.now()), maxDate = new Date(values.length ? Math.max(...values) : Date.now());
-  const start = Date.UTC(minDate.getUTCFullYear(), 0, 1), end = Date.UTC(maxDate.getUTCFullYear() + 1, 0, 1);
-  const x = (value: number) => 210 + (value - start) / (end - start) * 680;
-  const ticks = [];
-  const step = granularity === 'year' ? 12 : granularity === 'quarter' ? 3 : 1;
-  for (let month = 0; month <= (maxDate.getUTCFullYear() - minDate.getUTCFullYear() + 1) * 12; month += step) {
-    const date = new Date(Date.UTC(minDate.getUTCFullYear(), month, 1));
-    ticks.push({ position: x(date.getTime()), label: granularity === 'year' ? String(date.getUTCFullYear())
-      : granularity === 'quarter' ? `${date.getUTCFullYear()}Q${Math.floor(date.getUTCMonth() / 3) + 1}`
-      : `${String(date.getUTCFullYear()).slice(2)}-${String(date.getUTCMonth() + 1).padStart(2, '0')}` });
-  }
-  return <div className="gantt-scroll" tabIndex={0} aria-label="项目进度甘特，可横向滚动"><svg viewBox={`0 0 930 ${rows.length * 32 + 52}`} role="img" aria-label="进度时间轴">
-    {ticks.map((tick, i) => <g key={i}><line x1={tick.position} x2={tick.position} y1={30} y2={rows.length * 32 + 40} stroke="#e6ebf2" />
-      <text x={tick.position + 3} y={19} fontSize={10} fill="#65748b">{tick.label}</text></g>)}
-    {current !== null && <g><line x1={x(current)} x2={x(current)} y1={27} y2={rows.length * 32 + 40} stroke="#d9534f" strokeDasharray="4 3" />
-      <title>财务截止月 {cutoff}</title></g>}
-    {rows.map((row, index) => {
-      const plan = timestamp(row.end), begin = timestamp(row.start), fin = timestamp(row.fin), y = index * 32 + 47;
-      return <g key={row.key} role={row.onClick ? 'button' : undefined} tabIndex={row.onClick ? 0 : undefined} onClick={row.onClick}
-        onKeyDown={(event) => { if (row.onClick && ['Enter', ' '].includes(event.key)) { event.preventDefault(); row.onClick(); } }}>
-        <title>{row.label}；计划开始 {String(row.start || '未填')}；计划完成 {String(row.end || '未填')}；实际完成 {String(row.fin || '未填')}</title>
-        <text x={200} y={y + 3} textAnchor="end" fontSize={12} fill="#41526b">{row.label.length > 22 ? row.label.slice(0, 22) + '…' : row.label}</text>
-        {plan !== null && <rect x={begin === null ? 210 : x(begin)} y={y - 8} width={Math.max(4, x(plan) - (begin === null ? 210 : x(begin)))} height={15} rx={3} fill={row.color ?? '#79b3ff'} />}
-        {plan !== null && <circle cx={x(plan)} cy={y} r={4} fill="#1677ff" />}
-        {fin !== null && <circle cx={x(fin)} cy={y} r={5} fill="#2e9e6b" />}
-        {plan === null && <text x={218} y={y + 3} fontSize={12} fill="#8994a6">计划未填</text>}
-      </g>;
-    })}
-  </svg></div>;
+interface GanttItem { key: string; label: string; start?: unknown; end?: unknown; fin?: unknown; color?: string; ontime?: unknown; overdue?: boolean; onClick?: () => void }
+export function GanttChart({ rows, granularity = 'month' }: { rows: GanttItem[]; cutoff: string; granularity?: 'month' | 'quarter' | 'year' }) {
+  if (!rows.length) return <div className="chart-empty">无符合筛选条件的目标</div>;
+  const year = 2026, labels = granularity === 'year' ? ['2026年'] : granularity === 'quarter' ? ['Q1', 'Q2', 'Q3', 'Q4'] : Array.from({ length: 12 }, (_, i) => `${i + 1}月`);
+  const cols = labels.length, lw = 200, cw = granularity === 'month' ? 62 : granularity === 'quarter' ? 168 : 660, rh = 25;
+  const width = lw + cw * cols + 14, height = rows.length * rh + 8;
+  const position = (value: unknown) => {
+    if (!value) return null;
+    const date = new Date(String(value)), y = date.getFullYear();
+    if (y !== year) return y < year ? 0 : cols;
+    return (date.getMonth() + (date.getDate() - 1) / new Date(year, date.getMonth() + 1, 0).getDate()) / 12 * cols;
+  };
+  return <><div className="gantt-scroll" tabIndex={0} aria-label="项目进度甘特，可横向滚动">
+    <svg className="gantt-header" width="100%" height={26} viewBox={`0 0 ${width} 26`} style={{ minWidth: width }} aria-label="进度时间轴表头" role="img">
+      <rect width={width} height={26} fill="#eaf3fb" />
+      {labels.map((label, i) => <g key={label}><line x1={lw + i * cw} x2={lw + i * cw} y1={0} y2={26} stroke="#cddff0" />
+        <text x={lw + (i + .5) * cw} y={17} textAnchor="middle" fontSize={11} fill="#1f5c99" fontWeight={600}>{label}</text></g>)}
+      <text x={lw - 8} y={17} textAnchor="end" fontSize={11} fill="#1f5c99" fontWeight={600}>项目 / 年度目标</text><line x1={0} x2={width} y1={25.5} y2={25.5} stroke="#c3d8ee" />
+    </svg>
+    <svg className="board-svg" width="100%" height={height} viewBox={`0 0 ${width} ${height}`} style={{ minWidth: width }} role="img" aria-label="进度时间轴" data-chart="gantt">
+      {Array.from({ length: cols + 1 }, (_, i) => <line key={i} x1={lw + i * cw} x2={lw + i * cw} y1={0} y2={height} stroke="#e3ecf5" />)}
+      {rows.map((row, i) => {
+        const plan = position(row.end), actual = position(row.fin), y = 4 + i * rh;
+        const color = row.fin ? row.ontime === '逾期' ? '#e8a33d' : '#2e9e6b' : row.overdue ? '#d9534f' : '#4f91c9';
+        const end = plan === null ? 0 : lw + plan * cw, start = Math.max(lw + (actual === null ? plan ?? 0 : Math.min(actual, plan ?? 0)) * cw - 44, lw);
+        return <g key={row.key} {...chartAction(row.onClick)} aria-label={row.label}>
+          {i % 2 === 1 && <rect x={0} y={y} width={width} height={rh} fill="#fafcfe" />}
+          <rect x={0} y={y} width={width} height={rh} fill="transparent"><title>{row.label}（点击查看项目详情）</title></rect>
+          <text x={lw - 8} y={y + rh / 2 + 4} textAnchor="end" fontSize={11} fill="#39485a">{row.label.length > 24 ? row.label.slice(0, 23) + '…' : row.label}</text>
+          {plan !== null && <><rect x={start} y={y + 6} width={Math.max(end - start, 5)} height={rh - 12} rx={3} fill={color} fillOpacity={.85} />
+            <line x1={end} x2={end} y1={y + 3} y2={y + rh - 3} stroke="#1f5c99" strokeWidth={1.6} /></>}
+          {actual !== null && <circle cx={lw + actual * cw} cy={y + rh / 2} r={4.2} fill="#fff" stroke={row.ontime === '逾期' ? '#e8a33d' : '#2e9e6b'} strokeWidth={2} />}
+        </g>;
+      })}
+    </svg>
+  </div><div className="chart-legend">{[['按期','#2e9e6b'],['滞后完成','#e8a33d'],['滞后','#d9534f'],['进行中','#4f91c9']].map(([name,color]) => <span key={name}><i style={{ background: color }} />{name}</span>)}
+    <span>│ 竖线=计划完成日，圆点=实际完成日 │ 点任意行看项目详情</span></div></>;
 }

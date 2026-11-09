@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { BoardTheme } from '../app/BoardTheme';
 import { snapshot } from '../test/fixtures';
@@ -15,3 +15,15 @@ it('目标下钻和滞后清单优先度取项目主数据，空名次排最后�
   within(rendered[0]).getByRole('button', { name: /编\s*辑/ }).click();
   expect(edit).toHaveBeenCalledWith(rows[2]);
 }, 15000);
+
+it('原表头首次降序，随后升降切换，排序不增加清空步骤', async () => {
+  render(<BoardTheme><BusinessTable dataset="projects" source={snapshot} rows={[
+    {code:'A',yrB:10},{code:'B',yrB:30},{code:'C',yrB:20},
+  ]} fields={['code','yrB']} rowActions={false} /></BoardTheme>);
+  const header=await screen.findByRole('columnheader',{name:'年度预算'});
+  const codes=()=>screen.getAllByRole('row').filter(row=>within(row).queryAllByRole('cell').length>0)
+    .map(row=>within(row).getAllByRole('cell')[0].textContent);
+  fireEvent.click(header);expect(codes()).toEqual(['B','C','A']);
+  fireEvent.click(header);expect(codes()).toEqual(['A','C','B']);
+  fireEvent.click(header);expect(codes()).toEqual(['B','C','A']);
+},15000);

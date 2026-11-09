@@ -17,3 +17,5 @@ vi.stubGlobal('ResizeObserver', class {
 });
 const computedStyle = window.getComputedStyle.bind(window);
 window.getComputedStyle = (element) => computedStyle(element);
+
+Element.prototype.scrollIntoView = vi.fn();

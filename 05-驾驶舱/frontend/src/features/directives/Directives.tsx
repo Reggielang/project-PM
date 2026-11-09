@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, Form, Input, Modal, Select, Space, Table, Typography } from 'antd';
+import { Alert, App, Button, Checkbox, Form, Input, Modal, Select, Table } from 'antd';
 import type { BusinessRow, RowChange, UiSnapshot } from '../../api/types';
 import { ApiError, request } from '../../api/client';
 import { exportDate } from '../../api/files';
@@ -10,8 +10,8 @@ import { auditEntry, writeAudit } from '../../domain/audit';
 import { bindRows } from '../../domain/records';
 
 interface Values { code: string; txt: string; createIssue: boolean; feedback: string }
-export function Directives({ snapshot, refresh, onClose }: { snapshot: UiSnapshot; refresh: () => Promise<void>; onClose: () => void }) {
-  const [base] = useState(snapshot), [selected, setSelected] = useState<number | null>(null), [form] = Form.useForm<Values>();
+export function Directives({ snapshot, refresh, onClose, initialIndex = null }: { snapshot: UiSnapshot; refresh: () => Promise<void>; onClose: () => void; initialIndex?: number | null }) {
+  const [base] = useState(snapshot), [selected, setSelected] = useState<number | null>(initialIndex), [form] = Form.useForm<Values>();
   const [dirty, setDirty] = useState(false), [saving, setSaving] = useState(false), [acknowledged, setAcknowledged] = useState(false), [error, setError] = useState('');
   const working = useRef(false), { modal, message } = App.useApp();
   const identity = base.context.bootstrap, records = base.context.directives, projects = rowsOf(base, 'projects');
@@ -74,40 +74,30 @@ export function Directives({ snapshot, refresh, onClose }: { snapshot: UiSnapsho
       if (failure instanceof ApiError && failure.status === 0) setAcknowledged(true);
     } finally { working.current = false; setSaving(false); }
   }
-  return <Modal open width={1100} title="批示意见通道" onCancel={close} closable={!saving} mask={{ closable: !saving }} keyboard={!saving} footer={<Space wrap>
-    {acknowledged && <Button onClick={() => void refresh().then(onClose).catch((failure: Error) => setError(failure.message))}>重新读取</Button>}
-    <Button disabled={saving} onClick={close}>关闭</Button>
-  </Space>}>
+  const pending = records.map((record, index) => ({ record, index })).filter(({ record }) => record.st !== '已落实');
+  return <Modal open centered width={selectedRecord ? 1000 : 1240} className="directives-modal" title={selectedRecord ? '回填落实反馈' : '批示意见通道'} onCancel={close} closable={!saving} mask={{ closable: !saving }} keyboard={!saving} footer={acknowledged ? <Button onClick={() => void refresh().then(onClose).catch((failure: Error) => setError(failure.message))}>重新读取</Button> : null}>
     {error && <Alert type="error" showIcon title={error} />}
-    <Card size="small" title={selectedRecord ? '回填落实反馈' : '下达新批示'}>
-      {selectedRecord && <Typography.Paragraph>{String(selectedRecord.by)} · {String(selectedRecord.date)} · {String(selectedRecord.code)}：{String(selectedRecord.txt)}</Typography.Paragraph>}
-      <Form form={form} layout="vertical" disabled={saving || acknowledged || !canWrite} initialValues={{ code: '全部', txt: '', createIssue: !!canCreateIssue, feedback: '' }} onValuesChange={() => setDirty(true)}>
-        {selectedRecord ? <>
-          <Form.Item label="落实反馈" name="feedback"><Input.TextArea rows={4} /></Form.Item>
-          <Form.Item label="反馈人"><Input aria-label="反馈人" readOnly value={String(selectedRecord.fbBy || identity.displayName)} /></Form.Item>
-        </> : <>
-          <Form.Item label="批示对象" name="code"><Select options={[{ value: '全部', label: '全部项目——全所通用批示' }, ...projects.map((row) => ({ value: String(row.code), label: `${row.code} — ${row.name}` }))]} /></Form.Item>
-          <Form.Item label="批示人"><Input aria-label="批示人" readOnly value={identity.displayName} /></Form.Item>
-          {project && <Typography.Paragraph>{String(project.name)} · 负责人 {String(project.owner || '—')} · 科室 {String(project.dept || '—')} · 主任 {String(director || '—')} · 阶段 {String(project.stage || '—')}<br />
-            年度目标 {projectStats(base, code).total} 项，完成 {projectStats(base, code).done} 项；立项预算 {String(project.totB ?? '—')} 万元，使用率 {budgetRate(project.totB, project.totS)?.toFixed(1) ?? '—'}%；未闭环问题 {rowsOf(base, 'issues').filter((row) => row.code === code && row.status !== '已闭环').length} 条。</Typography.Paragraph>}
-          <Typography.Paragraph type="secondary">指派：{recipients.join('、') || '暂无负责人/主任'}</Typography.Paragraph>
-          <Form.Item label="批示内容" name="txt" rules={[{ required: true, whitespace: true, message: '请填写批示内容' }]}><Input.TextArea rows={3} /></Form.Item>
-          <Form.Item name="createIssue" valuePropName="checked"><Checkbox disabled={!canCreateIssue || saving || acknowledged || !canWrite}>同时生成问题闭环条目，指派给项目负责人和科室主任跟进</Checkbox></Form.Item>
-          {!canCreateIssue && <Typography.Paragraph type="secondary">当前底单或问题类别权限不支持新增“批示事项”。</Typography.Paragraph>}
-        </>}
-        {canWrite ? <Space><Button type="primary" loading={saving} onClick={() => void save()}>{selectedRecord ? '保存落实反馈' : '下达批示'}</Button>
-          {selectedRecord && <Button onClick={() => { const reset = () => { setSelected(null); form.resetFields(); setDirty(false); setError(''); }; if (dirty) modal.confirm({ title: '当前反馈尚未保存，是否放弃？', okText: '放弃修改', cancelText: '继续填写', onOk: reset }); else reset(); }}>返回新批示</Button>}</Space>
-          : <Alert type="info" title="需“下达批示”权限才能新增或回填批示。" />}
-      </Form>
-    </Card>
-    <Typography.Title level={5}>未落实批示（{records.filter((record) => record.st !== '已落实').length}条）</Typography.Title>
-    <Space orientation="vertical" style={{ width: '100%' }}>{records.map((record, index) => record.st !== '已落实' && <Card key={index} size="small" title={`${record.by} · ${record.date} · ${record.code}`}
-      extra={canWrite && <Button disabled={acknowledged || saving} onClick={() => editFeedback(index)}>回填落实反馈</Button>}><Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{String(record.txt)}</Typography.Paragraph>
-      <Typography.Text type="secondary">指派：{String(record.to || '—')}；反馈（{String(record.fbBy || '—')}）：{String(record.fb || '待反馈')}</Typography.Text></Card>)}</Space>
-    <Typography.Title level={5}>全部批示历史（{records.length}条）</Typography.Title>
-    <Table<BusinessRow> size="small" rowKey={(record) => String(records.indexOf(record))} scroll={{ x: 1000 }} dataSource={records} columns={[
-      ...[['code', '项目'], ['txt', '批示内容'], ['by', '批示人'], ['date', '日期'], ['to', '指派给'], ['fb', '落实反馈'], ['fbBy', '反馈人'], ['st', '状态']].map(([field, title]) => ({ title, dataIndex: field, render: (value: unknown) => String(value || '—') })),
-      { title: '操作', render: (_value, record) => canWrite && <Button disabled={acknowledged || saving} onClick={() => editFeedback(records.indexOf(record))}>回填</Button> },
-    ]} />
+    {!selectedRecord && <>{pending.length ? <><h4 className="detail-section-heading">待我关注的批示（{pending.length}）</h4>{pending.map(({record,index}) => <div className="directive-card" key={index}>
+      <div className="detail-muted">{String(record.by)} · {String(record.date)} · 项目 <b>{String(record.code)}</b> <span className="business-tag business-tag-warn">{String(record.st)}</span></div>
+      <div>{String(record.txt)}</div>{record.fb ? <div className="directive-feedback">落实反馈（{String(record.fbBy)}）：{String(record.fb)}</div> : null}
+      <Button size="small" disabled={acknowledged || saving} onClick={() => editFeedback(index)}>回填落实反馈</Button>
+    </div>)}</> : <div className="chart-empty">当前没有需要你关注的未落实批示。</div>}
+    <h4 className="detail-section-heading">下达新批示</h4></>}
+    {selectedRecord && <><div className="drill-summary">{String(selectedRecord.by)} · {String(selectedRecord.date)} · 项目 <b>{String(selectedRecord.code)}</b>{selectedRecord.to ? ` ｜ 指派给 ${selectedRecord.to}` : ''}</div><div className="directive-text">{String(selectedRecord.txt)}</div></>}
+    <Form form={form} layout="vertical" disabled={saving || acknowledged || !canWrite} initialValues={{ code: '全部', txt: '', createIssue: !!canCreateIssue, feedback: String(selectedRecord?.fb ?? '') }} onValuesChange={() => setDirty(true)}>
+      {selectedRecord ? <><Form.Item label="落实反馈" name="feedback"><Input.TextArea rows={4} /></Form.Item><Form.Item label="反馈人"><Input aria-label="反馈人" readOnly value={String(selectedRecord.fbBy || identity.displayName)} /></Form.Item></> : canWrite && <>
+        <div className="directive-form-pair"><Form.Item label="批示对象（下拉选择项目）" name="code"><Select aria-label="批示对象" options={[{ value: '全部', label: '全部项目 —— 全所通用批示' }, ...[...projects].sort((a,b) => String(a.code).localeCompare(String(b.code))).map((row) => ({ value: String(row.code), label: `${row.code} — ${row.name}（${row.owner || '无负责人'} / ${String(row.dept || '').replace('化学研究','')}）` }))]} /></Form.Item>
+        <Form.Item label="批示人"><Input aria-label="批示人" readOnly value={identity.displayName} /></Form.Item></div>
+        <div className="directive-project-info">{project ? <><b>{String(project.code)}</b>　{String(project.name)}<br />负责人 <b>{String(project.owner || '—')}</b>　科室 {String(project.dept || '—')}　主任 <b>{String(director || '—')}</b>　阶段 {String(project.stage || '—')}<br />年度目标 {projectStats(base, code).total} 项（已完成 {projectStats(base, code).done}）　立项预算 {String(project.totB ?? '—')} 万元（使用率 {budgetRate(project.totB, project.totS)?.toFixed(1) ?? '—'}%）　未闭环问题 {rowsOf(base,'issues').filter((row) => row.code === code && row.status !== '已闭环').length} 条<br />批示将提醒：<b>{recipients.join('、')}</b></> : <><b>全所通用批示</b>　将提醒全部 {recipients.length} 位科室主任：{recipients.join('、')}</>}</div>
+        <Form.Item label="批示内容" name="txt" rules={[{ required: true, whitespace: true, message: '请填写批示内容' }]}><Input.TextArea rows={3} placeholder="例：四季度冲刺获批，所有处于申报/发补节点项目倒排计划，资源优先保障。" /></Form.Item>
+        <Form.Item name="createIssue" valuePropName="checked"><Checkbox disabled={!canCreateIssue || saving || acknowledged}>同时生成问题闭环条目，自动指派给项目负责人与科室主任跟进</Checkbox></Form.Item>
+      </>}
+      {canWrite ? <Button type="primary" aria-label={selectedRecord ? '保存落实反馈' : '下达批示'} loading={saving} onClick={() => void save()}>{selectedRecord ? '保存并标记已落实' : '下达批示'}</Button> : <div className="km-chain-note">需「下达批示」权限才能下达批示。</div>}
+    </Form>
+    {!selectedRecord && <><h4 className="detail-section-heading">全部批示历史（{records.length}）</h4>
+      {records.length ? <Table<BusinessRow> size="small" rowKey={(record) => String(records.indexOf(record))} scroll={{ x: 'max-content', y: 520 }} pagination={false} dataSource={records} onRow={(record) => ({ onClick: () => editFeedback(records.indexOf(record)) })} columns={[
+        ...[['code', '项目'], ['txt', '批示内容'], ['by', '批示人'], ['date', '日期'], ['to', '指派给'], ['fb', '落实反馈'], ['st', '状态']].map(([field, title]) => ({ title, dataIndex: field, render: (value: unknown) => String(value || (field === 'fb' ? '待反馈' : '—')) })),
+      ]} /> : <div className="chart-empty">暂无批示记录。</div>}
+    </>}
   </Modal>;
 }

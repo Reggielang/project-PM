@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Flex, Select, Typography } from 'antd';
+import { Select, Typography } from 'antd';
 import { useLocation } from 'react-router';
 import { useBoard } from '../../app/BoardProvider';
 import { DatasetGrid } from '../../components/DatasetGrid';
@@ -24,12 +24,11 @@ export function ItEngineeringGrid() {
   const rows = rowsOf(snapshot, 'it_projects');
   return <section>
     <UnsavedChangesGuard dirty={dirty} />
-    <Flex wrap gap="middle"><Select aria-label="工程基地" value={site} onChange={setSite} style={{ width: 170 }}
+    <DatasetGrid dataset="it_projects" toolbarFilters={    <><Select aria-label="工程基地" value={site} onChange={setSite} style={{ width: 100 }}
       options={['', ...sortedOptions(rows.map((row) => row.site))].map((value) => ({ value, label: value || '全部基地' }))} />
-      <Select aria-label="工程进度" value={progress} onChange={setProgress} style={{ width: 170 }} options={[
+      <Select aria-label="工程进度" value={progress} onChange={setProgress} style={{ width: 100 }} options={[
         { value: '', label: '全部进度' }, { value: '100', label: '已完成 100%' }, { value: 'unfinished', label: '未完成 <100%' },
-      ]} /></Flex>
-    <DatasetGrid dataset="it_projects" onDirtyChange={setDirty} filterKey={JSON.stringify([site, progress])} rowFilter={(row) => (!site || String(row.site ?? '').trim() === site)
+      ]} /></>} onDirtyChange={setDirty} filterKey={JSON.stringify([site, progress])} rowFilter={(row) => (!site || String(row.site ?? '').trim() === site)
       && (!progress || typeof row.progressPct === 'number' && Number.isFinite(row.progressPct) && row.progressPct >= 0
         && row.progressPct <= 100 && (progress === '100' ? row.progressPct === 100 : row.progressPct < 100))} />
   </section>;

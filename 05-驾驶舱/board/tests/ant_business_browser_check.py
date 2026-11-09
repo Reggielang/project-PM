@@ -118,21 +118,21 @@ def main():
             assert writes == [] and logs == [] and state_writes == []
             page.get_by_role("button", name=re.compile("年度KPI完成")).click()
             dialog = page.get_by_role("dialog").last
-            dialog.get_by_role("button", name=re.compile("^编\\s*辑$")).click()
+            dialog.locator("tbody tr.ant-table-row").first.dblclick()
             form = page.get_by_role("dialog").last
             form.get_by_role("textbox", name="实际完成 P1|申报", exact=True).fill("2026-11-02")
             form.get_by_role("button", name=re.compile("保\\s*存")).click()
             expect(page.get_by_text("2026-11-02", exact=True)).to_be_visible()
             assert writes[-1]["changes"][0] == {"dataset": "goals", "rowKey": "P1|申报", "version": 4, "patch": {"fin": "2026-11-02"}}
             dialog = page.get_by_role("dialog").last
-            dialog.get_by_role("button", name=re.compile("^编\\s*辑$")).click()
+            dialog.locator("tbody tr.ant-table-row").first.dblclick()
             form = page.get_by_role("dialog").last
             expect(form.get_by_role("textbox", name="实际完成 P1|申报", exact=True)).to_have_value("2026-11-02")
-            form.get_by_role("button", name=re.compile("取\\s*消")).click()
-            page.get_by_role("dialog").last.get_by_role("button", name=re.compile("关\\s*闭")).last.click()
+            form.locator(".ant-modal-close").click()
+            page.get_by_role("dialog").last.locator(".ant-modal-close").click()
             for route_name, title in [("progress", "项目进度"), ("cost", "成本分析"), ("issues", "问题闭环"), ("risk", "风险预警"), ("staff", "人员效率"), ("engineering", "工程部")]:
                 page.get_by_role("menuitem", name=title, exact=True).click()
-                expect(page.get_by_role("heading", name=title, exact=True).last).to_be_visible()
+                expect(page.locator(".board-header").get_by_text(title, exact=True)).to_be_visible()
                 for width in (1440, 1280, 768):
                     page.set_viewport_size({"width": width, "height": 1000})
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), f"{route_name}页面整体横向溢出，宽度{width}"
@@ -146,7 +146,7 @@ def main():
             form.get_by_role("button", name=re.compile("保\\s*存")).click()
             expect(form).not_to_be_visible()
             assert writes[-1]["changes"][0]["patch"] == {"projectTotal": 4}, "不得自动相加覆盖手填总人数"
-            page.get_by_role("menuitem", name="IT项目", exact=True).click()
+            page.get_by_role("menuitem", name=re.compile("IT项目$")).click()
             page.get_by_role("menuitem", name="IT项目总览", exact=True).click()
             page.get_by_role("combobox", name="总览区域").click()
             page.get_by_text("内江", exact=True).last.click()
@@ -158,8 +158,8 @@ def main():
             expect(page.get_by_role("textbox", name="当月完成 IT1", exact=True)).to_be_visible()
             expect(page.get_by_role("textbox", name="整体进度(%) IT2", exact=True)).to_have_count(0)
             page.get_by_role("button", name="修改历史", exact=True).click()
-            expect(page.get_by_text("合成历史操作人", exact=True)).to_be_visible()
-            page.get_by_role("dialog").last.get_by_role("button", name=re.compile("关\\s*闭")).last.click()
+            expect(page.get_by_text(re.compile("合成历史操作人"))).to_be_visible()
+            page.get_by_role("dialog").last.locator(".ant-modal-close").click()
             page.get_by_role("menuitem", name="IT项目总览", exact=True).click()
             expect(page.get_by_text("当前区域全部 1 个项目：正常 0、暂停 1、终止 0。主指标与图表仅统计正常状态项目。", exact=True)).to_be_visible()
             page.wait_for_load_state("networkidle")

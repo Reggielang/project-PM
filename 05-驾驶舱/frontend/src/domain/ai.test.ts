@@ -10,7 +10,7 @@ describe('AI输入与规则', () => {
     const detail = detailLines(source, 'projects').join('\n');
     expect(detail).toContain('1|2|50.0|10|20|200.0|40|0|0.0');
     expect(detail).not.toContain('999');
-    expect(aiRule(source, 'cost')).toContain('1 个立项预算使用率超100%');
+    expect(aiRule(source, 'cost')).toContain('1 个项目立项预算使用率超 100%');
   });
   it('页面筛选只裁剪服务器可见数据，关联底单不带出其他项目', () => {
     const source = structuredClone(snapshot);

@@ -20,10 +20,8 @@ describe('导入预检与提交', { timeout: 15000 }, () => {
     const csv = '项目代码,月份(YYYY-MM),本月投入(万元)\nP1,2026-09,10';
     const input = await screen.findByRole('textbox', { name: 'CSV内容' });
     fireEvent.change(input, { target: { value: csv } });
-    fireEvent.click(screen.getByRole('button', { name: '预检导入' }));
-    await screen.findByText(/文件 1 行/);
     expect(fetcher).not.toHaveBeenCalled();
-    const confirm = screen.getByRole('button', { name: '确认导入' });
+    const confirm = screen.getByRole('button', { name: '合并导入' });
     fireEvent.click(confirm); fireEvent.click(confirm);
     await screen.findByText(/底单已被其他人修改/);
     expect(fetcher).toHaveBeenCalledTimes(1);
@@ -39,11 +37,12 @@ describe('导入预检与提交', { timeout: 15000 }, () => {
     source.context.datasetTokens.issues = 'issue-token';
     render(<BoardTheme><ImportDataset dataset="issues" snapshot={source} refresh={vi.fn()} onClose={close} /></BoardTheme>);
     fireEvent.change(await screen.findByRole('textbox', { name: 'CSV内容' }), { target: { value: '项目代码,问题类别,问题描述\nP1,IT,合成问题' } });
-    fireEvent.click(screen.getByRole('button', { name: '预检导入' }));
+    fireEvent.click(screen.getByRole('button', { name: '合并导入' }));
     await screen.findByText(/缺少列/);
-    expect(screen.getByRole('button', { name: '确认导入' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
-    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(fetcher).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: /取\s*消/ }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '确定继续导入吗？' })).not.toBeInTheDocument());
+    expect(close).not.toHaveBeenCalled();
     expect(fetcher).not.toHaveBeenCalled();
   });
 });

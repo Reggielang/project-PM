@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { BoardTheme } from '../app/BoardTheme';
 import { BoardProvider, useBoard } from '../app/BoardProvider';
@@ -11,7 +12,7 @@ function mount(status = 200, fixture = snapshot) {
     if (url === '/api/edits') return new Response(JSON.stringify(status === 200 ? { ok: true } : { detail: '这一行已被其他人修改' }), { status });
     return new Response(JSON.stringify(url === '/api/bootstrap' ? fixture.context.bootstrap : fixture));
   });
-  render(<BoardTheme><BoardProvider><Ready /></BoardProvider></BoardTheme>);
+  render(<BoardTheme><MemoryRouter><BoardProvider><Ready /></BoardProvider></MemoryRouter></BoardTheme>);
   return fetcher;
 }
 

@@ -1,32 +1,30 @@
 import { useRef, useState } from 'react';
-import { Alert, App, Button, Checkbox, Flex, Input, Modal, Table, Typography, Upload } from 'antd';
-import { UploadOutlined } from '@ant-design/icons';
+import { Alert, App, Button, Input, Modal, Typography } from 'antd';
+import { downloadFile, exportDate } from '../api/files';
 import { request } from '../api/client';
 import type { UiSnapshot } from '../api/types';
 import { auditEntry, writeAudit } from '../domain/audit';
 import { datasets } from '../domain/datasets';
 import { rowsOf } from '../domain/fields';
-import { importable, inspectImport, mergeImported, normalizeIssue, type ImportPreview } from '../domain/imports';
+import { csvForDataset, importable, inspectImport, mergeImported, normalizeIssue, type ImportPreview } from '../domain/imports';
 
 export function ImportDataset({ dataset, snapshot, refresh, onClose }: {
   dataset: string; snapshot: UiSnapshot; refresh: () => Promise<void>; onClose: () => void;
 }) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [source] = useState(snapshot);
   const [text, setText] = useState('');
   const [filename, setFilename] = useState('粘贴导入.csv');
-  const [preview, setPreview] = useState<ImportPreview | null>(null);
-  const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
   const busy = useRef(false);
   const allowed = importable.has(dataset) && source.context.importableDatasets.includes(dataset)
     && !!source.context.datasetTokens[dataset];
-  function changeText(value: string) { setText(value); setPreview(null); setConfirmed(false); setError(''); }
+  function changeText(value: string) { setText(value); setError(''); }
   async function readFile(file: File) {
     if (busy.current || needsReload) return;
-    busy.current = true; setSaving(true); setError(''); setPreview(null); setConfirmed(false);
+    busy.current = true; setSaving(true); setError('');
     try {
       let value;
       if (/\.xlsx$/i.test(file.name)) {
@@ -42,14 +40,28 @@ export function ImportDataset({ dataset, snapshot, refresh, onClose }: {
     finally { busy.current = false; setSaving(false); }
   }
   function inspect() {
-    setError(''); setConfirmed(false); setPreview(null);
-    try { setPreview(inspectImport(dataset, text, source)); }
-    catch (failure) { setError((failure as Error).message); }
+    if (busy.current || !allowed) return;
+    setError('');
+    if (needsReload) { void submit(null); return; }
+    try {
+      const preview = inspectImport(dataset, text, source);
+      const warnings = [...(preview.missing.length ? [`缺少列：${preview.missing.join('、')}。未提供的值不覆盖已有内容。`] : []), ...preview.warnings, ...preview.overwrite.map((item) => `将更新已有月份：${item}。年度支出会随之重算。`)];
+      if (warnings.length) {
+        busy.current = true;
+        modal.confirm({ centered: true, title: '确定继续导入吗？', content: <div style={{ whiteSpace: 'pre-wrap' }}>{warnings.join('\n\n')}</div>, okText: '继续导入', cancelText: '取消', onCancel: () => { busy.current = false; }, onOk: () => { busy.current = false; return submit(preview); } });
+      } else void submit(preview);
+    } catch (failure) { setError((failure as Error).message); }
   }
-  const merged = preview ? mergeImported(dataset, rowsOf(source, dataset), preview.incoming) : null;
-  const needsConfirmation = !!preview && (preview.missing.length > 0 || preview.warnings.length > 0 || preview.overwrite.length > 0);
-  async function submit() {
-    if (busy.current || !allowed || (!needsReload && (!preview || !merged || (needsConfirmation && !confirmed)))) return;
+  async function downloadCurrent() {
+    try {
+      const filename = `底单全量_${datasets[dataset].title}_${exportDate()}.csv`;
+      const result = await request<{ fileId: number }>('/api/files', { method: 'POST', body: { category: 'dataset', dataset, filename, content: csvForDataset(dataset, rowsOf(source, dataset)) } });
+      await downloadFile(`/api/files/${result.fileId}?fmt=csv`, filename);
+    } catch (failure) { setError((failure as Error).message); }
+  }
+  async function submit(preview: ImportPreview | null) {
+    if (busy.current || !allowed || !needsReload && !preview) return;
+    const merged = preview ? mergeImported(dataset, rowsOf(source, dataset), preview.incoming) : null;
     busy.current = true; setSaving(true); setError('');
     let acknowledged = false;
     try {
@@ -70,35 +82,16 @@ export function ImportDataset({ dataset, snapshot, refresh, onClose }: {
       setNeedsReload(acknowledged);
     } finally { busy.current = false; setSaving(false); }
   }
-  return <Modal open width={960} title={`导入 · ${datasets[dataset].title}`} onCancel={onClose}
+  return <Modal open centered width={1240} title={`导入 · ${datasets[dataset].title}`} onCancel={onClose}
     closable={!saving} mask={{ closable: !saving }} keyboard={!saving} footer={<>
-      <Button disabled={saving} onClick={onClose}>取消</Button>
-      <Button disabled={!allowed || saving || needsReload} onClick={inspect}>预检导入</Button>
-      <Button type="primary" loading={saving} disabled={!allowed || (!needsReload && (!preview || (needsConfirmation && !confirmed)))}
-        onClick={() => void submit()}>{needsReload ? '重新读取' : '确认导入'}</Button></>}>
-    <Flex vertical gap="middle">
-      <Alert type="info" title="按主键合并，文件未提到的行保留；空值不会覆盖已有内容。" showIcon />
-      {!allowed && <Alert type="error" title="当前没有导入该底单的权限，或缺少底单指纹，请重新读取。" />}
-      {error && <Alert type="error" showIcon title={error} />}
-      <Upload accept=".csv,.xlsx" maxCount={1} disabled={!allowed || saving || needsReload}
-        beforeUpload={(file) => { void readFile(file); return Upload.LIST_IGNORE; }}>
-        <Button icon={<UploadOutlined />}>读取 CSV / Excel</Button>
-      </Upload>
-      <Typography.Text type="secondary">{filename}；也可以直接粘贴CSV内容。Excel读取仅转换格式，确认导入才写底单。</Typography.Text>
-      <Input.TextArea aria-label="CSV内容" rows={7} value={text} disabled={saving || needsReload}
-        onChange={(event) => changeText(event.target.value)} />
-      {preview && merged && <>
-        <Typography.Text>文件 {preview.incoming.length} 行；更新 {merged.updated} 行，新增 {merged.added} 行；合并后 {merged.rows.length} 行。</Typography.Text>
-        {preview.missing.length > 0 && <Alert type="warning" title={`缺少列：${preview.missing.join('、')}。未提供的值不覆盖已有内容。`} />}
-        {preview.overwrite.length > 0 && <Alert type="warning" title={`将更新已有月份：${preview.overwrite.join('；')}。年度支出会随之重算。`} />}
-        {preview.warnings.map((warning) => <Alert key={warning} type="warning" title={warning} />)}
-        {needsConfirmation && <Checkbox checked={confirmed} disabled={saving || needsReload} onChange={(event) => setConfirmed(event.target.checked)}>
-          已核对缺列、数值及月份提示，继续导入</Checkbox>}
-        <Table size="small" pagination={{ pageSize: 5, showSizeChanger: false }} scroll={{ x: 'max-content' }}
-          rowKey={(_row, i) => String(i)} dataSource={preview.incoming} columns={datasets[dataset].columns.map((column) => ({
-            title: column.title, dataIndex: column.field, render: (value: unknown) => Array.isArray(value) ? value.join('、') : String(value ?? ''),
-          }))} />
-      </>}
-    </Flex>
+      <Button type="primary" loading={saving} disabled={!allowed} onClick={inspect}>{needsReload ? '重新读取' : '合并导入'}</Button>
+      <Button disabled={saving} onClick={onClose}>取消</Button></>}>
+    <div className="drill-summary">导入「{datasets[dataset].title}」<br /><small>按主键合并，文件未提到的行保留；空值不会覆盖已有内容。覆盖前系统自动留一份快照，可回退。</small></div>
+    <div className="import-concurrency-note">别的人这会儿可能正在这张表上改。你打开页面之后如果有人动过它，这次导入会被拒绝，刷新看过最新内容再导一次。</div>
+    {!allowed && <Alert type="error" title="当前没有导入该底单的权限，或缺少底单指纹，请重新读取。" />}
+    {error && <Alert type="error" showIcon title={error} />}
+    <div style={{ margin: '10px 0' }}><Button disabled={saving} onClick={() => void downloadCurrent()}>⬇ 先下载当前全量 CSV</Button> <Typography.Text type="secondary">用 Excel 改好再选回来</Typography.Text></div>
+    <input type="file" aria-label="读取 CSV / Excel" accept=".csv,.xlsx,text/csv" disabled={!allowed || saving || needsReload} style={{ fontSize: 12, marginBottom: 8 }} onChange={(event) => { const file = event.target.files?.[0]; if (file) void readFile(file); }} />
+    <Input.TextArea aria-label="CSV内容" rows={4} placeholder="或直接粘贴 CSV 内容（首行为表头）" value={text} disabled={saving || needsReload} onChange={(event) => changeText(event.target.value)} />
   </Modal>;
 }

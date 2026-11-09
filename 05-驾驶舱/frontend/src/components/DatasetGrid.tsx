@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, App, Button, Empty, Flex, Input, Table, Tooltip, Typography } from 'antd';
 import type { ColumnsType, SortOrder } from 'antd/es/table/interface';
+import { useNavigate } from 'react-router';
 import { useBoard } from '../app/BoardProvider';
 import { datasets } from '../domain/datasets';
 import type { BoundRow } from '../domain/records';
@@ -15,7 +16,7 @@ import { RowHistory } from './RowHistory';
 import type { BusinessRow } from '../api/types';
 import { addMonth } from '../domain/business';
 
-interface GridProps { dataset: string; onDirtyChange?: (dirty: boolean) => void;
+interface GridProps { dataset: string; toolbarFilters?: ReactNode; onDirtyChange?: (dirty: boolean) => void;
   rowFilter?: (row: BusinessRow) => boolean; filterKey?: string; createDefaults?: BusinessRow; lockedFields?: string[] }
 
 export function DatasetGrid(props: GridProps) {
@@ -26,9 +27,10 @@ export function DatasetGrid(props: GridProps) {
   return <LoadedGrid key={dataset} {...props} snapshot={snapshot} refresh={refresh} />;
 }
 
-function LoadedGrid({ dataset, onDirtyChange, rowFilter, filterKey, createDefaults, lockedFields, snapshot, refresh }: GridProps & {
+function LoadedGrid({ dataset, toolbarFilters, onDirtyChange, rowFilter, filterKey, createDefaults, lockedFields, snapshot, refresh }: GridProps & {
   snapshot: NonNullable<ReturnType<typeof useBoard>['snapshot']>; refresh: () => Promise<void>;
 }) {
+  const navigate = useNavigate();
   const grid = useDatasetDrafts(dataset, snapshot, refresh);
   const { modal, message } = App.useApp();
   const [editor, setEditor] = useState<{ row?: BoundRow } | null>(null);
@@ -93,14 +95,13 @@ function LoadedGrid({ dataset, onDirtyChange, rowFilter, filterKey, createDefaul
   }, [grid.bound.rows, query, sort, rowFilter]);
   if (!definition || !snapshot.context.allowedDatasets.includes(dataset)) return <Empty description="没有可访问的底单" />;
   const stable = ['it_projects', 'engineering_worklist'].includes(dataset);
-  const columns: ColumnsType<BoundRow> = [{ title: '#', key: 'index', width: 48, fixed: 'left',
+  const columns: ColumnsType<BoundRow> = [{ title: '#', key: 'index', width: 36, fixed: 'left',
     render: (_value, _row, index) => (page - 1) * 50 + index + 1 },
     ...definition.columns.filter((column) => !stable || !['id', 'sourceNo'].includes(column.field)).map((column, index) => ({
       title: column.title, key: column.field, dataIndex: ['value', column.field], sorter: true,
       sortOrder: sort.field === column.field ? sort.order : null,
       fixed: index === 0 ? 'left' as const : undefined,
-      width: ['priority', 'itOwner', 'businessOwner', 'projectStatus', 'progressPct'].includes(column.field) ? 108
-        : ['desc', 'detail', 'work', 'progressNote', 'currentDone', 'nextPlan', 'completionCriteria'].includes(column.field) ? 260 : 164,
+      width: ['desc', 'detail', 'work', 'progressNote', 'currentDone', 'nextPlan', 'completionCriteria'].includes(column.field) ? 260 : /预算|支出|月份/.test(column.title) ? 130 : 100,
       render: (_value: unknown, row: BoundRow) => {
         const key = row.rowKey ?? '';
         const patch = grid.drafts[key] ?? {};
@@ -125,7 +126,7 @@ function LoadedGrid({ dataset, onDirtyChange, rowFilter, filterKey, createDefaul
         </div>;
       },
     }))];
-  if (canDelete || stable || (writable && dataset === 'projects')) columns.push({ title: '操作', key: 'actions', fixed: 'right', width: stable ? 150 : 146,
+  if (canDelete || stable || (writable && dataset === 'projects')) columns.push({ title: '操作', key: 'actions', width: stable ? 150 : 146,
     render: (_value, row) => <Flex gap="small">
       {dataset === 'projects' && writable && <Button size="small" disabled={grid.saving}
         onClick={() => afterDraftCheck(() => setEditor({ row }))}>编辑项目</Button>}
@@ -139,30 +140,33 @@ function LoadedGrid({ dataset, onDirtyChange, rowFilter, filterKey, createDefaul
     {grid.warning && <Alert type="warning" title={grid.warning} showIcon />}
     {grid.error && <Alert type="error" title={grid.error} showIcon action={grid.needsReload
       ? <Button onClick={() => void grid.reload()}>重新读取</Button> : undefined} />}
-    <Flex className="grid-toolbar" wrap gap="small" justify="space-between" align="center">
-      <Input.Search aria-label="搜索底单" placeholder="搜索底单" className="grid-search" allowClear
+    <Flex className="grid-toolbar" wrap gap="small" align="center">
+      {snapshot.context.bootstrap.allowedPages.includes('data') && <Button onClick={() => void navigate('/data')}>← 底单列表</Button>}
+      <Input aria-label="搜索底单" placeholder="搜索本表…" className="grid-search"
         value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} />
-      <Typography.Text>共 {filtered.length} 行{query ? `（筛选自 ${grid.bound.rows.length} 行）` : ''}</Typography.Text>
-      {canCreate && <Button disabled={grid.saving} onClick={() => afterDraftCheck(() => setEditor({}))}>新增记录</Button>}
+      {toolbarFilters}
+      <Typography.Text type="secondary" className="grid-row-count">共 {filtered.length} 行{query ? `（筛选自 ${grid.bound.rows.length} 行）` : ''}　可改 {snapshot.context.editableFields[dataset]?.length ?? 0} 列</Typography.Text>
+      {canCreate && <Button disabled={grid.saving} onClick={() => afterDraftCheck(() => setEditor({}))}>{dataset === 'projects' ? '+ 新增项目' : '+ 新增一行'}</Button>}
       {snapshot.context.importableDatasets.includes(dataset) && <Button disabled={grid.saving || grid.needsReload}
-        onClick={() => afterDraftCheck(() => setImporting(true))}>导入底单</Button>}
-      {canExport && <Button loading={exporting} onClick={() => void exportSheet()}>导出 Excel</Button>}
+        onClick={() => afterDraftCheck(() => setImporting(true))}>⬆ 导入 CSV</Button>}
+      {canExport && <Button loading={exporting} onClick={() => void exportSheet()}>⬇ 导出 Excel</Button>}
     </Flex>
-    <Table<BoundRow> size="small" bordered columns={columns} dataSource={filtered} scroll={{ x: 'max-content' }}
+    <Flex className="grid-savebar" wrap gap="small" align="center">
+      <Typography.Text>{grid.cells ? `${grid.cells} 处改动未保存（${Object.keys(grid.drafts).length} 行）` : '改动会先攒着，点保存才写入数据库'}</Typography.Text>
+      <Button disabled={!grid.cells || grid.saving || grid.needsReload} onClick={grid.discard}>放弃修改</Button>
+      <Button type="primary" loading={grid.saving} disabled={!writable || !grid.cells || Object.keys(grid.errors).length > 0}
+        onClick={() => void grid.save()}>保存{grid.cells ? `（${grid.cells}处）` : ''}</Button>
+    </Flex>
+    <Table<BoundRow> size="small" bordered columns={columns} dataSource={filtered} scroll={{ x: 'max-content', y: '66vh' }}
       rowKey={(row) => row.rowKey ?? `readonly-${grid.bound.rows.indexOf(row)}`}
       rowClassName={(row) => grid.failedRows.includes(row.rowKey ?? '') ? 'grid-row-failed' : ''}
-      pagination={{ current: page, pageSize: 50, showSizeChanger: false, onChange: setPage }}
+      pagination={{ current: page, pageSize: 50, showSizeChanger: false, hideOnSinglePage: true, onChange: setPage }}
       onChange={(_pagination, _filters, sorter, extra) => {
         if (extra.action === 'sort' && !Array.isArray(sorter)) {
           setSort({ field: String(sorter.columnKey ?? ''), order: sorter.order }); setPage(1);
         }
       }} />
-    <Flex className="grid-savebar" wrap gap="small" align="center">
-      <Typography.Text>{grid.cells ? `${grid.cells} 处改动未保存（${Object.keys(grid.drafts).length} 行）` : '改动先暂存，点击保存才写入数据库'}</Typography.Text>
-      <Button disabled={!grid.cells || grid.saving || grid.needsReload} onClick={grid.discard}>放弃修改</Button>
-      <Button type="primary" loading={grid.saving} disabled={!writable || !grid.cells || Object.keys(grid.errors).length > 0}
-        onClick={() => void grid.save()}>保存{grid.cells ? `（${grid.cells}处）` : ''}</Button>
-    </Flex>
+    <div className="grid-readonly-note">灰底列不可改：主键、系统算出来的（使用率、团队人数、完成度），以及由别的底单顶掉的（项目支出来自月度投入）。保存会写入数据库，并把四周业务页的数据实时一起刷新。</div>
     {editor && <RowEditor dataset={dataset} snapshot={snapshot} row={editor.row} refresh={refresh} onClose={() => setEditor(null)}
       defaults={createDefaults} lockedFields={lockedFields} />}
     {deleting && <DeleteRow dataset={dataset} snapshot={snapshot} row={deleting} refresh={refresh} onClose={() => setDeleting(null)} />}

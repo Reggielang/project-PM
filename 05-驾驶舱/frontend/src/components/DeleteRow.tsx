@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Descriptions, Modal, Spin, Typography } from 'antd';
+import { Alert, App, Button, Modal, Spin, Typography } from 'antd';
 import { request } from '../api/client';
 import type { UiSnapshot } from '../api/types';
 import { auditEntry, writeAudit } from '../domain/audit';
@@ -51,24 +51,21 @@ export function DeleteRow({ dataset, snapshot, row, refresh, onClose }: {
   }
   const counts = (items: Record<string, number>) => Object.entries(items).filter(([, count]) => count)
     .map(([name, count]) => `${datasets[name]?.title ?? name} ${count} 条`).join('、') || '无';
-  return <Modal open title={`删除${datasets[dataset].title} · ${row.rowKey}`} width={720} onCancel={onClose}
+  return <Modal open centered title={project ? `删除项目 · ${row.rowKey}` : `删除确认 · ${datasets[dataset].title}`} width={1240} onCancel={onClose}
     closable={!saving} keyboard={!saving} mask={{ closable: !saving }} footer={<>
-      <Button disabled={saving} onClick={onClose}>取消</Button>
-      <Button danger type="primary" loading={saving} disabled={!allowed || (project && !impact)} onClick={() => void remove()}>
-        {needsReload ? '重新读取' : '确认删除'}</Button></>}>
+      <Button danger type="primary" aria-label={project && !needsReload ? '确认删除' : undefined} loading={saving} disabled={!allowed || (project && !impact)} onClick={() => void remove()}>
+        {needsReload ? '重新读取' : project ? `删除项目 ${row.rowKey}` : '确认删除'}</Button><Button disabled={saving} onClick={onClose}>取消</Button></>}>
     {!allowed && <Alert type="error" title="当前无权删除此记录，或行身份不完整。" />}
     {error && <Alert type="error" showIcon title={error} />}
-    <Descriptions bordered size="small" column={1} items={datasets[dataset].columns
-      .filter((column) => row.value[column.field] !== null && row.value[column.field] !== undefined && row.value[column.field] !== '')
-      .map((column) => ({ key: column.field, label: column.title,
-        children: Array.isArray(row.value[column.field]) ? (row.value[column.field] as string[]).join('、') : String(row.value[column.field]) }))} />
+    <div className="drill-summary">{project ? <>删除项目 <b>{row.rowKey}</b>　{String(row.value.name ?? '')}</> : <>将从「{datasets[dataset].title}」删除这一行</>}</div>
+    {!project && <div className="delete-record">{datasets[dataset].columns.filter((column) => row.value[column.field] !== null && row.value[column.field] !== undefined && row.value[column.field] !== '').map((column) => <div key={column.field}><span>{column.title}</span><b>{Array.isArray(row.value[column.field]) ? (row.value[column.field] as string[]).join('、') : String(row.value[column.field])}</b></div>)}</div>}
     {project && !impact && !error && <Spin description="正在读取影响范围…" />}
     {project && impact && <>
-      <Typography.Paragraph><strong>一并移除：</strong>{counts(impact.delete)}；
+      <Typography.Paragraph className="km-chain-note"><strong>一并移除：</strong>{counts(impact.delete)}；
         关键指标台账 {Object.values(impact.km).reduce((sum, count) => sum + count, 0)} 条。</Typography.Paragraph>
-      <Typography.Paragraph><strong>保留不动：</strong>{counts(impact.keep)}。
+      <Typography.Paragraph className="km-chain-note"><strong>保留不动：</strong>{counts(impact.keep)}。
         支出仍留在财务底单，全所年度已使用总数不变，不再计入这个项目名下。</Typography.Paragraph>
     </>}
-    <Alert type="warning" showIcon title="删除后无法在页面上恢复，请核对记录。" />
+    <div className="km-chain-note">{project ? <>删除后<b>无法在页面上恢复</b>，请确认项目代码没点错。</> : <>删除后它不再出现在任何页面和导出里，<b>页面上恢复不了</b>。</>}</div>
   </Modal>;
 }

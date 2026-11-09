@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Form, Input, Select, Space, Typography } from 'antd';
+import { Alert, App, Button, Form, Input, Select, Space, Typography } from 'antd';
 import { ApiError, request } from '../../api/client';
 import { Attachments } from './Attachments';
 import { TemplateBox } from './TemplateBox';
@@ -41,33 +41,34 @@ export function FormulaSection({ code, module, canEdit, onSaved, onDirty }: {
     } catch (failure) { setError(`${accepted ? '处方已保存，但刷新失败：' : ''}${(failure as Error).message || '请检查输入。'}`); if (accepted || failure instanceof ApiError && failure.status === 0) setNeedsReload(true); }
     finally { working.current = false; setSaving(false); }
   }
-  return <><Card size="small" title="原料药合成路线、反应步骤与制剂处方">
+  return <><section className="km-extra-panel"><h4>原料药合成路线与反应步骤</h4>
     {error && <Alert type="error" showIcon title={error} action={<Button onClick={reload}>重新读取档案</Button>} />}
     <Form form={form} layout="vertical" disabled={!canEdit || saving || needsReload} onValuesChange={() => { setDirty(true); onDirty(true); }}>
       {profile && <>
-      <Form.Item label="合成路线总览" name="synthesis_route" rules={[{ max: 4000 }]}><Input.TextArea rows={3} /></Form.Item>
+      <Form.Item label="合成路线总览" name="synthesis_route" rules={[{ max: 4000 }]}><Input.TextArea rows={2} /></Form.Item>
       <Attachments location={{ code, module: 'frm', rowKey: '', sectionKey: 'route' }} canEdit={canEdit && !saving} title="合成路线附件" />
       <Form.List name="steps">{(fields, { add, remove }) => <>
-        {fields.map((field, index) => <Card key={field.key} size="small" title={`反应步骤${index + 1}`} extra={canEdit && <Button disabled={saving || needsReload} onClick={() => { remove(field.name); setDirty(true); onDirty(true); }}>移除反应步骤</Button>}>
+        {fields.length === 0 && <div className="detail-muted">尚无反应步骤</div>}
+        {fields.map((field, index) => <div key={field.key} className="km-reaction-step"><b>反应步骤 {index + 1}</b> {canEdit && <Button type="link" aria-label="移除反应步骤" disabled={saving || needsReload} onClick={() => { remove(field.name); setDirty(true); onDirty(true); }}>移除</Button>}
           <Form.Item name={[field.name, 'rowKey']} hidden><Input /></Form.Item>
-          <div className="row-editor-fields">{stepFields.map(([key, label]) => <Form.Item key={key} label={label} name={[field.name, key]} rules={[{ max: 4000 }]}><Input.TextArea rows={3} /></Form.Item>)}</div>
+          <div className="km-extra-fields">{stepFields.map(([key, label]) => <Form.Item key={key} label={label} name={[field.name, key]} rules={[{ max: 4000 }]}><Input.TextArea rows={2} /></Form.Item>)}</div>
           {currentSteps?.[field.name]?.rowKey && <Attachments key={currentSteps[field.name].rowKey} location={{ code, module: 'frm', rowKey: '', sectionKey: `step:${currentSteps[field.name].rowKey}` }}
             canEdit={canEdit && !saving && !dirty} title="本步骤附件" />}
           {!currentSteps?.[field.name]?.rowKey && <Typography.Text type="secondary">保存档案后可上传本步骤附件。</Typography.Text>}
-        </Card>)}
-        {canEdit && <Button disabled={saving || needsReload || fields.length >= 100} onClick={() => { add({ equation: '', mechanism: '', process: '', control_method: '', risk: '' }); setDirty(true); onDirty(true); }}>增加反应步骤</Button>}
+        </div>)}
+        {canEdit && <Button disabled={saving || needsReload || fields.length >= 100} onClick={() => { add({ equation: '', mechanism: '', process: '', control_method: '', risk: '' }); setDirty(true); onDirty(true); }}>＋ 增加反应步骤</Button>}
       </>}</Form.List>
-      <Typography.Title level={5}>制剂处方与工艺</Typography.Title>
-      <div className="row-editor-fields">{formulationFields.map((name) => <Form.Item key={name} label={name} name={['formulation', name]} rules={[{ max: 4000 }]}><Input.TextArea rows={3} /></Form.Item>)}</div>
+      <h4>制剂处方与工艺</h4>
+      <div className="km-extra-fields">{formulationFields.map((name) => <Form.Item key={name} label={name} name={['formulation', name]} rules={[{ max: 4000 }]}><Input.TextArea rows={2} /></Form.Item>)}</div>
       <Attachments location={{ code, module: 'frm', rowKey: '', sectionKey: 'formulation' }} canEdit={canEdit && !saving} title="制剂章节附件" />
       <Form.Item label="制剂类型" name="form_type"><Select allowClear options={['简单制剂', '复杂制剂'].map((value) => ({ value, label: value }))} /></Form.Item>
       <Form.Item label="研发过程中的问题（每行一项）" name="issuesText" rules={[{ validator: async (_rule, value: string) => {
         const issues = String(value || '').split('\n').map((item) => item.trim()).filter(Boolean);
         if (issues.length > 100 || issues.some((item) => item.length > 4000)) throw new Error('研发问题最多100项，每项最多4000字。');
-      } }]}><Input.TextArea rows={4} /></Form.Item>
+      } }]}><Input.TextArea rows={2} /></Form.Item>
       {canEdit && <Space><Button type="primary" loading={saving} disabled={needsReload} onClick={() => void save()}>保存处方档案</Button>
-        <Typography.Text type="secondary">{profile.updated_at ? `上次保存：${profile.updated_at} · ${profile.updated_by || ''}` : '尚未保存处方档案'}</Typography.Text></Space>}
+        </Space>}
       </>}
     </Form>
-  </Card><TemplateBox code={code} module={module} canEdit={canEdit} form={profile?.form_type || ''} dirty={dirty} onSaved={onSaved} /></>;
+  </section><TemplateBox code={code} module={module} canEdit={canEdit} form={profile?.form_type || ''} dirty={dirty} onSaved={onSaved} /></>;
 }

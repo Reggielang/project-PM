@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Empty, Flex, Input, Listy, Space, Spin, Typography } from 'antd';
+import { Alert, App, Button, Card, Input, Space, Spin, Typography } from 'antd';
 import { useBoard } from '../../app/BoardProvider';
 import { request } from '../../api/client';
 import { UnsavedChangesGuard } from '../../components/UnsavedChangesGuard';
@@ -66,22 +66,23 @@ export function PermissionsPage() {
   }
   if (!allowed) return <Alert type="error" title="仅Admin可管理权限。" />;
   const role = roles.find((item) => item.role === selected);
-  return <section className="business-page"><UnsavedChangesGuard dirty={dirty || !!person} />
+  return <section className="permissions-page"><UnsavedChangesGuard dirty={dirty || !!person} />
     <Typography.Title level={3}>角色权限管理</Typography.Title>
-    <Typography.Paragraph type="secondary">先选角色，再管理成员和统一权限。保存后，同一角色所有成员的下一次请求立即生效。</Typography.Paragraph>
+    <Typography.Paragraph type="secondary">先选角色，再管理该角色的成员和统一权限。保存后，该角色所有成员的下一次请求立即生效。</Typography.Paragraph>
     {error && <Alert type="error" showIcon title={error} />}
     {loading ? <Spin /> : <div className="permissions-grid"><Card title="角色" size="small"><Space orientation="vertical" style={{ width: '100%' }}>
-      {roles.map((item) => <Button block type={item.role === selected ? 'primary' : 'default'} key={item.role} onClick={() => select(item.role)}>{item.role} · {item.memberCount}人</Button>)}
+      {roles.map((item) => <Button block type="text" className={item.role === selected ? 'permission-role selected' : 'permission-role'} key={item.role} onClick={() => select(item.role)}><strong>{item.role}</strong><span className="permission-role-count">{item.memberCount} 人</span></Button>)}
     </Space></Card><Card title={selected || '角色详情'} size="small">
       {role?.missingPolicy ? <Alert type="warning" title="该角色尚无策略，请先完成角色策略迁移。" /> : role && meta && <>
-        <RoleEditor key={`${selected}-${revision}`} role={role} meta={meta} onDirty={setDirty} onSaved={async () => { await loadRoles(true); setDirty(false); }} />
-        <Typography.Title level={5}>角色成员</Typography.Title>
-        {members.length ? <Listy items={members} rowKey="userId" itemRender={(member) => <Flex justify="space-between" align="center" wrap><Button type="link" onClick={() => void openPerson(member.userId)}>{member.displayName} · {member.userId}</Button><span>{member.inRoster ? member.departments.join('、') : '未在花名册'}</span></Flex>} /> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该角色暂无成员" />}
-        <Typography.Title level={5}>从花名册搜索人员，加入或转移到当前角色</Typography.Title>
-        <Input aria-label="搜索人员" value={query} maxLength={191} placeholder="搜索姓名或userId" onChange={(event) => setQuery(event.target.value)} />
-        {query.trim() && (people.length ? <Listy items={people} rowKey="userId" itemRender={(item) => <Flex justify="space-between" align="center" wrap><Button type="link" onClick={() => void openPerson(item.userId)}>{item.displayName} · {item.userId}</Button><span>{item.grant ? `当前角色：${item.grant.role}` : '未授权'}</span></Flex>} /> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配人员" />)}
+        <Typography.Paragraph type="secondary">当前 {role.memberCount} 名成员 · 同一角色使用同一份权限</Typography.Paragraph><Typography.Title level={5}>角色权限</Typography.Title><RoleEditor key={`${selected}-${revision}`} role={role} meta={meta} onDirty={setDirty} onSaved={async () => { await loadRoles(true); setDirty(false); }} />
+        <hr className="permission-divider" /><Typography.Title level={5}>角色成员</Typography.Title>
+        <div className="permission-members">{members.length ? members.map((member) => <Button key={member.userId} type="text" className="permission-person" aria-label={`${member.displayName} · ${member.userId}`} onClick={() => void openPerson(member.userId)}><strong>{member.displayName} · {member.userId}</strong><small>{member.inRoster ? member.departments.join('、') : '未在花名册'}</small></Button>) : <div className="permission-empty">该角色暂无成员</div>}</div>
+        <label className="permission-search-label" htmlFor="permission-search">从花名册搜索人员，加入或转移到当前角色</label>
+        <Input id="permission-search" aria-label="搜索人员" value={query} maxLength={191} placeholder="搜索姓名或 userId" onChange={(event) => setQuery(event.target.value)} />
+        {!!people.length && <div className="permission-search-results">{people.map((item) => <Button key={item.userId} type="text" className="permission-person" aria-label={`${item.displayName} · ${item.userId}`} onClick={() => void openPerson(item.userId)}><strong>{item.displayName} · {item.userId}</strong><small>{item.grant ? `当前角色：${item.grant.role}` : '未授权'}</small></Button>)}</div>}
+      {person && meta && <MemberEditor key={person.userId} person={person} selectedRole={selected} meta={meta} onClose={() => setPerson(null)} onSaved={async () => { await loadRoles(); }} />}
       </>}
     </Card></div>}
-    {person && meta && <MemberEditor key={person.userId} person={person} selectedRole={selected} meta={meta} onClose={() => setPerson(null)} onSaved={async () => { await loadRoles(); }} />}
+
   </section>;
 }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from ant_visual_capture import capture_state, visual_cases
 import json
 import re
 import csv
@@ -85,7 +86,7 @@ def main():
         # 首先检查实际渲染结果，再操作稳定的可访问名称。
         page.screenshot(path=str(OUT / "initial.png"), full_page=True)
         expect(page.get_by_role("menu", name="业务导航")).to_be_visible()
-        expect(page.get_by_text("财务数据截止：2026-09")).to_be_visible()
+        expect(page.get_by_text("财务数据截止 2026-09")).to_be_visible()
         expect(page.get_by_text("合成用户", exact=True)).to_be_visible()
         expect(page.get_by_role("button", name="保存", exact=True)).to_be_disabled()
         for width, height in ((1440, 900), (1280, 800), (768, 900)):
@@ -93,7 +94,7 @@ def main():
             expect(page.get_by_role("textbox", name="项目名称 P1")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "宽表撑开了整页"
             expect(page.get_by_role("button", name="保存", exact=True)).to_be_visible()
-            assert page.locator(".ant-table-content").evaluate("el => el.scrollWidth > el.clientWidth"), "宽表缺少容器内滚动"
+            assert page.locator(".ant-table-body").evaluate("el => el.scrollWidth > el.clientWidth"), "宽表缺少容器内滚动"
             page.screenshot(path=str(OUT / f"grid-{width}.png"), full_page=True)
         page.set_viewport_size({"width": 1440, "height": 900})
         name = page.get_by_role("textbox", name="项目名称 P1")
@@ -102,11 +103,12 @@ def main():
         assert writes == []
         page.get_by_role("menuitem", name="数据中心", exact=True).click()
         expect(page.get_by_role("dialog")).to_contain_text("有尚未保存的改动")
+        capture_state(page, OUT, "leave-with-draft-confirm")
         page.get_by_role("button", name="继续编辑").click()
         expect(name).to_have_value("浏览器草稿")
         expect(page).to_have_url(BASE + "#/data/projects")
         page.get_by_role("button", name="保存（1处）").click()
-        expect(page.get_by_text("改动先暂存，点击保存才写入数据库")).to_be_visible()
+        expect(page.get_by_text("改动会先攒着，点保存才写入数据库")).to_be_visible()
         assert len(writes) == 1
         assert writes[0]["changes"][0]["patch"] == {"name": "浏览器草稿"}
         conflict = True
@@ -130,7 +132,7 @@ def main():
         page.get_by_role("textbox", name="项目名称 P53", exact=True).fill("跨页草稿")
         expect(page.get_by_text("2 处改动未保存（2 行）")).to_be_visible()
         page.get_by_role("button", name="保存（2处）").click()
-        expect(page.get_by_text("改动先暂存，点击保存才写入数据库")).to_be_visible()
+        expect(page.get_by_text("改动会先攒着，点保存才写入数据库")).to_be_visible()
         assert len(writes) == 3
         assert {(item["rowKey"], item["version"]) for item in writes[-1]["changes"]} == {("P1", 4), ("P53", 56)}
         # 多责任人值增选一人不会丢掉原有人员，也不自动保存。
@@ -150,7 +152,7 @@ def main():
         page.get_by_label("搜索底单").click()
         assert len(writes) == 3
         page.get_by_role("button", name="保存（1处）").click()
-        expect(page.get_by_text("改动先暂存，点击保存才写入数据库")).to_be_visible()
+        expect(page.get_by_text("改动会先攒着，点保存才写入数据库")).to_be_visible()
         assert len(writes) == 4
         assert set(writes[-1]["changes"][0]["patch"]["resp"].split("、")) == {"李四", "王五", "张三"}
         assert len(audit) == 4
@@ -164,7 +166,7 @@ def main():
         page.get_by_role('textbox', name='项目名称 P1', exact=True).fill('不应导出的草稿')
         page.get_by_label('搜索底单').fill('合成项目')
         with page.expect_download() as download:
-            page.get_by_role('button', name='导出 Excel', exact=True).click()
+            page.get_by_role('button', name='⬇ 导出 Excel', exact=True).click()
         assert download.value.suggested_filename.endswith('.xlsx')
         exported = list(csv.reader(StringIO(archives[-1]['content'])))
         assert len(exported) == 57 and '不应导出的草稿' not in archives[-1]['content']
@@ -174,7 +176,7 @@ def main():
         assert unexpected == [], unexpected
         browser.close()
     report = {"checks": ["中文布局", "服务端身份", "三种窗口尺寸", "显式保存", "行版本", "取消离开保留草稿", "409保留输入", "放弃恢复", "跨页隐藏草稿", "多人选择保留", "筛选跨页全部已保存数据留档及Excel下载"],
-              "writes_to_synthetic_handler": len(writes), "unexpected_requests": unexpected, "page_errors": errors}
+              "visual_cases":visual_cases,"writes_to_synthetic_handler": len(writes), "unexpected_requests": unexpected, "page_errors": errors}
     (OUT / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print("Ant Design foundation browser checks: PASS")
     print(json.dumps(report, ensure_ascii=False))
