@@ -3,8 +3,7 @@ import { datasets } from '../domain/datasets';
 
 export const pageLabels: Record<string, string> = {
   overview: '项目总览', progress: '项目进度', cost: '成本分析', staff: '人员效率',
-  issues: '问题闭环', risk: '风险预警', km: '关键指标', it: 'IT项目',
-  engineering: '工程部', data: '数据中心', log: '系统日志', permissions: '权限管理',
+  issues: '问题闭环', risk: '风险预警', it: 'IT项目', engineering: '工程部', km: '关键指标', data: '数据中心', log: '系统日志', permissions: '权限管理',
 };
 export interface NavigationItem { key: string; label: string; children?: NavigationItem[] }
 export const multipleState = (value: unknown): string[] => Array.isArray(value) ? value.map(String) : value ? [String(value)] : [];

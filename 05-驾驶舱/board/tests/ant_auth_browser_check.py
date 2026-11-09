@@ -46,7 +46,7 @@ def main():
         whoami = open_mode({'kind': 'whoami', 'bootstrap': source['context']['bootstrap']})
         expect(whoami.get_by_text('驾驶舱权限自检', exact=True)).to_be_visible()
         expect(whoami.get_by_text('IT项目（总览、工程）', exact=True)).to_be_visible()
-        expect(whoami.get_by_role('link', name='权限管理', exact=True)).to_have_attribute('href', '/admin/permissions')
+        expect(whoami.get_by_role('link', name='首页', exact=True)).to_have_attribute('href', '/')
         whoami.screenshot(path=str(output / 'whoami.png'), full_page=True)
         for status in (200, 503):
             leaving = open_mode({'kind': 'whoami', 'bootstrap': source['context']['bootstrap']})

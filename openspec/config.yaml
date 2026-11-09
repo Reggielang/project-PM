@@ -7,6 +7,9 @@ context: |
   技术栈：React 19 + TypeScript + Ant Design 6 + Vite，FastAPI + MySQL，Docker 多阶段构建、单容器同源服务。
   测试：Vitest（前端）+ pytest（服务端）+ Python Playwright（浏览器），生产资源用 Linux 构建。
   旧 V6 副本和外挂桥接实现退役，不保留切换入口或兼容静态路由。
+  本次只替换框架和 UI 组件；界面布局、图表、文字、筛选、详情和操作步骤保持原样。
+  以提交 6f40aed 的最终界面（含当时桥接覆盖）逐页对照，禁止自行重新设计或减少原功能。
+  构建及功能测试通过不等于界面还原完成；必须记录同数据浏览器对照证据。
 
   前端代码在 05-驾驶舱/frontend/，服务端代码在 05-驾驶舱/board/。文档在 openspec/references/ 下按内容类型分：
   requirements/（需求与 URS）、design/（历史设计文档）、history/（任务清单与版本迭代日志）。

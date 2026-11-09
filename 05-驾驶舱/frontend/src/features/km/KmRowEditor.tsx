@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Alert, App, Button, Form, Input, Modal, Select, Space, Typography, Upload } from 'antd';
+import { Alert, App, Button, Form, Input, Modal, Select, Space, Upload } from 'antd';
 import type { BusinessRow } from '../../api/types';
 import { ApiError, request } from '../../api/client';
 import { exportDate } from '../../api/files';
@@ -56,35 +56,38 @@ export function KmRowEditor({ module, code, row, canEdit, onSaved, onClose, onDi
     catch (failure) { setError(`${deleted ? '本行已删除，但列表刷新失败：' : ''}${(failure as Error).message}`); if (deleted || failure instanceof ApiError && failure.status === 0) setUncertain(true); }
     finally { working.current = false; setSaving(false); }
   }
-  return <Modal open width={1000} title={`${original ? canEdit ? '编辑' : '查看' : '新增'} · ${module.title} · ${code}`} onCancel={close} closable={!saving} mask={{ closable: !saving }} keyboard={!saving}
-    footer={<Space wrap>{canEdit && !uncertain && <Button type="primary" loading={saving} onClick={() => void save()}>{accepted ? pending.current.length ? '继续上传待提交附件' : '重新读取台账' : '保存台账'}</Button>}
+  return <Modal open centered className="km-row-modal" width={1240} title={`${original ? '' : '新增 · '}${module.icon} ${module.title} · ${code}`} onCancel={close} closable={!saving} mask={{ closable: !saving }} keyboard={!saving}
+    footer={<Space wrap>{canEdit && !uncertain && <Button aria-label={accepted ? undefined : "保存台账"} type="primary" loading={saving} onClick={() => void save()}>{accepted ? pending.current.length ? '继续上传待提交附件' : '重新读取台账' : '保存'}</Button>}
       {original && editable && <Button danger onClick={() => modal.confirm({ title: '删除这一行？', content: '删除会留痕，但页面上不再显示。', okText: '删除本行', cancelText: '取消', onOk: remove })}>删除本行</Button>}
       {uncertain && <Button onClick={() => void onSaved().then(onClose).catch((failure: Error) => setError(failure.message))}>重新读取台账</Button>}
-      <Button disabled={saving} onClick={close}>关闭</Button></Space>}>
+      </Space>}>
     {error && <Alert type="error" showIcon title={error} />}
     <Form form={form} layout="vertical" disabled={!editable} initialValues={Object.fromEntries(module.fields.map((field) => [field.key,
       field.kind === 'chain' ? normalizeChain(original?.[field.key], module.chain.length) : String(original?.[field.key] ?? '')]))} onValuesChange={markDirty}>
-      <div className="row-editor-fields">{module.fields.filter((field) => !['chain', 'attach'].includes(field.kind)).map((field) => {
-        if (field.key === module.chainGateField) return <Form.Item key={field.key} label={field.label} help="由进度链的对应完成日期同步"><Input readOnly aria-label={field.label} value={chain?.[module.chainGate] ?? ''} /></Form.Item>;
+      <div className="km-row-fields">{module.fields.filter((field) => !['chain', 'attach'].includes(field.kind)).map((field) => {
+        if (field.key === module.chainGateField) return <Form.Item key={field.key} label={<>{field.label}<small className="km-field-hint">由进度链的对应完成日期同步</small></>}><Input type="date" readOnly aria-label={field.label} value={chain?.[module.chainGate] ?? ''} /></Form.Item>;
         const current = String(original?.[field.key] ?? '');
-        return <Form.Item key={field.key} label={field.label} name={field.key} help={field.hint} rules={[{ required: field.required, whitespace: true, message: `请填写${field.label}` }]}>
+        return <Form.Item key={field.key} label={<>{field.label}{field.hint && <small className="km-field-hint">{field.hint}</small>}</>} name={field.key} rules={[{ required: field.required, whitespace: true, message: `请填写${field.label}` }]}>
           {field.kind === 'enum' ? <Select aria-label={field.label} allowClear options={[...new Set(['', ...field.options, ...(current ? [current] : [])])].map((value) => ({ value, label: value || '—' }))} />
-            : field.kind === 'longtext' ? <Input.TextArea aria-label={field.label} rows={3} /> : <Input aria-label={field.label} placeholder={field.kind === 'date' ? 'YYYY-MM-DD' : field.kind === 'month' ? 'YYYY-MM' : ''} />}
+            : field.kind === 'longtext' ? <Input.TextArea aria-label={field.label} rows={2} /> : <Input aria-label={field.label} type={field.kind === 'date' ? 'date' : field.kind === 'month' ? 'month' : 'text'} />}
         </Form.Item>;
       })}</div>
-      {chainField && <><Typography.Title level={5}>{chainField.label} · 每一步填写完成日期（留空为未完成）</Typography.Title>
-        {module.chain.map((step, index) => <Space wrap key={step} style={{ display: 'flex', marginBottom: 12 }}><Typography.Text strong={index === module.chainGate}>{index + 1}. {step}</Typography.Text>
-          <Form.Item name={[chainField.key, index]} noStyle><Input aria-label={`${step}完成日期`} placeholder="YYYY-MM-DD" style={{ width: 160 }} /></Form.Item>
-          <Button disabled={!editable} onClick={() => { form.setFieldValue([chainField.key, index], chain?.[index] ? '' : exportDate()); markDirty(); }}>{chain?.[index] ? '清除' : '今天'}</Button></Space>)}
+      {chainField && <><h4 className="km-chain-heading">采购进度 · 每一步填完成日期（留空＝未完成）</h4>
+        <div className="km-chain-note">预警靠这些日期算「停滞多久」「有没有跳步」，所以完成一步就把日期补上。点「今天」可快速填入。</div>
+        <div className="km-chain-grid">{module.chain.map((step, index) => <div key={step} className={`km-chain-step${chain?.[index] ? ' done' : ''}${index === module.chainGate ? ' gate' : ''}`}>
+          <b><span className="km-chain-check">{chain?.[index] ? '✓' : ''}</span>{String(index + 1).padStart(2, '0')}</b><span>{step}</span>
+          <Form.Item name={[chainField.key, index]} noStyle><Input type="date" aria-label={`${step}完成日期`} /></Form.Item>
+          {canEdit && <Button disabled={!editable} onClick={() => { form.setFieldValue([chainField.key, index], chain?.[index] ? '' : exportDate()); markDirty(); }}>{chain?.[index] ? '清除' : '今天'}</Button>}
+        </div>)}</div>
       </>}
     </Form>
     {original ? <Attachments location={{ code, module: module.key, rowKey: original.rowKey, sectionKey: '' }} canEdit={canEdit && !saving && !uncertain} title="本行附件" /> : <>
-      <Typography.Title level={5}>本行待提交附件</Typography.Title><Typography.Paragraph type="secondary">保存台账后上传，取消表单不会上传附件。</Typography.Paragraph>
+      <h4 className="km-chain-heading">本行附件</h4><div className="km-pending-files">{!files.length && <div className="table-hint">暂无附件</div>}
       {files.map((file, index) => <div key={`${file.name}-${index}`}>{file.name}（{Math.ceil(file.size / 1024)} KB）<Button disabled={saving} onClick={() => { pending.current = pending.current.filter((_item, i) => i !== index); setFiles([...pending.current]); onDirty(dirty || pending.current.length > 0); }}>移除</Button></div>)}
-      <label htmlFor="km-row-pending-upload">选择本行待提交附件</label><Upload id="km-row-pending-upload" multiple fileList={[]} showUploadList={false} disabled={!editable} beforeUpload={(file) => {
+      <label hidden htmlFor="km-row-pending-upload">选择本行待提交附件</label><Upload id="km-row-pending-upload" multiple fileList={[]} showUploadList={false} disabled={!editable} beforeUpload={(file) => {
         if (!file.size || file.size > 20 * 1024 * 1024) { setError('附件不能为空，单个文件不能超过20 MB。'); return Upload.LIST_IGNORE; }
         pending.current = [...pending.current, file]; setFiles([...pending.current]); onDirty(true); return false;
-      }}><Button disabled={!editable}>选择待提交文件</Button></Upload>
+      }}><Button disabled={!editable}>上传图片/文件</Button></Upload></div>
     </>}
   </Modal>;
 }

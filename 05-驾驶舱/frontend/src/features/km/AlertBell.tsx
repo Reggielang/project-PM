@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Badge, Button, Card, Checkbox, Collapse, Drawer, Input, Segmented, Space, Tag, Typography } from 'antd';
-import { BellOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Checkbox, Collapse, Popover, Input, Space, Tag, Typography } from 'antd';
 import { useLocation, useNavigate } from 'react-router';
 import type { UiSnapshot } from '../../api/types';
 import { request } from '../../api/client';
@@ -36,26 +35,23 @@ export function AlertBell({ source, revision }: { source: UiSnapshot; revision: 
     <Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{item.detail}</Typography.Paragraph><Typography.Text type="secondary">{item.moduleTitle} · {label(item.code)}</Typography.Text>
     {(item.reasons?.length ?? 0) > 1 && <Collapse size="small" items={[{ key: 'reasons', label: `查看全部${item.reasons!.length}项原因`, children: item.reasons!.map((reason, i) => <Typography.Paragraph key={i}><Typography.Text strong>{reason.title}：</Typography.Text>{reason.detail}</Typography.Paragraph>) }]} />}
   </Card>;
-  return <><Badge count={result.alerts.filter((item) => item.level !== 'gray').length} overflowCount={999}><Button icon={<BellOutlined />} aria-label="到期预警" onClick={() => {
-    setScope(location.pathname === '/km' && currentCode ? 'current' : 'all'); setLevel('all'); setSearch(''); setGray(false); setOpen(true);
-  }}>到期预警</Button></Badge>
-    <Drawer open={open} title="到期与超期事项" size={620} onClose={() => setOpen(false)}>
+  return <Popover open={open} onOpenChange={(next) => { if (next && !open) { setScope(location.pathname === '/km' && currentCode ? 'current' : 'all'); setLevel('all'); setSearch(''); setGray(false); } setOpen(next); }} trigger="click" placement="bottomRight" arrow={false} classNames={{ root: 'alert-popover' }} content={<section role="dialog" aria-label="到期与超期事项" className="alert-panel">
+      <header><b>到期与超期事项</b><Button type="text" aria-label="关闭" onClick={() => setOpen(false)}>×</Button></header>
       {error && <Alert type="warning" showIcon title={error} action={<Button onClick={() => setReload((before) => before + 1)}>重新读取</Button>} />}
       <Space orientation="vertical" style={{ width: '100%' }}>
-        <Segmented aria-label="预警项目范围" value={scope} options={[{ value: 'all', label: '全部项目' }, { value: 'current', label: '当前项目', disabled: !currentCode || location.pathname !== '/km' }]}
-          onChange={(value) => { setScope(String(value)); setGray(false); setSearch(''); }} />
-        <Input.Search aria-label="预警项目搜索" placeholder="搜索项目代码、名称或预警标题" value={search} onChange={(event) => setSearch(event.target.value)} />
-        <Segmented aria-label="预警等级" value={level} options={[{ value: 'all', label: `全部 ${scoped.filter((item) => item.level !== 'gray').length}` },
-          { value: 'bad', label: `已逾期 ${scoped.filter((item) => item.level === 'bad').length}` }, { value: 'warn', label: `临期 ${scoped.filter((item) => item.level === 'warn').length}` }]}
-          onChange={(value) => { setLevel(String(value)); setGray(false); }} />
+        <Space size={4} aria-label="预警项目范围"><Button size="small" type={scope === 'all' ? 'primary' : 'default'} onClick={() => { setScope('all'); setGray(false); setSearch(''); }}>全部项目 {result.alerts.filter((item) => item.level !== 'gray').length}</Button>
+          {currentCode && location.pathname === '/km' && <Button size="small" type={scope === 'current' ? 'primary' : 'default'} onClick={() => { setScope('current'); setGray(false); setSearch(''); }}>当前项目 {result.alerts.filter((item) => item.code === currentCode && item.level !== 'gray').length}</Button>}</Space>
+        <Input.Search aria-label="预警项目搜索" placeholder="搜索项目代码或名称" value={search} onChange={(event) => setSearch(event.target.value)} />
+        <Space size={4} aria-label="预警等级">{[['all','全部'],['bad','已逾期'],['warn','临期']].map(([key,label]) => <Button key={key} size="small" type={level === key ? 'primary' : 'default'} onClick={() => {setLevel(key);setGray(false);}}>{label} {scoped.filter((item) => item.level !== 'gray' && (key === 'all' || item.level === key)).length}</Button>)}</Space>
         {scope === 'current' ? shown.map(card) : <Collapse items={[...new Set(shown.map((item) => item.code))].map((code) => ({ key: code,
           label: `${label(code)} · 已逾期${shown.filter((item) => item.code === code && item.level === 'bad').length} · 临期${shown.filter((item) => item.code === code && item.level === 'warn').length}`,
           children: <Space orientation="vertical" style={{ width: '100%' }}>{shown.filter((item) => item.code === code).map(card)}</Space>,
         }))} />}
-        {!shown.length && <Typography.Paragraph type="secondary">当前筛选下没有到期事项。</Typography.Paragraph>}
+        {!shown.length && <Typography.Paragraph type="secondary">当前可见范围内没有到期事项 🎉</Typography.Paragraph>}
         {level === 'all' && scoped.some((item) => item.level === 'gray') && <Checkbox checked={gray} onChange={(event) => setGray(event.target.checked)}>另有{scoped.filter((item) => item.level === 'gray').length}行缺日期锚点（默认收起）</Checkbox>}
         <Typography.Paragraph type="secondary">日期和进度预警按台账行合并计数，展开可查看全部原因。完成状态及实际日期会消除对应提醒；有效期和质量风险仍保留。</Typography.Paragraph>
       </Space>
-    </Drawer>
-  </>;
+    </section>}>
+    <Button aria-label="到期预警">🔔 到期预警 <span className={`alert-bell-count${result.alerts.some((item) => item.level !== 'gray') ? ' active' : ''}`}>{result.alerts.filter((item) => item.level !== 'gray').length}</span></Button>
+  </Popover>;
 }

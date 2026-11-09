@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Result, Spin } from 'antd';
+import { Button, Card, Result, Spin, Typography } from 'antd';
 import { createHashRouter, Navigate, RouterProvider, useLocation } from 'react-router';
 import { BoardTheme } from './BoardTheme';
 import { BoardProvider, useBoard } from './BoardProvider';
@@ -70,8 +70,7 @@ function WhoamiRoot() {
 export function BoardApplication() {
   const [mode] = useState(readUiEntry);
   if (mode.kind === 'login') return <BoardTheme><LoginPage clientId={mode.clientId || ''} corpId={mode.corpId || ''} /></BoardTheme>;
-  if (mode.kind === 'denied') return <BoardTheme><main className="auth-page"><Result status="403" title="暂无驾驶舱访问权限"
-    subTitle={`${mode.displayName ? `当前人员：${mode.displayName}。` : ''}请联系Admin在驾驶舱“权限管理”中添加授权。`} /></main></BoardTheme>;
+  if (mode.kind === 'denied') return <BoardTheme><main className="auth-page"><Card className="denied-card"><Typography.Title level={2}>暂无驾驶舱访问权限</Typography.Title><p>{mode.displayName ? `当前人员：${mode.displayName}。` : ''}请联系 Admin 在驾驶舱「权限管理」中添加授权。</p></Card></main></BoardTheme>;
   if (mode.kind === 'whoami') return <BoardTheme>{mode.bootstrap ? <WhoamiPage bootstrap={mode.bootstrap} />
     : <BoardProvider entry="whoami"><WhoamiRoot /></BoardProvider>}</BoardTheme>;
   const entry = mode.kind === 'permissions' ? 'permissions' : 'board';

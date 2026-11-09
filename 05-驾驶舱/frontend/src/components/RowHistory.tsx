@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Modal, Table } from 'antd';
+import { Alert, Button, Modal, Spin } from 'antd';
 import { request } from '../api/client';
 import type { BusinessRow } from '../api/types';
 import { datasets } from '../domain/datasets';
@@ -19,17 +19,11 @@ export function RowHistory({ dataset, rowKey, onClose }: { dataset: string; rowK
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [dataset, rowKey, page]);
-  const display = (value: unknown) => Array.isArray(value) ? value.join('、') : String(value ?? '空');
-  return <Modal open width={1000} title={`修改历史 · ${rowKey}`} onCancel={onClose} footer={<Button onClick={onClose}>关闭</Button>}>
+  const display = (value: unknown) => Array.isArray(value) ? value.join('、') : String(value ?? '');
+  const record = (value: BusinessRow | null) => !value ? <p>无</p> : <table className="record-history"><tbody>{datasets[dataset].columns.filter((column) => column.field !== 'id').map((column) => <tr key={column.field}><th>{column.title}</th><td>{display(value[column.field])}</td></tr>)}</tbody></table>;
+  return <Modal open centered width={1240} title={`${dataset === 'it_projects' ? 'IT工程' : '工程部工作清单'} · 修改历史`} onCancel={onClose} footer={null}>
     {error && <Alert type="error" showIcon title={error} />}
-    <Table<HistoryItem> rowKey="id" size="small" loading={loading} dataSource={result?.items ?? []}
-      scroll={{ x: 760 }} pagination={{ current: page, pageSize: 50, total: result?.total ?? 0, showSizeChanger: false, onChange: setPage }}
-      columns={[{ title: '时间', dataIndex: 'createdAt', width: 180 }, { title: '操作人', dataIndex: 'actor', width: 120 },
-        { title: '字段修改（只读）', render: (_value, row) => <div className="history-changes">
-          {[...new Set([...Object.keys(row.before ?? {}), ...Object.keys(row.after ?? {})])]
-            .filter((field) => JSON.stringify(row.before?.[field]) !== JSON.stringify(row.after?.[field]))
-            .map((field) => <div key={field}><strong>{datasets[dataset].columns.find((column) => column.field === field)?.title ?? field}</strong>
-              <div>{display(row.before?.[field])}</div><span>→</span><div>{display(row.after?.[field])}</div></div>)}
-        </div> }]} />
+    {loading ? <Spin /> : <>{result?.items.length ? result.items.map((item) => <details className="record-history-entry" key={item.id}><summary>{item.createdAt} · {item.actor}</summary><h4>修改前</h4>{record(item.before)}<h4>修改后</h4>{record(item.after)}</details>) : <p>暂无修改历史。</p>}
+      <div className="history-actions"><span>共 {result?.total ?? 0} 条，第 {page} 页</span>{page > 1 && <Button onClick={() => setPage(page - 1)}>上一页</Button>}{page * (result?.pageSize ?? 50) < (result?.total ?? 0) && <Button onClick={() => setPage(page + 1)}>下一页</Button>}</div></>}
   </Modal>;
 }

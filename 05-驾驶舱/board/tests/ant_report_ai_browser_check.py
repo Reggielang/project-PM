@@ -70,7 +70,7 @@ def main():
             expect(page.get_by_role("button", name="重新分析", exact=True)).to_be_enabled()
             assert not any(method == "POST" and path.startswith("/api/ai/") for method, path in calls)
             page.get_by_role("button", name="月度报告", exact=True).click()
-            report = page.get_by_role("dialog", name="月度工作报告", exact=True)
+            report = page.get_by_role("dialog", name=re.compile(r"研发项目月度工作报告"))
             month = report.get_by_role("textbox", name="报告月份").input_value()
             assert month != "2026-09"
             expect(report.get_by_text("按当前记录生成，非历史快照", exact=True)).to_be_visible()
@@ -91,16 +91,16 @@ def main():
             csv_rows = list(csv.reader(io.StringIO(csv_content)))
             assert csv_rows[2][1] == month and "2026-09" in csv_content and "NaN" not in csv_content
             assert csv_content == archives[1]["content"]
-            report.get_by_role("button", name=re.compile(r"关\s*闭")).last.click()
+            report.locator(".ant-modal-close").click()
             page.get_by_role("button", name="月度报告", exact=True).click()
             expect(page.get_by_role("textbox", name="报告月份")).to_have_value(month)
-            page.get_by_role("dialog", name="月度工作报告").get_by_role("button", name=re.compile(r"关\s*闭")).last.click()
+            page.get_by_role("dialog", name=re.compile(r"研发项目月度工作报告")).locator(".ant-modal-close").click()
             page.set_viewport_size({"width": 1440, "height": 1000})
             page.get_by_role("button", name="重新分析", exact=True).click()
             expect(page.get_by_text(re.compile("合成建议"))).to_be_visible()
             assert page.locator("main img").count() == 0
             page.get_by_role("button", name="AI 助手", exact=True).click()
-            chat = page.get_by_role("dialog", name="AI 助手", exact=True)
+            chat = page.get_by_role("dialog", name=re.compile("AI 助手"))
             for question in ("合成中断问题", "合成完整问题"):
                 chat.get_by_role("textbox", name="向AI提问").fill(question)
                 chat.get_by_role("button", name=re.compile(r"发\s*送")).click()
@@ -109,13 +109,18 @@ def main():
             expect(chat.get_by_role("heading", name="合成回答", exact=True)).to_be_visible()
             expect(chat.get_by_role("table")).to_contain_text("<img src=x onerror=alert(1)>")
             assert chat.locator("img,script").count() == 0
+            chat.get_by_role('textbox',name='向AI提问').fill('未发送草稿')
+            chat.locator('.ai-chat-examples button').first.click()
+            expect(chat.get_by_role('heading',name='合成回答',exact=True)).to_have_count(2)
+            expect(chat.get_by_role('textbox',name='向AI提问')).to_have_value('未发送草稿')
+
             for width in (1440, 1280, 768):
                 page.set_viewport_size({"width": width, "height": 1000})
                 page.screenshot(path=str(OUT / f"chat-{width}.png"), full_page=True)
             assert len([item for item in calls if item == ("POST", "/api/ai/analyze")]) == 1
-            assert len([item for item in calls if item == ("POST", "/api/ai/chat")]) == 2
+            assert len([item for item in calls if item == ("POST", "/api/ai/chat")]) == 3
             assert not unexpected and not errors, (unexpected, errors)
-            result = {"checks": ["月报预览三种宽度", "报告月份独立", "Word和CSV真实下载", "下载与留档内容一致", "当前记录说明", "无自动模型请求", "显式分析一次", "流式Markdown安全文本", "中断不进入历史", "AI抽屉三种宽度"],
+            result = {"checks": ["月报预览三种宽度", "报告月份独立", "Word和CSV真实下载", "下载与留档内容一致", "当前记录说明", "无自动模型请求", "显式分析一次", "流式Markdown安全文本", "中断不进入历史", "示例点击即发送且保留草稿", "AI抽屉三种宽度"],
                       "archives": [item["filename"] for item in archives], "audit_entries": len(logs), "page_errors": errors, "console_errors": console_errors, "unexpected_requests": unexpected}
             (OUT / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
             print("Ant Design report and AI browser checks: PASS")

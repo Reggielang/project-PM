@@ -10,10 +10,11 @@ describe('记录历史', { timeout: 15000 }, () => {
         after: { currentDone: '<script>不可执行</script>' } }], page: 1, total: 51, pageSize: 50,
     })));
     render(<BoardTheme><RowHistory dataset="it_projects" rowKey="stable-id" onClose={vi.fn()} /></BoardTheme>);
-    await screen.findByText('原操作人');
+    const entry = await screen.findByText(/原操作人/);
+    fireEvent.click(entry);
     expect(screen.getByText('<script>不可执行</script>')).toBeInTheDocument();
     expect(document.querySelector('script')).toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: /页\s*2/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '下一页' }));
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
     expect(fetcher.mock.calls[1][0]).toBe('/api/it-projects/stable-id/history?page=2');
     expect(fetcher.mock.calls.every(([, init]) => !init?.method)).toBe(true);

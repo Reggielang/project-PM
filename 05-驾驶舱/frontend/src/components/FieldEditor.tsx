@@ -8,8 +8,8 @@ import { coerceValue, fieldOptions, fieldRule, multipleFields, splitValues, valu
 
 dayjs.extend(customParseFormat);
 
-export function FieldEditor({ snapshot, dataset, field, title, rowKey, row, value, error, onChange, id }: {
-  snapshot: UiSnapshot; dataset: string; field: string; title: string; rowKey: string; id?: string;
+export function FieldEditor({ snapshot, dataset, field, title, rowKey, row, value, error, onChange, id, singleLine }: {
+  snapshot: UiSnapshot; dataset: string; field: string; title: string; rowKey: string; id?: string; singleLine?: boolean;
   row: BusinessRow; value: unknown; error?: string; onChange: (value: unknown) => void;
 }) {
   const rule = fieldRule(snapshot.context.fieldRules, dataset, field);
@@ -39,11 +39,11 @@ export function FieldEditor({ snapshot, dataset, field, title, rowKey, row, valu
         picker={rule.kind === 'month' ? 'month' : 'date'} placeholder="" onChange={(_date, text) => onChange(text)} />
     </Space.Compact>;
   }
-  return <BufferedField id={id} label={label} rule={rule} value={value} error={error} onChange={onChange} />;
+  return <BufferedField id={id} label={label} rule={rule} value={value} error={error} onChange={onChange} singleLine={singleLine} />;
 }
 
-function BufferedField({ label, rule, value, error, onChange, id }: {
-  label: string; rule: FieldRule; id?: string; value: unknown; error?: string; onChange: (value: unknown) => void;
+function BufferedField({ label, rule, value, error, onChange, id, singleLine }: {
+  label: string; rule: FieldRule; id?: string; singleLine?: boolean; value: unknown; error?: string; onChange: (value: unknown) => void;
 }) {
   const display = (item: unknown) => Array.isArray(item) ? item.join('、') : String(item ?? '');
   const [raw, setRaw] = useState(() => display(value));
@@ -66,7 +66,7 @@ function BufferedField({ label, rule, value, error, onChange, id }: {
     onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(event.target.value),
     onBlur: () => setRaw(display(coerceValue(rule, raw))),
   };
-  if (rule.kind === 'list' || (rule.kind === 'text' && (rule.max ?? 0) >= 1000))
+  if (!singleLine && (rule.kind === 'list' || (rule.kind === 'text' && (rule.max ?? 0) >= 1000)))
     return <Input.TextArea {...props} rows={rule.kind === 'list' ? 2 : 1} className="grid-long-input" />;
   return <Input {...props} inputMode={['num', 'int'].includes(rule.kind) ? 'decimal' : undefined} />;
 }

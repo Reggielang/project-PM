@@ -44,11 +44,11 @@ export function AnalysisPanel({ source, page, staffDepartments, staffStages }: {
   }
   const content = analysis?.content ? cleanAnalysis(analysis.content) : '';
   const when = analysis?.at ? new Date(analysis.at) : null;
-  return <Card size="small" title={<Space wrap>AI 分析结论<Tag color={content ? 'blue' : 'default'}>{content ? 'AI分析' : running ? '分析中' : loading ? '读取中' : '规则引擎'}</Tag>
+  return <Card className="analysis-panel" size="small" title={<Space wrap>🔎 AI 分析结论<Tag color={content ? 'blue' : 'default'}>{content ? 'AI分析' : running ? '分析中' : loading ? '读取中' : '规则引擎'}</Tag>
     {content && when && !Number.isNaN(when.getTime()) && <Typography.Text type="secondary">分析于 {when.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}</Typography.Text>}</Space>}
     extra={<Button loading={running} disabled={loading} onClick={() => void analyze()}>重新分析</Button>}>
     {error && <Alert type="warning" showIcon title={error} />}
-    <Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{content || rule}</Typography.Paragraph>
-    {!content && <Typography.Text type="secondary">以上是规则引擎按当前数据给出的结论；点击“重新分析”生成AI结论。</Typography.Text>}
+    {content ? <Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{content}</Typography.Paragraph> : running ? <p>正在按本页数据调用 AI，约需数秒…</p> : loading ? <p>正在读取上次的分析结论…</p> : <div className="analysis-rule"><p>{rule.split('\n')[0]}</p><ul>{rule.split('\n').slice(1).map((line,index) => <li key={index}>{line}</li>)}</ul></div>}
+    {!content && !loading && !running && <Typography.Text type="secondary">本页还没有 AI 结论，以上是规则引擎按当前数据给出的结论；点右侧「重新分析」生成。</Typography.Text>}
   </Card>;
 }
