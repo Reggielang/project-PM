@@ -68,7 +68,7 @@ export function StaffPage() {
       onClick={() => setEditing({ dataset: 'staff_efficiency_depts', row: source })}>编辑承接情况</Button> : '—';
   } });
   const detailColumns: ColumnsType<BoundRow> = [
-    ...[{ field: 'dept', title: '科室' }, { field: 'stageCategory', title: '阶段归类' }, { field: 'sourceCode', title: '项目代码' },
+    ...[{ field: 'dept', title: '科室' }, { field: 'sourceCode', title: '项目代码' },
       { field: 'projectName', title: '项目名称' }, ...staffDatasets.staff_efficiency_projects.columns].map((column) => ({
       title: column.title, dataIndex: ['value', column.field], width: ['projectName', 'sourceStage', 'remark'].includes(column.field) ? 160 : 100,
       render: (value: unknown) => <div className="text-original">{display(value)}</div>,
