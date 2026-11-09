@@ -2,3 +2,13 @@
 **/*.py[cod]
 **/.pytest_cache/
 board/tests/
+**/node_modules/
+frontend/dist/
+frontend/coverage/
+board/static/ui/
+**/.env
+**/.env.*
+**/.npmrc
+board/_work/
+**/.dingtalk_token.json
+**/.dingtalk_roster.json

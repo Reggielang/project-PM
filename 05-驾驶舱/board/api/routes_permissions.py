@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
@@ -13,12 +12,12 @@ from api.deps import client_ip, require_grant
 from auth.page_access import PAGE_ORDER
 from auth.permissions import ALL_PERMISSIONS, ROLE_TO_BOARD_ROLE
 from data.datasets import ENUM_RULES
+from api.pages import render_app_page
 from db import access
 
 
 router = APIRouter()
 LOGGER = logging.getLogger(__name__)
-PERMISSIONS_PAGE = Path(__file__).resolve().parent.parent / "static" / "permissions.html"
 
 
 class GrantSave(BaseModel):
@@ -53,7 +52,7 @@ def _store_error(exc: Exception):
 @router.get("/admin/permissions", response_class=HTMLResponse, include_in_schema=False)
 def permission_page(request: Request):
     _admin(request)
-    return HTMLResponse(PERMISSIONS_PAGE.read_text(encoding="utf-8"),
+    return HTMLResponse(render_app_page("permissions"),
                         headers={"Cache-Control": "no-store"})
 
 

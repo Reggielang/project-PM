@@ -27,7 +27,8 @@ def test_真实MySQL结构化花名册写入失败可回滚(monkeypatch):
     conn = connect()
     try:
         with conn.cursor() as cur:
-            cur.execute(engine.SCHEMA_STATEMENTS[-1])
+            cur.execute(next(statement for statement in engine.SCHEMA_STATEMENTS
+                             if "CREATE TABLE IF NOT EXISTS `board_roster_members`" in statement))
             cur.execute("DELETE FROM `board_roster_members`")
         conn.commit()
     finally:

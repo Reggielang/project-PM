@@ -73,6 +73,12 @@ def client(role="IT部", suffix="1"):
     return c
 
 
+def _ui_text(viewer):
+    response = viewer.get("/api/ui-context")
+    assert response.status_code == 200, response.text
+    return response.text
+
+
 def test_initialization_race_repeat_and_deleted_rows(it_db):
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: engine.initialize_it_projects(it_db), range(2)))
@@ -132,8 +138,8 @@ def test_non_it_payload_writes_files_and_history_never_contain_private_value(it_
     private = "IT_PRIVATE_SENTINEL_20261021"
     engine.apply_row_edits([{"dataset": "it_projects", "rowKey": key, "version": 1,
                             "patch": {"remarks": private + "\n完整业务内容"}}], "IT部1")
-    html = other.get("/").text
-    assert private not in html and key not in html
+    snapshot = _ui_text(other)
+    assert private not in snapshot and key not in snapshot
     datasets = other.get("/api/datasets").json()
     assert not datasets.get("it_projects")
     assert other.get(f"/api/it-projects/{key}/history").status_code == 403
@@ -148,10 +154,10 @@ def test_non_it_payload_writes_files_and_history_never_contain_private_value(it_
     assert it.post("/api/log", json={"entries": [{"pg": "it", "act": "编辑", "det": private}]}).status_code == 200
     if role == "PMO":
         assert private in other.get("/api/action-log").text
-        assert private in other.get("/").text
+        assert private in other.get("/api/ui-context").text
     else:
         assert other.get("/api/action-log").status_code == 403
-        assert private not in other.get("/").text
+        assert private not in _ui_text(other)
 
 
 def test_history_pagination_and_role_change_are_immediate(it_db):
@@ -237,7 +243,7 @@ def test_admin_can_maintain_it_and_loses_access_when_page_revoked(it_db):
     private = "ADMIN_IT_PRIVATE_SENTINEL"
     admin.post("/api/log", json={"entries": [{"pg": "data", "act": "编辑", "det": "IT工程底单 · " + private}]})
     assert private in client("PMO").get("/api/action-log").text
-    assert private in client("PMO").get("/").text
+    assert private in client("PMO").get("/api/ui-context").text
     body = {"site": "内江", "projectName": "Admin新增项目", "reportYm": "2026-10"}
     created = admin.post("/api/rows", json={"dataset": "it_projects", "payload": body})
     assert created.status_code == 200, created.text
@@ -311,11 +317,11 @@ def test_it_log_details_persist_without_changing_old_logs_or_log_access(it_db, w
             result = viewer.get("/api/action-log").json()
             assert result["total"] == 5
             assert [row["det"] for row in result["items"][:3]] == [entry["det"] for entry in entries]
-            assert entries[0]["det"] in viewer.get("/").text
+            assert entries[0]["det"] in viewer.get("/api/ui-context").text
         for role in ("IT部", "项目负责人"):
             viewer = client(role)
             assert viewer.get("/api/action-log").status_code == 403
-            assert entries[0]["det"] not in viewer.get("/").text
+            assert entries[0]["det"] not in _ui_text(viewer)
         with conn.cursor() as cur:
             cur.execute("UPDATE `board_role_policies` SET `allowed_pages`=%s "
                         "WHERE `role` IN ('Admin', 'PMO')", (json.dumps(["data"]),))
@@ -323,7 +329,7 @@ def test_it_log_details_persist_without_changing_old_logs_or_log_access(it_db, w
         for role in ("Admin", "PMO"):
             viewer = client(role)
             assert viewer.get("/api/action-log").status_code == 403
-            assert entries[0]["det"] not in viewer.get("/").text
+            assert entries[0]["det"] not in _ui_text(viewer)
         assert engine.fetch_action_log("", everyone=True) == after
     finally:
         conn.close()
@@ -374,7 +380,7 @@ def test_it_subview_state_never_grants_access_and_revoke_is_immediate(it_db):
         engine.save_user_state(role + "1", {"page": "it", "f": {"itView": "overview"}})
         other = client(role)
         assert not other.get("/api/datasets").json().get("it_projects")
-        assert it_db[0]["id"] not in other.get("/").text
+        assert it_db[0]["id"] not in _ui_text(other)
     conn = connect()
     try:
         with conn.cursor() as cur:
@@ -384,4 +390,4 @@ def test_it_subview_state_never_grants_access_and_revoke_is_immediate(it_db):
         conn.close()
     engine.save_user_state("IT部1", {"page": "it", "f": {"itView": "overview"}})
     assert not client().get("/api/datasets").json().get("it_projects")
-    assert it_db[0]["id"] not in client().get("/").text
+    assert it_db[0]["id"] not in _ui_text(client())

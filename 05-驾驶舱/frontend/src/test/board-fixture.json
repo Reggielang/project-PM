@@ -1,0 +1,124 @@
+{
+  "data": {
+    "projects": [
+      {
+        "code": "P1",
+        "name": "合成项目",
+        "dept": "化学研究一室",
+        "owner": "合成人员",
+        "yrB": 100,
+        "yrS": 20,
+        "start": "2026-09-01"
+      }
+    ],
+    "meta": {
+      "asOf": "2026-09"
+    }
+  },
+  "context": {
+    "bootstrap": {
+      "userId": "synthetic-user",
+      "displayName": "合成用户",
+      "role": "Admin",
+      "configuredRole": "Admin",
+      "scope": "all",
+      "dept": null,
+      "person": null,
+      "directoryStatus": "OK",
+      "permissions": [
+        "查看全部项目",
+        "编辑/导出"
+      ],
+      "allPermissions": [
+        "查看全部项目",
+        "编辑/导出"
+      ],
+      "allowedPages": [
+        "overview",
+        "data"
+      ],
+      "allPages": [
+        "overview",
+        "data"
+      ],
+      "canManagePermissions": true,
+      "issueAllProjects": false,
+      "flags": {
+        "viewAll": true,
+        "viewDept": false,
+        "viewOwn": false,
+        "edit": true,
+        "direct": false,
+        "exportMonthly": false,
+        "projectAdmin": true,
+        "viewLog": false
+      }
+    },
+    "rowKeys": {
+      "projects": [
+        "P1"
+      ]
+    },
+    "rowVersions": {
+      "projects": [
+        4
+      ]
+    },
+    "datasetTokens": {
+      "projects": "token-4"
+    },
+    "editableFields": {
+      "projects": [
+        "name",
+        "yrB",
+        "start"
+      ]
+    },
+    "fieldRules": {
+      "yrB": {
+        "kind": "num"
+      },
+      "start": {
+        "kind": "date"
+      }
+    },
+    "allowedDatasets": [
+      "projects"
+    ],
+    "writableDatasets": [
+      "projects"
+    ],
+    "createFields": {
+      "projects": [
+        "code",
+        "name",
+        "big",
+        "dept",
+        "owner",
+        "stage"
+      ]
+    },
+    "requiredFields": {
+      "projects": [
+        "code",
+        "name"
+      ]
+    },
+    "deletableDatasets": [],
+    "cascadeDeleteDatasets": [
+      "projects"
+    ],
+    "roleLockedNote": {},
+    "derivedFromProject": {},
+    "spendSources": {},
+    "financeAsOf": "2026-09",
+    "defaultMonth": "2026-09",
+    "edits": {},
+    "state": {
+      "page": "overview"
+    },
+    "log": [],
+    "directives": [],
+    "importableDatasets": []
+  }
+}

@@ -101,7 +101,7 @@ def test_只有Admin可按角色查看成员与权限(access_db):
     admin = _client("admin-a")
     pmo = _client("pmo")
     assert admin.get("/admin/permissions").status_code == 200
-    assert "角色权限管理" in admin.get("/admin/permissions").text
+    assert '"kind":"permissions"' in admin.get("/admin/permissions").text
     assert pmo.get("/admin/permissions").status_code == 403
     assert pmo.get("/api/admin/roles").status_code == 403
     assert pmo.get("/api/admin/roles/项目负责人/members").status_code == 403
@@ -208,7 +208,7 @@ def test_IT部问题类别在读取和写入时统一生效(access_db):
         assert {"code"} == set(next(row for row in response.json()["projects"]
                                 if row["code"] == "issue-acl-P2"))
         assert response.json()["goals"] == []
-        page = it.get("/")
+        page = it.get("/api/ui-context")
         assert page.status_code == 200
         assert "issue-acl-visible-it" in page.text
         assert "issue-acl-other-project" in page.text

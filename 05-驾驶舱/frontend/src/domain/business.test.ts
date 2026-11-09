@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import { achievements, dueBy, monthlyData, normalizeSnapshot, portfolio, projectStats } from './business';
+import { snapshot } from '../test/fixtures';
+
+function fixture() {
+  const source = structuredClone(snapshot);
+  source.data.projects = [{ code: 'P1', name: '主数据名称', big: '制剂', owner: '张三;李四、张三', pw: 100, totB: 100, totS: 0 }];
+  source.data.goals = [
+    { code: 'P1', goal: '申报', big: '制剂', inKpi: '是', planLast: '2026-09-30', fin: '2026-11-01', ontime: '逾期' },
+    { code: 'P1', goal: '申报', big: '制剂', inKpi: '是', planLast: '2026-09-30', fin: '', ontime: '' },
+    { code: 'P1', goal: '非KPI', inKpi: '否', planLast: '2026-11-30', fin: '2026-11-02' },
+  ];
+  source.data.achieve = [{ goal: '申报', big: '制剂', planN: 2, group: '年度' }];
+  source.data.issues = [{ raiseYm: '26-Aug', prog: 100, status: '进行中' }];
+  source.data.risks = [{ code: 'P1', level: '' }, { code: 'P1', level: '低' }];
+  return source;
+}
+
+describe('当前业务计算基线', () => {
+  it('只在展示快照归一多人和派生列，不改行顺序、版本或原始对象', () => {
+    const source = fixture(); source.context.derivedFromProject = { goals: ['name', 'owner', 'sub'] };
+    const result = normalizeSnapshot(source);
+    expect((result.data.projects as Record<string, unknown>[])[0].owner).toBe('张三、李四');
+    expect((result.data.goals as Record<string, unknown>[])[0]).toMatchObject({ name: '主数据名称', owner: '张三、李四' });
+    expect((result.data.issues as Record<string, unknown>[])[0]).toMatchObject({ raiseYm: '2026-08', status: '已闭环' });
+    expect(result.context).toBe(source.context);
+    expect((source.data.projects as Record<string, unknown>[])[0].owner).toBe('张三;李四、张三');
+  });
+  it('实际完成不受财务截止月遮挡，项目完成度包括非KPI目标', () => {
+    const source = fixture();
+    expect(projectStats(source, 'P1')).toMatchObject({ total: 3, done: 2 });
+    expect(projectStats(source, 'P1').cr).toBeCloseTo(200 / 3);
+    expect(projectStats(source, 'P1').score).toBeCloseTo(200 / 3);
+    const result = portfolio(source, '2026-09');
+    expect(result).toMatchObject({ planN: 2, finN: 1, onN: 0, pw: 100 });
+    expect(result.sc).toBeCloseTo(200 / 3);
+    expect(result.overdue).toHaveLength(1);
+  });
+  it('截止月月末计划已到期，次月计划未到期，无日期不补造', () => {
+    expect(dueBy({ planLast: '2026-09-30' }, '2026-09')).toBe(true);
+    expect(dueBy({ planLast: '2026-10-01' }, '2026-09')).toBe(false);
+    expect(dueBy({}, '2026-09')).toBe(false);
+  });
+  it('年度达成按目标类型和大类分组，计划数取服务端', () => {
+    expect(achievements(fixture())[0]).toMatchObject({ planN: 2, dataN: 2, finN: 1, onN: 0, lateN: 1, unfinN: 1, rate: 50, onRate: 0 });
+  });
+  it('月报跨年月份独立于财务截止月，并使用当前记录', () => {
+    const source = fixture();
+    const result = monthlyData(source, '2026-11');
+    expect(result).toMatchObject({ mo: '2026-11', prev: '2026-10', next: '2026-12' });
+    expect(result.finThis).toHaveLength(1); expect(result.carry).toHaveLength(1);
+    expect(result.iss).toHaveLength(0); expect(result.rsk).toHaveLength(1);
+    expect(monthlyData(source, '2027-01').prev).toBe('2026-12');
+    expect(source.context.financeAsOf).toBe('2026-09');
+  });
+  it('缺少目标时完成度与分数为空，明确零预算不返回假使用率', () => {
+    const source = fixture(); source.data.goals = [];
+    expect(projectStats(source, 'P1')).toEqual({ total: 0, done: 0, cr: null, score: null });
+  });
+});

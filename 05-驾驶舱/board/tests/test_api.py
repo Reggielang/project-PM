@@ -20,7 +20,6 @@ from auth.permissions import (
     PermissionSourceError,
 )
 from auth.session import SESSION_COOKIE_NAME, Principal, encode_session
-from data.board_html import BRIDGE_SCRIPTS
 from tests.conftest import TEST_SECRET
 
 
@@ -129,9 +128,9 @@ def test_log_data_requires_the_log_page_even_for_admin(client, monkeypatch):
     _use_directory(monkeypatch, FakeDirectory({"uid-1": grant}))
     _use_board_payload(monkeypatch)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
-    html = client.get("/").text.replace(" ", "")
-    assert '"viewLog":false' in html
-    assert '"log":[]' in html
+    context = _context_of(client)
+    assert context["bootstrap"]["flags"]["viewLog"] is False
+    assert context["log"] == []
 
 
 def test_dept_log_uses_people_for_scope_without_shipping_people(client, monkeypatch):
@@ -160,11 +159,13 @@ def test_dept_log_uses_people_for_scope_without_shipping_people(client, monkeypa
 
     monkeypatch.setattr(routes_board.engine, "fetch_action_log", action_log)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
-    html = client.get("/").text.replace(" ", "")
+    response = client.get("/api/ui-context")
+    assert response.status_code == 200
+    body = response.json()
     assert captured == {"actor_names": ["本室同事"]}
-    assert '"people":[]' in html
-    assert '"rowKeys":{}' in html
-    assert '"log":[{"act":"登录"}]' in html
+    assert body["data"]["people"] == []
+    assert body["context"]["rowKeys"] == {}
+    assert body["context"]["log"] == [{"act": "登录"}]
 
 
 def test_bootstrap_without_session_is_401(client, monkeypatch):
@@ -254,7 +255,7 @@ def test_root_without_session_renders_the_login_shell(client, monkeypatch):
     _use_directory(monkeypatch, FakeDirectory())
     response = client.get("/")
     assert response.status_code == 200
-    assert 'data-page="board-auth"' in response.text
+    assert _entry_of(response.text) == {"kind": "login", "clientId": "test-client", "corpId": "test-corp"}
     assert "test-corp" in response.text
 
 
@@ -263,7 +264,7 @@ def test_root_without_grant_renders_denied(client, monkeypatch):
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
     response = client.get("/")
     assert response.status_code == 403
-    assert 'data-page="board-denied"' in response.text
+    assert _entry_of(response.text)["kind"] == "denied"
 
 
 def test_whoami_with_grant_renders_the_self_check_page(client, monkeypatch):
@@ -271,7 +272,7 @@ def test_whoami_with_grant_renders_the_self_check_page(client, monkeypatch):
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
     response = client.get("/whoami")
     assert response.status_code == 200
-    assert 'data-page="board-whoami"' in response.text
+    assert _entry_of(response.text)["kind"] == "whoami"
     assert "项目管理员(PMO)" in response.text
 
 
@@ -297,35 +298,32 @@ def _use_board_payload(monkeypatch, payload=None, explode=False):
     monkeypatch.setattr(routes_board.engine, "fetch_shared_state", lambda k: [] if k == "directives" else {})
 
 
-def test_root_renders_the_board_with_injected_data(client, monkeypatch):
-    """注入必须真正替换内置数据——替换失败会让所有人看到 V6 自带的全量底单。"""
+def test_root_serves_app_and_authorized_data_comes_from_context(client, monkeypatch):
+    """入口不携带样本数据，快照仍只返回当前授权数据。"""
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
     _use_board_payload(monkeypatch)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
     response = client.get("/")
     assert response.status_code == 200
-    assert "ONLY-ONE" in response.text
-    # V6 内置数据里的第一个项目名，出现即说明注入没生效。
-    assert "硫代硫酸钠注射液" not in response.text
-    assert "window.__DATA__=" in response.text
+    assert _entry_of(response.text) == {"kind": "board"}
+    assert "ONLY-ONE" not in response.text
+    body = client.get("/api/ui-context").json()
+    assert [row["code"] for row in body["data"]["projects"]] == ["ONLY-ONE"]
+    assert "硫代硫酸钠注射液" not in json.dumps(body, ensure_ascii=False)
 
 
-def test_board_page_injects_the_bridge_before_the_board_script(client, monkeypatch):
-    """桥接必须排在看板脚本之前，否则看板顶层的同步初始化读不到服务端状态。"""
+def test_board_page_uses_built_app_and_no_legacy_globals(client, monkeypatch):
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
     _use_board_payload(monkeypatch)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
     html = client.get("/").text
-    bridge_at = html.find("window.__BRIDGE__=")
-    data_at = html.find("window.__DATA__=")
-    at = [html.find('<script src="/static/%s">' % name) for name in BRIDGE_SCRIPTS]
-    assert all(pos > -1 for pos in at), "五个桥接文件都得注入：%s" % list(zip(BRIDGE_SCRIPTS, at))
-    assert bridge_at < min(at), "__BRIDGE__ 要先于脚本，脚本一加载就读它"
-    assert max(at) < data_at, "桥接必须排在看板脚本之前，否则顶层的同步初始化读不到服务端状态"
-    assert BRIDGE_SCRIPTS[0] == "bridge-core.js" and at == sorted(at), \
-        "core 必须第一个：它建 window.__PMB__，其余四个都从上面取"
-    assert '"role":"项目管理员(PMO)"' in html
-    assert '"rowKeys"' in html and '"edits"' in html
+    assert '/static/ui/assets/test-abcdefgh.js' in html
+    assert 'window.__DATA__' not in html and 'window.__BRIDGE__' not in html
+    assert '/static/bridge-' not in html
+    context = _context_of(client)
+    assert context["bootstrap"]["role"] == "项目管理员(PMO)"
+    assert context["rowKeys"]["projects"] == ["ONLY-ONE"]
+    assert "edits" in context
 
 
 def test_the_log_page_flag_follows_the_role(client, monkeypatch):
@@ -333,10 +331,10 @@ def test_the_log_page_flag_follows_the_role(client, monkeypatch):
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
     _use_board_payload(monkeypatch)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
-    assert '"viewLog":true' in client.get("/").text.replace(" ", "")
+    assert _context_of(client)["bootstrap"]["flags"]["viewLog"] is True
 
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant("董事长", "董事长")}))
-    assert '"viewLog":false' in client.get("/").text.replace(" ", "")
+    assert _context_of(client)["bootstrap"]["flags"]["viewLog"] is False
 
 
 def test_the_log_itself_is_withheld_server_side_not_just_hidden(client, monkeypatch):
@@ -348,11 +346,10 @@ def test_the_log_itself_is_withheld_server_side_not_just_hidden(client, monkeypa
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant("董事长", "董事长")}))
     _use_board_payload(monkeypatch)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
-    html = client.get("/").text
-    assert '"log":[]' in html.replace(" ", ""), "董事长不该拿到任何一条日志：" + html[:200]
+    assert _context_of(client)["log"] == [], "董事长不该拿到任何一条日志"
 
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
-    assert '"log":[]' not in client.get("/").text.replace(" ", ""), "PMO 该拿得到"
+    assert _context_of(client)["log"], "PMO 该拿得到"
 
 
 def test_board_page_ships_row_versions_next_to_row_keys(client, monkeypatch):
@@ -365,28 +362,22 @@ def test_board_page_ships_row_versions_next_to_row_keys(client, monkeypatch):
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
     _use_board_payload(monkeypatch)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
-    html = client.get("/").text
-    assert '"rowVersions"' in html, "__BRIDGE__ 里必须带行版本号"
-    assert '"projects":[4]' in html, "版本号要与 rowKeys 同序原样下发"
+    context = _context_of(client)
+    assert context["rowVersions"]["projects"] == [4]
+    assert context["rowKeys"]["projects"] == ["ONLY-ONE"]
 
 
-def _bridge_of(html):
-    """把页面里的 window.__BRIDGE__ 解出来。
+def _context_of(client):
+    response = client.get("/api/ui-context")
+    assert response.status_code == 200
+    return response.json()["context"]
 
-    不能直接在整页 HTML 里找 `"prio"`：同一份 __BRIDGE__ 里还带着 fieldRules，
-    优先度的**校验规则**是所有人都要下发的（前端据此当场标错），它里面就有这个词。
-    按子串断言会永远为真，用例绿着、列权限其实没生效。
-    """
-    at = html.index("window.__BRIDGE__=") + len("window.__BRIDGE__=")
-    depth = 0
-    for i in range(at, len(html)):
-        if html[i] == "{":
-            depth += 1
-        elif html[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return json.loads(html[at:i + 1])
-    raise AssertionError("页面里的 __BRIDGE__ 没有配平的大括号")
+
+def _entry_of(html):
+    import re
+    raw = re.search(r'<script id="pm-entry" type="application/json">(.*?)</script>', html)
+    assert raw is not None
+    return json.loads(raw.group(1))
 
 
 @pytest.mark.parametrize("board_role, listed", [
@@ -403,7 +394,7 @@ def test_priority_columns_are_only_shipped_to_those_who_may_change_them(
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant(board_role, board_role)}))
     _use_board_payload(monkeypatch)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
-    columns = _bridge_of(client.get("/").text)["editableFields"]["projects"]
+    columns = _context_of(client)["editableFields"]["projects"]
     assert ("prio" in columns) is listed, board_role + " 拿到的列不对：" + str(columns)
     # 普通列一个都不能被裁掉——裁白名单最容易裁多。
     assert "name" in columns, "别的列谁都照改：" + str(columns)
@@ -420,7 +411,7 @@ def test_the_create_form_columns_come_from_the_registry(client, monkeypatch):
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant("Admin", "Admin")}))
     _use_board_payload(monkeypatch)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
-    bridge = _bridge_of(client.get("/").text)
+    bridge = _context_of(client)
     assert set(bridge["createFields"]["goals"]) == set(
         creatable_fields_for("goals", with_locked=True))
     # 主键缺一半会建出一条挂不上任何统计的行（row_key 变成 "P1|"）。
@@ -469,31 +460,12 @@ def test_board_page_ships_the_default_month(client, monkeypatch):
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
     _use_board_payload(monkeypatch)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
-    assert '"defaultMonth"' in client.get("/").text
+    assert "defaultMonth" in _context_of(client)
 
 
-def test_every_bridge_script_is_served(client, monkeypatch):
-    _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
-    for name in BRIDGE_SCRIPTS:
-        response = client.get("/static/" + name)
-        assert response.status_code == 200, name
-    assert "window.__BRIDGE__" in client.get("/static/bridge-core.js").text
-    assert client.get("/static/../config.py").status_code in (404, 400)
-    assert client.get("/static/bridge.js").status_code == 404, "拆分后这个文件已经不存在了"
-
-
-def test_the_test_harness_loads_exactly_what_the_page_loads():
-    """桥接层拆成了 5 个文件，页面注入一份清单、bridge.test.js 自己拼一份。
-
-    两份漂了不会有任何人报错——测试照样全绿，只是绿的那份代码不是线上跑的那份。
-    """
-    import re
-    from pathlib import Path
-
-    source = Path(__file__).with_name("bridge.test.js").read_text(encoding="utf-8")
-    listed = re.search(r"const BRIDGE_FILES = \[(.*?)\];", source, re.S)
-    assert listed, "bridge.test.js 里找不到 BRIDGE_FILES，装载方式变了"
-    assert re.findall(r"'([\w.-]+\.js)'", listed.group(1)) == list(BRIDGE_SCRIPTS)
+@pytest.mark.parametrize("name", ['board.html', 'permissions.html', 'bridge-ai.js', 'bridge-core.js', 'bridge-engineering.js', 'bridge-grid.js', 'bridge-import.js', 'bridge-it-overview.js', 'bridge-it.js', 'bridge-log.js', 'bridge-permissions.js', 'bridge-projects.js', 'bridge-staff-efficiency.js', 'bridge-ui.js', 'km-extra.js', 'km.js'])
+def test_retired_frontend_resources_are_not_served(client, name):
+    assert client.get("/static/" + name).status_code == 404
 
 
 def test_board_page_reports_503_when_data_is_unavailable(client, monkeypatch):
@@ -561,7 +533,7 @@ def test_self_check_uses_current_role_scope_permissions_and_pages(client, monkey
     assert result["scope"] == "own"
     assert result["permissions"] == sorted([PERM_VIEW_OWN, PERM_EDIT_EXPORT])
     assert result["allowedPages"] == ["progress"]
-    assert "可见业务页面" in client.get("/whoami").text
+    assert _entry_of(client.get("/whoami").text)["bootstrap"] == result
 
 
 def test_residual_overlay_is_still_merged_so_nothing_is_lost(monkeypatch):
@@ -825,7 +797,7 @@ def test_the_derived_field_rule_is_shipped_so_the_front_end_has_no_second_copy(
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
     _use_board_payload(monkeypatch)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
-    shipped = _bridge_of(client.get("/").text)["derivedFromProject"]
+    shipped = _context_of(client)["derivedFromProject"]
     assert shipped == {name: list(fields) for name, fields in DERIVED_FROM_PROJECT.items()}
     assert "nodes" not in shipped, "节点负责人不是项目负责人"
 
@@ -834,7 +806,7 @@ def test_board_ships_the_progress_numeric_rule(client, monkeypatch):
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant("Admin", "Admin")}))
     _use_board_payload(monkeypatch)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
-    bridge = _bridge_of(client.get("/").text)
+    bridge = _context_of(client)
     assert bridge["fieldRules"].get("prog") == {"kind": "num", "min": 0, "max": 100}, (
         "问题进度缺少数值规则，网格会将 100 作为字符串提交", bridge["fieldRules"])
 
@@ -847,7 +819,7 @@ def test_board_ships_typed_grid_rules(client, monkeypatch, key, kind):
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant("Admin", "Admin")}))
     _use_board_payload(monkeypatch)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
-    rules = _bridge_of(client.get("/").text)["fieldRules"]
+    rules = _context_of(client)["fieldRules"]
     assert rules.get(key, {}).get("kind") == kind, (key, rules.get(key))
 
 
@@ -858,7 +830,7 @@ def test_field_rules_keep_generic_rules_and_scope_overrides(client, monkeypatch)
     _use_directory(monkeypatch, FakeDirectory({"uid-1": grant}))
     _use_board_payload(monkeypatch)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
-    bridge = _bridge_of(client.get("/").text)
+    bridge = _context_of(client)
     rules = bridge["fieldRules"]
     assert rules.get("prog", {}).get("kind") == "num", "通用规则不以底单名为键"
     assert rules.get("projects.stage", {}).get("kind") == "enum"

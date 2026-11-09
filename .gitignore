@@ -25,3 +25,18 @@ __pycache__/
 # 全公司花名册缓存，含组织架构，不进版本库
 .dingtalk_roster.json
 **/.dingtalk_roster.json
+
+# Ant Design frontend build and local dependency cache
+/05-驾驶舱/frontend/node_modules/
+/05-驾驶舱/frontend/dist/
+/05-驾驶舱/frontend/coverage/
+/output/npm-cache/
+
+/output/ant-design-frontend/
+/output/ant-frontend-pytest-*/
+
+/05-驾驶舱/board/static/ui/
+/output/ant-pytest-*/
+
+# Other-project temporary artifacts
+/output/m3-http-change/

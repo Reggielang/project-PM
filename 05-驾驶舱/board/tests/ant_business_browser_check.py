@@ -1,0 +1,185 @@
+# -*- coding: utf-8 -*-
+"""业务页真实浏览器检查；API全部由本脚本合成响应接管。"""
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+import re
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[3]
+FRONTEND = ROOT / "05-驾驶舱" / "frontend"
+OUT = ROOT / "output" / "ant-design-frontend" / "business"
+BASE = "http://127.0.0.1:5196/static/ui/"
+
+
+def fixture():
+    source = json.loads((FRONTEND / "src/test/board-fixture.json").read_text(encoding="utf-8"))
+    source["context"]["bootstrap"]["allowedPages"] = ["overview", "progress", "cost", "staff", "issues", "risk", "km", "it", "engineering", "data", "log"]
+    source["data"].update({
+        "projects": [{"code": "P1", "name": "合成制剂项目", "big": "制剂", "sub": "复杂制剂", "dept": "化学研究一室", "owner": "张三", "team": ["张三", "李四"], "stage": "实验室研究", "mkt": "中国", "prio": 1, "prioCat": "在研", "pw": 100, "totB": 100, "totS": 20, "yrB": 80, "yrS": 10},
+                     {"code": "P2", "name": "合成原料药项目", "big": "原料药", "sub": "原料药", "dept": "化学研究二室", "owner": "李四", "team": ["李四"], "pw": 60, "totB": 0, "totS": 0, "yrB": None, "yrS": 0}],
+        "goals": [{"code": "P1", "name": "合成制剂项目", "big": "制剂", "goal": "申报", "dept": "化学研究一室", "owner": "张三", "inKpi": "是", "planLast": "2026-09-30", "fin": "2026-11-01", "ontime": "逾期", "ms": 1},
+                  {"code": "P1", "name": "合成制剂项目", "big": "制剂", "goal": "质量研究", "dept": "化学研究一室", "owner": "张三", "inKpi": "是", "planLast": "2026-09-30", "fin": "", "ms": 2}],
+        "achieve": [{"goal": "申报", "big": "制剂", "group": "申报", "planN": 1}, {"goal": "质量研究", "big": "制剂", "group": "质量", "planN": 1}],
+        "tasks": [{"code": "P1", "ms": 1, "work": "合成任务", "owner": "张三", "plan": "2026-09-30", "status": "进行中"}],
+        "nodes": [{"code": "P1", "seq": 1, "node": "合成关键节点", "st": "2026-08-01", "en": "2026-11-30", "status": "进行中"}],
+        "deviation": [{"code": "P1", "reason": "合成延期原因", "cause": "研发", "actPct": 20}],
+        "issues": [{"cat": "IT", "prio": "高", "code": "P1", "desc": "合成IT问题", "respDept": "化学研究一室", "resp": "张三、李四", "raiseYm": "2026-09", "targetYm": "2026-09", "prog": 20, "status": "进行中", "inPerf": "是"}],
+        "risks": [{"code": "P1", "type": "进度", "desc": "合成进度风险", "owner": "张三", "level": "高", "prob": 50, "impact": 3, "status": "未处置"}],
+        "depts": [{"dept": "化学研究一室", "director": "合成主任", "n": 3, "inEff": True}, {"dept": "化学研究二室", "n": 2, "inEff": True}],
+        "people": [{"no": "S1", "name": "张三", "dept": "化学研究一室"}, {"no": "S2", "name": "李四", "dept": "化学研究二室"}],
+        "monthly": [{"code": "P1", "ym": "2026-10", "amt": 20}],
+        "it_projects": [{"id": "IT1", "site": "成都", "projectName": "成都合成IT项目", "requestDept": "研发", "priority": "高", "currentStage": "系统开发", "projectStatus": "正常", "progressPct": 20, "dueText": "2026-10-01", "reportYm": "2026-12", "currentDone": "当月完整原文\n" + "长" * 600, "nextPlan": "跨年次月计划"},
+                        {"id": "IT2", "site": "内江", "projectName": "内江合成暂停项目", "projectStatus": "项目暂停", "progressPct": 65, "reportYm": "2026-12", "dueText": "2026-10-01"}],
+        "engineering_worklist": [{"id": "E1", "importance": "高", "workItem": "合成独立工程", "responsibleDept": "工程部", "owner": "合成工程负责人", "dueText": "11月底", "progressPct": 0, "progressNote": "保留自由文本"}],
+        "staff_efficiency_depts": [{"dept": "一室", "capacityNote": "手工承接说明"}],
+        "staff_efficiency_projects": [{"dept": "一室", "stageCategory": "在研", "sourceCode": "P1", "projectName": "合成人效项目", "sourceStage": "在研原文", "stageFactor": .8, "difficultyFactor": 1, "workloadFactor": 1.2, "formulationPeople": 1, "qualityPeople": 1, "projectTotal": 3, "remark": "合成备注"}],
+    })
+    summary = [{"dept": "一室", "headcount": 5, "actualHeadcount": 3, "researchN": 1, "declarationN": 0, "supplementN": 0, "changeN": 0, "evaluationN": 0, "totalN": 1, "weightedProjects": 1.2, "ratio": 2.5, "capacityNote": "手工承接说明", "missingWorkload": 0},
+               {"dept": "__all__", "headcount": 5, "actualHeadcount": 3, "researchN": 1, "totalN": 1, "weightedProjects": 1.2, "ratio": 2.5}]
+    source["data"]["staff_efficiency_summary"] = summary
+    source["data"]["staff_efficiency_owner_views"] = [{"owner": "张三", "rowKeys": ["F1"], "summary": copy.deepcopy(summary)}]
+    source["data"]["meta"].update({"yearBudget": 500, "namedBudget": 80, "otherBudget": 420, "spendAll": 100, "nonProj": 90, "spendProj": 10,
+        "subtypes": {"制剂": ["复杂制剂"], "原料药": ["原料药"]}, "issueCats": ["IT"], "msName": {"1": "里程碑一", "2": "里程碑二"}})
+    keys = {"projects": ["P1", "P2"], "goals": ["P1|申报", "P1|质量研究"], "achieve": ["申报|制剂", "质量研究|制剂"], "tasks": ["T1"], "nodes": ["P1|1"], "deviation": ["P1"], "issues": ["I1"], "risks": ["R1"], "depts": ["D1", "D2"], "people": ["S1", "S2"], "monthly": ["P1|2026-10"], "it_projects": ["IT1", "IT2"], "engineering_worklist": ["E1"], "staff_efficiency_depts": ["F0"], "staff_efficiency_projects": ["F1"]}
+    context = source["context"]
+    context["allowedDatasets"] = list(keys)
+    context["writableDatasets"] = list(keys)
+    context["rowKeys"] = keys
+    context["rowVersions"] = {dataset: [4] * len(values) for dataset, values in keys.items()}
+    context["datasetTokens"] = {dataset: "initial-token" for dataset in keys}
+    context["editableFields"].update({"goals": ["fin", "ontime", "status"], "issues": ["prog", "detail", "resp", "respDept", "status", "cat"], "risks": ["level", "prob", "impact", "status"],
+        "it_projects": ["progressPct", "currentDone", "nextPlan", "projectStatus", "reportYm", "currentStage"], "engineering_worklist": ["progressPct", "progressNote"],
+        "staff_efficiency_projects": ["sourceStage", "stageFactor", "difficultyFactor", "workloadFactor", "formulationPeople", "qualityPeople", "projectTotal", "remark"], "staff_efficiency_depts": ["capacityNote"]})
+    context["fieldRules"].update({"fin": {"kind": "date"}, "prog": {"kind": "num", "min": 0, "max": 100}, "prob": {"kind": "num", "min": 0, "max": 100}, "impact": {"kind": "num", "min": 0, "max": 5},
+        "projectTotal": {"kind": "num", "min": 0}, "progressPct": {"kind": "num", "min": 0, "max": 100}, "issues.cat": {"kind": "enum", "values": ["IT", "研发"]},
+        "it_projects.projectStatus": {"kind": "enum", "values": ["正常", "项目暂停", "项目终止"]}})
+    for field in ("it_projects.currentDone", "it_projects.nextPlan", "it_projects.remarks", "engineering_worklist.progressNote", "sourceStage", "remark", "capacityNote"):
+        context["fieldRules"][field] = {"kind": "text", "max": 2000}
+    context["spendSources"] = {"P1": {"baseline": 0}}
+    context["deletableDatasets"] = ["issues", "risks", "it_projects", "engineering_worklist", "nodes"]
+    context["state"] = {"page": "overview", "f": {"gran": "quarter"}}
+    return source
+
+
+def main():
+    console_errors = []
+    OUT.mkdir(parents=True, exist_ok=True)
+    current, writes, logs, state_writes, errors, unexpected = fixture(), [], [], [], [], []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="msedge", headless=True)
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        page.set_default_timeout(20000)
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on('console', lambda message: console_errors.append(message.text) if message.type == 'error' else None)
+
+        def api(route):
+            request = route.request
+            path = request.url.split("/api/", 1)[1].split("?", 1)[0]
+            if path == "bootstrap":
+                route.fulfill(json=current["context"]["bootstrap"])
+            elif path == "ui-context":
+                route.fulfill(json=current)
+            elif path == "ai/analysis":
+                route.fulfill(json={})
+            elif path == "alerts":
+                route.fulfill(json={"alerts": [], "counts": {}})
+            elif path == "user-state":
+                state_writes.append(request.post_data_json["state"])
+                current["context"]["state"] = request.post_data_json["state"]
+                route.fulfill(json={"status": "saved"})
+            elif path == "log":
+                logs.extend(request.post_data_json["entries"])
+                route.fulfill(json={"saved": len(request.post_data_json["entries"])})
+            elif path == "edits":
+                body = request.post_data_json
+                writes.append(body)
+                for change in body["changes"]:
+                    dataset = change["dataset"]
+                    at = current["context"]["rowKeys"][dataset].index(change["rowKey"])
+                    assert change["version"] == current["context"]["rowVersions"][dataset][at]
+                    current["data"][dataset][at].update(change["patch"])
+                    current["context"]["rowVersions"][dataset][at] += 1
+                    current["context"]["datasetTokens"][dataset] = "changed"
+                route.fulfill(json={"ok": True})
+            elif path.endswith("/history"):
+                route.fulfill(json={"items": [{"id": 1, "actor": "合成历史操作人", "createdAt": "2026-11-06T09:00:00", "before": {"progressPct": 0}, "after": {"progressPct": 20}}], "page": 1, "total": 1, "pageSize": 50})
+            else:
+                unexpected.append((request.method, path))
+                route.fulfill(status=500, json={"detail": "合成测试未配置此接口"})
+
+        page.route("http://127.0.0.1:5196/api/**", api)
+        try:
+            page.goto(BASE + "#/overview", wait_until="networkidle", timeout=90000)
+            expect(page.get_by_role("button", name=re.compile("年度KPI完成"))).to_contain_text("1/2")
+            assert writes == [] and logs == [] and state_writes == []
+            page.get_by_role("button", name=re.compile("年度KPI完成")).click()
+            dialog = page.get_by_role("dialog").last
+            dialog.get_by_role("button", name=re.compile("^编\\s*辑$")).click()
+            form = page.get_by_role("dialog").last
+            form.get_by_role("textbox", name="实际完成 P1|申报", exact=True).fill("2026-11-02")
+            form.get_by_role("button", name=re.compile("保\\s*存")).click()
+            expect(page.get_by_text("2026-11-02", exact=True)).to_be_visible()
+            assert writes[-1]["changes"][0] == {"dataset": "goals", "rowKey": "P1|申报", "version": 4, "patch": {"fin": "2026-11-02"}}
+            dialog = page.get_by_role("dialog").last
+            dialog.get_by_role("button", name=re.compile("^编\\s*辑$")).click()
+            form = page.get_by_role("dialog").last
+            expect(form.get_by_role("textbox", name="实际完成 P1|申报", exact=True)).to_have_value("2026-11-02")
+            form.get_by_role("button", name=re.compile("取\\s*消")).click()
+            page.get_by_role("dialog").last.get_by_role("button", name=re.compile("关\\s*闭")).last.click()
+            for route_name, title in [("progress", "项目进度"), ("cost", "成本分析"), ("issues", "问题闭环"), ("risk", "风险预警"), ("staff", "人员效率"), ("engineering", "工程部")]:
+                page.get_by_role("menuitem", name=title, exact=True).click()
+                expect(page.get_by_role("heading", name=title, exact=True).last).to_be_visible()
+                for width in (1440, 1280, 768):
+                    page.set_viewport_size({"width": width, "height": 1000})
+                    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), f"{route_name}页面整体横向溢出，宽度{width}"
+                    page.screenshot(path=str(OUT / f"{route_name}-{width}.png"), full_page=True)
+                page.set_viewport_size({"width": 1440, "height": 1000})
+            page.get_by_role("menuitem", name="人员效率", exact=True).click()
+            ratio_card = page.locator(".ant-card").filter(has=page.get_by_text("各室项目工作量明细", exact=True))
+            ratio_card.get_by_role("button", name=re.compile("^编\\s*辑$")).click()
+            form = page.get_by_role("dialog").last
+            form.get_by_role("textbox", name="项目总人数 F1", exact=True).fill("4")
+            form.get_by_role("button", name=re.compile("保\\s*存")).click()
+            expect(form).not_to_be_visible()
+            assert writes[-1]["changes"][0]["patch"] == {"projectTotal": 4}, "不得自动相加覆盖手填总人数"
+            page.get_by_role("menuitem", name="IT项目", exact=True).click()
+            page.get_by_role("menuitem", name="IT项目总览", exact=True).click()
+            page.get_by_role("combobox", name="总览区域").click()
+            page.get_by_text("内江", exact=True).last.click()
+            expect(page.get_by_text("当前区域全部 1 个项目：正常 0、暂停 1、终止 0。主指标与图表仅统计正常状态项目。", exact=True)).to_be_visible()
+            assert "成都合成IT项目" not in page.locator("main").inner_text()
+            page.get_by_role("menuitem", name="IT工程", exact=True).click()
+            page.get_by_role("combobox", name="工程基地").click()
+            page.get_by_text("成都", exact=True).last.click()
+            expect(page.get_by_role("textbox", name="当月完成 IT1", exact=True)).to_be_visible()
+            expect(page.get_by_role("textbox", name="整体进度(%) IT2", exact=True)).to_have_count(0)
+            page.get_by_role("button", name="修改历史", exact=True).click()
+            expect(page.get_by_text("合成历史操作人", exact=True)).to_be_visible()
+            page.get_by_role("dialog").last.get_by_role("button", name=re.compile("关\\s*闭")).last.click()
+            page.get_by_role("menuitem", name="IT项目总览", exact=True).click()
+            expect(page.get_by_text("当前区域全部 1 个项目：正常 0、暂停 1、终止 0。主指标与图表仅统计正常状态项目。", exact=True)).to_be_visible()
+            page.wait_for_load_state("networkidle")
+            assert errors == [], errors
+            assert unexpected == [], unexpected
+            assert all(entry["who"] == "合成用户" for entry in logs)
+            assert current["context"]["state"]["f"]["itView"] == "overview"
+            report = {"checks": ["核心六页与工程页三种宽度", "完成目标下钻", "弹窗显式保存", "稳定版本", "下钻刷新后继续编辑", "手填项目总人数", "IT区域与工程筛选独立", "IT只读历史", "个人状态映射"],
+                      "business_writes_to_synthetic_handler": len(writes), "state_writes": len(state_writes), "unexpected_requests": unexpected, "page_errors": errors}
+            (OUT / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            print("Ant Design business browser checks: PASS")
+            print(json.dumps(report, ensure_ascii=False))
+        except Exception:
+            page.screenshot(path=str(OUT / "failure.png"), full_page=True)
+            print(page.get_by_role("menu", name="业务导航").aria_snapshot())
+            print(json.dumps({"page_errors": errors, "console_errors": console_errors, "unexpected": unexpected}, ensure_ascii=False))
+            raise
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    main()
