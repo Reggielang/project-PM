@@ -76,9 +76,9 @@ OpenSpec最终命令 `openspec validate refactor-frontend-ant-design --strict` �
 
 ## 交付物
 
-[逐项截图索引](../../../output/ant-design-frontend/visual-index.html) 可选择135项状态、三种宽度，并查看长弹窗底部。共838张有效图片，浏览器逐项检查405次宽度切换，真实输出 `Visual index browser check: PASS`，`page_errors: []`。复验命令：`python -X utf8 output/ant-design-frontend/index-smoke.py`。该脚本与索引是本地验收产物，未发布。
+[逐项截图索引](../../../../output/ant-design-frontend/visual-index.html) 可选择135项状态、三种宽度，并查看长弹窗底部。共838张有效图片，浏览器逐项检查405次宽度切换，真实输出 `Visual index browser check: PASS`，`page_errors: []`。复验命令：`python -X utf8 output/ant-design-frontend/index-smoke.py`。该脚本与索引是本地验收产物，未发布。
 
-[文件清单](../../../output/ant-design-frontend/visual-manifest.json)、[完整视觉结果](../../../output/ant-design-frontend/preservation/result.json)、[最终顺序复测](../../../output/ant-design-frontend/final-staff-checks.json)、[全量单测输出](../../../output/ant-design-frontend/final-unit.log)、[最终定向单测输出](../../../output/ant-design-frontend/final-targeted-unit.log)、[最终构建输出](../../../output/ant-design-frontend/final-build.log) 保留各次真实记录。全量运行后的局部复测按同名截图更新，界面来源仍是同一Git基线。
+[文件清单](../../../../output/ant-design-frontend/visual-manifest.json)、[完整视觉结果](../../../../output/ant-design-frontend/preservation/result.json)、[最终顺序复测](../../../../output/ant-design-frontend/final-staff-checks.json)、[全量单测输出](../../../../output/ant-design-frontend/final-unit.log)、[最终定向单测输出](../../../../output/ant-design-frontend/final-targeted-unit.log)、[最终构建输出](../../../../output/ant-design-frontend/final-build.log) 保留各次真实记录。全量运行后的局部复测按同名截图更新，界面来源仍是同一Git基线。
 
 ## 验证边界
 
