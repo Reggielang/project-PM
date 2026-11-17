@@ -122,6 +122,30 @@ def test_roundtrip_summary_manual_total_versions_and_history(staff_db):
         assert json.loads(history["patch_after"])["sourceStage"]=="在研（临床阶段）\n待补充资料"
 
 
+def test_total_capacity_rejects_admin_write_without_changing_history(staff_db):
+    staff_db["depts"][-1]["capacityNote"] = "历史全所承接说明"
+    engine.initialize_staff_efficiency(staff_db)
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT payload,version FROM board_dataset_rows WHERE dataset=%s AND row_key=%s",
+                    (staff.DEPTS, "__all__"))
+        before = cur.fetchone()
+        cur.execute("SELECT COUNT(*) AS n FROM board_row_history WHERE dataset=%s AND row_key=%s",
+                    (staff.DEPTS, "__all__"))
+        history_before = cur.fetchone()["n"]
+    c = client()
+    assert c.get("/api/datasets").json()["staff_efficiency_summary"][-1]["capacityNote"] == ""
+    change = {"dataset": staff.DEPTS, "rowKey": "__all__", "version": before["version"],
+              "patch": {"capacityNote": "新说明"}}
+    assert c.post("/api/edits", json={"changes": [change]}).status_code == 403
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT payload,version FROM board_dataset_rows WHERE dataset=%s AND row_key=%s",
+                    (staff.DEPTS, "__all__"))
+        assert cur.fetchone() == before
+        cur.execute("SELECT COUNT(*) AS n FROM board_row_history WHERE dataset=%s AND row_key=%s",
+                    (staff.DEPTS, "__all__"))
+        assert cur.fetchone()["n"] == history_before
+
+
 def test_bulk_failure_rolls_back_successful_first_row(staff_db):
     engine.initialize_staff_efficiency(staff_db)
     with pytest.raises(engine.RowVersionConflict):
