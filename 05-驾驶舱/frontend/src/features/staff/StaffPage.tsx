@@ -60,9 +60,11 @@ export function StaffPage() {
     { title: '综合项目数（各室项目工作量系数之和）', dataIndex: 'weightedProjects', width: 130, render: (value) => display(value, 1) },
     { title: '人效比（人数/综合项目数）', dataIndex: 'ratio', width: 100,
       render: (value, row) => row.dept === '__all__' ? display(value, 2) : <Button type="link" onClick={() => locate(String(row.dept))}>{display(value, 2)}</Button> },
-    { title: '目前可承接新项目情况', dataIndex: 'capacityNote', width: 240, render: (value) => <div className="text-original">{display(value)}</div> },
+    { title: '目前可承接新项目情况', dataIndex: 'capacityNote', width: 240,
+      render: (value, row) => row.dept === '__all__' ? null : <div className="text-original">{display(value)}</div> },
   ];
   if (canEdit('staff_efficiency_depts')) summaryColumns.push({ title: '操作', width: 112, render: (_value, row) => {
+    if (row.dept === '__all__') return null;
     const source = deptRows.rows.find((item) => item.value.dept === row.dept);
     return source?.rowKey && source.version && deptRows.editable ? <Button size="small"
       onClick={() => setEditing({ dataset: 'staff_efficiency_depts', row: source })}>编辑承接情况</Button> : '—';

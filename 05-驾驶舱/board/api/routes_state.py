@@ -253,6 +253,8 @@ def save_edits(request: Request, body: RowEditBatch):
         _check_dataset(change.dataset, editable_only=True)
         check_dataset_write(grant, change.dataset)
         if change.dataset in staff_efficiency.DATASETS:
+            if change.dataset == staff_efficiency.DEPTS and change.row_key == "__all__":
+                raise HTTPException(status_code=403, detail="合计行承接情况不可修改。")
             if change.dataset == staff_efficiency.DEPTS and not staff_efficiency.can_edit_capacity(grant.role, grant.scope):
                 raise HTTPException(status_code=403, detail="承接情况仅管理员和本科室主任可修改。")
             _check_row_visible(change.dataset, change.row_key, scope)

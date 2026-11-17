@@ -67,6 +67,16 @@ def test_source_summary_matches_excel(source):
     assert rows[0]["researchN"] == 13  # IF145工作量0仍计入。
 
 
+def test_total_capacity_note_stays_blank_without_changing_source(source):
+    source["depts"][-1]["capacityNote"] = "历史全所承接说明"
+    full = staff.summarize(source["depts"], source["projects"], "all")
+    limited = staff.summarize(source["depts"][:1], source["projects"][:1], "dept")
+    views = staff.owner_views(source["depts"], [("一室|AB300", source["projects"][0])],
+                              [{"code": "AB300", "owner": "负责人甲"}])
+    assert full[-1]["capacityNote"] == limited[-1]["capacityNote"] == views[0]["summary"][-1]["capacityNote"] == ""
+    assert source["depts"][-1]["capacityNote"] == "历史全所承接说明"
+
+
 def test_saved_workload_changes_summary_but_reference_factors_do_not(source):
     original = staff.summarize(source["depts"], source["projects"], "all")
     row = source["projects"][0]
@@ -201,14 +211,16 @@ def test_api_requires_version_rejects_locked_fields_and_limits(staff_api):
     assert client.post("/api/edits", json={"changes": [{**change, "version": 2}]}).status_code == 200
 
 
-@pytest.mark.parametrize("role,key,status", [("Admin", "__all__", 200), ("Admin", "二室", 200),
+@pytest.mark.parametrize("role,key,status", [("Admin", "__all__", 403), ("Admin", "二室", 200),
     ("科室主任", "一室", 200), ("科室主任", "二室", 403), ("科室主任", "__all__", 403),
     ("项目负责人", "一室", 403), ("PMO", "一室", 403)])
 def test_capacity_write_is_role_and_row_scoped(staff_api, role, key, status):
-    client, _, directory = staff_api
+    client, recorder, directory = staff_api
     directory.grants["staff-user"] = grant(role)
     change = {"dataset": staff.DEPTS, "rowKey": key, "version": 2, "patch": {"capacityNote": "可承接1个项目"}}
     assert client.post("/api/edits", json={"changes": [change]}).status_code == status
+    if status == 403:
+        assert recorder.edits is None
 
 
 def test_no_edit_no_page_and_out_of_scope_writes_denied(staff_api):

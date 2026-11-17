@@ -35,6 +35,19 @@ def main():
     parser=argparse.ArgumentParser();parser.add_argument('--section',choices=['all','base','km','data','aux','confirmations'],default='all');section=parser.parse_args().section
     OUT.mkdir(parents=True, exist_ok=True)
     source = fixture()
+    historical_capacity = '历史全所承接说明'
+    for dept in ['二室', '三室', '四室']:
+        source['data']['staff_efficiency_depts'].append({'dept': dept, 'capacityNote': dept+'承接说明'})
+        source['data']['staff_efficiency_summary'].insert(-1, {
+            **source['data']['staff_efficiency_summary'][0], 'dept': dept, 'headcount': 2,
+            'actualHeadcount': 2, 'researchN': 0, 'totalN': 0, 'weightedProjects': 0,
+            'ratio': None, 'capacityNote': dept+'承接说明'})
+    source['data']['staff_efficiency_depts'].append({'dept': '__all__', 'capacityNote': historical_capacity})
+    source['data']['staff_efficiency_summary'][-1].update(
+        headcount=11, actualHeadcount=9, ratio=7.5, capacityNote=historical_capacity)
+    source['data']['staff_efficiency_owner_views'][0]['summary'][-1]['capacityNote'] = historical_capacity
+    source['context']['rowKeys']['staff_efficiency_depts'] = ['一室', '二室', '三室', '四室', '__all__']
+    source['context']['rowVersions']['staff_efficiency_depts'] = [4] * 5
     source['data'].setdefault('cost',[])
     for dataset in source['context']['allowedDatasets']:
         if dataset in dataset_rules.DATASET_NAMES:
@@ -146,6 +159,15 @@ def main():
                         if scroll.is_visible() and scroll.evaluate('e=>e.scrollHeight>e.clientHeight+2'):
                             scroll.evaluate('e=>e.scrollTop=e.scrollHeight');page.screenshot(path=str(OUT/f'{label}-{name}-{width}-bottom.png'),full_page=True);scroll.evaluate('e=>e.scrollTop=0')
             for page in [old,new]:page.set_viewport_size({'width':1440,'height':1000})
+        def staff_total_rows(expected):
+            table = new.locator('.staff-ratio .ant-card').first.locator('table')
+            rows = table.locator('tbody tr.ant-table-row')
+            assert rows.count() == expected
+            total = rows.last
+            assert total.locator('td').nth(11).inner_text().strip() == ''
+            assert total.locator('td').nth(12).inner_text().strip() == ''
+            assert total.get_by_role('button',name='编辑承接情况').count() == 0
+            return rows, total
         try:
             for key in (['overview','progress','cost','staff','issues','risk','it/overview','it/grid','engineering','data','log','km'] if section in ['all','base'] else []):
                 open_pair(key)
@@ -193,6 +215,34 @@ def main():
                     assert chart.locator('circle').get_attribute('fill')=='#fff'
                     expect(new.get_by_text('目标、进度计划、关键节点与纠偏维护',exact=True)).to_have_count(0)
                     checks.append('原甘特计划竖线、实际圆点、图例；无新增维护区')
+                elif key=='staff':
+                    rows,total=staff_total_rows(5)
+                    assert all(rows.nth(i).get_by_role('button',name='编辑承接情况').count()==1 for i in range(4))
+                    assert rows.first.locator('td').nth(11).inner_text().strip()=='手工承接说明'
+                    expect(new.get_by_role('img',name='科室在研项目数')).to_be_visible()
+                    expect(new.get_by_role('img',name='科室人效比')).to_be_visible()
+                    total.locator('td').nth(8).get_by_role('button').click()
+                    assert new.locator('.staff-ratio .ant-card').nth(1).locator('tbody tr.ant-table-row').count()==1
+                    new.get_by_role('combobox',name='项目负责人').click()
+                    new.locator('.ant-select-dropdown:visible .ant-select-item-option').filter(has_text='张三').click()
+                    staff_total_rows(2)
+                    expect(new.get_by_text('筛选范围合计',exact=True)).to_be_visible()
+                    new.screenshot(path=str(OUT/'after-staff-total-owner.png'),full_page=True)
+                    full_source=copy.deepcopy(source)
+                    source['data']['staff_efficiency_depts']=source['data']['staff_efficiency_depts'][:1]
+                    source['data']['staff_efficiency_summary']=[source['data']['staff_efficiency_summary'][0],
+                        {**source['data']['staff_efficiency_owner_views'][0]['summary'][-1],
+                         'capacityNote': historical_capacity}]
+                    source['context']['rowKeys']['staff_efficiency_depts']=['一室']
+                    source['context']['rowVersions']['staff_efficiency_depts']=[4]
+                    source['context']['bootstrap']['scope']='dept'
+                    new.goto('about:blank');new.goto(BASE+'#/staff',wait_until='networkidle')
+                    rows,_=staff_total_rows(2)
+                    assert rows.first.get_by_role('button',name='编辑承接情况').count()==1
+                    expect(new.get_by_text('当前范围合计',exact=True)).to_be_visible()
+                    new.screenshot(path=str(OUT/'after-staff-total-dept.png'),full_page=True)
+                    source.clear();source.update(full_source)
+                    checks.append('合计承接与操作单元格三种范围留空；四室编辑、合计定位及两图保留')
                 elif key=='risk':
                     expected=old.locator('.sec').filter(has=old.locator('h3',has_text='风险矩阵')).locator('circle').get_attribute('cy')
                     actual=new.get_by_role('img',name='风险矩阵',exact=True).locator('circle').get_attribute('cy')

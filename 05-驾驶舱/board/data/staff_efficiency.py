@@ -144,7 +144,7 @@ def summarize(depts: list[dict], projects: list[dict], scope: str) -> list[dict]
         rows.append(row)
     if not rows:
         return []
-    total = {"dept": "__all__", "capacityNote": by_dept.get("__all__", {}).get("capacityNote", "") if scope == "all" else ""}
+    total = {"dept": "__all__", "capacityNote": ""}
     for field in ("headcount", "actualHeadcount", "totalN", "missingWorkload") + COUNT_FIELDS:
         total[field] = sum(r[field] for r in rows)
     total["weightedProjects"] = (None if total["missingWorkload"] else
