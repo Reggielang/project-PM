@@ -27,3 +27,20 @@ it('原表头首次降序，随后升降切换，排序不增加清空步骤', a
   fireEvent.click(header);expect(codes()).toEqual(['A','C','B']);
   fireEvent.click(header);expect(codes()).toEqual(['B','C','A']);
 },15000);
+
+it('达成标签和排序使用派生状态，双击仍传回原始行对象', async () => {
+  const source = structuredClone(snapshot), edit = vi.fn();
+  const rows = [{ code: 'P1', goal: '任务进行中', status: '滞后', planLast: '2026-09-30' },
+    { code: 'P2', goal: '实际滞后', status: '已完成', planLast: '2026-09-30' },
+    { code: 'P3', goal: '按期目标', status: '进行中', fin: '2026-09-01' }];
+  source.data.tasks = [{ code: 'P1', status: '进行中' }];
+  render(<BoardTheme><BusinessTable dataset="goals" source={source} rows={rows} fields={['goal','status']} onEdit={edit} /></BoardTheme>);
+  const header = await screen.findByRole('columnheader', { name: '达成情况' });
+  const rendered = () => screen.getAllByRole('row').filter((row) => within(row).queryByRole('button', { name: /编\s*辑/ }));
+  fireEvent.click(header);
+  expect(rendered().map((row) => row.querySelector('.business-tag')?.textContent)).toEqual(['滞后', '进行中', '按期']);
+  fireEvent.click(header);
+  expect(rendered().map((row) => row.querySelector('.business-tag')?.textContent)).toEqual(['按期', '进行中', '滞后']);
+  fireEvent.doubleClick(rendered()[1]); expect(edit.mock.calls.at(-1)?.[0]).toBe(rows[0]);
+  expect(rows[0].status).toBe('滞后');
+}, 15000);

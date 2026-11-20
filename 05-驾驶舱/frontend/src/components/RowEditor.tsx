@@ -136,7 +136,7 @@ export function RowEditor({ dataset, snapshot, row: suppliedRow, refresh, onClos
     {dataset === 'staff_efficiency_projects' && <div className="table-hint">项目阶段是文字说明，统计仍按阶段归类。项目总人数独立维护，修改两个人员分列不会自动覆盖；阶段系数和难度系数仅作参考。</div>}
     {creating && <div className="km-chain-note">{dataset === 'projects' ? '先填这 6 项即可。预算、人员、规格等其余列，建好之后在这张网格里直接补。' : `这几列（${fields.filter((column) => !source.context.editableFields[dataset]?.includes(column.field)).map((column) => column.title).join('、') || '无'}）只有新增这一次能填，建好之后不可改。`}新增会立即写入数据库。</div>}
     {business && !creating && dataset === 'deviation' && <div className="km-chain-note">预计完成时间填得出日子就填上面那格；「已完成」「持续进行」这类写法填下面那格。保存即写入数据库，项目详情与滞后清单会一起刷新。</div>}
-    {business && !creating && dataset === 'goals' && <div className="km-chain-note">修改即时保存到服务器，所有人可见；原始底单保留，误改可再填一次改回来。清空实际完成日即视为未完成。表格里的「达成情况」由 计划完成日 + 实际完成日 推出；这里的「状态」只写进底单导出，不影响表格与统计。</div>}
+    {business && !creating && dataset === 'goals' && <div className="km-chain-note">点击保存后更新到服务器。实际完成日优先，清空即视为未完成；未完成时，本目标状态为「进行中」，或同项目有未填完成日期且状态为「进行中」的进度计划任务，达成情况就显示「进行中」。其余未完成目标再按计划日期判断是否滞后。底单保留手填状态。</div>}
     {business && !creating && dataset === 'risks' && <div className="km-chain-note">综合风险值 = 发生概率 × 影响程度 ÷ 100，由系统计算。</div>}
     {business && !creating && dataset === 'projects' && <div className="km-chain-note">保存后自动重算：立项/年度预算使用率、团队与团队人数、完成度与绩效得分、年度预算归属。</div>}
   </Modal>{deleting && row && <DeleteRow dataset={dataset} snapshot={source} row={row} refresh={async () => { await refresh(); onClose(); }} onClose={() => setDeleting(false)} />}</>;

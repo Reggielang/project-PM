@@ -46,3 +46,33 @@ describe('月报与原Word/CSV格式', () => {
     expect(document.content).not.toMatch(/NaN|undefined|Infinity/);
   });
 });
+
+it.each(['目标状态', '同项目任务'])('月报按%s识别进行中，预览与导出一致并保留历史遗留分组', (mode) => {
+  const source = fixture(); source.context.defaultMonth = '2026-08';
+  const goal = { code: 'P1', goal: '历史进行中', inKpi: '是', planLast: '2026-09-30', fin: '', status: mode === '目标状态' ? '进行中' : '滞后', ontime: '逾期' };
+  source.data.goals = [goal]; source.data.tasks = mode === '同项目任务' ? [{ code: 'P1', status: '进行中' }] : [];
+  const model = reportModel(source, '2026-10', now);
+  expect(model.data.carry).toEqual([goal]); expect(model.financeMonth).toBe('2026-08');
+  expect(model.sections[0].items[0][1]).toContain('情况：进行中');
+  expect(model.sections[2].items[0][1]).toContain('情况：进行中');
+  expect(reportDoc(model).content).toContain('情况：进行中');
+  expect(reportDoc(model).content).not.toContain('情况：滞后');
+  expect(reportCsv(model).content).toContain('2026-09-30,,进行中');
+  expect(goal.status).toBe(mode === '目标状态' ? '进行中' : '滞后');
+});
+it('无进行中依据时按报告月份判定到期，已完成结果不被进行中任务覆盖', () => {
+  const source = fixture(); source.context.defaultMonth = '2026-08'; source.data.tasks = [];
+  source.data.goals = [{ code: 'P2', goal: '到期目标', inKpi: '是', planLast: '2026-10-31' }];
+  const september = reportModel(source, '2026-09', now);
+  expect(september.sections[3].items[0][1]).toContain('情况：进行中');
+  expect(reportCsv(september).content).toContain('2026-10-31,,进行中');
+  const november = reportModel(source, '2026-11', now);
+  expect(november.sections[0].items[0][1]).toContain('情况：滞后');
+  expect(reportCsv(november).content).toContain('2026-10-31,,滞后');
+  source.data.goals = [{ code: 'P1', goal: '完成目标', inKpi: '是', planLast: '2026-09-30', fin: '2026-11-01', ontime: '逾期' }];
+  source.data.tasks = [{ code: 'P1', status: '进行中' }];
+  const complete = reportModel(source, '2026-11', now);
+  expect(complete.sections[1].items[0][1]).toContain('情况：滞后完成（2026-11-01）');
+  expect(reportDoc(complete).content).toContain('情况：滞后完成');
+  expect(reportCsv(complete).content).toContain('2026-09-30,2026-11-01,滞后完成');
+});

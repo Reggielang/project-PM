@@ -37,6 +37,13 @@ export function dueBy(goal: BusinessRow, month: string): boolean {
   return Number.isFinite(plan.getTime()) && plan <= new Date(year, mon, 0);
 }
 
+export function goalStatus(source: UiSnapshot, goal: BusinessRow, month = source.context.defaultMonth) {
+  if (done(goal)) return goal.ontime === '逾期' ? '滞后完成' : '按期';
+  if (goal.status === '进行中' || goal.code && rowsOf(source, 'tasks').some((task) =>
+    task.code === goal.code && task.status === '进行中' && !done(task))) return '进行中';
+  return dueBy(goal, month) ? '滞后' : '进行中';
+}
+
 export function projectStats(source: UiSnapshot, code: unknown) {
   const goals = rowsOf(source, 'goals').filter((goal) => goal.code === code);
   const completed = goals.filter(done).length;
@@ -63,7 +70,7 @@ export function portfolio(source: UiSnapshot, month = source.context.defaultMont
   const projects = rowsOf(source, 'projects'), goals = rowsOf(source, 'goals').filter((goal) => goal.inKpi === '是');
   const fin = goals.filter(done), on = fin.filter((goal) => goal.ontime !== '逾期');
   return { projects, goals, fin, on, finN: fin.length, onN: on.length,
-    overdue: goals.filter((goal) => !done(goal) && dueBy(goal, month)),
+    overdue: goals.filter((goal) => goalStatus(source, goal, month) === '滞后'),
     planN: achievements(source).reduce((total, item) => total + (item.planN ?? 0), 0),
     pw: sum(projects, 'pw'), sc: projects.reduce((total, project) => total + (projectStats(source, project.code).score ?? 0), 0) };
 }

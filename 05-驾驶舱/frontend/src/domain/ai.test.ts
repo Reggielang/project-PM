@@ -36,3 +36,12 @@ describe('AI输入与规则', () => {
     expect(prompt).toContain('【输出要求】');
   });
 });
+
+it('本地分析的滞后计数排除进行中目标，仍包含滞后完成', () => {
+  const source = structuredClone(snapshot);
+  source.data.goals = [{ code: 'P1', inKpi: '是', planLast: '2026-09-30', ontime: '逾期' },
+    { code: 'P1', inKpi: '是', fin: '2026-10-01', ontime: '逾期' }];
+  source.data.tasks = [{ code: 'P1', status: '进行中' }];
+  expect(aiRule(source, 'progress')).toContain('（1/2 项）');
+  expect(aiRule(source, 'overview')).not.toContain('是本月必须处置的例外项');
+});

@@ -14,7 +14,7 @@ import { DeleteRow } from '../../components/DeleteRow';
 import { UnsavedChangesGuard } from '../../components/UnsavedChangesGuard';
 import { bindRows, type BoundRow } from '../../domain/records';
 import { rowsOf, sortedOptions } from '../../domain/fields';
-import { achievements, done, dueBy, number, portfolio, projectStats, sum } from '../../domain/business';
+import { achievements, done, goalStatus, number, portfolio, projectStats, sum } from '../../domain/business';
 import { budgetRate, costModel, progressModel, type ProjectFilters as FilterState } from '../../domain/projectViews';
 import { useNavigate } from 'react-router';
 import { multipleState, savedFilters } from '../../app/navigation';
@@ -120,7 +120,7 @@ export function CorePage({ view }: { view: CoreView }) {
       <Metric title="立项预算使用" value={pct(sum(projects, 'totB') ? sum(projects, 'totS') / sum(projects, 'totB') * 100 : null)} help={`${amount(sum(projects, 'totS'))} / ${amount(sum(projects, 'totB'))}万元`} onClick={() => projectDrill('立项预算使用情况', costModel(source, {}).rows)} />
       {identity.scope === 'all' && <Metric title="研发人员" value={sum(rowsOf(source, 'depts').filter((dept) => dept.inEff), 'n')} unit="人" help={`${rowsOf(source, 'depts').filter((dept) => dept.inEff).length} 个科室 ｜ 人效比 ${sum(rowsOf(source, 'depts').filter((dept) => dept.inEff), 'n') ? (projects.length / sum(rowsOf(source, 'depts').filter((dept) => dept.inEff), 'n')).toFixed(2) : '—'} 项目/人`}
         onClick={identity.allowedPages.includes('staff') ? () => void navigate('/staff') : undefined} />}
-      <Metric title="滞后" value={f.overdue.length} unit="项" tone={f.overdue.length > 10 ? 'bad' : f.overdue.length ? 'warn' : 'ok'} help="计划日已过但未完成" onClick={() => goalDrill('滞后的年度目标', f.overdue)} />
+      <Metric title="滞后" value={f.overdue.length} unit="项" tone={f.overdue.length > 10 ? 'bad' : f.overdue.length ? 'warn' : 'ok'} help="已到期未完成，且目标及同项目未完成任务均非进行中" onClick={() => goalDrill('滞后的年度目标', f.overdue)} />
     </div>
     <div className="business-charts">
       <Card title="年度目标达成（实际 / 计划）" size="small" extra="点柱子看是哪几个项目"><ColumnChart height={225} label="年度目标达成" items={achievements(source).map((item) => ({
@@ -185,7 +185,7 @@ export function CorePage({ view }: { view: CoreView }) {
         <Segmented value={granularity} onChange={(value) => { setGranularity(value as typeof granularity); saveUserState({ f: { gran: value } }); }} options={[{ value: 'month', label: '月度' }, { value: 'quarter', label: '季度' }, { value: 'year', label: '年度' }]} /></Flex>}>
         <GanttChart cutoff={context.defaultMonth} granularity={granularity} rows={gantt.map((goal, i) => ({ key: String(i),
           label: `${ganttSort === 'prio' && priority(goal) < 9999 ? `#${priority(goal)} ` : ''}${goal.code} ${goal.goal}`, end: goal.planLast, fin: done(goal) ? goal.fin : null,
-          ontime: goal.ontime, overdue: !done(goal) && dueBy(goal, context.defaultMonth), onClick: () => openProject(String(goal.code)) }))} />
+          ontime: goal.ontime, overdue: goalStatus(source, goal) === '滞后', onClick: () => openProject(String(goal.code)) }))} />
         <div className="chart-note">跟随上方筛选，按{ganttSort === 'prio' ? '优先度' : '计划完成日'}排序，最多 80 项</div>
       </Card>
       <Card title={`滞后清单（${progress.lag.length}项）`} size="small">{table('goals', progress.lag, ['code','name','goal','dept','owner','planLast','fin','status','days','cause','actPct'], [
@@ -258,7 +258,7 @@ export function CorePage({ view }: { view: CoreView }) {
       {canEdit('issues') && <Button type="primary" style={{ marginTop:14 }} onClick={() => { edit('issues',issueDetail); setIssueDetail(null); }}>编辑反馈进度</Button>}
     </Modal>}
     {drill && <Modal open={!editing} centered width="min(1240px,96vw)" title={drill.title} onCancel={() => setDrill(null)} footer={null}>
-      <div className="drill-summary">{drill.dataset === 'goals' ? <><b>{drillRows.length}</b> 项目标 ｜ 已完成 <b style={{color:'#2e9e6b'}}>{drillRows.filter(done).length}</b>（按期 {drillRows.filter((row) => done(row) && row.ontime !== '逾期').length} ｜ 滞后完成 {drillRows.filter((row) => done(row) && row.ontime === '逾期').length}） ｜ 未完成 <b style={{color:'#d9534f'}}>{drillRows.filter((row) => !done(row)).length}</b>（进行中 {drillRows.filter((row) => !done(row) && !dueBy(row,context.defaultMonth)).length} ｜ 滞后 {drillRows.filter((row) => !done(row) && dueBy(row,context.defaultMonth)).length}）</> : <>共 <b>{drillRows.length}</b> {drill.dataset === 'projects' ? '个项目' : '条'} ｜ 单击看详情{canEdit(drill.dataset) && '，双击可编辑'}</>}</div>
+      <div className="drill-summary">{drill.dataset === 'goals' ? <><b>{drillRows.length}</b> 项目标 ｜ 已完成 <b style={{color:'#2e9e6b'}}>{drillRows.filter(done).length}</b>（按期 {drillRows.filter((row) => done(row) && row.ontime !== '逾期').length} ｜ 滞后完成 {drillRows.filter((row) => done(row) && row.ontime === '逾期').length}） ｜ 未完成 <b style={{color:'#d9534f'}}>{drillRows.filter((row) => !done(row)).length}</b>（进行中 {drillRows.filter((row) => goalStatus(source,row) === '进行中').length} ｜ 滞后 {drillRows.filter((row) => goalStatus(source,row) === '滞后').length}）</> : <>共 <b>{drillRows.length}</b> {drill.dataset === 'projects' ? '个项目' : '条'} ｜ 单击看详情{canEdit(drill.dataset) && '，双击可编辑'}</>}</div>
       {drill.title === '项目绩效得分明细' ? table('projects',drillRows,['code','name','dept','owner','pw','cr','sc'],[
         {title:'完成度',key:'cr',render:(_value,row) => {const stats = projectStats(source,row.code); return <><RateCell value={stats.cr} /> <span className="cell-muted">({stats.done}/{stats.total})</span></>;}},
         {title:'绩效得分',key:'sc',render:(_value,row) => <b>{((number(row.pw) ?? 0) * (projectStats(source,row.code).cr ?? 0) / 100).toFixed(2)}</b>},

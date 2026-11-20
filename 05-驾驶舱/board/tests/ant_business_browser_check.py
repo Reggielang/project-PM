@@ -51,18 +51,134 @@ def fixture():
     context["rowKeys"] = keys
     context["rowVersions"] = {dataset: [4] * len(values) for dataset, values in keys.items()}
     context["datasetTokens"] = {dataset: "initial-token" for dataset in keys}
-    context["editableFields"].update({"goals": ["fin", "ontime", "status"], "issues": ["prog", "detail", "resp", "respDept", "status", "cat"], "risks": ["level", "prob", "impact", "status"],
+    context["editableFields"].update({"goals": ["fin", "ontime", "status"], "tasks": ["status", "fin"], "issues": ["prog", "detail", "resp", "respDept", "status", "cat"], "risks": ["level", "prob", "impact", "status"],
         "it_projects": ["progressPct", "currentDone", "nextPlan", "projectStatus", "reportYm", "currentStage"], "engineering_worklist": ["progressPct", "progressNote"],
         "staff_efficiency_projects": ["sourceStage", "stageFactor", "difficultyFactor", "workloadFactor", "formulationPeople", "qualityPeople", "projectTotal", "remark"], "staff_efficiency_depts": ["capacityNote"]})
     context["fieldRules"].update({"fin": {"kind": "date"}, "prog": {"kind": "num", "min": 0, "max": 100}, "prob": {"kind": "num", "min": 0, "max": 100}, "impact": {"kind": "num", "min": 0, "max": 5},
         "projectTotal": {"kind": "num", "min": 0}, "progressPct": {"kind": "num", "min": 0, "max": 100}, "issues.cat": {"kind": "enum", "values": ["IT", "研发"]},
         "it_projects.projectStatus": {"kind": "enum", "values": ["正常", "项目暂停", "项目终止"]}})
+    for dataset in ("goals", "tasks"):
+        context["fieldRules"][f"{dataset}.status"] = {"kind": "enum", "values": ["进行中", "已完成", "滞后", "滞后完成", "已取消"]}
     for field in ("it_projects.currentDone", "it_projects.nextPlan", "it_projects.remarks", "engineering_worklist.progressNote", "sourceStage", "remark", "capacityNote"):
         context["fieldRules"][field] = {"kind": "text", "max": 2000}
     context["spendSources"] = {"P1": {"baseline": 0}}
     context["deletableDatasets"] = ["issues", "risks", "it_projects", "engineering_worklist", "nodes"]
     context["state"] = {"page": "overview", "f": {"gran": "quarter"}}
     return source
+
+
+
+def achievement_checks(page, current, writes):
+    start_writes = len(writes)
+
+    def status_option(label, value):
+        combo = page.get_by_role("combobox", name=label, exact=True)
+        combo.click()
+        combo.fill(value)
+        expect(page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter(has_text=re.compile(f"^{value}$"))).to_be_visible()
+        combo.press("Enter")
+        combo.press("Tab")
+        expect(page.locator(".ant-select-dropdown:visible")).to_have_count(0)
+
+    def grid_edit(dataset, label, value, patch):
+        page.goto(BASE + f"#/data/{dataset}", wait_until="networkidle")
+        if label.startswith("状态 "):
+            status_option(label, value)
+        else:
+            page.get_by_role("textbox", name=label, exact=True).fill(value)
+        page.get_by_role("button", name=re.compile(r"^保\s*存（1处）$")).click()
+        expect(page.get_by_text("改动会先攒着，点保存才写入数据库", exact=True)).to_be_visible()
+        assert writes[-1]["changes"][0]["patch"] == patch
+
+    def check_progress(running):
+        page.goto(BASE + "#/progress", wait_until="networkidle")
+        count = 1 if running else 2
+        expect(page.get_by_text(f"滞后清单（{count}项）", exact=True)).to_be_visible()
+        lag = page.locator(".ant-card").filter(has=page.get_by_text(f"滞后清单（{count}项）", exact=True))
+        expect(lag.locator("tbody tr.ant-table-row")).to_have_count(count)
+        expect(lag.get_by_text("质量研究", exact=True)).to_have_count(0 if running else 1)
+        gantt = page.locator('svg[data-chart="gantt"] g[aria-label="P1 质量研究"]')
+        expect(gantt.locator('rect[fill-opacity="0.85"]')).to_have_attribute("fill", "#4f91c9" if running else "#d9534f")
+        metric = page.locator(".business-kpis").get_by_role("button", name=re.compile("^滞后"))
+        expect(metric.locator(".ant-statistic-content")).to_have_text(re.compile(rf"^{count}\s*项$"))
+
+    def check_overview(overdue, completed="1/2"):
+        page.goto(BASE + "#/overview", wait_until="networkidle")
+        metric = page.locator(".business-kpis").get_by_role("button", name=re.compile("^滞后"))
+        expect(metric.locator(".ant-statistic-content")).to_have_text(re.compile(rf"^{overdue}\s*项$"))
+        expect(page.get_by_role("button", name=re.compile("年度KPI完成"))).to_contain_text(completed)
+
+    check_progress(True)
+    check_overview(0)
+    grid_edit("tasks", "状态 T1", "滞后", {"status": "滞后"})
+    check_progress(False)
+    check_overview(1)
+    page.get_by_role("menuitem", name="项目进度", exact=True).click()
+    lag = page.locator(".ant-card").filter(has=page.get_by_text("滞后清单（2项）", exact=True))
+    lag.get_by_role("columnheader", name="达成情况", exact=True).click()
+    lag.locator("tbody tr.ant-table-row").filter(has=page.get_by_text("质量研究", exact=True)).dblclick()
+    form = page.get_by_role("dialog", name="编辑年度目标进度", exact=True)
+    expect(form.get_by_text(re.compile("实际完成日优先"))).to_be_visible()
+    status_option("状态 P1|质量研究", "进行中")
+    form.get_by_role("button", name=re.compile(r"保\s*存")).click()
+    expect(form).not_to_be_visible()
+    assert writes[-1]["changes"][0] == {"dataset": "goals", "rowKey": "P1|质量研究", "version": 4, "patch": {"status": "进行中"}}
+    check_progress(True)
+    page.screenshot(path=str(OUT / "goal-own-running.png"), full_page=True)
+    page.locator('svg[data-chart="gantt"] g[aria-label="P1 质量研究"]').click()
+    detail = page.get_by_role("dialog", name="项目详情 · P1", exact=True)
+    table = detail.locator("table").filter(has=page.get_by_role("columnheader", name="情况", exact=True))
+    table.get_by_role("columnheader", name="情况", exact=True).click()
+    expect(table.locator("tbody tr.ant-table-row .business-tag")).to_have_text(["滞后完成", "进行中"])
+    table.get_by_role("columnheader", name="情况", exact=True).click()
+    expect(table.locator("tbody tr.ant-table-row .business-tag")).to_have_text(["进行中", "滞后完成"])
+    table.locator("tbody tr.ant-table-row").first.dblclick()
+    form = page.get_by_role("dialog", name="编辑年度目标进度", exact=True)
+    expect(form.get_by_role("combobox", name="状态 P1|质量研究", exact=True)).to_be_visible()
+    status_option("状态 P1|质量研究", "滞后")
+    form.get_by_role("button", name=re.compile(r"保\s*存")).click()
+    expect(form).not_to_be_visible()
+    assert writes[-1]["changes"][0] == {"dataset": "goals", "rowKey": "P1|质量研究", "version": 5, "patch": {"status": "滞后"}}
+    page.get_by_role("dialog").last.locator(".ant-modal-close").click()
+    check_progress(False)
+    grid_edit("tasks", "状态 T1", "进行中", {"status": "进行中"})
+    check_progress(True)
+    check_overview(0)
+    assert current["data"]["goals"][1]["status"] == "滞后", "派生状态不得回写底单"
+    page.get_by_role("menuitem", name="项目进度", exact=True).click()
+    page.reload(wait_until="networkidle")
+    expect(page.get_by_text("滞后清单（1项）", exact=True)).to_be_visible()
+    achievement = page.locator(".ant-card").filter(has=page.get_by_text("年度目标达成明细", exact=True))
+    achievement.get_by_text("质量研究", exact=True).click()
+    drill = page.get_by_role("dialog").last
+    expect(drill.locator(".drill-summary")).to_contain_text("进行中 1")
+    expect(drill.locator(".drill-summary")).to_contain_text("滞后 0")
+    expect(drill.locator("tbody tr.ant-table-row .business-tag")).to_have_text(["进行中"])
+    drill.locator(".ant-modal-close").click()
+    page.screenshot(path=str(OUT / "task-running-refreshed.png"), full_page=True)
+    grid_edit("tasks", "完成时间/完成情况 T1", "2026-11-02", {"fin": "2026-11-02"})
+    check_progress(False)
+    check_overview(1)
+    grid_edit("tasks", "完成时间/完成情况 T1", "", {"fin": ""})
+    check_progress(True)
+    page.locator('svg[data-chart="gantt"] g[aria-label="P1 质量研究"]').click()
+    detail = page.get_by_role("dialog", name="项目详情 · P1", exact=True)
+    detail.locator("tbody tr.ant-table-row").filter(has=page.get_by_text("质量研究", exact=True)).dblclick()
+    form = page.get_by_role("dialog", name="编辑年度目标进度", exact=True)
+    form.get_by_role("textbox", name="实际完成 P1|质量研究", exact=True).fill("2026-11-03")
+    form.get_by_role("button", name=re.compile(r"保\s*存")).click()
+    expect(form).not_to_be_visible()
+    assert writes[-1]["changes"][0] == {"dataset": "goals", "rowKey": "P1|质量研究", "version": 6,
+                                      "patch": {"fin": "2026-11-03", "ontime": "逾期"}}
+    page.get_by_role("dialog").last.locator(".ant-modal-close").click()
+    check_overview(0, "2/2")
+    page.get_by_role("menuitem", name="项目进度", exact=True).click()
+    expect(page.get_by_text("滞后清单（2项）", exact=True)).to_be_visible()
+    lag = page.locator(".ant-card").filter(has=page.get_by_text("滞后清单（2项）", exact=True))
+    expect(lag.locator("tbody tr.ant-table-row .business-tag-warn").filter(has_text="滞后完成")).to_have_count(2)
+    assert current["data"]["tasks"][0]["status"] == "进行中"
+    page.screenshot(path=str(OUT / "completed-with-running-task.png"), full_page=True)
+    assert len(writes) - start_writes == 7, "只允许七次用户显式编辑，无派生状态回写"
 
 
 def main():
@@ -167,7 +283,9 @@ def main():
             assert unexpected == [], unexpected
             assert all(entry["who"] == "合成用户" for entry in logs)
             assert current["context"]["state"]["f"]["itView"] == "overview"
-            report = {"checks": ["核心六页与工程页三种宽度", "完成目标下钻", "弹窗显式保存", "稳定版本", "下钻刷新后继续编辑", "手填项目总人数", "IT区域与工程筛选独立", "IT只读历史", "个人状态映射"],
+            achievement_checks(page, current, writes)
+            assert errors == [] and unexpected == [], (errors, unexpected)
+            report = {"checks": ["核心六页与工程页三种宽度", "完成目标下钻", "弹窗显式保存", "稳定版本", "下钻刷新后继续编辑", "手填项目总人数", "IT区域与工程筛选独立", "IT只读历史", "个人状态映射", "年度目标状态单独修改", "进度任务状态单独修改", "目标与详情按派生状态排序后编辑", "任务完成后恢复滞后", "刷新重进和下钻统计", "完成日期优先于进行中任务", "无派生状态回写"],
                       "business_writes_to_synthetic_handler": len(writes), "state_writes": len(state_writes), "unexpected_requests": unexpected, "page_errors": errors}
             (OUT / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
             print("Ant Design business browser checks: PASS")
