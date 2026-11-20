@@ -157,7 +157,7 @@ def recount_achieve(data: dict[str, Any]) -> None:
     """
     planned: dict[tuple, int] = {}
     for goal in data.get("goals") or []:
-        if goal.get("inKpi") != "是":
+        if goal.get("inKpi") != "是" or goal.get("status") == "已取消":
             continue
         key = (goal.get("goal"), goal.get("big"))
         planned[key] = planned.get(key, 0) + 1

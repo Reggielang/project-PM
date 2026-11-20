@@ -89,3 +89,20 @@ describe('可编辑底单组件', { timeout: 15000 }, () => {
   });
 
 });
+
+
+it('年度目标网格清空完成日期后禁止保存且不发请求', async () => {
+  const source = structuredClone(snapshot);
+  source.context.allowedDatasets.push('goals'); source.context.writableDatasets.push('goals');
+  source.context.rowKeys.goals = ['G1']; source.context.rowVersions.goals = [4];
+  source.context.editableFields.goals = ['fin', 'status']; source.context.fieldRules.fin = { kind: 'date' };
+  source.data.goals = [{ code: 'P1', goal: '申报', status: '已完成', fin: '2026-11-20' }];
+  const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+    new Response(JSON.stringify(url === '/api/bootstrap' ? source.context.bootstrap : source)));
+  function GoalGrid() { return useBoard().snapshot ? <DatasetGrid dataset="goals" /> : null; }
+  render(<BoardTheme><MemoryRouter><BoardProvider><GoalGrid /></BoardProvider></MemoryRouter></BoardTheme>);
+  fireEvent.change(await screen.findByRole('textbox', { name: '实际完成 G1' }), { target: { value: '' } });
+  expect(await screen.findByText('选择已完成或滞后完成时，必须填写有效的实际完成日期。')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /保存（1/ })).toBeDisabled();
+  expect(fetcher.mock.calls.filter(([url]) => url === '/api/edits')).toHaveLength(0);
+}, 15000);

@@ -14,7 +14,7 @@ import { DeleteRow } from '../../components/DeleteRow';
 import { UnsavedChangesGuard } from '../../components/UnsavedChangesGuard';
 import { bindRows, type BoundRow } from '../../domain/records';
 import { rowsOf, sortedOptions } from '../../domain/fields';
-import { achievements, done, goalStatus, number, portfolio, projectStats, sum } from '../../domain/business';
+import { achievements, cancelled, done, goalOverdue, goalStatus, number, portfolio, projectStats, sum } from '../../domain/business';
 import { budgetRate, costModel, progressModel, type ProjectFilters as FilterState } from '../../domain/projectViews';
 import { useNavigate } from 'react-router';
 import { multipleState, savedFilters } from '../../app/navigation';
@@ -114,13 +114,13 @@ export function CorePage({ view }: { view: CoreView }) {
       <Metric title="在研项目总数" value={projects.length} unit="个" help={`制剂${projects.filter((project) => project.big === '制剂').length} · 原料药${projects.filter((project) => project.big === '原料药').length}`} onClick={() => projectDrill('全部在研项目', projects)} />
       <Metric title="年度KPI完成" value={`${f.finN}/${f.planN}`} tone={f.finN / (f.planN || 1) >= .7 ? 'ok' : f.finN / (f.planN || 1) >= .45 ? 'warn' : 'bad'} help={`完成率 ${pct(f.planN ? f.finN / f.planN * 100 : 0)} ｜ 按期${f.onN}项`} onClick={() => goalDrill('已完成的年度目标', f.fin)} />
       <Metric title="按期完成率" value={pct(f.finN ? f.onN / f.finN * 100 : 0)} tone={f.onN / (f.finN || 1) >= .8 ? 'ok' : f.onN / (f.finN || 1) >= .6 ? 'warn' : 'bad'} help={`滞后完成${f.finN - f.onN}项`} onClick={() => goalDrill('滞后完成的年度目标', f.fin.filter((goal) => goal.ontime === '逾期'))} />
-      <Metric title="年度绩效得分" value={f.sc.toFixed(1)} unit="分" tone={f.pw && f.sc / f.pw >= .7 ? 'ok' : 'warn'} help={`满分基准 ${f.pw.toFixed(1)} 分`} onClick={() => projectDrill('项目绩效得分明细', projects.filter((project) => project.pw !== null && project.pw !== undefined))} />
+      <Metric title="年度绩效得分" value={f.sc.toFixed(1)} unit="分" tone={f.pw && f.sc / f.pw >= .7 ? 'ok' : 'warn'} help={`满分基准 ${f.pw.toFixed(1)} 分`} onClick={() => projectDrill('项目绩效得分明细', f.performanceProjects.filter((project) => project.pw !== null && project.pw !== undefined))} />
       {identity.scope === 'all' && <Metric title="年度预算使用率" value={pct(yUse)} tone={yUse >= 90 ? 'bad' : yUse >= 70 ? 'warn' : 'ok'} help={`${amount(meta.spendAll)} / ${amount(meta.yearBudget)}万元（全口径）`}
         onClick={identity.allowedPages.includes('cost') ? () => void navigate('/cost') : undefined} />}
       <Metric title="立项预算使用" value={pct(sum(projects, 'totB') ? sum(projects, 'totS') / sum(projects, 'totB') * 100 : null)} help={`${amount(sum(projects, 'totS'))} / ${amount(sum(projects, 'totB'))}万元`} onClick={() => projectDrill('立项预算使用情况', costModel(source, {}).rows)} />
       {identity.scope === 'all' && <Metric title="研发人员" value={sum(rowsOf(source, 'depts').filter((dept) => dept.inEff), 'n')} unit="人" help={`${rowsOf(source, 'depts').filter((dept) => dept.inEff).length} 个科室 ｜ 人效比 ${sum(rowsOf(source, 'depts').filter((dept) => dept.inEff), 'n') ? (projects.length / sum(rowsOf(source, 'depts').filter((dept) => dept.inEff), 'n')).toFixed(2) : '—'} 项目/人`}
         onClick={identity.allowedPages.includes('staff') ? () => void navigate('/staff') : undefined} />}
-      <Metric title="滞后" value={f.overdue.length} unit="项" tone={f.overdue.length > 10 ? 'bad' : f.overdue.length ? 'warn' : 'ok'} help="已到期未完成，且目标及同项目未完成任务均非进行中" onClick={() => goalDrill('滞后的年度目标', f.overdue)} />
+      <Metric title="滞后" value={f.overdue.length} unit="项" tone={f.overdue.length > 10 ? 'bad' : f.overdue.length ? 'warn' : 'ok'} help="已到期未完成，包含仍在进行的目标；已取消不计入" onClick={() => goalDrill('滞后的年度目标', f.overdue)} />
     </div>
     <div className="business-charts">
       <Card title="年度目标达成（实际 / 计划）" size="small" extra="点柱子看是哪几个项目"><ColumnChart height={225} label="年度目标达成" items={achievements(source).map((item) => ({
@@ -163,7 +163,7 @@ export function CorePage({ view }: { view: CoreView }) {
   </>;
   else if (view === 'progress') {
     const priority = (goal: BusinessRow) => number(projects.find((project) => project.code === goal.code)?.prio) ?? 9999;
-    const gantt = [...progress.goals].sort((a, b) => (ganttSort === 'prio' ? priority(a) - priority(b) : 0)
+    const gantt = [...progress.visibleGoals].sort((a, b) => (ganttSort === 'prio' ? priority(a) - priority(b) : 0)
       || String(a.planLast || '9').localeCompare(String(b.planLast || '9'))).slice(0, 80);
     content = <>
       <ProjectFilters source={source} value={filters} onChange={changeFilters} withGoals count={progress.goals.length} />
@@ -185,7 +185,7 @@ export function CorePage({ view }: { view: CoreView }) {
         <Segmented value={granularity} onChange={(value) => { setGranularity(value as typeof granularity); saveUserState({ f: { gran: value } }); }} options={[{ value: 'month', label: '月度' }, { value: 'quarter', label: '季度' }, { value: 'year', label: '年度' }]} /></Flex>}>
         <GanttChart cutoff={context.defaultMonth} granularity={granularity} rows={gantt.map((goal, i) => ({ key: String(i),
           label: `${ganttSort === 'prio' && priority(goal) < 9999 ? `#${priority(goal)} ` : ''}${goal.code} ${goal.goal}`, end: goal.planLast, fin: done(goal) ? goal.fin : null,
-          ontime: goal.ontime, overdue: goalStatus(source, goal) === '滞后', onClick: () => openProject(String(goal.code)) }))} />
+          ontime: goal.ontime, color: cancelled(goal) ? '#9bb0c4' : undefined, status: goalStatus(source, goal), overdue: goalOverdue(goal, context.defaultMonth), onClick: () => openProject(String(goal.code)) }))} />
         <div className="chart-note">跟随上方筛选，按{ganttSort === 'prio' ? '优先度' : '计划完成日'}排序，最多 80 项</div>
       </Card>
       <Card title={`滞后清单（${progress.lag.length}项）`} size="small">{table('goals', progress.lag, ['code','name','goal','dept','owner','planLast','fin','status','days','cause','actPct'], [
@@ -258,7 +258,7 @@ export function CorePage({ view }: { view: CoreView }) {
       {canEdit('issues') && <Button type="primary" style={{ marginTop:14 }} onClick={() => { edit('issues',issueDetail); setIssueDetail(null); }}>编辑反馈进度</Button>}
     </Modal>}
     {drill && <Modal open={!editing} centered width="min(1240px,96vw)" title={drill.title} onCancel={() => setDrill(null)} footer={null}>
-      <div className="drill-summary">{drill.dataset === 'goals' ? <><b>{drillRows.length}</b> 项目标 ｜ 已完成 <b style={{color:'#2e9e6b'}}>{drillRows.filter(done).length}</b>（按期 {drillRows.filter((row) => done(row) && row.ontime !== '逾期').length} ｜ 滞后完成 {drillRows.filter((row) => done(row) && row.ontime === '逾期').length}） ｜ 未完成 <b style={{color:'#d9534f'}}>{drillRows.filter((row) => !done(row)).length}</b>（进行中 {drillRows.filter((row) => goalStatus(source,row) === '进行中').length} ｜ 滞后 {drillRows.filter((row) => goalStatus(source,row) === '滞后').length}）</> : <>共 <b>{drillRows.length}</b> {drill.dataset === 'projects' ? '个项目' : '条'} ｜ 单击看详情{canEdit(drill.dataset) && '，双击可编辑'}</>}</div>
+      <div className="drill-summary">{drill.dataset === 'goals' ? <><b>{drillRows.length}</b> 项目标 ｜ 已完成 <b style={{color:'#2e9e6b'}}>{drillRows.filter(done).length}</b>（按期 {drillRows.filter((row) => done(row) && row.ontime !== '逾期').length} ｜ 滞后完成 {drillRows.filter((row) => done(row) && row.ontime === '逾期').length}） ｜ 未完成 <b style={{color:'#d9534f'}}>{drillRows.filter((row) => !cancelled(row) && !done(row)).length}</b>（进行中 {drillRows.filter((row) => goalStatus(source,row).startsWith('进行中')).length}；已逾期 {drillRows.filter((row) => goalOverdue(row,context.defaultMonth)).length}） ｜ 已取消 {drillRows.filter(cancelled).length}</> : <>共 <b>{drillRows.length}</b> {drill.dataset === 'projects' ? '个项目' : '条'} ｜ 单击看详情{canEdit(drill.dataset) && '，双击可编辑'}</>}</div>
       {drill.title === '项目绩效得分明细' ? table('projects',drillRows,['code','name','dept','owner','pw','cr','sc'],[
         {title:'完成度',key:'cr',render:(_value,row) => {const stats = projectStats(source,row.code); return <><RateCell value={stats.cr} /> <span className="cell-muted">({stats.done}/{stats.total})</span></>;}},
         {title:'绩效得分',key:'sc',render:(_value,row) => <b>{((number(row.pw) ?? 0) * (projectStats(source,row.code).cr ?? 0) / 100).toFixed(2)}</b>},

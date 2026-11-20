@@ -47,6 +47,11 @@ export function valueError(rule: FieldRule, value: unknown): string {
   return value.length > (rule.max ?? 500) ? `不能超过 ${rule.max ?? 500} 字` : '';
 }
 
+export function goalCompletionError(dataset: string, row: BusinessRow): string {
+  if (dataset !== 'goals' || !['已完成', '滞后完成'].includes(String(row.status))) return '';
+  return !row.fin || valueError({ kind: 'date' }, row.fin) ? '选择已完成或滞后完成时，必须填写有效的实际完成日期。' : '';
+}
+
 export function sortedOptions(values: unknown[], department = false): string[] {
   const unique = [...new Set(values.map((v) => String(v ?? '').trim()).filter(Boolean))];
   const order = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];

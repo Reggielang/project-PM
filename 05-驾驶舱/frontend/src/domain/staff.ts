@@ -1,7 +1,7 @@
 import type { BusinessRow, UiSnapshot } from '../api/types';
 import { bindRows } from './records';
 import { rowsOf } from './fields';
-import { done, names, number, projectStats, sum } from './business';
+import { cancelled, done, names, number, projectStats, sum } from './business';
 
 export const staffStages = ['在研', '申报', '发补', '变更/工艺优化/协助调查', '评估调研'];
 export const staffCounts = ['researchN', 'declarationN', 'supplementN', 'changeN', 'evaluationN'];
@@ -32,7 +32,7 @@ export function staffEfficiency(source: UiSnapshot, deptFilter: string[], stageF
       perPerson.get(name)!.projs.push(String(project.code));
     }
   });
-  rowsOf(source, 'goals').forEach((goal) => names(goal.owner).forEach((name) => {
+  rowsOf(source, 'goals').filter((goal) => !cancelled(goal)).forEach((goal) => names(goal.owner).forEach((name) => {
     const person = perPerson.get(name); if (person) { person.goals++; if (done(goal)) person.done++; }
   }));
   const people = [...perPerson.values()].map((person) => {
@@ -42,7 +42,7 @@ export function staffEfficiency(source: UiSnapshot, deptFilter: string[], stageF
   });
   const stats = departments.map((dept): BusinessRow & { gEff: number | null } => {
     const members = projects.filter((project) => String(project.dept ?? '').includes(String(dept.dept)));
-    const goals = rowsOf(source, 'goals').filter((goal) => String(goal.dept ?? '').includes(String(dept.dept))), completed = goals.filter(done).length;
+    const goals = rowsOf(source, 'goals').filter((goal) => !cancelled(goal) && String(goal.dept ?? '').includes(String(dept.dept))), completed = goals.filter(done).length;
     const headcount = number(dept.n);
     return { ...dept, projN: members.length, eff: headcount ? members.length / headcount : null, goals: goals.length, done: completed,
       gEff: headcount ? completed / headcount : null, rate: goals.length ? completed / goals.length * 100 : null,

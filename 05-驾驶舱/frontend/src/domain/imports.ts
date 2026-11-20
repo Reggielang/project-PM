@@ -1,6 +1,6 @@
 import type { BusinessRow, UiSnapshot } from '../api/types';
 import { datasets, importAliases } from './datasets';
-import { fieldRule, rowsOf } from './fields';
+import { fieldRule, goalCompletionError, rowsOf } from './fields';
 
 export const importable = new Set(['engineering_worklist', 'it_projects', 'monthly', 'issues']);
 const mergeKeys: Record<string, string[]> = { engineering_worklist: ['id'], it_projects: ['id'], projects: ['code'],
@@ -118,6 +118,10 @@ export function inspectImport(dataset: string, text: string, snapshot: UiSnapsho
     } else if (rule.kind === 'list') value = raw ? raw.split('、').filter(Boolean) : [];
     return [[field, value]];
   }))).filter((row) => Object.values(row).some((value) => value !== '' && value !== null && !(Array.isArray(value) && !value.length)));
+  incoming.forEach((row, index) => {
+    const error = goalCompletionError(dataset, row);
+    if (error) throw new Error(`第 ${index + 2} 行：${error}`);
+  });
   const overwrite: string[] = [];
   if (dataset === 'monthly') {
     const have = rowsOf(snapshot, 'monthly');

@@ -40,3 +40,6 @@ __pycache__/
 
 # Other-project temporary artifacts
 /output/m3-http-change/
+
+# Local validation artifacts
+/output/

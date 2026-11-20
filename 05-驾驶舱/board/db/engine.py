@@ -16,6 +16,7 @@ from pymysql.cursors import DictCursor
 
 from config import MYSQL, mysql_configured
 from data import km, spend
+from data.datasets import require_goal_completion
 from errors import FinanceInputError
 from data import projects as projects_data
 from db import km_schema
@@ -1305,6 +1306,8 @@ def apply_row_edits(changes: list[dict[str, Any]], actor: str, actor_name: str =
                     if isinstance(stale, dict):
                         before = {**before, **stale}
                 after = {**before, **patch}
+                if {"status", "fin"}.intersection(patch):
+                    require_goal_completion(dataset, after)
                 if dataset in ("projects", "monthly"):
                     _check_finance_rows(cur, dataset, [(row_key, after if dataset == "monthly" else patch)])
                 if dataset == "projects":

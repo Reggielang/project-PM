@@ -2,6 +2,8 @@
 
 日期：2026-11-20。变更：`fix-goal-achievement-status`。
 
+> 以下首轮记录保留历史结果，其中进行中排除滞后、取消未处理等口径已被本轮确认的第 4、5、6 项替代。当前实现和验证见文末“补充实施：第 4、5、6 项”。截图仅保留在本机 output，已按用户要求退出 Git 跟踪。
+
 ## 结果
 
 本地实现与相关回归通过。年度目标自身为进行中，或同项目任一未完成进度计划任务为进行中时，未完成目标显示进行中并从滞后集合排除。实际完成日期优先，滞后完成仍保留在进度页滞后清单中。
@@ -174,3 +176,136 @@ Change 'fix-goal-achievement-status' is valid
 ## 未运行与限制
 
 未做生产数据抽查、部署后验收、Linux 生产构建或全部后端回归；本次没有后端代码变更。月报状态验证通过模型与导出内容测试，未启动桌面 Word 做排版验收。无需迁移或回填历史状态。
+
+
+## 补充实施：第 4、5、6 项
+
+日期：2026-11-20。本节为当前实现的验收结论，覆盖前文首轮状态互斥规则。用户已确认实施双维度状态、完成日期必填、取消退出统计，并另要求 output 不进入 Git。
+
+### 当前结果
+
+| 确认项 | 实现与验证 |
+|---|---|
+| 4：执行与逾期 | 目标自身或同项目未完成任务为进行中时保留执行含义；已到期则显示“进行中 · 已逾期”，进入总览滞后、进度滞后清单、下钻逾期数及红色甘特；月报预览/Word/CSV一致 |
+| 5：完成日期 | 年度目标已完成/滞后完成必须有有效实际完成日期；弹窗、网格、导入预检和后台新增/编辑/整表导入校验。编辑在既有行锁与版本检查后验证合并行；整批违规回滚。真实浏览器断言缺日期不发请求，单测验证直接接口返回422 |
+| 6：取消 | 取消优先显示，保留原记录与实际完成日期。后台计划数、前端完成/按期数、项目/个人/科室完成率、月报工作集合排除取消。项目目标全部取消时不计绩效得分与满分；恢复后重新计入 |
+| 保留口径 | 看板仍按财务截止月月末，月报按报告月月末，月末当天算到期；任务仍按整个项目关联。未采用人工滞后强制优先，也未改为今天 |
+| 保存与身份 | M4进入详情、状态排序后编辑、刷新重进均验证原主键与版本；无派生状态自动回写 |
+| output | 已从 Git 跟踪移除47个文件，根 .gitignore 增加 /output/。本机文件保留，截图和临时产物不再进入提交 |
+
+### 实际命令与真实结果
+
+工作目录 `D:/projects/project-PM/05-驾驶舱/frontend`：
+
+```powershell
+npm run test -- business.test.ts projectViews.test.ts ai.test.ts BusinessTable.test.tsx monthlyReport.test.ts fields.test.ts staff.test.ts RowEditor.test.tsx DatasetGrid.test.tsx BoardProvider.test.tsx imports.test.ts --maxWorkers=1
+```
+
+退出码0，最终相关回归输出：
+
+```text
+ Test Files  14 passed (14)
+      Tests  104 passed (104)
+   Start at  18:20:19
+   Duration  133.87s (transform 1.08s, setup 7.08s, import 28.42s, tests 65.27s, environment 27.24s)
+```
+
+该命令包括原有保存失败、版本冲突、快照刷新测试，以及新增弹窗/网格清空完成日期禁止保存、取消统计、恢复状态、报告和导入预检用例。前一轮定向检查为9文件68测试通过，本轮最终结果以上方104项为准。未运行全部前端套件。
+
+```powershell
+npm run typecheck
+```
+
+退出码0：
+
+```text
+> pm-board-frontend@0.1.0 typecheck
+> tsc --noEmit
+```
+
+```powershell
+npm run build
+```
+
+退出码0，真实输出摘要：
+
+```text
+> pm-board-frontend@0.1.0 build
+> tsc --noEmit && vite build
+vite v7.3.7 building client environment for production...
+✓ 1608 modules transformed.
+dist/.vite/manifest.json            0.19 kB │ gzip:   0.14 kB
+dist/index.html                     0.44 kB │ gzip:   0.32 kB
+dist/assets/index-BsCzgjCj.css     43.09 kB │ gzip:   9.27 kB
+dist/assets/index-MJ2j4C1r.js   1,651.97 kB │ gzip: 539.80 kB
+(!) Some chunks are larger than 500 kB after minification.
+✓ built in 15.20s
+```
+
+保留原有大包提示。本次是Windows本机编译检查，不作为Linux生产构建产物发布。
+
+工作目录 `D:/projects/project-PM/05-驾驶舱/board`：
+
+```powershell
+python -X utf8 -m pytest tests/test_goal_lifecycle.py tests/test_state_routes.py tests/test_visibility.py tests/test_project_team_edits.py -q -p no:cacheprovider
+```
+
+退出码0：
+
+```text
+........................................................................ [ 43%]
+........................................................................ [ 86%]
+.......................                                                  [100%]
+167 passed in 4.44s
+```
+
+后台使用测试替身，不连接生产库。验证有效/缺失/无效完成日期、已有日期的部分更新、清空日期与重开目标、原版本冲突优先、非法批次全回滚（记录/版本/历史不部分写入）、取消计划数及恢复、HTTP新增/导入/编辑错误返回。并未运行真实MySQL集成测试。
+
+前端开发服务使用 `npm run dev -- --port 5196 --strictPort`，随后运行：
+
+```powershell
+python -X utf8 tests/ant_business_browser_check.py
+```
+
+退出码0：
+
+```text
+Ant Design business browser checks: PASS
+{"checks": ["核心六页与工程页三种宽度", "完成目标下钻", "弹窗显式保存", "稳定版本", "下钻刷新后继续编辑", "手填项目总人数", "IT区域与工程筛选独立", "IT只读历史", "个人状态映射", "年度目标状态单独修改", "进度任务状态单独修改", "目标与详情按派生状态排序后编辑", "任务完成后恢复滞后", "刷新重进和下钻统计", "完成日期优先于进行中任务", "无派生状态回写", "进行中与逾期并列", "完成缺日期不保存", "M4详情取消及统计退出", "取消恢复与全取消边界"], "business_writes_to_synthetic_handler": 12, "state_writes": 32, "unexpected_requests": [], "page_errors": []}
+```
+
+12次模拟业务写入均来自明确的保存操作：原有通用验收2次，本轮年度目标场景10次；缺日期的两次保存尝试均未发送业务请求。32次模拟界面状态保存不属于业务行写入。全部接口由合成响应接管，无生产访问。
+
+本轮首次浏览器运行因同一行同时存在“达成情况”和“原因”两个标签，新增用例的通用标签定位报严格匹配错误；改为精确匹配状态文本后完整通过。截图复核发现M4及详情弹窗处于动画中，改用 `animations="disabled"` 后再次完整运行通过，并人工查看稳定截图；未修改应用动画或布局。
+
+仓库根目录：
+
+```powershell
+openspec validate fix-goal-achievement-status --strict
+git diff --check
+git ls-files output
+git check-ignore output/goal-achievement-status/after/result.json
+```
+
+严格校验输出 `Change 'fix-goal-achievement-status' is valid`；diff检查及已跟踪output文件列表均无输出；忽略检查返回 `output/goal-achievement-status/after/result.json`。以上退出码均为0。规划修订初次严格校验发现月报MODIFIED需求漏带两个既有场景名称，已恢复相应场景并通过复验。
+
+执行 `git rm -r --cached --ignore-unmatch -- output`，移除47个已跟踪文件；本机文件未删除，未改写Git历史。
+
+### 本机截图
+
+目录 `D:/projects/project-PM/output/goal-achievement-status/revision-456/` 已被Git忽略。
+
+| 证据 | 观察 |
+|---|---|
+| before/progress-1440.png | 复用上轮已验证的同合成目标数据、同视口基线：进行中任务使滞后清单只剩1项 |
+| after/progress-1440.png | 本轮同目标数据：清单2项，一条滞后完成，一条进行中·已逾期；完成数量仍1、完成率仍50%；进行中逾期甘特为红色 |
+| after/m4-running-overdue.png | 总览M4下钻显示进行中·已逾期；未完成1，进行中1，已逾期1，取消0 |
+| after/m4-cancelled-detail.png | 从M4进入详情，取消目标灰色显示已取消，实际完成日期仍保留 |
+| after/all-goals-cancelled.png | P1两条目标全部取消，滞后清单0、计划/完成均0，甘特灰色；绩效满分只保留未受影响的其他项目 |
+| after/result.json | 最终浏览器输出，12次显式模拟业务写入、无意外接口和页面异常 |
+
+核心业务页与工程页三种宽度的无整体横向溢出检查通过；截图保留1440/1280/768版本。只确认本次状态、统计、颜色、必要提示和图例差异，不声称所有截图逐像素一致。
+
+### 交付边界
+
+未提交、未部署、未归档，未修改生产业务数据；未改变数据库结构、权限或接口形状。无数据迁移或历史日期回填。年度目标原始记录和底单导出保留取消状态；没有新增年度目标导入界面，只补齐已有解析函数和后台接口的校验。未做线上核验、真实MySQL集成测试、Linux生产构建或桌面Word排版验收。

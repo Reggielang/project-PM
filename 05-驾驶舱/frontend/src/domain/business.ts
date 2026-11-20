@@ -7,7 +7,8 @@ export function number(value: unknown): number | null {
   const result = Number(value); return Number.isFinite(result) ? result : null;
 }
 export const sum = (rows: BusinessRow[], field: string) => rows.reduce((total, row) => total + (number(row[field]) ?? 0), 0);
-export const done = (goal: BusinessRow) => !!goal.fin;
+export const cancelled = (goal: BusinessRow) => goal.status === '已取消';
+export const done = (goal: BusinessRow) => !cancelled(goal) && !!goal.fin;
 export const names = (value: unknown) => [...new Set((Array.isArray(value) ? value.join('、') : String(value ?? ''))
   .split(/[、,，;；]/).map((name) => name.trim()).filter(Boolean))];
 
@@ -37,15 +38,18 @@ export function dueBy(goal: BusinessRow, month: string): boolean {
   return Number.isFinite(plan.getTime()) && plan <= new Date(year, mon, 0);
 }
 
+export const goalOverdue = (goal: BusinessRow, month: string) => !cancelled(goal) && !done(goal) && dueBy(goal, month);
+
 export function goalStatus(source: UiSnapshot, goal: BusinessRow, month = source.context.defaultMonth) {
+  if (cancelled(goal)) return '已取消';
   if (done(goal)) return goal.ontime === '逾期' ? '滞后完成' : '按期';
   if (goal.status === '进行中' || goal.code && rowsOf(source, 'tasks').some((task) =>
-    task.code === goal.code && task.status === '进行中' && !done(task))) return '进行中';
+    task.code === goal.code && task.status === '进行中' && !done(task))) return goalOverdue(goal, month) ? '进行中 · 已逾期' : '进行中';
   return dueBy(goal, month) ? '滞后' : '进行中';
 }
 
 export function projectStats(source: UiSnapshot, code: unknown) {
-  const goals = rowsOf(source, 'goals').filter((goal) => goal.code === code);
+  const goals = rowsOf(source, 'goals').filter((goal) => goal.code === code && !cancelled(goal));
   const completed = goals.filter(done).length;
   const cr = goals.length ? completed / goals.length * 100 : null;
   const weight = number(rowsOf(source, 'projects').find((project) => project.code === code)?.pw);
@@ -58,7 +62,7 @@ export interface Achievement {
 }
 export function achievements(source: UiSnapshot, goals = rowsOf(source, 'goals')): Achievement[] {
   return rowsOf(source, 'achieve').map((type) => {
-    const rows = goals.filter((goal) => goal.inKpi === '是' && goal.goal === type.goal && goal.big === type.big);
+    const rows = goals.filter((goal) => !cancelled(goal) && goal.inKpi === '是' && goal.goal === type.goal && goal.big === type.big);
     const finN = rows.filter(done).length, lateN = rows.filter((goal) => done(goal) && goal.ontime === '逾期').length;
     const planN = number(type.planN), onN = finN - lateN;
     return { goal: type.goal, big: type.big, group: type.group, planN, rows, dataN: rows.length, finN, lateN, onN,
@@ -67,12 +71,16 @@ export function achievements(source: UiSnapshot, goals = rowsOf(source, 'goals')
 }
 
 export function portfolio(source: UiSnapshot, month = source.context.defaultMonth) {
-  const projects = rowsOf(source, 'projects'), goals = rowsOf(source, 'goals').filter((goal) => goal.inKpi === '是');
+  const projects = rowsOf(source, 'projects'), goals = rowsOf(source, 'goals').filter((goal) => !cancelled(goal) && goal.inKpi === '是');
   const fin = goals.filter(done), on = fin.filter((goal) => goal.ontime !== '逾期');
-  return { projects, goals, fin, on, finN: fin.length, onN: on.length,
-    overdue: goals.filter((goal) => goalStatus(source, goal, month) === '滞后'),
+  const performanceProjects = projects.filter((project) => {
+    const related = rowsOf(source, 'goals').filter((goal) => goal.code === project.code);
+    return !related.length || related.some((goal) => !cancelled(goal));
+  });
+  return { projects, performanceProjects, goals, fin, on, finN: fin.length, onN: on.length,
+    overdue: goals.filter((goal) => goalOverdue(goal, month)),
     planN: achievements(source).reduce((total, item) => total + (item.planN ?? 0), 0),
-    pw: sum(projects, 'pw'), sc: projects.reduce((total, project) => total + (projectStats(source, project.code).score ?? 0), 0) };
+    pw: sum(performanceProjects, 'pw'), sc: performanceProjects.reduce((total, project) => total + (projectStats(source, project.code).score ?? 0), 0) };
 }
 
 export function addMonth(month: string, delta: number): string {
@@ -82,7 +90,7 @@ export function addMonth(month: string, delta: number): string {
 
 export function monthlyData(source: UiSnapshot, month: string) {
   const prev = addMonth(month, -1), next = addMonth(month, 1);
-  const goals = rowsOf(source, 'goals').filter((goal) => goal.inKpi === '是');
+  const goals = rowsOf(source, 'goals').filter((goal) => !cancelled(goal) && goal.inKpi === '是');
   const inMonth = (date: unknown, target: string) => !!date && String(date).slice(0, 7) === target;
   const codes = new Set(rowsOf(source, 'projects').map((project) => project.code));
   return { mo: month, prev, next,

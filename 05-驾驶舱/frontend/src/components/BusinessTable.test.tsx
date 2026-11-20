@@ -38,9 +38,9 @@ it('达成标签和排序使用派生状态，双击仍传回原始行对象', a
   const header = await screen.findByRole('columnheader', { name: '达成情况' });
   const rendered = () => screen.getAllByRole('row').filter((row) => within(row).queryByRole('button', { name: /编\s*辑/ }));
   fireEvent.click(header);
-  expect(rendered().map((row) => row.querySelector('.business-tag')?.textContent)).toEqual(['滞后', '进行中', '按期']);
+  expect(rendered().map((row) => row.querySelector('.business-tag')?.textContent)).toEqual(['滞后', '进行中 · 已逾期', '按期']);
   fireEvent.click(header);
-  expect(rendered().map((row) => row.querySelector('.business-tag')?.textContent)).toEqual(['按期', '进行中', '滞后']);
+  expect(rendered().map((row) => row.querySelector('.business-tag')?.textContent)).toEqual(['按期', '进行中 · 已逾期', '滞后']);
   fireEvent.doubleClick(rendered()[1]); expect(edit.mock.calls.at(-1)?.[0]).toBe(rows[0]);
   expect(rows[0].status).toBe('滞后');
 }, 15000);
