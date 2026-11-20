@@ -128,3 +128,20 @@ describe('新建与项目编辑弹窗', { timeout: 15000 }, () => {
   });
 
 });
+
+
+it.each(['已完成', '滞后完成'])('弹窗不允许清空 %s 目标的完成日期，保留草稿且不发请求', async (status) => {
+  const source = structuredClone(snapshot);
+  source.context.writableDatasets.push('goals');
+  source.context.editableFields.goals = ['fin', 'status', 'ontime'];
+  source.context.fieldRules.fin = { kind: 'date' };
+  const fetcher = vi.spyOn(globalThis, 'fetch'), close = vi.fn(), refresh = vi.fn();
+  render(<BoardTheme><RowEditor business dataset="goals" snapshot={source}
+    row={{ rowKey: 'G1', version: 4, value: { code: 'P1', goal: '申报', status, fin: '2026-11-20' } }}
+    refresh={refresh} onClose={close} /></BoardTheme>);
+  fireEvent.change(await screen.findByRole('textbox', { name: '实际完成 G1' }), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+  await screen.findByText('选择已完成或滞后完成时，必须填写有效的实际完成日期。');
+  expect(fetcher).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled(); expect(refresh).not.toHaveBeenCalled();
+  expect(screen.getByRole('textbox', { name: '实际完成 G1' })).toHaveValue('');
+}, 15000);

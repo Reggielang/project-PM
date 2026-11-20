@@ -27,6 +27,8 @@ from auth.permissions import (
     SCOPE_ALL,
 )
 from data.datasets import (
+    GoalCompletionError,
+    require_goal_completion,
     DATASET_NAMES,
     DATASETS_BY_NAME,
     META_DATASET,
@@ -214,6 +216,13 @@ def _check_row_visible(dataset: str, row_key: str, scope: dict) -> None:
         raise HTTPException(status_code=403, detail="这一行不在你的可见范围内，无法修改。")
 
 
+def _check_goal_completion(dataset: str, row: dict) -> None:
+    try:
+        require_goal_completion(dataset, row)
+    except GoalCompletionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def _check_engineering_required(row: dict) -> None:
     if not str(row.get("workItem") or "").strip():
         raise HTTPException(status_code=422, detail="工程部工作清单必填：项目")
@@ -297,6 +306,8 @@ def save_edits(request: Request, body: RowEditBatch):
     ]
     try:
         engine.apply_row_edits(changes, actor=principal.user_id, actor_name=grant.display_name)
+    except GoalCompletionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except engine.RowVersionConflict as exc:
         # 冲突不是故障：告诉用户刷新后重来，比默默把别人的改动抹掉强。
         LOGGER.info("board_edit_conflict dataset=%s row=%s", exc.dataset, exc.row_key)
@@ -355,6 +366,7 @@ def create_row(request: Request, body: NewRow):
         raise HTTPException(status_code=422, detail="人效比为固定底稿，不能新增项目或科室。")
     _check_fields(body.dataset, body.payload, creating=True,
                   with_locked=grant.can_edit_priority)
+    _check_goal_completion(body.dataset, body.payload)
     if body.dataset == "engineering_worklist":
         _check_engineering_required(body.payload)
         body.payload["id"] = uuid.uuid4().hex
@@ -669,6 +681,7 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
     prepared: list[tuple[str, dict]] = []
     seen: dict[str, int] = {}
     for index, row in enumerate(body.rows):
+        _check_goal_completion(name, row)
         if name == "it_projects":
             row = dict(row)
             identifier = row.pop("id", None)

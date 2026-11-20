@@ -27,3 +27,17 @@ describe('人员效率与人效比', () => {
     expect(model.departments[0]).toMatchObject({ projN: 1, eff: .5, goals: 1, done: 1, gEff: .5, rate: 100 });
   });
 });
+
+
+it('取消目标退出个人与科室完成率，不删除项目或人员', () => {
+  const source = structuredClone(snapshot);
+  source.data.projects = [{ code: 'P1', dept: '一室', team: ['张三'], pw: 100 }];
+  source.data.depts = [{ dept: '一室', inEff: true, n: 1 }];
+  source.data.goals = [{ code: 'P1', dept: '一室', owner: '张三', fin: '2026-11-01' },
+    { code: 'P1', dept: '一室', owner: '张三', fin: '2026-11-02', status: '已取消' },
+    { code: 'P1', dept: '一室', owner: '张三', fin: '', status: '已取消' }];
+  const result = staffEfficiency(source, [], []);
+  expect(result.projects).toHaveLength(1);
+  expect(result.people[0]).toMatchObject({ goals: 1, done: 1, rate: 100 });
+  expect(result.departments[0]).toMatchObject({ goals: 1, done: 1, rate: 100, score: 100 });
+});

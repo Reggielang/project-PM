@@ -1,5 +1,5 @@
 import type { BusinessRow, UiSnapshot } from '../api/types';
-import { achievements, done, goalStatus, number, sum } from './business';
+import { achievements, cancelled, done, goalOverdue, number, sum } from './business';
 import { rowsOf } from './fields';
 
 export interface ProjectFilters { dept?: string[]; big?: string[]; sub?: string[]; category?: string[]; market?: string[]; goal?: string[] }
@@ -25,11 +25,12 @@ export function costModel(source: UiSnapshot, filters: ProjectFilters) {
 export function progressModel(source: UiSnapshot, filters: ProjectFilters) {
   const projects = new Map(rowsOf(source, 'projects').map((project) => [project.code, project]));
   const all = rowsOf(source, 'goals');
-  const goals = all.filter((goal) => goal.inKpi === '是' && contains(filters.dept, goal.dept) && equal(filters.goal, goal.goal)
+  const visibleGoals = all.filter((goal) => goal.inKpi === '是' && contains(filters.dept, goal.dept) && equal(filters.goal, goal.goal)
     && projectMatches(projects.get(goal.code) ?? {}, { ...filters, dept: [] }));
+  const goals = visibleGoals.filter((goal) => !cancelled(goal));
   const ach = achievements(source, filters.dept?.length ? all.filter((goal) => contains(filters.dept, goal.dept)) : all)
     .filter((type) => equal(filters.goal, type.goal));
   const fin = goals.filter(done), on = fin.filter((goal) => goal.ontime !== '逾期');
-  return { goals, achievements: ach, fin, on, planN: ach.reduce((total, type) => total + (type.planN ?? 0), 0),
-    lag: goals.filter((goal) => ['滞后', '滞后完成'].includes(goalStatus(source, goal))) };
+  return { goals, visibleGoals, achievements: ach, fin, on, planN: ach.reduce((total, type) => total + (type.planN ?? 0), 0),
+    lag: goals.filter((goal) => goalOverdue(goal, source.context.defaultMonth) || done(goal) && goal.ontime === '逾期') };
 }

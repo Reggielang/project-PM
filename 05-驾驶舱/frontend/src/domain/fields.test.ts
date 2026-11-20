@@ -1,3 +1,4 @@
+import { goalCompletionError } from './fields';
 import { describe, expect, it } from 'vitest';
 import { coerceValue, fieldOptions, fieldRule, sortedOptions, valueError } from './fields';
 import { snapshot } from '../test/fixtures';
@@ -69,4 +70,11 @@ describe('原字段值域与多值格式', () => {
       expect(new Set(dataset.columns.map((c) => c.title)).size).toBe(dataset.columns.length);
     }
   });
+});
+
+it.each(['已完成', '滞后完成'])('年度目标 %s 必须有有效实际完成日期', (status) => {
+  expect(goalCompletionError('goals', { status })).toContain('实际完成日期');
+  expect(goalCompletionError('goals', { status, fin: '2026-02-30' })).toContain('实际完成日期');
+  expect(goalCompletionError('goals', { status, fin: '2026-11-20' })).toBe('');
+  expect(goalCompletionError('goals', { status: '已取消' })).toBe('');
 });

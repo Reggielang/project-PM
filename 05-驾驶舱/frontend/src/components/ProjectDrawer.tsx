@@ -3,7 +3,7 @@ import { App, Button, Descriptions, Empty, Modal, Table, Typography } from 'antd
 import type { BusinessRow, UiSnapshot } from '../api/types';
 import { rowsOf } from '../domain/fields';
 import { bindRows, type BoundRow } from '../domain/records';
-import { done, goalStatus, number, projectStats } from '../domain/business';
+import { goalStatus, number, projectStats } from '../domain/business';
 import { budgetRate } from '../domain/projectViews';
 import { RowEditor } from './RowEditor';
 import { RateCell, StatusTag } from './BusinessTable';
@@ -69,7 +69,7 @@ export function ProjectDrawer({ code, source, refresh, onClose, onDirtyChange }:
     </>}
     {visible('goals') && <><h4 className="detail-heading">年度目标（{goals.length}）{add('goals','年度目标')}</h4>
       <Table sortDirections={['descend','ascend','descend']} size="small" rowKey={(_row,i) => String(i)} dataSource={goals} pagination={false} onRow={(row) => ({ onDoubleClick: () => edit('goals',row) })}
-        columns={[...plainColumns([['goal','年度目标'],['planLast','计划完成']]), { title:'实际完成', dataIndex:'fin', sorter:(a,b) => String(a.fin ?? '').localeCompare(String(b.fin ?? ''),'zh-CN'), render: (_value,row) => done(row) ? String(row.fin) : '未完成' },
+        columns={[...plainColumns([['goal','年度目标'],['planLast','计划完成']]), { title:'实际完成', dataIndex:'fin', sorter:(a,b) => String(a.fin ?? '').localeCompare(String(b.fin ?? ''),'zh-CN'), render: (_value,row) => row.fin ? String(row.fin) : '未完成' },
           { title: '情况', key:'status', sorter:(a,b) => goalStatus(source,a).localeCompare(goalStatus(source,b),'zh-CN'), render: (_value,row) => <StatusTag value={goalStatus(source,row)} /> }]} />
     </>}
     {visible('deviation') && (deviation || canEdit('deviation')) && <><h4 className="detail-heading">偏离分析与纠偏措施{deviation ? canEdit('deviation') && <Button type="link" onClick={() => edit('deviation',deviation)}>✎ 编辑</Button> : add('deviation','纠偏记录')}</h4>

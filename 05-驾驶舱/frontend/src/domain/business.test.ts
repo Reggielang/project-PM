@@ -61,9 +61,9 @@ describe('当前业务计算基线', () => {
 
 describe('年度目标达成情况', () => {
   it.each([
-    ['目标自身进行中', { status: '进行中' }, [], '进行中'],
-    ['任务进行中', {}, [{ code: 'P1', ms: 6, status: '进行中' }], '进行中'],
-    ['残留逾期不覆盖进行中', { status: '进行中', ontime: '逾期' }, [], '进行中'],
+    ['目标自身进行中', { status: '进行中' }, [], '进行中 · 已逾期'],
+    ['任务进行中', {}, [{ code: 'P1', ms: 6, status: '进行中' }], '进行中 · 已逾期'],
+    ['残留逾期不覆盖进行中', { status: '进行中', ontime: '逾期' }, [], '进行中 · 已逾期'],
     ['完成日期优先', { fin: '2026-11-01', status: '进行中', ontime: '逾期' }, [{ code: 'P1', status: '进行中' }], '滞后完成'],
     ['按期完成优先', { fin: '2026-09-01', status: '进行中' }, [{ code: 'P1', status: '进行中' }], '按期'],
     ['任务已完成', {}, [{ code: 'P1', status: '进行中', fin: '2026-09-01' }], '滞后'],
@@ -86,16 +86,37 @@ describe('年度目标达成情况', () => {
     const source = fixture(), goal = { code: 'P1', planLast: '2026-09-30', status: '滞后' };
     const tasks = [{ code: 'P1', status: '进行中', fin: '' }, { code: 'P1', status: '进行中', fin: '' }];
     source.data.tasks = tasks;
-    tasks[0].fin = '2026-10-01'; expect(goalStatus(source, goal)).toBe('进行中');
+    tasks[0].fin = '2026-10-01'; expect(goalStatus(source, goal)).toBe('进行中 · 已逾期');
     tasks[1].fin = '2026-10-02'; expect(goalStatus(source, goal)).toBe('滞后');
-    goal.status = '进行中'; expect(goalStatus(source, goal)).toBe('进行中');
+    goal.status = '进行中'; expect(goalStatus(source, goal)).toBe('进行中 · 已逾期');
   });
-  it('进行中只改变滞后分类，完成数量、达成率与绩效保持原值', () => {
+  it('进行中保留逾期集合，完成数量、达成率与绩效保持原值', () => {
     const source = fixture(); source.data.tasks = [];
     const before = portfolio(source), score = projectStats(source, 'P1'), achieve = achievements(source);
     expect(before.overdue).toHaveLength(1);
     source.data.tasks = [{ code: 'P1', status: '进行中' }];
-    expect(portfolio(source)).toEqual({ ...before, overdue: [] });
+    expect(portfolio(source)).toEqual(before);
     expect(projectStats(source, 'P1')).toEqual(score); expect(achievements(source)).toEqual(achieve);
   });
+});
+
+it('取消覆盖残留完成日期，退出所有统计且可恢复；全部取消不计绩效满分', () => {
+  const source = fixture();
+  const goals = [
+    { code: 'P1', goal: '申报', big: '制剂', inKpi: '是', status: '已取消', fin: '2026-11-01', ontime: '逾期', planLast: '2026-09-30' },
+    { code: 'P1', goal: '申报', big: '制剂', inKpi: '是', status: '已取消', fin: '', planLast: '2026-09-30' },
+  ];
+  source.data.goals = goals;
+  source.data.achieve = [{ goal: '申报', big: '制剂', planN: 0 }]; // 服务端已排除取消
+  expect(goalStatus(source, goals[0])).toBe('已取消');
+  expect(portfolio(source)).toMatchObject({ planN: 0, finN: 0, onN: 0, overdue: [], pw: 0, sc: 0 });
+  expect(projectStats(source, 'P1')).toEqual({ total: 0, done: 0, cr: null, score: null });
+  expect(achievements(source)[0]).toMatchObject({ dataN: 0, finN: 0, lateN: 0, rate: null });
+  expect(monthlyData(source, '2026-11')).toMatchObject({ duePrev: [], finThis: [], carry: [] });
+  expect(source.data.goals).toHaveLength(2);
+  goals[0].status = '已完成';
+  source.data.achieve = [{ goal: '申报', big: '制剂', planN: 1 }];
+  expect(projectStats(source, 'P1')).toEqual({ total: 1, done: 1, cr: 100, score: 100 });
+  expect(portfolio(source)).toMatchObject({ planN: 1, finN: 1, pw: 100, sc: 100 });
+  expect(goalStatus(source, goals[0])).toBe('滞后完成');
 });

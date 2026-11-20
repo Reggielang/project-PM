@@ -421,6 +421,16 @@ def field_error(dataset: str, field: str, value) -> str:
     return ""
 
 
+class GoalCompletionError(ValueError):
+    """完成状态缺少有效完成日期。"""
+
+
+def require_goal_completion(dataset: str, row: dict) -> None:
+    if dataset == "goals" and row.get("status") in ("已完成", "滞后完成"):
+        if not row.get("fin") or field_error(dataset, "fin", row["fin"]):
+            raise GoalCompletionError("选择已完成或滞后完成时，必须填写有效的实际完成日期。")
+
+
 def patch_errors(dataset: str, patch: dict | None, *, previous: dict | None = None) -> dict[str, str]:
     """整个 patch 里所有不合格式的字段 → 理由。"""
     if not patch:

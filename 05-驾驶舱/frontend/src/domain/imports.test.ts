@@ -56,3 +56,11 @@ describe('标准底单导入导出', () => {
     expect(normalizeIssue({ prog: null, status: '已完成' })).toEqual({ prog: null, status: '已闭环' });
   });
 });
+
+
+it('年度目标导入检查拒绝缺少完成日期的完成状态', () => {
+  const text = csvForDataset('goals', [{ code: 'P1', goal: '申报', status: '已完成', fin: '' }]);
+  expect(() => inspectImport('goals', text, snapshot)).toThrow('第 2 行：选择已完成或滞后完成时，必须填写有效的实际完成日期。');
+  const cancelled = csvForDataset('goals', [{ code: 'P1', goal: '申报', status: '已取消', fin: '' }]);
+  expect(inspectImport('goals', cancelled, snapshot).incoming[0].status).toBe('已取消');
+});

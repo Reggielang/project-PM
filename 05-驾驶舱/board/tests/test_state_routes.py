@@ -1337,3 +1337,26 @@ def test_clearing_the_performance_flag_is_allowed(client, monkeypatch, fake_engi
     response = client.post("/api/edits", json={"changes": [
         {"dataset": "issues", "rowKey": "#3", "patch": {"inPerf": ""}}]})
     assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("status", ["已完成", "滞后完成"])
+def test_goal_create_and_import_reject_completion_without_date(client, monkeypatch, fake_engine, status):
+    _login(client, monkeypatch, [PERM_EDIT_EXPORT, PERM_VIEW_ALL])
+    row = {"code": "P1", "goal": "获得批件", "status": status, "fin": ""}
+    created = client.post("/api/rows", json={"dataset": "goals", "payload": row})
+    imported = client.put("/api/datasets/goals", json={"rows": [row]})
+    assert created.status_code == imported.status_code == 422
+    assert "实际完成日期" in created.json()["detail"]
+    assert "实际完成日期" in imported.json()["detail"]
+    assert not fake_engine.rows and not fake_engine.datasets and not fake_engine.files
+
+
+def test_goal_update_validation_is_reported_as_input_error(client, monkeypatch, fake_engine):
+    from data.datasets import GoalCompletionError
+    _login(client, monkeypatch, [PERM_EDIT_EXPORT, PERM_VIEW_ALL])
+    def reject(*args, **kwargs):
+        raise GoalCompletionError("选择已完成或滞后完成时，必须填写有效的实际完成日期。")
+    monkeypatch.setattr(fake_engine, "apply_row_edits", reject)
+    response = client.post("/api/edits", json={"changes": [{"dataset": "goals", "rowKey": "P1|获得批件",
+                                                         "version": 1, "patch": {"status": "已完成"}}]})
+    assert response.status_code == 422 and "实际完成日期" in response.json()["detail"]

@@ -8,7 +8,7 @@ import { goalStatus, number } from '../domain/business';
 export function StatusTag({ value, level = false }: { value: unknown; level?: boolean }) {
   const text = String(value ?? '');
   const tone = level ? ({高:'bad',中:'warn',低:'gray'} as Record<string,string>)[text]
-    : ({已载入:'ok','空·待导入':'warn',已完成:'ok',按期:'ok',已闭环:'ok',进行中:'blue',滞后:'bad',滞后完成:'warn',已取消:'gray',待落实:'warn',已落实:'ok',计划中:'blue',未完成:'warn',暂停:'bad'} as Record<string,string>)[text];
+    : ({已载入:'ok','空·待导入':'warn',已完成:'ok',按期:'ok',已闭环:'ok',进行中:'blue','进行中 · 已逾期':'bad',滞后:'bad',滞后完成:'warn',已取消:'gray',待落实:'warn',已落实:'ok',计划中:'blue',未完成:'warn',暂停:'bad'} as Record<string,string>)[text];
   return text ? <Tag className={`business-tag business-tag-${tone || 'gray'}`}>{text}</Tag> : <span className="cell-muted">—</span>;
 }
 export function RateCell({ value, decimals = 1 }: { value: unknown; decimals?: number }) {

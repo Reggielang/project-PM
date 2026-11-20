@@ -3,7 +3,7 @@ import { Alert, App, Button, Form, Input, Modal, Select, Typography } from 'antd
 import { request } from '../api/client';
 import type { BusinessRow, UiSnapshot } from '../api/types';
 import { datasets, projectEditorColumns, staffDatasets } from '../domain/datasets';
-import { fieldOptions, fieldRule, valueError } from '../domain/fields';
+import { fieldOptions, fieldRule, goalCompletionError, valueError } from '../domain/fields';
 import type { BoundRow } from '../domain/records';
 import { FieldEditor } from './FieldEditor';
 import { DeleteRow } from './DeleteRow';
@@ -62,6 +62,10 @@ export function RowEditor({ dataset, snapshot, row: suppliedRow, refresh, onClos
       if (needsReload) { await refresh(); onClose(); return; }
       await form.validateFields();
       const entered = form.getFieldsValue(true) as BusinessRow;
+      if (creating || ['status', 'fin'].some((field) => entered[field] !== initial[field])) {
+        const completionError = goalCompletionError(dataset, { ...initial, ...entered });
+        if (completionError) throw new Error(completionError);
+      }
       const payload = Object.fromEntries(fields.filter((column) => !readonly(column.field) || creating)
         .map((column) => [column.field, typeof entered[column.field] === 'string'
           ? (entered[column.field] as string).trim() : entered[column.field]]));
@@ -136,7 +140,7 @@ export function RowEditor({ dataset, snapshot, row: suppliedRow, refresh, onClos
     {dataset === 'staff_efficiency_projects' && <div className="table-hint">项目阶段是文字说明，统计仍按阶段归类。项目总人数独立维护，修改两个人员分列不会自动覆盖；阶段系数和难度系数仅作参考。</div>}
     {creating && <div className="km-chain-note">{dataset === 'projects' ? '先填这 6 项即可。预算、人员、规格等其余列，建好之后在这张网格里直接补。' : `这几列（${fields.filter((column) => !source.context.editableFields[dataset]?.includes(column.field)).map((column) => column.title).join('、') || '无'}）只有新增这一次能填，建好之后不可改。`}新增会立即写入数据库。</div>}
     {business && !creating && dataset === 'deviation' && <div className="km-chain-note">预计完成时间填得出日子就填上面那格；「已完成」「持续进行」这类写法填下面那格。保存即写入数据库，项目详情与滞后清单会一起刷新。</div>}
-    {business && !creating && dataset === 'goals' && <div className="km-chain-note">点击保存后更新到服务器。实际完成日优先，清空即视为未完成；未完成时，本目标状态为「进行中」，或同项目有未填完成日期且状态为「进行中」的进度计划任务，达成情况就显示「进行中」。其余未完成目标再按计划日期判断是否滞后。底单保留手填状态。</div>}
+    {business && !creating && dataset === 'goals' && <div className="km-chain-note">点击保存后更新到服务器。选择「已完成」或「滞后完成」必须填写实际完成日期。「已取消」单独展示，不计入滞后、完成率和绩效。未完成目标自身或同项目未完成任务为「进行中」时保留进行中状态；计划已到截止日则同时显示「已逾期」。底单保留手填状态。</div>}
     {business && !creating && dataset === 'risks' && <div className="km-chain-note">综合风险值 = 发生概率 × 影响程度 ÷ 100，由系统计算。</div>}
     {business && !creating && dataset === 'projects' && <div className="km-chain-note">保存后自动重算：立项/年度预算使用率、团队与团队人数、完成度与绩效得分、年度预算归属。</div>}
   </Modal>{deleting && row && <DeleteRow dataset={dataset} snapshot={source} row={row} refresh={async () => { await refresh(); onClose(); }} onClose={() => setDeleting(false)} />}</>;
