@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { achievements, dueBy, monthlyData, normalizeSnapshot, portfolio, projectStats } from './business';
+import { achievements, dueBy, goalStatus, monthlyData, normalizeSnapshot, portfolio, projectStats } from './business';
 import { snapshot } from '../test/fixtures';
 
 function fixture() {
@@ -56,5 +56,46 @@ describe('当前业务计算基线', () => {
   it('缺少目标时完成度与分数为空，明确零预算不返回假使用率', () => {
     const source = fixture(); source.data.goals = [];
     expect(projectStats(source, 'P1')).toEqual({ total: 0, done: 0, cr: null, score: null });
+  });
+});
+
+describe('年度目标达成情况', () => {
+  it.each([
+    ['目标自身进行中', { status: '进行中' }, [], '进行中'],
+    ['任务进行中', {}, [{ code: 'P1', ms: 6, status: '进行中' }], '进行中'],
+    ['残留逾期不覆盖进行中', { status: '进行中', ontime: '逾期' }, [], '进行中'],
+    ['完成日期优先', { fin: '2026-11-01', status: '进行中', ontime: '逾期' }, [{ code: 'P1', status: '进行中' }], '滞后完成'],
+    ['按期完成优先', { fin: '2026-09-01', status: '进行中' }, [{ code: 'P1', status: '进行中' }], '按期'],
+    ['任务已完成', {}, [{ code: 'P1', status: '进行中', fin: '2026-09-01' }], '滞后'],
+    ['任务不是进行中', {}, [{ code: 'P1', status: '已完成' }], '滞后'],
+    ['其他项目及空代码不关联', {}, [{ code: 'P10', status: '进行中' }, { code: '', status: '进行中' }], '滞后'],
+    ['空目标代码不互相关联', { code: '' }, [{ code: '', status: '进行中' }], '滞后'],
+    ['没有任务', {}, [], '滞后'],
+    ['无计划日期', { planLast: '' }, [], '进行中'],
+    ['最早计划回退', { planLast: '', planFirst: '2026-09-30' }, [], '滞后'],
+    ['次月计划尚未到期', { planLast: '2026-10-01', ontime: '逾期' }, [], '进行中'],
+  ])('%s', (_label, patch, tasks, expected) => {
+    const source = fixture(); source.data.tasks = tasks;
+    source.data.nodes = [{ code: 'P1', status: '进行中' }];
+    const goal = { code: 'P1', ms: 1, fin: '', planLast: '2026-09-30', status: '滞后', ...patch };
+    const before = structuredClone({ source, goal });
+    expect(goalStatus(source, goal, '2026-09')).toBe(expected);
+    expect({ source, goal }).toEqual(before);
+  });
+  it('最后一个进行中任务完成后恢复滞后，目标自身进行中仍优先', () => {
+    const source = fixture(), goal = { code: 'P1', planLast: '2026-09-30', status: '滞后' };
+    const tasks = [{ code: 'P1', status: '进行中', fin: '' }, { code: 'P1', status: '进行中', fin: '' }];
+    source.data.tasks = tasks;
+    tasks[0].fin = '2026-10-01'; expect(goalStatus(source, goal)).toBe('进行中');
+    tasks[1].fin = '2026-10-02'; expect(goalStatus(source, goal)).toBe('滞后');
+    goal.status = '进行中'; expect(goalStatus(source, goal)).toBe('进行中');
+  });
+  it('进行中只改变滞后分类，完成数量、达成率与绩效保持原值', () => {
+    const source = fixture(); source.data.tasks = [];
+    const before = portfolio(source), score = projectStats(source, 'P1'), achieve = achievements(source);
+    expect(before.overdue).toHaveLength(1);
+    source.data.tasks = [{ code: 'P1', status: '进行中' }];
+    expect(portfolio(source)).toEqual({ ...before, overdue: [] });
+    expect(projectStats(source, 'P1')).toEqual(score); expect(achievements(source)).toEqual(achieve);
   });
 });

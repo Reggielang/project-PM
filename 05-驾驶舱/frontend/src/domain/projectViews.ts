@@ -1,5 +1,5 @@
 import type { BusinessRow, UiSnapshot } from '../api/types';
-import { achievements, done, dueBy, number, sum } from './business';
+import { achievements, done, goalStatus, number, sum } from './business';
 import { rowsOf } from './fields';
 
 export interface ProjectFilters { dept?: string[]; big?: string[]; sub?: string[]; category?: string[]; market?: string[]; goal?: string[] }
@@ -31,5 +31,5 @@ export function progressModel(source: UiSnapshot, filters: ProjectFilters) {
     .filter((type) => equal(filters.goal, type.goal));
   const fin = goals.filter(done), on = fin.filter((goal) => goal.ontime !== '逾期');
   return { goals, achievements: ach, fin, on, planN: ach.reduce((total, type) => total + (type.planN ?? 0), 0),
-    lag: goals.filter((goal) => !done(goal) && dueBy(goal, source.context.defaultMonth) || goal.ontime === '逾期') };
+    lag: goals.filter((goal) => ['滞后', '滞后完成'].includes(goalStatus(source, goal))) };
 }

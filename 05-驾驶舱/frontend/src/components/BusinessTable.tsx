@@ -3,7 +3,7 @@ import { Button, Flex, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { BusinessRow, UiSnapshot } from '../api/types';
 import { datasets } from '../domain/datasets';
-import { done, dueBy, number } from '../domain/business';
+import { goalStatus, number } from '../domain/business';
 
 export function StatusTag({ value, level = false }: { value: unknown; level?: boolean }) {
   const text = String(value ?? '');
@@ -30,6 +30,7 @@ export function BusinessTable({ dataset, source, rows, fields, extraColumns = []
     title: ((dataset === 'projects' ? {prio:'优先度',big:'大类',sub:'子类',totB:'立项总预算',totS:'累计支出',yrB:'年度预算',yrS:'年度支出'} : dataset === 'goals' ? {planLast:'计划完成',fin:'实际完成',dept:'牵头科室',owner:'负责人',status:'达成情况'} : dataset === 'issues' ? {code:'项目',targetYm:'目标闭环',prog:'进度'} : dataset === 'risks' ? {code:'项目',goal:'关联年度目标',dept:'科室',desc:'风险描述',owner:'责任人',prob:'概率%',impact:'影响'} : {}) as Record<string,string>)[column.field] ?? column.title,
     dataIndex: column.field, key: column.field, align: (['prio','code','big','sub','goal','dept','owner','fin','planLast','status','targetYm','inPerf','level','prob','impact'].includes(column.field) ? 'center' : undefined), width: ['desc', 'detail', 'work', 'reason'].includes(column.field) ? 240 : undefined,
     sorter: (a, b) => {
+      if (dataset === 'goals' && column.field === 'status') return goalStatus(source, a).localeCompare(goalStatus(source, b), 'zh-CN');
       const left = a[column.field], right = b[column.field];
       if (left === null || left === undefined || left === '') return right == null || right === '' ? 0 : 1;
       if (right === null || right === undefined || right === '') return -1;
@@ -44,7 +45,7 @@ export function BusinessTable({ dataset, source, rows, fields, extraColumns = []
       if (dataset === 'projects' && column.field === 'yrB' && value == null) return <StatusTag value="机动" />;
       if (dataset === 'goals' && column.field === 'fin' && !value) return '未完成';
       if (dataset === 'issues' && column.field === 'inPerf' && (value === null || value === undefined || value === '')) return '未定';
-      if (dataset === 'goals' && column.field === 'status') return <StatusTag value={done(row) ? row.ontime === '逾期' ? '滞后完成' : '按期' : dueBy(row, source.context.defaultMonth) ? '滞后' : '进行中'} />;
+      if (dataset === 'goals' && column.field === 'status') return <StatusTag value={goalStatus(source, row)} />;
       if (column.field === 'status') return <StatusTag value={value} />;
       if (dataset === 'issues' && column.field === 'prio' || column.field === 'level') return <StatusTag value={value} level />;
       if (column.field === 'prog' || column.field === 'actPct') return value == null ? <span className="cell-muted">—</span> : <RateCell value={value} decimals={0} />;

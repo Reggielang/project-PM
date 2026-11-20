@@ -33,3 +33,20 @@ describe('进度与成本口径', () => {
     expect((source.data.projects as Record<string, unknown>[])[0].totR).toBe(99);
   });
 });
+
+it('滞后清单排除进行中和残留逾期，跨里程碑任务作用于同项目全部未完成目标', () => {
+  const source = structuredClone(snapshot);
+  const goals = [
+    { code: 'P1', inKpi: '是', goal: '目标甲', ms: 1, status: '滞后', planLast: '2026-09-30', ontime: '逾期' },
+    { code: 'P1', inKpi: '是', goal: '目标乙', ms: 2, status: '滞后', planLast: '2026-09-30' },
+    { code: 'P1', inKpi: '是', goal: '完成目标', fin: '2026-10-01', ontime: '逾期' },
+    { code: 'P2', inKpi: '是', goal: '目标甲', planLast: '2026-09-30' },
+    { code: 'P3', inKpi: '是', goal: '目标甲', status: '进行中', planLast: '2026-09-30' },
+    { code: 'P4', inKpi: '是', goal: '目标甲', planLast: '2026-10-01', ontime: '逾期' },
+  ];
+  source.data.goals = goals; source.data.tasks = [{ code: 'P1', ms: 6, status: '进行中' }];
+  const result = progressModel(source, {});
+  expect(result.lag).toEqual([goals[2], goals[3]]); expect(result.fin).toEqual([goals[2]]);
+  expect(result.lag[0]).toBe(goals[2]);
+  expect(progressModel(source, { goal: ['目标甲'] }).lag).toEqual([goals[3]]);
+});
