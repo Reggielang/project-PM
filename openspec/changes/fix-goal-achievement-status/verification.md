@@ -2,7 +2,7 @@
 
 日期：2026-11-20。变更：`fix-goal-achievement-status`。
 
-> 以下首轮记录保留历史结果，其中进行中排除滞后、取消未处理等口径已被本轮确认的第 4、5、6 项替代。当前实现和验证见文末“补充实施：第 4、5、6 项”。截图仅保留在本机 output，已按用户要求退出 Git 跟踪。
+> 以下首轮记录保留历史结果，其中进行中排除滞后、取消未处理等口径已被本轮确认的第 4、5、6 项替代。第 4、5、6 项见对应补充记录；财务月判断已由文末“补充实施：逾期按当前日期”替代，当前日期口径以该节为准。截图仅保留在本机 output，已按用户要求退出 Git 跟踪。
 
 ## 结果
 
@@ -309,3 +309,125 @@ git check-ignore output/goal-achievement-status/after/result.json
 ### 交付边界
 
 未提交、未部署、未归档，未修改生产业务数据；未改变数据库结构、权限或接口形状。无数据迁移或历史日期回填。年度目标原始记录和底单导出保留取消状态；没有新增年度目标导入界面，只补齐已有解析函数和后台接口的校验。未做线上核验、真实MySQL集成测试、Linux生产构建或桌面Word排版验收。
+
+
+## 补充实施：逾期按当前日期
+
+日期：2026-11-23。用户确认年度目标逾期与财务截止月无关，要求改为当前日期并核对与滞后的关系。
+
+### 本轮结果
+
+| 项目 | 当前行为 |
+|---|---|
+| 日期基准 | 北京时间今天；计划日早于今天才逾期，今天和未来不逾期 |
+| 进行中依据 | 目标自身为进行中，或同项目任一没有完成日期的进度计划任务为进行中；继续跨里程碑关联 |
+| 两种标签 | 未完成且逾期时，有进行中依据显示“进行中 · 已逾期”，无依据显示“滞后”；互斥，不重复累计 |
+| 滞后集合 | 总览含两种未完成逾期；进度另外含滞后完成。完成、取消仍按原优先级处理 |
+| 滞后天数 | 未完成为今天减计划日；已完成为实际完成日减计划日；最晚计划为空时回退最早计划 |
+| 覆盖 | 表格、M4下钻、项目详情、总览计数、进度集合/甘特/天数、本地分析及新生成的AI输入 |
+| 财务与历史报告 | 财务来源及成本口径不变；月报仍按所选报告月末，包含月末当天 |
+
+复用现有北京时间日期函数，不添加配置、轮询、数据库字段或业务写入。跨日后在下一次页面渲染/刷新时重新判断。已有AI缓存结论保留其生成时间，需按原入口重新分析才生成新结论。
+
+### 实际验证命令与输出
+
+工作目录 `D:/projects/project-PM/05-驾驶舱/frontend`：
+
+```powershell
+npm run test -- business.test.ts projectViews.test.ts ai.test.ts monthlyReport.test.ts BusinessTable.test.tsx RowEditor.test.tsx --maxWorkers=1
+```
+
+退出码 0：
+
+```text
+Test Files  8 passed (8)
+     Tests  69 passed (69)
+  Start at  09:45:43
+  Duration  59.21s (transform 586ms, setup 2.41s, import 15.11s, tests 29.47s, environment 10.21s)
+```
+
+涵盖财务月过旧/超前不影响逾期、今天/明天、北京时间零点、跨月/跨年、任务提供执行中依据、互斥标签与集合只计一次、完成/取消优先、完成后天数固定、最早计划回退，以及月报月份独立。测试时钟固定，避免以后日期变化造成偶发失败。
+
+首次测试运行实际结果为 `1 failed | 55 passed (56)`，失败来自新增月报测试将“当月未完成目标”误当成原CSV导出的明细分组。已改用原导出实际包含的“次月计划”验证历史月报不会随今天变为逾期；月末包含边界另在分类用例中验证。未修改既有月报分组范围。
+
+```powershell
+npm run typecheck
+```
+
+退出码 0：
+
+```text
+> pm-board-frontend@0.1.0 typecheck
+> tsc --noEmit
+```
+
+```powershell
+npm run build
+```
+
+退出码 0，关键输出：
+
+```text
+✓ 1608 modules transformed.
+dist/.vite/manifest.json            0.19 kB │ gzip:   0.14 kB
+dist/index.html                     0.44 kB │ gzip:   0.32 kB
+dist/assets/index-BsCzgjCj.css     43.09 kB │ gzip:   9.27 kB
+dist/assets/index-DGxPaJ9v.js   1,651.69 kB │ gzip: 539.81 kB
+(!) Some chunks are larger than 500 kB after minification.
+✓ built in 11.07s
+```
+
+保留原有大包提示；Windows本机构建只作验证，不作为Linux生产发布产物。
+
+启动本地服务：`npm run dev -- --host 127.0.0.1 --port 5196`。工作目录 `D:/projects/project-PM/05-驾驶舱/board`：
+
+```powershell
+python -X utf8 tests/ant_business_browser_check.py
+```
+
+退出码 0：
+
+```text
+Ant Design business browser checks: PASS
+{"checks": ["核心六页与工程页三种宽度", "完成目标下钻", "弹窗显式保存", "稳定版本", "下钻刷新后继续编辑", "手填项目总人数", "IT区域与工程筛选独立", "IT只读历史", "个人状态映射", "年度目标状态单独修改", "进度任务状态单独修改", "目标与详情按派生状态排序后编辑", "任务完成后恢复滞后", "刷新重进和下钻统计", "完成日期优先于进行中任务", "无派生状态回写", "进行中与逾期并列", "完成缺日期不保存", "M4详情取消及统计退出", "取消恢复与全取消边界", "财务月前后独立于逾期", "M4详情与进度逾期23天一致", "北京时间今天及次日边界", "日期变化不写业务数据"], "business_writes_to_synthetic_handler": 12, "state_writes": 36, "unexpected_requests": [], "page_errors": []}
+```
+
+浏览器设为洛杉矶时区，测试时间固定为 `2026-11-23T04:00:00Z`，用北京时间判断。12次模拟业务写入均为已有显式保存场景；新增切换日期和财务月场景没有业务写入。接口全部由合成响应接管，无生产请求。
+
+首次截图复核发现M4弹窗仍处于出现动画（opacity 0、scale 0.2），截图只见遮罩。测试增加等待弹窗opacity为1且transform为none，进度截图统一滚动到顶部；未修改产品动画/布局。随后单独调用最终 `current_date_checks(page, current, writes)` 复验新增日期场景，输出：
+
+```text
+Current-date browser checks: PASS; business writes: 0
+```
+
+### 同数据浏览器证据
+
+目录 `D:/projects/project-PM/output/goal-achievement-status/current-date/` 被Git忽略。合成数据均为P1两个目标：申报计划9月30日、完成11月1日；M4质量研究计划10月31日、未完成，同项目任务进行中。视口1440×1000、北京时间11月23日。
+
+| 文件 | 观察 |
+|---|---|
+| before/progress.png | 修改前财务9月：只有1条滞后完成，M4目标蓝色进行中，没有进入滞后清单 |
+| after/current-date-progress-2026-09.png | 同数据改后：清单2条，M4为进行中·已逾期、23天，甘特红色；完成数和完成率不变 |
+| after/current-date-progress-2026-12.png | 财务改12月：同样2条，M4仍逾期23天 |
+| after/current-date-m4-2026-09.png | 总览M4：未完成1、进行中1、已逾期1；组合标签只出现一次 |
+| after/current-date-m4-2026-12.png | 财务改12月：M4计数与标签不变 |
+| after/result.json | 本轮完整业务浏览器回归结果 |
+
+另外将计划日改为北京时间今天时，清单只剩滞后完成1条；北京时间进入次日并刷新，重新变为2条且甘特转红。所有改日期动作仅改变测试夹具，不调用业务保存接口。
+
+### 交付边界
+
+仅本地实现与合成验证，未提交、未部署、未归档、未写真实业务数据。本轮未修改后端业务代码，因此没有重跑pytest或真实MySQL集成测试；未执行Linux生产构建、线上版本核验。output继续不进入Git。
+
+
+仓库根目录最终检查：
+
+```powershell
+openspec validate fix-goal-achievement-status --strict
+git diff --check
+git ls-files output
+git check-ignore output/goal-achievement-status/current-date/after/result.json
+openspec instructions apply --change fix-goal-achievement-status --json
+```
+
+实际结果：严格校验输出 `Change 'fix-goal-achievement-status' is valid`；diff检查与已跟踪output列表均无输出；忽略检查输出 `output/goal-achievement-status/current-date/after/result.json`；apply返回 `total: 9, complete: 9, remaining: 0, state: all_done`。本次启动的开发服务验收后已停止。

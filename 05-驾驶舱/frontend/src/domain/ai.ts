@@ -1,6 +1,7 @@
 import type { BusinessRow, UiSnapshot } from '../api/types';
+import { exportDate } from '../api/files';
 import { pageLabels } from '../app/navigation';
-import { achievements, names, number, portfolio, projectStats, sum } from './business';
+import { achievements, goalLateDays, names, number, portfolio, projectStats, sum } from './business';
 import { rowsOf } from './fields';
 import { budgetRate, costModel, progressModel, type ProjectFilters } from './projectViews';
 import { staffEfficiency } from './staff';
@@ -34,7 +35,7 @@ export function aiFacts(source: UiSnapshot) {
   const issues = rowsOf(source, 'issues'), risks = rowsOf(source, 'risks');
   const ranked = projects.filter((row) => number(row.prio) !== null);
   return [
-    `【口径】财务截止月 ${source.context.defaultMonth}；角色 ${source.context.bootstrap.configuredRole}；可见项目 ${projects.length} 个。年度目标按当前记录实际完成，非历史快照。`,
+    `【口径】财务截止月 ${source.context.defaultMonth}；角色 ${source.context.bootstrap.configuredRole}；可见项目 ${projects.length} 个。年度目标按当前记录实际完成，逾期按北京时间 ${exportDate()} 判断，与财务截止月无关，非历史快照。`,
     `【优先度】已排序 ${ranked.length} 个，未排序 ${projects.length - ranked.length} 个；${topGroups(ranked, 'prioCat')}；名次1最高。`,
     `【纠偏措施】${dev.length} 个项目，措施已完成 ${dev.filter((row) => (number(row.actPct) ?? 0) >= 100).length} 个；原因：${topGroups(dev, 'cause')}。`,
     `【关键节点】${nodes.length} 个，覆盖 ${new Set(nodes.map((row) => row.code)).size} 个项目。`,
@@ -51,10 +52,12 @@ export function aiRule(source: UiSnapshot, page: AnalysisPage, staffDepartments:
   const f = portfolio(source), ach = achievements(source), cost = costModel(source, {}), progress = progressModel(source, {});
   const rate = f.planN ? f.finN / f.planN * 100 : 0, onRate = f.finN ? f.onN / f.finN * 100 : 0;
   const expected = Number(source.context.defaultMonth.slice(5, 7)) / 12 * 100;
+  const today = exportDate(), year = Number(today.slice(0, 4));
+  const progressTime = (Date.parse(today) - Date.UTC(year, 0, 1)) / (Date.UTC(year + 1, 0, 1) - Date.UTC(year, 0, 1)) * 100;
   const sorted = ach.filter((row) => row.rate !== null).sort((a, b) => a.rate! - b.rate!);
   const worst = sorted[0], best = sorted.at(-1), out: string[] = [];
   if (page === 'overview') {
-    out.push(`截止 ${source.context.defaultMonth}，年度 ${f.planN} 项目标完成 ${f.finN} 项（${pct(rate)}），时间进度已过 ${pct(expected)}，${rate >= expected ? '进度快于时间。' : `进度落后时间约 ${pct(expected - rate)}。`}`);
+    out.push(`截至 ${today}，年度 ${f.planN} 项目标完成 ${f.finN} 项（${pct(rate)}），时间进度已过 ${pct(progressTime)}，${rate >= progressTime ? '进度快于时间。' : `进度落后时间约 ${pct(progressTime - rate)}。`}`);
     if (worst) out.push(`最需关注：${worst.goal} 完成 ${worst.finN}/${worst.planN}（${pct(worst.rate)}），未完成 ${worst.unfinN} 项。`);
     if (best) out.push(`表现最好：${best.goal} 完成率 ${pct(best.rate)}。`);
     if (onRate < 80) out.push(`按期完成率仅 ${pct(onRate)}，${f.finN - f.onN} 项为滞后完成——计划准确性需复盘。`);
@@ -69,8 +72,7 @@ export function aiRule(source: UiSnapshot, page: AnalysisPage, staffDepartments:
     out.push(`按期完成率 ${pct(onRate)}，滞后率 ${pct(lagRate)}（${progress.lag.length}/${progress.goals.length} 项）。`);
     if (worst && worst.rate! < 50) out.push(`【收口】${worst.goal} 仅完成 ${worst.finN}/${worst.planN}，建议按剩余 ${worst.unfinN} 项逐项倒排到月，明确卡点责任人与解除时间。`);
     if (progress.lag.length) out.push(`【督办】滞后集中在 ${topGroups(progress.lag, 'dept')}，建议由所长按科室约谈并出具纠偏计划。`);
-    const end = new Date(Number(source.context.defaultMonth.slice(0, 4)), Number(source.context.defaultMonth.slice(5, 7)), 0).getTime();
-    const deep = progress.lag.filter((row) => { const plan = Date.parse(String(row.planLast)); const actual = row.fin ? Date.parse(String(row.fin)) : end; return Number.isFinite(plan) && (actual - plan) / 86400000 > 60; });
+    const deep = progress.lag.filter((row) => (goalLateDays(row) ?? 0) > 60);
     if (deep.length) out.push(`【升级】${deep.length} 项滞后超 60 天（${codes(deep, 3)}），已非进度问题而是资源/技术卡点，建议升级为月例会决议并纳入问题闭环。`);
     if (onRate < 80) out.push('【治本】滞后完成占比偏高，说明原始计划偏乐观。建议冻结「原计划完成」为基线，变更需 PMO 发起、所长批准。');
     const high = progress.lag.filter((row) => { const p = f.projects.find((project) => project.code === row.code); return number(p?.prio) !== null && Number(p?.prio) <= 10; });

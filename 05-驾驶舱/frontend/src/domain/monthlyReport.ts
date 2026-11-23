@@ -1,6 +1,6 @@
 import type { BusinessRow, UiSnapshot } from '../api/types';
 import { exportDate } from '../api/files';
-import { achievements, done, goalStatus, monthlyData, number, portfolio, projectStats } from './business';
+import { achievements, addMonth, done, goalStatus, monthlyData, number, portfolio, projectStats } from './business';
 import { budgetRate } from './projectViews';
 
 export const defaultReportMonth = (now = new Date()) => exportDate(now).slice(0, 7);
@@ -22,7 +22,8 @@ export function reportModel(source: UiSnapshot, month: string, now = new Date())
     hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(now);
   const financeMonth = source.context.defaultMonth || source.context.financeAsOf || '未知';
   const goalItems = (rows: BusinessRow[]) => rows.map((goal) => {
-    const state = goalStatus(source, goal, month);
+    // 报告包含月末当天，以次月首日作为排他的日期边界。
+    const state = goalStatus(source, goal, `${addMonth(month, 1)}-01`);
     const status = done(goal) ? `${state === '按期' ? '按期完成' : state}（${goal.fin}）`
       : `${state}（计划 ${goal.planLast || '—'}${state === '滞后' ? '，已过期' : ''}）`;
     return [`${text(goal.code)} ${text(goal.name, '')} — ${text(goal.goal)}`,
@@ -80,7 +81,7 @@ export function reportCsv(model: MonthlyReportModel) {
     其中按期: type.onN, 其中滞后完成: type.lateN, 未完成: type.unfinN, '完成率%': type.rate?.toFixed(1) ?? '', '按期完成率%': type.onRate?.toFixed(1) ?? '' }))));
   const goals = (rows: BusinessRow[]) => rows.map((goal) => ({ 项目代码: goal.code, 项目名称: goal.name, 牵头科室: goal.dept, 责任人: goal.owner,
     年度目标: goal.goal, 计划完成: goal.planLast || '', 实际完成: done(goal) ? goal.fin : '',
-    情况: goalStatus(source, goal, model.month) }));
+    情况: goalStatus(source, goal, `${addMonth(model.month, 1)}-01`) }));
   section(`二、上月(${data.prev})应完成 ${data.duePrev.length} 项`); lines.push(table(goals(data.duePrev)));
   section(`三、本月(${model.month})实际完成 ${data.finThis.length} 项`); lines.push(table(goals(data.finThis)));
   section(`四、历史遗留未完成 ${data.carry.length} 项`); lines.push(table(goals(data.carry)));

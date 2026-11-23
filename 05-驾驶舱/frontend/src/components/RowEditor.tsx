@@ -140,7 +140,7 @@ export function RowEditor({ dataset, snapshot, row: suppliedRow, refresh, onClos
     {dataset === 'staff_efficiency_projects' && <div className="table-hint">项目阶段是文字说明，统计仍按阶段归类。项目总人数独立维护，修改两个人员分列不会自动覆盖；阶段系数和难度系数仅作参考。</div>}
     {creating && <div className="km-chain-note">{dataset === 'projects' ? '先填这 6 项即可。预算、人员、规格等其余列，建好之后在这张网格里直接补。' : `这几列（${fields.filter((column) => !source.context.editableFields[dataset]?.includes(column.field)).map((column) => column.title).join('、') || '无'}）只有新增这一次能填，建好之后不可改。`}新增会立即写入数据库。</div>}
     {business && !creating && dataset === 'deviation' && <div className="km-chain-note">预计完成时间填得出日子就填上面那格；「已完成」「持续进行」这类写法填下面那格。保存即写入数据库，项目详情与滞后清单会一起刷新。</div>}
-    {business && !creating && dataset === 'goals' && <div className="km-chain-note">点击保存后更新到服务器。选择「已完成」或「滞后完成」必须填写实际完成日期。「已取消」单独展示，不计入滞后、完成率和绩效。未完成目标自身或同项目未完成任务为「进行中」时保留进行中状态；计划已到截止日则同时显示「已逾期」。底单保留手填状态。</div>}
+    {business && !creating && dataset === 'goals' && <div className="km-chain-note">点击保存后更新到服务器。选择「已完成」或「滞后完成」必须填写实际完成日期。「已取消」单独展示，不计入滞后、完成率和绩效。未完成目标自身或同项目未完成任务为「进行中」时保留进行中状态；计划完成日期早于今天（北京时间）则同时显示「已逾期」，与财务截止月无关；没有进行中依据且逾期时显示「滞后」。底单保留手填状态。</div>}
     {business && !creating && dataset === 'risks' && <div className="km-chain-note">综合风险值 = 发生概率 × 影响程度 ÷ 100，由系统计算。</div>}
     {business && !creating && dataset === 'projects' && <div className="km-chain-note">保存后自动重算：立项/年度预算使用率、团队与团队人数、完成度与绩效得分、年度预算归属。</div>}
   </Modal>{deleting && row && <DeleteRow dataset={dataset} snapshot={source} row={row} refresh={async () => { await refresh(); onClose(); }} onClose={() => setDeleting(false)} />}</>;

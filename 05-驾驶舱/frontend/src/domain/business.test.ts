@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { achievements, dueBy, goalStatus, monthlyData, normalizeSnapshot, portfolio, projectStats } from './business';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { achievements, goalLateDays, goalOverdue, goalStatus, monthlyData, normalizeSnapshot, portfolio, projectStats } from './business';
 import { snapshot } from '../test/fixtures';
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-10-01T04:00:00Z')); });
+afterEach(() => vi.useRealTimers());
 
 function fixture() {
   const source = structuredClone(snapshot);
@@ -31,15 +34,16 @@ describe('当前业务计算基线', () => {
     expect(projectStats(source, 'P1')).toMatchObject({ total: 3, done: 2 });
     expect(projectStats(source, 'P1').cr).toBeCloseTo(200 / 3);
     expect(projectStats(source, 'P1').score).toBeCloseTo(200 / 3);
-    const result = portfolio(source, '2026-09');
+    const result = portfolio(source, '2026-10-01');
     expect(result).toMatchObject({ planN: 2, finN: 1, onN: 0, pw: 100 });
     expect(result.sc).toBeCloseTo(200 / 3);
     expect(result.overdue).toHaveLength(1);
   });
-  it('截止月月末计划已到期，次月计划未到期，无日期不补造', () => {
-    expect(dueBy({ planLast: '2026-09-30' }, '2026-09')).toBe(true);
-    expect(dueBy({ planLast: '2026-10-01' }, '2026-09')).toBe(false);
-    expect(dueBy({}, '2026-09')).toBe(false);
+  it('计划日当天和未来不逾期，昨天逾期，无日期不补造', () => {
+    expect(goalOverdue({ planLast: '2026-09-30' })).toBe(true);
+    expect(goalOverdue({ planLast: '2026-10-01' })).toBe(false);
+    expect(goalOverdue({ planLast: '2026-10-02' })).toBe(false);
+    expect(goalOverdue({})).toBe(false);
   });
   it('年度达成按目标类型和大类分组，计划数取服务端', () => {
     expect(achievements(fixture())[0]).toMatchObject({ planN: 2, dataN: 2, finN: 1, onN: 0, lateN: 1, unfinN: 1, rate: 50, onRate: 0 });
@@ -79,7 +83,7 @@ describe('年度目标达成情况', () => {
     source.data.nodes = [{ code: 'P1', status: '进行中' }];
     const goal = { code: 'P1', ms: 1, fin: '', planLast: '2026-09-30', status: '滞后', ...patch };
     const before = structuredClone({ source, goal });
-    expect(goalStatus(source, goal, '2026-09')).toBe(expected);
+    expect(goalStatus(source, goal, '2026-10-01')).toBe(expected);
     expect({ source, goal }).toEqual(before);
   });
   it('最后一个进行中任务完成后恢复滞后，目标自身进行中仍优先', () => {
@@ -119,4 +123,58 @@ it('取消覆盖残留完成日期，退出所有统计且可恢复；全部取�
   expect(projectStats(source, 'P1')).toEqual({ total: 1, done: 1, cr: 100, score: 100 });
   expect(portfolio(source)).toMatchObject({ planN: 1, finN: 1, pw: 100, sc: 100 });
   expect(goalStatus(source, goals[0])).toBe('滞后完成');
+});
+
+
+describe('北京时间逾期与滞后互斥', () => {
+  it.each(['2026-08', '2026-12'])('财务月 %s 不改变标签、逾期集合或天数', (financeMonth) => {
+    vi.setSystemTime(new Date('2026-11-23T04:00:00Z'));
+    const source = fixture(), goal = { code: 'P1', inKpi: '是', status: '滞后', planLast: '2026-10-31' };
+    source.context.defaultMonth = financeMonth; source.context.financeAsOf = financeMonth;
+    source.data.goals = [goal]; source.data.tasks = [];
+    expect(goalStatus(source, goal)).toBe('滞后');
+    expect(goalLateDays(goal)).toBe(23);
+    expect(portfolio(source).overdue).toEqual([goal]);
+    source.data.tasks = [{ code: 'P1', ms: 2, status: '进行中', fin: '' }];
+    expect(goalStatus(source, { ...goal, ms: 4 })).toBe('进行中 · 已逾期');
+    expect(portfolio(source).overdue).toEqual([goal]);
+    expect(goalLateDays(goal)).toBe(23);
+    source.data.tasks = []; goal.status = '进行中';
+    expect(goalStatus(source, goal)).toBe('进行中 · 已逾期');
+    expect(goalStatus(source, { ...goal, fin: '2026-11-01', ontime: '逾期' })).toBe('滞后完成');
+    expect(goalLateDays({ ...goal, fin: '2026-11-01' })).toBe(1);
+    expect(goalOverdue({ ...goal, fin: '2026-11-01' })).toBe(false);
+    expect(goalStatus(source, { ...goal, status: '已取消' })).toBe('已取消');
+    expect(goalOverdue({ ...goal, status: '已取消' })).toBe(false);
+  });
+  it.each([
+    ['2026-11-23', '2026-11-23T15:59:59Z', '2026-11-23T16:00:00Z'],
+    ['2026-11-30', '2026-11-30T15:59:59Z', '2026-11-30T16:00:00Z'],
+    ['2026-12-31', '2026-12-31T15:59:59Z', '2026-12-31T16:00:00Z'],
+  ])('计划日 %s 的北京时间次日才逾期', (planLast, before, after) => {
+    const source = fixture(), goal = { code: 'P1', planLast, status: '进行中' };
+    source.data.tasks = [];
+    vi.setSystemTime(new Date(before));
+    expect(goalStatus(source, goal)).toBe('进行中'); expect(goalOverdue(goal)).toBe(false);
+    expect(goalLateDays(goal)).toBe(0);
+    vi.setSystemTime(new Date(after));
+    expect(goalStatus(source, goal)).toBe('进行中 · 已逾期'); expect(goalOverdue(goal)).toBe(true);
+    expect(goalLateDays(goal)).toBe(1);
+    expect(goalStatus(source, { ...goal, status: '滞后' })).toBe('滞后');
+  });
+  it('最早计划回退与缺日期共用逾期和天数判断', () => {
+    const source = fixture(); source.data.tasks = [];
+    expect(goalLateDays({ planFirst: '2026-09-30' })).toBe(1);
+    expect(goalOverdue({ planLast: '', planFirst: '2026-09-30' })).toBe(true);
+    expect(goalStatus(source, { status: '滞后' })).toBe('进行中');
+    expect(goalLateDays({})).toBeNull();
+  });
+});
+
+
+it('月报显式使用次月首日边界，包含报告月末当天', () => {
+  const source = fixture(); source.data.tasks = [];
+  const goal = { status: '进行中', planLast: '2026-10-31' };
+  expect(goalStatus(source, goal, '2026-11-01')).toBe('进行中 · 已逾期');
+  expect(goalStatus(source, { ...goal, planLast: '2026-11-01' }, '2026-11-01')).toBe('进行中');
 });

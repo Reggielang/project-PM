@@ -1,8 +1,11 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { BoardTheme } from '../app/BoardTheme';
 import { snapshot } from '../test/fixtures';
 import { BusinessTable } from './BusinessTable';
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-10-01T04:00:00Z')); });
+afterEach(() => vi.useRealTimers());
 
 it('目标下钻和滞后清单优先度取项目主数据，空名次排最后且编辑仍绑定原行', async () => {
   const source = structuredClone(snapshot), edit = vi.fn();

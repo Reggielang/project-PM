@@ -1,4 +1,5 @@
 import type { BusinessRow, UiSnapshot } from '../api/types';
+import { exportDate } from '../api/files';
 import { normalizeIssue } from './imports';
 import { rowsOf } from './fields';
 
@@ -30,22 +31,22 @@ export function normalizeSnapshot(source: UiSnapshot): UiSnapshot {
   return { data, context: source.context };
 }
 
-export function dueBy(goal: BusinessRow, month: string): boolean {
-  const raw = String(goal.planLast || goal.planFirst || '').slice(0, 10).split('-').map(Number);
-  if (raw.length !== 3 || !/^\d{4}-\d{2}$/.test(month)) return false;
-  const plan = new Date(raw[0], raw[1] - 1, raw[2]);
-  const [year, mon] = month.split('-').map(Number);
-  return Number.isFinite(plan.getTime()) && plan <= new Date(year, mon, 0);
+export function goalLateDays(goal: BusinessRow, today = exportDate()): number | null {
+  const plan = goal.planLast || goal.planFirst;
+  if (cancelled(goal) || !plan) return null;
+  const end = done(goal) ? String(goal.fin).slice(0, 10) : today;
+  const days = (Date.parse(end) - Date.parse(String(plan).slice(0, 10))) / 86400000;
+  return Number.isFinite(days) ? Math.round(days) : null;
 }
 
-export const goalOverdue = (goal: BusinessRow, month: string) => !cancelled(goal) && !done(goal) && dueBy(goal, month);
+export const goalOverdue = (goal: BusinessRow, today = exportDate()) => !cancelled(goal) && !done(goal) && (goalLateDays(goal, today) ?? 0) > 0;
 
-export function goalStatus(source: UiSnapshot, goal: BusinessRow, month = source.context.defaultMonth) {
+export function goalStatus(source: UiSnapshot, goal: BusinessRow, today = exportDate()) {
   if (cancelled(goal)) return '已取消';
   if (done(goal)) return goal.ontime === '逾期' ? '滞后完成' : '按期';
   if (goal.status === '进行中' || goal.code && rowsOf(source, 'tasks').some((task) =>
-    task.code === goal.code && task.status === '进行中' && !done(task))) return goalOverdue(goal, month) ? '进行中 · 已逾期' : '进行中';
-  return dueBy(goal, month) ? '滞后' : '进行中';
+    task.code === goal.code && task.status === '进行中' && !done(task))) return goalOverdue(goal, today) ? '进行中 · 已逾期' : '进行中';
+  return goalOverdue(goal, today) ? '滞后' : '进行中';
 }
 
 export function projectStats(source: UiSnapshot, code: unknown) {
@@ -70,7 +71,7 @@ export function achievements(source: UiSnapshot, goals = rowsOf(source, 'goals')
   });
 }
 
-export function portfolio(source: UiSnapshot, month = source.context.defaultMonth) {
+export function portfolio(source: UiSnapshot, today = exportDate()) {
   const projects = rowsOf(source, 'projects'), goals = rowsOf(source, 'goals').filter((goal) => !cancelled(goal) && goal.inKpi === '是');
   const fin = goals.filter(done), on = fin.filter((goal) => goal.ontime !== '逾期');
   const performanceProjects = projects.filter((project) => {
@@ -78,7 +79,7 @@ export function portfolio(source: UiSnapshot, month = source.context.defaultMont
     return !related.length || related.some((goal) => !cancelled(goal));
   });
   return { projects, performanceProjects, goals, fin, on, finN: fin.length, onN: on.length,
-    overdue: goals.filter((goal) => goalOverdue(goal, month)),
+    overdue: goals.filter((goal) => goalOverdue(goal, today)),
     planN: achievements(source).reduce((total, item) => total + (item.planN ?? 0), 0),
     pw: sum(performanceProjects, 'pw'), sc: performanceProjects.reduce((total, project) => total + (projectStats(source, project.code).score ?? 0), 0) };
 }

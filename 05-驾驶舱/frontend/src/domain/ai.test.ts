@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { snapshot } from '../test/fixtures';
 import { aiRule, analysisPrompt, analysisSource, chatContext, detailLines } from './ai';
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-10-01T04:00:00Z')); });
+afterEach(() => vi.useRealTimers());
 
 describe('AI输入与规则', () => {
   it('预算与完成率从当前分子分母计算，零值保留，不读历史比率', () => {
@@ -44,4 +47,16 @@ it('本地分析的滞后计数保留逾期进行中目标，仍包含滞后完�
   source.data.tasks = [{ code: 'P1', status: '进行中' }];
   expect(aiRule(source, 'progress')).toContain('（2/2 项）');
   expect(aiRule(source, 'overview')).toContain('是本月必须处置的例外项');
+});
+
+
+it('进度分析按今天计算超过60天，财务分析仍保留财务月份', () => {
+  vi.setSystemTime(new Date('2026-11-23T04:00:00Z'));
+  const source = structuredClone(snapshot);
+  source.context.defaultMonth = '2026-08';
+  source.data.goals = [{ code: 'P1', inKpi: '是', planLast: '2026-09-23', status: '进行中' }];
+  expect(aiRule(source, 'progress')).toContain('1 项滞后超 60 天');
+  expect(aiRule(source, 'overview')).toContain('截至 2026-11-23');
+  expect(chatContext(source, 'overview')).toContain('财务截止月 2026-08');
+  expect(chatContext(source, 'overview')).toContain('逾期按北京时间 2026-11-23 判断');
 });
