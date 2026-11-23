@@ -14,7 +14,7 @@ import { DeleteRow } from '../../components/DeleteRow';
 import { UnsavedChangesGuard } from '../../components/UnsavedChangesGuard';
 import { bindRows, type BoundRow } from '../../domain/records';
 import { rowsOf, sortedOptions } from '../../domain/fields';
-import { achievements, cancelled, done, goalOverdue, goalStatus, number, portfolio, projectStats, sum } from '../../domain/business';
+import { achievements, cancelled, done, goalLateDays, goalOverdue, goalStatus, number, portfolio, projectStats, sum } from '../../domain/business';
 import { budgetRate, costModel, progressModel, type ProjectFilters as FilterState } from '../../domain/projectViews';
 import { useNavigate } from 'react-router';
 import { multipleState, savedFilters } from '../../app/navigation';
@@ -24,12 +24,6 @@ import { analysisSource } from '../../domain/ai';
 type CoreView = 'overview' | 'progress' | 'cost' | 'issues' | 'risk';
 const pct = (value: number | null) => value === null ? '—' : `${value.toFixed(1)}%`;
 const amount = (value: unknown) => chartNumber(number(value));
-function lateDays(goal: BusinessRow, month: string) {
-  if (!goal.planLast) return null;
-  const [year, mon] = month.split('-').map(Number);
-  const end = done(goal) ? new Date(String(goal.fin)) : new Date(year, mon, 0);
-  return Math.round((end.getTime() - new Date(String(goal.planLast)).getTime()) / 86400000);
-}
 interface Drill { title: string; dataset: string; rows: BusinessRow[]; keys: string[] | null }
 
 function Metric({ title, value, help, onClick, tone = '', unit }: { title: string; value: string | number; help?: string; onClick?: () => void; tone?: string; unit?: string }) {
@@ -185,11 +179,11 @@ export function CorePage({ view }: { view: CoreView }) {
         <Segmented value={granularity} onChange={(value) => { setGranularity(value as typeof granularity); saveUserState({ f: { gran: value } }); }} options={[{ value: 'month', label: '月度' }, { value: 'quarter', label: '季度' }, { value: 'year', label: '年度' }]} /></Flex>}>
         <GanttChart cutoff={context.defaultMonth} granularity={granularity} rows={gantt.map((goal, i) => ({ key: String(i),
           label: `${ganttSort === 'prio' && priority(goal) < 9999 ? `#${priority(goal)} ` : ''}${goal.code} ${goal.goal}`, end: goal.planLast, fin: done(goal) ? goal.fin : null,
-          ontime: goal.ontime, color: cancelled(goal) ? '#9bb0c4' : undefined, status: goalStatus(source, goal), overdue: goalOverdue(goal, context.defaultMonth), onClick: () => openProject(String(goal.code)) }))} />
+          ontime: goal.ontime, color: cancelled(goal) ? '#9bb0c4' : undefined, status: goalStatus(source, goal), overdue: goalOverdue(goal), onClick: () => openProject(String(goal.code)) }))} />
         <div className="chart-note">跟随上方筛选，按{ganttSort === 'prio' ? '优先度' : '计划完成日'}排序，最多 80 项</div>
       </Card>
       <Card title={`滞后清单（${progress.lag.length}项）`} size="small">{table('goals', progress.lag, ['code','name','goal','dept','owner','planLast','fin','status','days','cause','actPct'], [
-        { title:'滞后天数', key:'days', render: (_value,row) => { const days = lateDays(row, context.defaultMonth); return days === null ? '—' : <b style={{color:days > 60 ? '#d9534f' : days > 30 ? '#e8a33d' : '#6b7c8f'}}>{days}</b>; } },
+        { title:'滞后天数', key:'days', render: (_value,row) => { const days = goalLateDays(row); return days === null ? '—' : <b style={{color:days > 60 ? '#d9534f' : days > 30 ? '#e8a33d' : '#6b7c8f'}}>{days}</b>; } },
         ...[['cause','原因大类'],['actPct','措施进度']].map(([field,title]) => ({ title, key:field, render: (_value:unknown,row:BusinessRow) => { const value = rowsOf(source,'deviation').find((item) => item.code === row.code)?.[field]; return value == null ? '—' : field === 'actPct' ? <RateCell value={value} decimals={0} /> : <span className="business-tag business-tag-warn">{String(value)}</span>; } })),
       ])}</Card>
     </>;
@@ -258,7 +252,7 @@ export function CorePage({ view }: { view: CoreView }) {
       {canEdit('issues') && <Button type="primary" style={{ marginTop:14 }} onClick={() => { edit('issues',issueDetail); setIssueDetail(null); }}>编辑反馈进度</Button>}
     </Modal>}
     {drill && <Modal open={!editing} centered width="min(1240px,96vw)" title={drill.title} onCancel={() => setDrill(null)} footer={null}>
-      <div className="drill-summary">{drill.dataset === 'goals' ? <><b>{drillRows.length}</b> 项目标 ｜ 已完成 <b style={{color:'#2e9e6b'}}>{drillRows.filter(done).length}</b>（按期 {drillRows.filter((row) => done(row) && row.ontime !== '逾期').length} ｜ 滞后完成 {drillRows.filter((row) => done(row) && row.ontime === '逾期').length}） ｜ 未完成 <b style={{color:'#d9534f'}}>{drillRows.filter((row) => !cancelled(row) && !done(row)).length}</b>（进行中 {drillRows.filter((row) => goalStatus(source,row).startsWith('进行中')).length}；已逾期 {drillRows.filter((row) => goalOverdue(row,context.defaultMonth)).length}） ｜ 已取消 {drillRows.filter(cancelled).length}</> : <>共 <b>{drillRows.length}</b> {drill.dataset === 'projects' ? '个项目' : '条'} ｜ 单击看详情{canEdit(drill.dataset) && '，双击可编辑'}</>}</div>
+      <div className="drill-summary">{drill.dataset === 'goals' ? <><b>{drillRows.length}</b> 项目标 ｜ 已完成 <b style={{color:'#2e9e6b'}}>{drillRows.filter(done).length}</b>（按期 {drillRows.filter((row) => done(row) && row.ontime !== '逾期').length} ｜ 滞后完成 {drillRows.filter((row) => done(row) && row.ontime === '逾期').length}） ｜ 未完成 <b style={{color:'#d9534f'}}>{drillRows.filter((row) => !cancelled(row) && !done(row)).length}</b>（进行中 {drillRows.filter((row) => goalStatus(source,row).startsWith('进行中')).length}；已逾期 {drillRows.filter((row) => goalOverdue(row)).length}） ｜ 已取消 {drillRows.filter(cancelled).length}</> : <>共 <b>{drillRows.length}</b> {drill.dataset === 'projects' ? '个项目' : '条'} ｜ 单击看详情{canEdit(drill.dataset) && '，双击可编辑'}</>}</div>
       {drill.title === '项目绩效得分明细' ? table('projects',drillRows,['code','name','dept','owner','pw','cr','sc'],[
         {title:'完成度',key:'cr',render:(_value,row) => {const stats = projectStats(source,row.code); return <><RateCell value={stats.cr} /> <span className="cell-muted">({stats.done}/{stats.total})</span></>;}},
         {title:'绩效得分',key:'sc',render:(_value,row) => <b>{((number(row.pw) ?? 0) * (projectStats(source,row.code).cr ?? 0) / 100).toFixed(2)}</b>},

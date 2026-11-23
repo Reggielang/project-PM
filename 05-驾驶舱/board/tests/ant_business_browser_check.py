@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -22,7 +23,7 @@ def fixture():
         "projects": [{"code": "P1", "name": "合成制剂项目", "big": "制剂", "sub": "复杂制剂", "dept": "化学研究一室", "owner": "张三", "team": ["张三", "李四"], "stage": "实验室研究", "mkt": "中国", "prio": 1, "prioCat": "在研", "pw": 100, "totB": 100, "totS": 20, "yrB": 80, "yrS": 10},
                      {"code": "P2", "name": "合成原料药项目", "big": "原料药", "sub": "原料药", "dept": "化学研究二室", "owner": "李四", "team": ["李四"], "pw": 60, "totB": 0, "totS": 0, "yrB": None, "yrS": 0}],
         "goals": [{"code": "P1", "name": "合成制剂项目", "big": "制剂", "goal": "申报", "dept": "化学研究一室", "owner": "张三", "inKpi": "是", "planLast": "2026-09-30", "fin": "2026-11-01", "ontime": "逾期", "ms": 1},
-                  {"code": "P1", "name": "合成制剂项目", "big": "制剂", "goal": "质量研究", "dept": "化学研究一室", "owner": "张三", "inKpi": "是", "planLast": "2026-09-30", "fin": "", "ms": 4}],
+                  {"code": "P1", "name": "合成制剂项目", "big": "制剂", "goal": "质量研究", "dept": "化学研究一室", "owner": "张三", "inKpi": "是", "planLast": "2026-10-31", "fin": "", "ms": 4}],
         "achieve": [{"goal": "申报", "big": "制剂", "group": "申报", "planN": 1}, {"goal": "质量研究", "big": "制剂", "group": "质量", "planN": 1}],
         "tasks": [{"code": "P1", "ms": 1, "work": "合成任务", "owner": "张三", "plan": "2026-09-30", "status": "进行中"}],
         "nodes": [{"code": "P1", "seq": 1, "node": "合成关键节点", "st": "2026-08-01", "en": "2026-11-30", "status": "进行中"}],
@@ -99,6 +100,7 @@ def achievement_checks(page, current, writes):
         expect(lag.get_by_text("质量研究", exact=True)).to_have_count(1)
         quality = lag.locator("tbody tr.ant-table-row").filter(has=page.get_by_text("质量研究", exact=True))
         expect(quality.get_by_text("进行中 · 已逾期" if running else "滞后", exact=True)).to_be_visible()
+        expect(quality.get_by_text("23", exact=True)).to_be_visible()
         gantt = page.locator('svg[data-chart="gantt"] g[aria-label="P1 质量研究"]')
         expect(gantt.locator('rect[fill-opacity="0.85"]')).to_have_attribute("fill", "#d9534f")
         metric = page.locator(".business-kpis").get_by_role("button", name=re.compile("^滞后"))
@@ -233,13 +235,54 @@ def achievement_checks(page, current, writes):
     assert len(writes) - start_writes == 10, "只允许十次用户显式编辑，无派生状态回写"
 
 
+def current_date_checks(page, current, writes):
+    before_writes = len(writes)
+    goal = current["data"]["goals"][1]
+    for finance in ("2026-09", "2026-12"):
+        current["context"]["defaultMonth"] = finance
+        current["context"]["financeAsOf"] = finance
+        page.goto(BASE + "#/overview", wait_until="networkidle")
+        page.get_by_role("img", name="里程碑分布", exact=True).get_by_role("button", name="M4：1", exact=True).click()
+        modal = page.get_by_role("dialog", name="里程碑 4", exact=True)
+        expect(modal.get_by_text("进行中 · 已逾期", exact=True)).to_be_visible()
+        expect(modal.locator(".drill-summary")).to_contain_text("进行中 1；已逾期 1")
+        page.wait_for_function("""() => { const el = document.querySelector('.ant-modal');
+            return el && getComputedStyle(el).opacity === '1' && getComputedStyle(el).transform === 'none'; }""")
+        page.screenshot(path=str(OUT / f"current-date-m4-{finance}.png"), full_page=True, animations="disabled")
+        modal.locator("tbody tr.ant-table-row").first.click()
+        detail = page.get_by_role("dialog", name="项目详情 · P1", exact=True)
+        expect(detail.get_by_text("进行中 · 已逾期", exact=True)).to_be_visible()
+        page.goto(BASE + "#/progress", wait_until="networkidle")
+        page.evaluate("window.scrollTo(0, 0)")
+        expect(page.get_by_text("滞后清单（2项）", exact=True)).to_be_visible()
+        lag = page.locator(".ant-card").filter(has=page.get_by_text("滞后清单（2项）", exact=True))
+        quality = lag.locator("tbody tr.ant-table-row").filter(has=page.get_by_text("质量研究", exact=True))
+        expect(quality.get_by_text("23", exact=True)).to_be_visible()
+        page.screenshot(path=str(OUT / f"current-date-progress-{finance}.png"), full_page=True, animations="disabled")
+    goal["planLast"] = "2026-11-23"
+    page.reload(wait_until="networkidle")
+    expect(page.get_by_text("滞后清单（1项）", exact=True)).to_be_visible()
+    gantt = page.locator('svg[data-chart="gantt"] g[aria-label="P1 质量研究"]')
+    expect(gantt.locator('rect[fill-opacity="0.85"]')).not_to_have_attribute("fill", "#d9534f")
+    page.clock.set_fixed_time(datetime(2026, 11, 23, 16, tzinfo=timezone.utc))
+    page.reload(wait_until="networkidle")
+    expect(page.get_by_text("滞后清单（2项）", exact=True)).to_be_visible()
+    expect(gantt.locator('rect[fill-opacity="0.85"]')).to_have_attribute("fill", "#d9534f")
+    assert len(writes) == before_writes, "日期或财务月变化不得写回业务数据"
+    goal["planLast"] = "2026-10-31"
+    current["context"]["defaultMonth"] = current["context"]["financeAsOf"] = "2026-09"
+    page.clock.set_fixed_time(datetime(2026, 11, 23, 4, tzinfo=timezone.utc))
+    page.goto(BASE + "#/overview", wait_until="networkidle")
+
+
 def main():
     console_errors = []
     OUT.mkdir(parents=True, exist_ok=True)
     current, writes, logs, state_writes, errors, unexpected = fixture(), [], [], [], [], []
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="msedge", headless=True)
-        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        page = browser.new_page(viewport={"width": 1440, "height": 1000}, timezone_id="America/Los_Angeles")
+        page.clock.set_fixed_time(datetime(2026, 11, 23, 4, tzinfo=timezone.utc))
         page.set_default_timeout(20000)
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on('console', lambda message: console_errors.append(message.text) if message.type == 'error' else None)
@@ -288,6 +331,7 @@ def main():
             page.goto(BASE + "#/overview", wait_until="networkidle", timeout=90000)
             expect(page.get_by_role("button", name=re.compile("年度KPI完成"))).to_contain_text("1/2")
             assert writes == [] and logs == [] and state_writes == []
+            current_date_checks(page, current, writes)
             page.get_by_role("button", name=re.compile("年度KPI完成")).click()
             dialog = page.get_by_role("dialog").last
             dialog.locator("tbody tr.ant-table-row").first.dblclick()
@@ -341,7 +385,7 @@ def main():
             assert current["context"]["state"]["f"]["itView"] == "overview"
             achievement_checks(page, current, writes)
             assert errors == [] and unexpected == [], (errors, unexpected)
-            report = {"checks": ["核心六页与工程页三种宽度", "完成目标下钻", "弹窗显式保存", "稳定版本", "下钻刷新后继续编辑", "手填项目总人数", "IT区域与工程筛选独立", "IT只读历史", "个人状态映射", "年度目标状态单独修改", "进度任务状态单独修改", "目标与详情按派生状态排序后编辑", "任务完成后恢复滞后", "刷新重进和下钻统计", "完成日期优先于进行中任务", "无派生状态回写", "进行中与逾期并列", "完成缺日期不保存", "M4详情取消及统计退出", "取消恢复与全取消边界"],
+            report = {"checks": ["核心六页与工程页三种宽度", "完成目标下钻", "弹窗显式保存", "稳定版本", "下钻刷新后继续编辑", "手填项目总人数", "IT区域与工程筛选独立", "IT只读历史", "个人状态映射", "年度目标状态单独修改", "进度任务状态单独修改", "目标与详情按派生状态排序后编辑", "任务完成后恢复滞后", "刷新重进和下钻统计", "完成日期优先于进行中任务", "无派生状态回写", "进行中与逾期并列", "完成缺日期不保存", "M4详情取消及统计退出", "取消恢复与全取消边界", "财务月前后独立于逾期", "M4详情与进度逾期23天一致", "北京时间今天及次日边界", "日期变化不写业务数据"],
                       "business_writes_to_synthetic_handler": len(writes), "state_writes": len(state_writes), "unexpected_requests": unexpected, "page_errors": errors}
             (OUT / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
             print("Ant Design business browser checks: PASS")

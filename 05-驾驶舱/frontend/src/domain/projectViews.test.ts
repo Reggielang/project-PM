@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { snapshot } from '../test/fixtures';
 import { costModel, progressModel } from './projectViews';
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-10-01T04:00:00Z')); });
+afterEach(() => vi.useRealTimers());
 
 describe('进度与成本口径', () => {
   it('进度大类子类和市场按项目主数据过滤，达成计划数保留服务端口径', () => {
@@ -56,4 +59,16 @@ it('取消保留于甘特源行，退出滞后及完成统计', () => {
   const goal = { code: 'P1', inKpi: '是', status: '已取消', fin: '2026-10-01', ontime: '逾期' };
   source.data.goals = [goal];
   expect(progressModel(source, {})).toMatchObject({ visibleGoals: [goal], goals: [], fin: [], lag: [] });
+});
+
+
+it('当前日期决定滞后集合，未来财务月不能使今天和未来目标提前逾期', () => {
+  vi.setSystemTime(new Date('2026-11-23T04:00:00Z'));
+  const source = structuredClone(snapshot);
+  const goals = ['2026-10-31', '2026-11-23', '2026-11-24'].map((planLast) => ({ code: 'P1', inKpi: '是', status: '进行中', planLast }));
+  source.data.goals = goals;
+  for (const month of ['2026-09', '2026-12']) {
+    source.context.defaultMonth = month;
+    expect(progressModel(source, {}).lag).toEqual([goals[0]]);
+  }
 });

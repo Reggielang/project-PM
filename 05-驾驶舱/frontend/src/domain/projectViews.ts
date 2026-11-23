@@ -32,5 +32,5 @@ export function progressModel(source: UiSnapshot, filters: ProjectFilters) {
     .filter((type) => equal(filters.goal, type.goal));
   const fin = goals.filter(done), on = fin.filter((goal) => goal.ontime !== '逾期');
   return { goals, visibleGoals, achievements: ach, fin, on, planN: ach.reduce((total, type) => total + (type.planN ?? 0), 0),
-    lag: goals.filter((goal) => goalOverdue(goal, source.context.defaultMonth) || done(goal) && goal.ontime === '逾期') };
+    lag: goals.filter((goal) => goalOverdue(goal) || done(goal) && goal.ontime === '逾期') };
 }

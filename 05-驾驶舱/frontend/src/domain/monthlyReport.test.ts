@@ -86,3 +86,15 @@ it('取消目标不进入预览、Word、CSV的工作集合与完成统计', () 
   expect(reportDoc(model).content).not.toContain('CANCELLED');
   expect(reportCsv(model).content).not.toContain('CANCELLED');
 });
+
+
+it('历史月报的次月计划不随今天推移变为逾期', () => {
+  const source = fixture(); source.data.tasks = [];
+  source.data.goals = [{ code: 'P1', goal: '次月计划', inKpi: '是', planLast: '2026-11-01', status: '进行中' }];
+  for (const date of [new Date('2026-10-01T04:00:00Z'), new Date('2026-11-23T04:00:00Z')]) {
+    const model = reportModel(source, '2026-10', date);
+    expect(reportCsv(model).content).toContain('2026-11-01,,进行中');
+    expect(reportCsv(model).content).not.toContain('进行中 · 已逾期');
+    expect(reportDoc(model).content).toContain('情况：进行中（计划 2026-11-01）');
+  }
+});
