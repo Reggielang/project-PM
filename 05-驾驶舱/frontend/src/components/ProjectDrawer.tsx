@@ -13,7 +13,7 @@ import { chartNumber } from './SvgCharts';
 export function ProjectDrawer({ code, source, refresh, onClose, onDirtyChange }: {
   code: string; source: UiSnapshot; refresh: () => Promise<void>; onClose: () => void; onDirtyChange: (dirty: boolean) => void;
 }) {
-  const { modal } = App.useApp();
+  const { modal, message } = App.useApp();
   const [editing, setEditing] = useState<{ dataset: string; row?: BoundRow } | null>(null);
   useEffect(() => { onDirtyChange(!!editing); return () => onDirtyChange(false); }, [editing, onDirtyChange]);
   const projects = bindRows(rowsOf(source, 'projects'), source.context.rowKeys.projects, source.context.rowVersions.projects);
@@ -29,7 +29,11 @@ export function ProjectDrawer({ code, source, refresh, onClose, onDirtyChange }:
     if (!canEdit(dataset)) return;
     const records = bindRows(rowsOf(source, dataset), source.context.rowKeys[dataset], source.context.rowVersions[dataset]);
     const row = records.rows.find((row) => row.value === value);
-    if (records.editable && row) setEditing({ dataset, row });
+    if (!records.editable || !row) {
+      void message.warning(records.reason ?? '这行已变化，请刷新后重试。');
+      return;
+    }
+    setEditing({ dataset, row });
   }
   const add = (dataset: string, label: string) => canEdit(dataset) && source.context.createFields[dataset]?.length
     ? <Button type="link" onClick={() => setEditing({ dataset })}>+ 新增{label}</Button> : null;
@@ -64,7 +68,7 @@ export function ProjectDrawer({ code, source, refresh, onClose, onDirtyChange }:
     })}</div>
     {visible('nodes') && <>{!!nodes.length && <><h4 className="detail-heading">项目总进度时间轴</h4><NodeTimeline rows={nodes} cutoff={source.context.defaultMonth} /></>}
       <h4 className="detail-heading">关键节点（{nodes.length}）{add('nodes','关键节点')}</h4>
-      {nodes.length ? <Table sortDirections={['descend','ascend','descend']} size="small" rowKey={(row) => String(row.seq)} dataSource={nodes} columns={plainColumns(nodeColumns)} pagination={false} scroll={{ x: 'max-content' }} onRow={(row) => ({ onDoubleClick: () => edit('nodes',row) })} />
+      {nodes.length ? <Table sortDirections={['descend','ascend','descend']} size="small" rowKey={(row) => String(row.seq)} dataSource={nodes} columns={plainColumns(nodeColumns)} pagination={false} scroll={{ x: 'max-content' }} onRow={(row) => ({ onDoubleClick: () => edit('nodes',row), style: canEdit('nodes') ? { cursor: 'pointer', userSelect: 'none' } : undefined })} />
         : <div className="chart-empty">该项目在《研发项目关键节点进度计划表》中暂无关键节点数据</div>}
     </>}
     {visible('goals') && <><h4 className="detail-heading">年度目标（{goals.length}）{add('goals','年度目标')}</h4>
