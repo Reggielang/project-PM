@@ -64,7 +64,7 @@ export function ProjectDrawer({ code, source, refresh, onClose, onDirtyChange }:
     })}</div>
     {visible('nodes') && <>{!!nodes.length && <><h4 className="detail-heading">项目总进度时间轴</h4><NodeTimeline rows={nodes} cutoff={source.context.defaultMonth} /></>}
       <h4 className="detail-heading">关键节点（{nodes.length}）{add('nodes','关键节点')}</h4>
-      {nodes.length ? <Table sortDirections={['descend','ascend','descend']} size="small" rowKey={(row) => String(row.seq)} dataSource={nodes} columns={plainColumns(nodeColumns)} pagination={false} scroll={{ x: 'max-content' }} />
+      {nodes.length ? <Table sortDirections={['descend','ascend','descend']} size="small" rowKey={(row) => String(row.seq)} dataSource={nodes} columns={plainColumns(nodeColumns)} pagination={false} scroll={{ x: 'max-content' }} onRow={(row) => ({ onDoubleClick: () => edit('nodes',row) })} />
         : <div className="chart-empty">该项目在《研发项目关键节点进度计划表》中暂无关键节点数据</div>}
     </>}
     {visible('goals') && <><h4 className="detail-heading">年度目标（{goals.length}）{add('goals','年度目标')}</h4>

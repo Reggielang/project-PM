@@ -4,6 +4,7 @@ import type { ColumnsType, SortOrder } from 'antd/es/table/interface';
 import { useNavigate } from 'react-router';
 import { useBoard } from '../app/BoardProvider';
 import { datasets } from '../domain/datasets';
+import { fieldRule } from '../domain/fields';
 import type { BoundRow } from '../domain/records';
 import { FieldEditor } from './FieldEditor';
 import { useDatasetDrafts } from './useDatasetDrafts';
@@ -97,11 +98,17 @@ function LoadedGrid({ dataset, toolbarFilters, onDirtyChange, rowFilter, filterK
   const stable = ['it_projects', 'engineering_worklist'].includes(dataset);
   const columns: ColumnsType<BoundRow> = [{ title: '#', key: 'index', width: 36, fixed: 'left',
     render: (_value, _row, index) => (page - 1) * 50 + index + 1 },
-    ...definition.columns.filter((column) => !stable || !['id', 'sourceNo'].includes(column.field)).map((column, index) => ({
+    ...definition.columns.filter((column) => !stable || !['id', 'sourceNo'].includes(column.field)).map((column, index) => {
+      const editableKind = writable && snapshot.context.editableFields[dataset]?.includes(column.field)
+        ? fieldRule(snapshot.context.fieldRules, dataset, column.field).kind : undefined;
+      return {
       title: column.title, key: column.field, dataIndex: ['value', column.field], sorter: true,
       sortOrder: sort.field === column.field ? sort.order : null,
       fixed: index === 0 ? 'left' as const : undefined,
-      width: ['desc', 'detail', 'work', 'progressNote', 'currentDone', 'nextPlan', 'completionCriteria'].includes(column.field) ? 260 : /预算|支出|月份/.test(column.title) ? 130 : 100,
+      width: dataset === 'tasks' && column.field === 'work' ? 180
+        : editableKind === 'date' ? 180 : editableKind === 'month' ? 160
+        : ['desc', 'detail', 'work', 'progressNote', 'currentDone', 'nextPlan', 'completionCriteria'].includes(column.field) ? 260
+        : /预算|支出|月份/.test(column.title) ? 130 : 100,
       render: (_value: unknown, row: BoundRow) => {
         const key = row.rowKey ?? '';
         const patch = grid.drafts[key] ?? {};
@@ -125,7 +132,7 @@ function LoadedGrid({ dataset, toolbarFilters, onDirtyChange, rowFilter, filterK
               ? column.field === 'currentDone' ? String(row.value.reportYm) : addMonth(String(row.value.reportYm), 1) : '月份待确认'}</Typography.Text>}
         </div>;
       },
-    }))];
+    }; })];
   if (canDelete || stable || (writable && dataset === 'projects')) columns.push({ title: '操作', key: 'actions', width: stable ? 150 : 146,
     render: (_value, row) => <Flex gap="small">
       {dataset === 'projects' && writable && <Button size="small" disabled={grid.saving}
