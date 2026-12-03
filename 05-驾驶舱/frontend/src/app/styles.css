@@ -53,7 +53,7 @@ body { background: #f4f8fc; color: #222a33; font: 13px/1.55 "Microsoft YaHei", "
 .grid-long-input:focus { min-height: 90px; }
 .date-field > .ant-input { flex: 1; min-width: 0; }
 .calendar-trigger.ant-picker { width: 34px; flex: 0 0 34px; padding-inline: 8px; }
-.calendar-trigger .ant-picker-input > input { width: 0; min-width: 0; padding: 0; }
+.calendar-trigger .ant-picker-input > input { width: 0; min-width: 0; padding: 0; color: transparent; caret-color: transparent; }
 .calendar-trigger .ant-picker-suffix { margin: 0; }
 .monthly-cell-label { display: block; font-size: 12px; }
 .history-changes, .history-changes > div { display: grid; gap: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
