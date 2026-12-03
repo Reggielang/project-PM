@@ -44,6 +44,15 @@ describe('原字段值域与多值格式', () => {
       people: [{ name: '张三' }, { name: '李四' }], issues: [{ resp: '王五、张三' }] } };
     expect(fieldOptions(current, 'issues', 'resp', {})).toEqual(['李四', '王五', '张三']);
   });
+  it('同一快照复用来源，逐行历史值与新快照人员仍即时更新', () => {
+    const current = { ...snapshot, data: { ...snapshot.data, people: [{ name: '张三' }], projects: [] } };
+    const first = fieldOptions(current, 'projects', 'owner', { owner: '张三' });
+    expect(fieldOptions(current, 'projects', 'owner', { owner: '张三' })).toBe(first);
+    expect(fieldOptions(current, 'projects', 'owner', { owner: '李四' })).toEqual(['李四', '张三']);
+    const refreshed = { ...current, data: { ...current.data, people: [{ name: '王五' }] } };
+    expect(fieldOptions(refreshed, 'projects', 'owner', { owner: '王五' })).toEqual(['王五']);
+    expect(first).toEqual(['张三']);
+  });
   it('年度目标按大类取登记值，存量值仍保留', () => {
     const current = { ...snapshot, data: { ...snapshot.data,
       achieve: [{ big: '制剂', goal: '制剂目标' }, { big: '原料药', goal: '原料药目标' }] } };

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, App, Button, Empty, Flex, Input, Table, Tooltip, Typography } from 'antd';
 import type { ColumnsType, SortOrder } from 'antd/es/table/interface';
 import { useNavigate } from 'react-router';
@@ -20,6 +20,9 @@ import { addMonth } from '../domain/business';
 interface GridProps { dataset: string; toolbarFilters?: ReactNode; onDirtyChange?: (dirty: boolean) => void;
   rowFilter?: (row: BusinessRow) => boolean; filterKey?: string; createDefaults?: BusinessRow; lockedFields?: string[] }
 
+const PAGE_SIZE = 15;
+const EMPTY_PATCH: BusinessRow = {};
+
 export function DatasetGrid(props: GridProps) {
   const { dataset } = props;
   const { snapshot, refresh } = useBoard();
@@ -27,6 +30,26 @@ export function DatasetGrid(props: GridProps) {
   if (!datasets[dataset] || !snapshot.context.allowedDatasets.includes(dataset)) return <Empty description="没有可访问的底单" />;
   return <LoadedGrid key={dataset} {...props} snapshot={snapshot} refresh={refresh} />;
 }
+
+const GridCell = memo(function GridCell({ snapshot, dataset, field, title, row, rowKey, patch, value, error,
+  canEdit, financeLocked, onEdit }: {
+  snapshot: NonNullable<ReturnType<typeof useBoard>['snapshot']>; dataset: string; field: string; title: string;
+  row: BoundRow; rowKey: string; patch: BusinessRow; value: unknown; error?: string;
+  canEdit: boolean; financeLocked: boolean; onEdit: (row: BoundRow, field: string, value: unknown) => void;
+}) {
+  const text = Array.isArray(value) ? value.join('、') : value === null || value === undefined || value === '' ? '—' : String(value);
+  return <div className={Object.hasOwn(patch, field) ? 'grid-cell grid-cell-dirty' : 'grid-cell'}>
+    {canEdit ? <FieldEditor snapshot={snapshot} dataset={dataset} field={field} title={title}
+      rowKey={rowKey} row={{ ...row.value, ...patch }} value={value} error={error}
+      onChange={(next) => onEdit(row, field, next)} />
+      : <Tooltip title={financeLocked ? '由财务基数或月度投入计算，不可手填' : text}>
+        <span className="grid-readonly">{text}</span></Tooltip>}
+    {error && <Typography.Text type="danger">{error}</Typography.Text>}
+    {dataset === 'it_projects' && ['currentDone', 'nextPlan'].includes(field) && <Typography.Text type="secondary" className="monthly-cell-label">
+      {field === 'currentDone' ? '本月 ' : '次月 '}{/^\d{4}-(0[1-9]|1[0-2])$/.test(String(row.value.reportYm ?? ''))
+        ? field === 'currentDone' ? String(row.value.reportYm) : addMonth(String(row.value.reportYm), 1) : '月份待确认'}</Typography.Text>}
+  </div>;
+});
 
 function LoadedGrid({ dataset, toolbarFilters, onDirtyChange, rowFilter, filterKey, createDefaults, lockedFields, snapshot, refresh }: GridProps & {
   snapshot: NonNullable<ReturnType<typeof useBoard>['snapshot']>; refresh: () => Promise<void>;
@@ -52,11 +75,11 @@ function LoadedGrid({ dataset, toolbarFilters, onDirtyChange, rowFilter, filterK
   const canExport = snapshot.context.bootstrap.flags.edit && (snapshot.context.bootstrap.allowedPages.includes('data')
     || snapshot.context.bootstrap.configuredRole === 'IT部' && ['issues', 'it_projects'].includes(dataset)
     || snapshot.context.bootstrap.configuredRole === '工程部' && dataset === 'engineering_worklist');
-  function afterDraftCheck(action: () => void) {
+  const afterDraftCheck = useCallback((action: () => void) => {
     if (!grid.cells) { action(); return; }
     modal.confirm({ title: '底单有未保存的修改', content: '继续会放弃当前底单草稿。也可以取消，先保存这些修改。',
       okText: '放弃并继续', cancelText: '取消', onOk: () => { grid.discard(); action(); } });
-  }
+  }, [grid.cells, grid.discard, modal]);
   async function exportSheet() {
     if (exportBusy.current || !canExport) return;
     exportBusy.current = true; setExporting(true);
@@ -94,10 +117,11 @@ function LoadedGrid({ dataset, toolbarFilters, onDirtyChange, rowFilter, filterK
       return sort.order === 'descend' ? -comparison : comparison;
     });
   }, [grid.bound.rows, query, sort, rowFilter]);
-  if (!definition || !snapshot.context.allowedDatasets.includes(dataset)) return <Empty description="没有可访问的底单" />;
   const stable = ['it_projects', 'engineering_worklist'].includes(dataset);
-  const columns: ColumnsType<BoundRow> = [{ title: '#', key: 'index', width: 36, fixed: 'left',
-    render: (_value, _row, index) => (page - 1) * 50 + index + 1 },
+  const columns = useMemo<ColumnsType<BoundRow>>(() => {
+    if (!definition) return [];
+    const result: ColumnsType<BoundRow> = [{ title: '#', key: 'index', width: 36, fixed: 'left',
+    render: (_value, _row, index) => (page - 1) * PAGE_SIZE + index + 1 },
     ...definition.columns.filter((column) => !stable || !['id', 'sourceNo'].includes(column.field)).map((column, index) => {
       const editableKind = writable && snapshot.context.editableFields[dataset]?.includes(column.field)
         ? fieldRule(snapshot.context.fieldRules, dataset, column.field).kind : undefined;
@@ -111,29 +135,20 @@ function LoadedGrid({ dataset, toolbarFilters, onDirtyChange, rowFilter, filterK
         : /预算|支出|月份/.test(column.title) ? 130 : 100,
       render: (_value: unknown, row: BoundRow) => {
         const key = row.rowKey ?? '';
-        const patch = grid.drafts[key] ?? {};
+        const patch = grid.drafts[key] ?? EMPTY_PATCH;
         const raw = Object.hasOwn(patch, column.field) ? patch[column.field] : row.value[column.field];
         const value = dataset === 'it_projects' && column.field === 'projectStatus' && (raw == null || raw === '')
           ? '正常' : raw;
         const error = grid.errors[key + '\0' + column.field];
         const financeLocked = dataset === 'projects' && ['yrS', 'totS'].includes(column.field)
           && Object.hasOwn(snapshot.context.spendSources, String(row.value.code));
-        const canEdit = writable && !financeLocked && snapshot.context.editableFields[dataset]?.includes(column.field);
-        const text = Array.isArray(value) ? value.join('、') : value === null || value === undefined || value === '' ? '—' : String(value);
-        return <div className={Object.hasOwn(patch, column.field) ? 'grid-cell grid-cell-dirty' : 'grid-cell'}>
-          {canEdit ? <FieldEditor snapshot={grid.baseline} dataset={dataset} field={column.field} title={column.title}
-            rowKey={key} row={{ ...row.value, ...patch }} value={value} error={error}
-            onChange={(next) => grid.edit(row, column.field, next)} />
-            : <Tooltip title={financeLocked ? '由财务基数或月度投入计算，不可手填' : text}>
-              <span className="grid-readonly">{text}</span></Tooltip>}
-          {error && <Typography.Text type="danger">{error}</Typography.Text>}
-          {dataset === 'it_projects' && ['currentDone', 'nextPlan'].includes(column.field) && <Typography.Text type="secondary" className="monthly-cell-label">
-            {column.field === 'currentDone' ? '本月 ' : '次月 '}{/^\d{4}-(0[1-9]|1[0-2])$/.test(String(row.value.reportYm ?? ''))
-              ? column.field === 'currentDone' ? String(row.value.reportYm) : addMonth(String(row.value.reportYm), 1) : '月份待确认'}</Typography.Text>}
-        </div>;
+        const canEdit = writable && !financeLocked && !!snapshot.context.editableFields[dataset]?.includes(column.field);
+        return <GridCell snapshot={grid.baseline} dataset={dataset} field={column.field} title={column.title}
+          row={row} rowKey={key} patch={patch} value={value} error={error}
+          canEdit={canEdit} financeLocked={financeLocked} onEdit={grid.edit} />;
       },
     }; })];
-  if (canDelete || stable || (writable && dataset === 'projects')) columns.push({ title: '操作', key: 'actions', width: stable ? 150 : 146,
+    if (canDelete || stable || (writable && dataset === 'projects')) result.push({ title: '操作', key: 'actions', width: stable ? 150 : 146,
     render: (_value, row) => <Flex gap="small">
       {dataset === 'projects' && writable && <Button size="small" disabled={grid.saving}
         onClick={() => afterDraftCheck(() => setEditor({ row }))}>编辑项目</Button>}
@@ -141,6 +156,19 @@ function LoadedGrid({ dataset, toolbarFilters, onDirtyChange, rowFilter, filterK
         onClick={() => afterDraftCheck(() => setDeleting(row))}>删除</Button>}
       {stable && <Button size="small" disabled={!row.rowKey} onClick={() => setHistory(row.rowKey)}>修改历史</Button>}
     </Flex> });
+    return result;
+  }, [definition, dataset, stable, writable, snapshot, grid.drafts, grid.errors, grid.baseline, grid.edit,
+    grid.saving, page, sort, canDelete, afterDraftCheck]);
+  const table = useMemo(() => <Table<BoundRow> size="small" bordered columns={columns} dataSource={filtered}
+    scroll={{ x: 'max-content' }} rowKey={(row) => row.rowKey ?? `readonly-${grid.bound.rows.indexOf(row)}`}
+    rowClassName={(row) => grid.failedRows.includes(row.rowKey ?? '') ? 'grid-row-failed' : ''}
+    pagination={{ current: page, pageSize: PAGE_SIZE, showSizeChanger: false, hideOnSinglePage: true, onChange: setPage }}
+    onChange={(_pagination, _filters, sorter, extra) => {
+      if (extra.action === 'sort' && !Array.isArray(sorter)) {
+        setSort({ field: String(sorter.columnKey ?? ''), order: sorter.order }); setPage(1);
+      }
+    }} />, [columns, filtered, grid.bound.rows, grid.failedRows, page]);
+  if (!definition || !snapshot.context.allowedDatasets.includes(dataset)) return <Empty description="没有可访问的底单" />;
   return <section className="dataset-grid" aria-label={definition.title}>
     {!grid.bound.editable && <Alert type="warning" title={grid.bound.reason} showIcon />}
     {snapshot.context.roleLockedNote[dataset] && <Alert type="info" title={snapshot.context.roleLockedNote[dataset]} showIcon />}
@@ -164,15 +192,7 @@ function LoadedGrid({ dataset, toolbarFilters, onDirtyChange, rowFilter, filterK
       <Button type="primary" loading={grid.saving} disabled={!writable || !grid.cells || Object.keys(grid.errors).length > 0}
         onClick={() => void grid.save()}>保存{grid.cells ? `（${grid.cells}处）` : ''}</Button>
     </Flex>
-    <Table<BoundRow> size="small" bordered columns={columns} dataSource={filtered} scroll={{ x: 'max-content', y: '66vh' }}
-      rowKey={(row) => row.rowKey ?? `readonly-${grid.bound.rows.indexOf(row)}`}
-      rowClassName={(row) => grid.failedRows.includes(row.rowKey ?? '') ? 'grid-row-failed' : ''}
-      pagination={{ current: page, pageSize: 50, showSizeChanger: false, hideOnSinglePage: true, onChange: setPage }}
-      onChange={(_pagination, _filters, sorter, extra) => {
-        if (extra.action === 'sort' && !Array.isArray(sorter)) {
-          setSort({ field: String(sorter.columnKey ?? ''), order: sorter.order }); setPage(1);
-        }
-      }} />
+    {table}
     <div className="grid-readonly-note">灰底列不可改：主键、系统算出来的（使用率、团队人数、完成度），以及由别的底单顶掉的（项目支出来自月度投入）。保存会写入数据库，并把四周业务页的数据实时一起刷新。</div>
     {editor && <RowEditor dataset={dataset} snapshot={snapshot} row={editor.row} refresh={refresh} onClose={() => setEditor(null)}
       defaults={createDefaults} lockedFields={lockedFields} />}

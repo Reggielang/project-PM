@@ -67,26 +67,44 @@ export function sortedOptions(values: unknown[], department = false): string[] {
   });
 }
 
+const optionSources = new WeakMap<UiSnapshot, Map<string, string[]>>();
+
+function cachedOptions(snapshot: UiSnapshot, key: string, collect: () => unknown[], department = false): string[] {
+  let byField = optionSources.get(snapshot);
+  if (!byField) { byField = new Map(); optionSources.set(snapshot, byField); }
+  let options = byField.get(key);
+  if (!options) { options = sortedOptions(collect(), department); byField.set(key, options); }
+  return options;
+}
+
 export function fieldOptions(snapshot: UiSnapshot, dataset: string, field: string, row: BusinessRow): string[] | undefined {
   const rule = fieldRule(snapshot.context.fieldRules, dataset, field);
   const id = `${dataset}.${field}`;
   const multi = multipleFields.has(id) || rule.multi;
   const current = Array.isArray(row[field]) ? row[field] : multi ? splitValues(row[field]) : [row[field]];
   const merge = (values: unknown[]) => sortedOptions([...values, ...current], ['dept', 'respDept'].includes(field));
+  const shared = (key: string, collect: () => unknown[]) => {
+    const options = cachedOptions(snapshot, key, collect, ['dept', 'respDept'].includes(field));
+    return current.every((value) => !String(value ?? '').trim() || options.includes(String(value).trim()))
+      ? options : merge(options);
+  };
   if (multipleFields.has(id)) {
-    const source = field === 'respDept' ? rowsOf(snapshot, 'depts').map((r) => r.dept)
-      : rowsOf(snapshot, 'people').map((r) => r.name);
-    return merge([...source, ...rowsOf(snapshot, dataset).flatMap((r) => splitValues(r[field]))]);
+    return shared(id, () => {
+      const source = field === 'respDept' ? rowsOf(snapshot, 'depts').map((r) => r.dept)
+        : rowsOf(snapshot, 'people').map((r) => r.name);
+      return [...source, ...rowsOf(snapshot, dataset).flatMap((r) => splitValues(r[field]))];
+    });
   }
-  if (id === 'goals.goal') return merge(rowsOf(snapshot, 'achieve').filter((r) => !row.big || r.big === row.big).map((r) => r.goal));
-  if (id === 'goals.group' || id === 'achieve.group') return merge(rowsOf(snapshot, 'achieve').map((r) => r.group));
-  if (id === 'achieve.goal') return merge([...rowsOf(snapshot, 'achieve'), ...rowsOf(snapshot, 'goals')].map((r) => r.goal));
+  if (id === 'goals.goal') return shared(`${id}:${String(row.big ?? '')}`,
+    () => rowsOf(snapshot, 'achieve').filter((r) => !row.big || r.big === row.big).map((r) => r.goal));
+  if (id === 'goals.group' || id === 'achieve.group') return shared(id, () => rowsOf(snapshot, 'achieve').map((r) => r.group));
+  if (id === 'achieve.goal') return shared(id, () => [...rowsOf(snapshot, 'achieve'), ...rowsOf(snapshot, 'goals')].map((r) => r.goal));
   if (dataset === 'goals' && ['big', 'sub'].includes(field)) {
     const project = rowsOf(snapshot, 'projects').find((r) => r.code === row.code);
     if (project?.[field]) return merge([project[field]]);
     if (field === 'big') return merge(['制剂', '原料药']);
     const subtypes = snapshot.data.meta.subtypes as Record<string, string[]> | undefined;
-    return merge(Object.values(subtypes ?? {}).flat());
+    return shared(id, () => Object.values(subtypes ?? {}).flat());
   }
   if (id === 'issues.cat' && Array.isArray(snapshot.data.meta.issueCats)) {
     const allowed = snapshot.data.meta.issueCats.map(String);
@@ -98,12 +116,12 @@ export function fieldOptions(snapshot: UiSnapshot, dataset: string, field: strin
     return [...values, ...current.filter((value) => value !== null && value !== undefined && value !== ''
       && !values.includes(String(value))).map(String)];
   }
-  if (field === 'code') return merge(rowsOf(snapshot, 'projects').map((r) => r.code));
-  if (['dept', 'respDept'].includes(field)) return merge(rowsOf(snapshot, 'depts').map((r) => r.dept));
+  if (field === 'code') return shared(id, () => rowsOf(snapshot, 'projects').map((r) => r.code));
+  if (['dept', 'respDept'].includes(field)) return shared(id, () => rowsOf(snapshot, 'depts').map((r) => r.dept));
   if (['owner', 'resp', 'director'].includes(field) && dataset !== 'engineering_worklist')
-    return merge(rowsOf(snapshot, 'people').map((r) => r.name));
+    return shared(id, () => rowsOf(snapshot, 'people').map((r) => r.name));
   if (dataset !== 'engineering_worklist' && ['status', 'ontime', 'cat', 'prio', 'level', 'type', 'inKpi', 'group', 'pos', 'ms', 'mkt', 'yrBelong'].includes(field)) {
-    const options = merge(rowsOf(snapshot, dataset).map((r) => r[field]));
+    const options = shared(id, () => rowsOf(snapshot, dataset).map((r) => r[field]));
     if (options.length > 0 && options.length <= 12) return options;
   }
   return undefined;
