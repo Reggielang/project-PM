@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { request } from '../api/client';
 import type { UiSnapshot } from '../api/types';
 import { bindRows, changeCell, collectChanges, type BoundRow, type Drafts } from '../domain/records';
@@ -29,12 +29,12 @@ export function useDatasetDrafts(dataset: string, snapshot: UiSnapshot, refresh:
     const message = goalCompletionError(dataset, { ...row?.value, ...patch });
     if (message) errors[key + '\0fin'] = message;
   }
-  const updateDrafts = (next: Drafts) => { held.current = next; setDrafts(next); };
-  function edit(row: BoundRow, field: string, value: unknown) {
-    updateDrafts(changeCell(held.current, row, field, value));
+  const edit = useCallback((row: BoundRow, field: string, value: unknown) => {
+    const next = changeCell(held.current, row, field, value);
+    held.current = next; setDrafts(next);
     setFailedRows([]);
-  }
-  function discard() { updateDrafts({}); setError(''); setFailedRows([]); }
+  }, []);
+  const discard = useCallback(() => { held.current = {}; setDrafts({}); setError(''); setFailedRows([]); }, []);
   async function reload() {
     try { await refresh(); discard(); setNeedsReload(false); }
     catch (failure) { setError((failure as Error).message); }
