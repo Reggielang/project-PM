@@ -381,3 +381,17 @@ def test_center_manager_cannot_use_portal_grant(monkeypatch):
     response = TestClient(app).post('/api/center/spaces', json=dict(
         id='pmo', version=1, center=True, board=True, modules=dict(version=0, manager=True)))
     assert response.status_code == 403
+
+
+def test_workspace_identity_uses_own_session_and_roles(monkeypatch):
+    monkeypatch.setattr(deps, 'principal_from_request', lambda request: Principal('u', '当前成员'))
+    monkeypatch.setattr(deps, 'grant_for_principal', lambda principal: None)
+    monkeypatch.setattr(routes_center, 'auth_enabled', lambda: True)
+    roles = [dict(title='会议责任人', members=['u'], pages=['meetings']),
+             dict(title='研发项目查看', members=['u'], pages=['overview']),
+             dict(title='项目管理部', members=['other'], manager=True)]
+    monkeypatch.setattr(center, 'rows', lambda book: roles if book == 'roles' else [])
+    result = TestClient(app).get('/api/center').json()
+    assert result['displayName'] == '当前成员'
+    assert result['roleNames'] == ['会议责任人', '研发项目查看']
+    assert not result['manager'] and result['pages'] == ['overview', 'meetings']

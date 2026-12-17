@@ -44,8 +44,10 @@ def actor(request, manager=False):
 @router.get('/api/center')
 def context(request: Request):
     uid, grant = actor(request)
-    board = deps.grant_for_principal(deps.principal_from_request(request))
-    return dict(spaceAdmin=auth_enabled() and center.space_admin(uid), board=bool(board and board.scope != SCOPE_NONE and board.effective_pages),
+    principal = deps.principal_from_request(request)
+    board = deps.grant_for_principal(principal)
+    return dict(displayName=principal.display_name, roleNames=grant.get('roleNames', []),
+                spaceAdmin=auth_enabled() and center.space_admin(uid), board=bool(board and board.scope != SCOPE_NONE and board.effective_pages),
                 pages=center.pages(grant), manager=bool(grant.get('manager')),
                 editZeyu=bool(grant.get('editZeyu')), editConstruction=bool(grant.get('editConstruction')), uid=uid)
 

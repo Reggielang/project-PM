@@ -512,7 +512,7 @@ body.enPresent .enHeading{position:sticky;top:0;z-index:6;background:#f3f8fc;pad
 }
 
 
-body.enPresent .center-app :is(.cc-sidebar,.cc-bar,.cc-notice){display:none}
+body.enPresent .center-app :is(.cc-sidebar,.cc-bar){display:none}
 .eng45{--line2:#d4e3e1;--edge:#d4e3e1;font-size:14px}
 
 .eng45{background:transparent}

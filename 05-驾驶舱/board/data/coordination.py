@@ -23,6 +23,8 @@ def effective_grants(individuals, roles):
     for role in roles:
         for uid in role.get('members', []):
             grant = grants.setdefault(uid, {'id': uid})
+            if role.get('title'):
+                grant.setdefault('roleNames', []).append(role['title'])
             grant['pages'] = sorted(set(grant.get('pages', [])) | set(role.get('pages', [])))
             for key in ('manager', 'editZeyu', 'editConstruction', 'readAll'):
                 if role.get(key):
