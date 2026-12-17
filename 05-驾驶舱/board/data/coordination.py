@@ -182,7 +182,7 @@ def change(book, before, patch, uid, grant):
     return data
 
 
-def save_batch(uid, grant, changes):
+def save_batch(uid, grant, changes, *, actor_name='', ip=''):
     if not changes:
         raise HTTPException(422, '没有提交记录')
     if not grant.get('manager') and not pages(grant):
@@ -202,6 +202,7 @@ def save_batch(uid, grant, changes):
                 if (old['version'] if old else 0) != entry['version']:
                     raise HTTPException(409, '记录已存在或已被更新，请刷新核对。本批未保存。')
                 data = change(book, json.loads(old['payload']) if old else {}, entry['patch'], uid, grant)
+                data['history'][-1].update(actorName=actor_name, ip=ip)
                 payload = json.dumps(data, ensure_ascii=False)
                 if old:
                     cur.execute('UPDATE board_dataset_rows SET payload=%s,version=version+1,updated_by=%s '

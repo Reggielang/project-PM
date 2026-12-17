@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AutoComplete, Avatar, Badge, Button, ConfigProvider, DatePicker, Drawer, Empty, Input, Layout, Menu, Space, Tag, Tooltip, Typography } from 'antd';
-import { AppstoreOutlined, ApartmentOutlined, BarChartOutlined, BellOutlined, BuildOutlined, CalendarOutlined, CarryOutOutlined, CheckCircleOutlined, ClockCircleOutlined, ContainerOutlined, FolderOpenOutlined, LineChartOutlined, ProjectOutlined, SearchOutlined, SettingOutlined, WarningOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, ApartmentOutlined, BarChartOutlined, BellOutlined, BuildOutlined, CalendarOutlined, CarryOutOutlined, CheckCircleOutlined, ClockCircleOutlined, ContainerOutlined, FolderOpenOutlined, HistoryOutlined, LineChartOutlined, ProjectOutlined, SearchOutlined, SettingOutlined, WarningOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { api, type Context } from './Portal';
 import { centerMenu, labels, type Page } from './menu';
@@ -25,7 +25,13 @@ export function Facts({items}:{items:[string,ReactNode,ReactNode,()=>void,number
   })}</div>;
 }
 export const scrollToList=()=>requestAnimationFrame(()=>document.getElementById('cc-list')?.scrollIntoView({behavior:'smooth',block:'start'}));
-export function Workspace({ctx,page,children,revision}:{ctx:Context;page:Page|"permissions";children:ReactNode;revision:number}) {
+export function Workspace({ctx,page,children,revision}:{ctx:Context;page:Page|"permissions"|"log";children:ReactNode;revision:number}) {
+  const entered=useRef(false);
+  useEffect(()=>{
+    if(entered.current||ctx.localPreview||ctx.previewName)return;
+    entered.current=true;
+    void api('/visit',{}).catch(()=>console.warn('统筹中心访问日志未写入'));
+  },[]);
   const [records,setRecords]=useState<Row[]>([]);
   const [warnings,setWarnings]=useState(false);
   const [query,setQuery]=useState('');
@@ -48,8 +54,9 @@ export function Workspace({ctx,page,children,revision}:{ctx:Context;page:Page|"p
     return {key,icon:<Icon/>,label:<span>{label}{['meetings','daily'].includes(key)&&<b>{records.filter(r=>r.book===key&&!complete(r)).length}</b>}</span>};
   });
   const isLocal=ctx.localPreview;
+  const navigation=ctx.viewLog&&!ctx.previewName?[...items,{key:'log',icon:<HistoryOutlined/>,label:<span>系统日志</span>}]:items;
   const name=ctx.previewName||ctx.displayName||ctx.uid;
-  const roles=[...new Set([...(ctx.manager?['项目管理部']:[]),...(ctx.roleNames||[])])];
+  const roles=[...new Set([...(ctx.manager?['项目管理部']:ctx.spaceAdmin?['门户超级管理员']:[]),...(ctx.roleNames||[])])];
   const roleLabel=roles.join('、')||'个人授权';
   return <ConfigProvider theme={{token:{colorPrimary:'#167754',colorText:'#193b40',colorBorder:'#cddce2',borderRadius:6,controlHeight:34,fontSize:13},components:{
     Table:{headerBg:'#b9e0ce',headerColor:'#173e38',cellPaddingBlockSM:12,cellPaddingInlineSM:11,rowHoverBg:'#eaf6ef'},
@@ -59,12 +66,12 @@ export function Workspace({ctx,page,children,revision}:{ctx:Context;page:Page|"p
       <Layout.Sider width={216} breakpoint="lg" collapsedWidth={0} className="cc-sidebar">
         <div className="cc-logo"><ApartmentOutlined/><div>项目统筹中心<small>PROJECT COORDINATION CENTER</small></div></div>
         <div className="cc-caption">工作空间 / WORKSPACE</div>
-        <Menu mode="inline" items={items} selectedKeys={[page]} onClick={({key}) => {location.hash=key; window.scrollTo(0,0);}}/>
+        <Menu mode="inline" items={navigation} selectedKeys={[page]} onClick={({key}) => {location.hash=key; window.scrollTo(0,0);}}/>
         <div className="cc-side-end"><Badge color="#63e6b3"/> {isLocal?'本地预览 · 单机保存':'项目管理统筹中心'}{isLocal&&<small> 快照 {ctx.asOf}</small>}
           {ctx.manager&&<a className="cc-admin-link" aria-current={page==='permissions'?'page':undefined} href="#permissions"><SettingOutlined/> 权限配置中心</a>}</div>
       </Layout.Sider>
       <Layout className="cc-main">
-        <div className="cc-bar"><span>工作空间　›　{page==='permissions'?'权限配置中心':labels[page]}</span>
+        <div className="cc-bar"><span>工作空间　›　{page==='permissions'?'权限配置中心':page==='log'?'系统日志':labels[page]}</span>
           <Button size="small" href="/portal?choose=1">返回门户</Button>
           <AutoComplete value={query} onSearch={setQuery} onChange={setQuery} popupMatchSelectWidth={365} options={query.trim()?records.filter(r=>r.name.toLowerCase().includes(query.toLowerCase())).slice(0,25).map(r=>({value:url(r),label:labels[r.book as Page]+' · '+r.name.slice(0,30)})):[]}
             onSelect={value=>{location.hash=value;setQuery('');}}><Input placeholder="搜索项目或事项" prefix={<SearchOutlined/>} allowClear/></AutoComplete>
