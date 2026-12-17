@@ -111,6 +111,27 @@ def test_engineering_permissions_and_import(monkeypatch):
         routes_center.export_construction(None,['x'])
 
 
+def test_meeting_feedback_formatting_is_scoped():
+    grant = {'pages':['meetings']}
+    row = dict(title='合成事项',owners=['u'],due='2026-12-21')
+    style = dict(start=0,end=2,bold=True,color='red')
+    patch = dict(feedback='已核对',feedbackStyles=[style],due='2026-12-23')
+    changed = center.change('meetings',row,patch,'u',grant)
+    assert changed['review']=='待复核' and changed['feedbackStyles']==[style]
+    assert changed['originalDue']=='2026-12-21' and changed['due']=='2026-12-23'
+    plain = center.change('meetings',changed,dict(feedback='复核完成'),'u',grant)
+    assert plain['feedbackStyles']==[]
+    for uid, extra, code in [('other',{},403), ('u',dict(removed=True),403), ('u',dict(originalDue=''),403),
+                             ('u',dict(feedbackStyles=[dict(style,end=10)]),422),
+                             ('u',dict(feedbackStyles=[dict(style,color='invalid')]),422)]:
+        with pytest.raises(HTTPException) as error:
+            center.change('meetings',row,{**patch,**extra},uid,grant)
+        assert error.value.status_code == code
+    with pytest.raises(HTTPException) as error:
+        center.change('meetings',row,{'feedbackStyles':[]},'u',grant)
+    assert error.value.status_code == 422
+
+
 def test_feedback():
     row = dict(title='任务', owners=['a','b'])
     g = dict(pages=['meetings'])

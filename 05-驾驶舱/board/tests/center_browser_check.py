@@ -1,4 +1,5 @@
 """本地构建、合成接口，不接入真实数据。"""
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -16,6 +17,9 @@ admin = False
 entry_context = None
 space_writes = []
 center_writes = []
+meeting = dict(id='1', version=1, title='合成事项', owners=['u'], names='甲', department='资料组', codes=['P1','P2'],
+               source='研发月例会', assessment='是', due='2026-12-21', category='资料复核', priority='2',
+               status='进行中', progress='0.4', feedback='待更新')
 member_access = dict(id='u',name='甲',departments=['研发'],version=0,center=False,portalDisabled=False,
                      directManager=False,roles=[],pages=[],inherited=[],modules=dict(version=0,pages=[]))
 
@@ -28,9 +32,13 @@ def serve(route):
         return route.fulfill(path=ui / 'assets' / path.split('/')[-1])
     if path == '/api/center/save':
         calls.append(route.request.post_data_json)
+        for item in calls[-1]:
+            if item['book']=='meetings' and item['id']==meeting['id']:
+                assert item['version']==meeting['version']
+                meeting.update(item['patch'],version=meeting['version']+1)
     data = {'/api/alerts': {'alerts':[], 'counts':{}}, '/api/center': dict(board=True,uid='u',manager=False,pages=['meetings'],
                     displayName='测试成员长姓名', roleNames=['会议责任人','研发项目查看','工程建设项目进度维护']),
-            '/api/center/rows/meetings': [dict(id='1',version=1,title='合成事项',owners=['u'],feedback='待更新')],
+            '/api/center/rows/meetings': [] if meeting.get('removed') else [meeting],
             '/api/bootstrap':snapshot['context']['bootstrap'],'/api/ui-context':snapshot}
     if admin:
         if path == '/api/center/space-access' and route.request.method == 'POST':
@@ -45,7 +53,7 @@ def serve(route):
         data['/api/center/rows/roles'] = []
         data.update({'/api/center':manager, '/api/center/people':[dict(id='u',name='甲',departments=['研发'])],
                      '/api/center/rows/overview':[dict(code='P1',name='LA114',goals=[])],
-                     '/api/center/recycle/meetings':[], '/api/center/rows/minutes':[], '/api/center/rows/daily':[], '/api/center/rows/construction':[],
+                     '/api/center/recycle/meetings':[meeting] if meeting.get('removed') else [], '/api/center/rows/minutes':[], '/api/center/rows/daily':[], '/api/center/rows/construction':[],
                      '/api/center/rows/zeyu':[dict(id='z',title='关联建设', codes=['P1'])],
                      '/api/center/draft':dict(minutes='测试纪要',items=[dict(title='复核材料',names='甲')])})
     if entry_context is not None:
@@ -138,6 +146,12 @@ if __name__ == '__main__':
         page.set_viewport_size({'width':1440, 'height':900})
         print('PASS identity / roles / header 1440, 390, 320')
         page.get_by_text('详情',exact=True).click()
+        dialog = page.get_by_role('dialog').last
+        expect(dialog.get_by_text('事项详情与进度反馈')).to_be_visible()
+        expect(page.get_by_text('删除',exact=True)).to_have_count(0)
+        expect(dialog.get_by_label('事项内容')).to_have_count(0)
+        expect(page.get_by_text('P1',exact=True).first).to_be_visible()
+        dialog.get_by_title('点击编辑最新反馈').click()
         page.get_by_label('最新反馈').fill('已跟进')
         page.screenshot(path=out / 'feedback.png', animations='disabled')
         page.get_by_role('button',name='保 存').click(timeout=4000)
@@ -191,6 +205,51 @@ if __name__ == '__main__':
         page.get_by_text('详情',exact=True).click()
         expect(page.get_by_text('关联建设')).to_be_visible()
         page.goto(base + '/portal#meetings/tasks')
+        expect(page.get_by_role('columnheader',name='研发项目编号').first).to_be_visible()
+        expect(page.get_by_role('link',name='P1',exact=True).first).to_have_attribute('href','#overview/P1')
+        expect(page.get_by_role('link',name='P2',exact=True).first).to_have_attribute('href','#overview/P2')
+        expect(page.locator('.ant-message-notice')).to_have_count(0)
+        page.screenshot(path=out / 'meeting-list.png',animations='disabled')
+        page.get_by_text('详情',exact=True).click()
+        dialog = page.get_by_role('dialog').last
+        expect(dialog.get_by_text('当前进度反馈')).to_be_visible()
+        expect(dialog.get_by_text('编辑信息与进度')).to_be_visible()
+        expect(dialog.get_by_text('研发项目编号',exact=True)).to_be_visible()
+        expect(dialog.get_by_text('手动关联',exact=False)).to_have_count(0)
+        expect(dialog.get_by_text('40%',exact=True)).to_be_visible()
+        dialog.screenshot(path=out / 'meeting-detail.png',animations='disabled')
+        page.set_viewport_size({'width':390,'height':840})
+        page.wait_for_timeout(350)
+        assert dialog.locator('.ant-drawer-body').evaluate('el=>el.scrollWidth<=el.clientWidth')
+        page.set_viewport_size({'width':1440,'height':900})
+        dialog.get_by_title('点击编辑最新反馈').click()
+        dialog.get_by_label('最新反馈').select_text()
+        dialog.get_by_role('button',name=re.compile(r'加\s*粗')).click(timeout=4000)
+        dialog.get_by_label('文字颜色').select_option('red')
+        expect(dialog.get_by_label('格式预览')).to_have_text('已跟进')
+        dialog.get_by_role('button',name='保 存',exact=True).click()
+        expect(page.get_by_role('dialog')).to_have_count(0)
+        assert calls[-1][0]['patch']==dict(feedback='已跟进',feedbackStyles=[dict(start=0,end=3,bold=True,color='red')])
+        page.get_by_text('详情',exact=True).click()
+        expect(dialog.get_by_title('点击编辑最新反馈').locator('span span')).to_have_css('font-weight','700')
+        dialog.get_by_label('事项内容',exact=True).fill('合成事项修订')
+        dialog.get_by_role('button',name='保存更新').click()
+        expect(page.get_by_text('合成事项修订',exact=True).first).to_be_visible()
+        assert calls[-1][0]['patch']=={'title':'合成事项修订'}, calls[-1]
+        before = len(calls)
+        delete = page.get_by_text('删除',exact=True).first
+        delete.click()
+        page.locator('.ant-popconfirm').get_by_text('取 消').click()
+        assert len(calls)==before
+        delete.click()
+        page.get_by_text('确认删除',exact=True).click()
+        expect(page.get_by_text('合成事项修订',exact=True)).to_have_count(0)
+        assert calls[-1][0]['patch']=={'removed':True}
+        page.get_by_text('回收站',exact=True).click()
+        page.get_by_role('dialog').get_by_text('恢 复',exact=True).click()
+        expect(page.get_by_text('合成事项修订',exact=True).first).to_be_visible()
+        assert calls[-1][0]['patch']=={'removed':False}
+        print('PASS meeting drawer / mobile / codes / scoped edit / cancel delete / recycle / restore')
         page.get_by_role('button', name='新增事项').click(timeout=6000)
         page.get_by_label('事项具体内容1',exact=True).fill('新建绑定测试')
         page.get_by_label('责任人1',exact=True).fill('甲')
@@ -202,6 +261,8 @@ if __name__ == '__main__':
         assert calls[-1][0]['book']=='meetings' and calls[-1][0]['patch']['owners']==['u']
         print('PASS HTTP manual task owner binding')
         page.goto(base + '/portal#meetings')
+        expect(page.get_by_text('进度分析',exact=True)).to_be_visible()
+        expect(page.get_by_text('本地规则',exact=False)).to_have_count(0)
         page.get_by_text('进入纪要整理',exact=False).click()
         page.get_by_role('button', name='整理纪要').click(timeout=5000)
         page.get_by_label('会议标题').fill('LA114')

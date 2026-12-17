@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { TaskEntry } from './TaskEntry';
 import { complete, Panel, exportRows, Heading, Workspace, nowDay } from './Workspace';
+import MeetingDetail from './MeetingDetail';
 import { Tasks, MeetingHome } from './TaskViews';
 import { ArrowRightOutlined, AppstoreFilled, SafetyCertificateOutlined, ImportOutlined, PlusOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
@@ -135,9 +136,10 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
   },[book]);
   const fields = engineering ? ['source','area','title','names','start','due','finishedAt','status','progress','feedback','bottleneck','note'] : book === 'minutes' ? ['source','title','meetingDate','text','minutes'] : book === 'zeyu'
     ? ['area','project','title','names','start','status','progress','due','feedback','bottleneck','note']
-    : ['title','source','department','names','priority','category',...feedback,'finishedAt','basis','assessment','note',
-      ...(book === 'meetings' ? ['ppt','review','question'] : [])];
-  const open = (row: Row) => { form.resetFields(); form.setFieldsValue(row); setActive(row); if(book==='minutes')document.getElementById('cc-minutes')?.scrollIntoView(); };
+    : ['title','source','department','names','priority','category',...feedback,'finishedAt','basis','assessment','note'];
+  const open = (row: Row) => {
+    if(book!=='meetings'){form.resetFields(); form.setFieldsValue(row);}
+    setActive(row); if(book==='minutes')document.getElementById('cc-minutes')?.scrollIntoView(); };
   const save = async (batch: Entry[]) => {
     setBusy(true);
     try {
@@ -148,7 +150,7 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
   };
   const entry = (values: Row): Entry => {
     const id = active?.id || (book === 'access' ? values.userId : newEntryId());
-    if (book === 'meetings' && manager && values.owners?.length) {
+    if (book === 'meetings' && manager && values.owners) {
       values.names = values.owners.map((id: string) => people.find(p => p.id === id)?.name || id).join('、');
     }
     if (values.codes && JSON.stringify(active?.codes || []) !== JSON.stringify(values.codes)) values.linkSource='人工关联';
@@ -235,9 +237,8 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
         </>}
         {book==='zeyu'&&<Form.Item name="civil" label="土建验收计划" valuePropName="checked"><Switch disabled={!editable}/></Form.Item>}
         {manager&&task&&<Form.Item name="star" label="标星重点" valuePropName="checked"><Switch/></Form.Item>}
-        {manager && book === 'meetings' && <Form.Item name="owners" label="绑定责任人账号" extra="在册责任人可查看和反馈本人事项，改派后按新名单生效。关闭统筹空间的账号除外。"><Select mode="multiple" showSearch optionFilterProp="label" options={directory}/></Form.Item>}
         {(engineering||book==='zeyu') && <Form.Item name="star"  label="周会重点" valuePropName="checked"><Switch disabled={!editable}/></Form.Item>}
-        {editable && ['access','meetings','minutes','daily','zeyu','construction'].includes(book) && <Form.Item name="codes" dependencies={['source']} rules={[({getFieldValue})=>({validator:(_,v)=>book==='minutes'&&getFieldValue('source')==='项目专项会议'&&!v?.length?Promise.reject(new Error('请关联专项会议项目')):Promise.resolve()})]} label={book==='meetings'?'研发项目编号（选填，手动关联）':'确认关联的研发项目编号'}><Select mode={catalog.length && book!=='access'?'multiple':'tags'} options={catalog.map(r=>({value:r.code,label:r.code+' · '+r.name}))} optionFilterProp="label" tokenSeparators={['、',',']}/></Form.Item>}
+        {editable && ['access','minutes','daily','zeyu','construction'].includes(book) && <Form.Item name="codes" dependencies={['source']} rules={[({getFieldValue})=>({validator:(_,v)=>book==='minutes'&&getFieldValue('source')==='项目专项会议'&&!v?.length?Promise.reject(new Error('请关联专项会议项目')):Promise.resolve()})]} label="确认关联的研发项目编号"><Select mode={catalog.length && book!=='access'?'multiple':'tags'} options={catalog.map(r=>({value:r.code,label:r.code+' · '+r.name}))} optionFilterProp="label" tokenSeparators={['、',',']}/></Form.Item>}
         {book==='minutes'&&<Space wrap>
           <Button loading={busy} onClick={()=>generate()}>生成纪要草稿</Button>
           <Button loading={busy} onClick={()=>form.submit()}>仅保存纪要</Button>
@@ -253,6 +254,7 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
         <MeetingHome manage={manager} rows={rows} minutes={minutesCount} asOf={asOf} refresh={()=>setRevision(r=>r+1)}
           go={minutes=>{if(minutes)location.hash='meetings/minutes';else location.hash='meetings/tasks';}}/></> :
       book==='daily'||book==='meetings' ? <Tasks daily={book==='daily'} rows={rows} actions={actions} asOf={asOf} setAsOf={setAsOf} open={open}
+        remove={manager&&book==='meetings'&&!ctx.previewName?r=>save([{book,id:r.id,version:r.version,patch:{removed:true}}]):undefined}
         projectPage={ctx.pages.includes('overview')?'overview':ctx.pages.includes('progress')?'progress':''}/> :
       <>{!engineering&&<Heading title={books[book as keyof typeof books]} book={book} asOf={asOf} setAsOf={setAsOf}>{!engineering&&!empty&&book!=='zeyu'&&actions}</Heading>}
       {engineering ? <Suspense fallback={<Spin/>}><TrialEngineering asOf={asOf} changeDate={setAsOf} manager={manager&&!ctx.previewName} editable={editable&&!ctx.previewName}>
@@ -314,8 +316,11 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
         <Table<Row> rowKey="id" dataSource={recycle} columns={[{title:'事项内容',dataIndex:'title'},{title:'操作',render:(_,r)=><Button loading={busy} onClick={()=>save([{book,id:r.id,version:r.version,patch:{removed:false}}])}>恢复</Button>}]}/>
       </Modal>
     </>}
-    {!project && book!=='minutes' && <Modal forceRender width={840} title={active?.name || books[book as keyof typeof books]} open={!!active} onCancel={() => setActive(undefined)}
-      footer={project || !(editable || active?.owners?.includes(ctx.uid) && book === 'meetings') ? null :
+    {book==='meetings'&&active&&<MeetingDetail key={active.id} row={active} asOf={asOf} busy={busy}
+      manager={manager&&!ctx.previewName} owner={!ctx.previewName&&!!active.owners?.includes(ctx.uid)}
+      catalog={catalog} directory={directory} close={()=>setActive(undefined)} submit={patch=>save([entry(patch)])}/>}
+    {!project && book!=='minutes' && book!=='meetings' && <Modal forceRender width={840} title={active?.name || books[book as keyof typeof books]} open={!!active} onCancel={() => setActive(undefined)}
+      footer={!editable ? null :
         <Space wrap>{manager&&task&&active?.id&&<Popconfirm title="移入回收站并停止提醒？" onConfirm={()=>save([entry({removed:true})])}><Button danger>删除</Button></Popconfirm>}
           <Button type="primary" loading={busy} onClick={() => form.submit()}>保存</Button></Space>}>
       {!project && !editable && <p>{active?.title || active?.project}</p>}

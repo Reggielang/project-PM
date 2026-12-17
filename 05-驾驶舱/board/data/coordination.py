@@ -113,6 +113,21 @@ def digest(text):
     return sha256(text.encode()).hexdigest()
 
 
+def validate_feedback_styles(text, styles):
+    if not isinstance(text, str) or not isinstance(styles, list):
+        raise HTTPException(422, '反馈格式必须与反馈文字一起提交')
+    # 与浏览器 textarea 的选区一致，使用 UTF-16 偏移。
+    length = len(text.encode('utf-16-le')) // 2
+    end = 0
+    for part in styles:
+        if (not isinstance(part, dict) or set(part) != {'start', 'end', 'bold', 'color'}
+                or type(part['start']) is not int or type(part['end']) is not int
+                or not end <= part['start'] < part['end'] <= length
+                or type(part['bold']) is not bool or part['color'] not in ('', 'red', 'orange', 'green', 'blue')):
+            raise HTTPException(422, '反馈文字格式无效')
+        end = part['end']
+
+
 def change(book, before, patch, uid, grant):
     if book not in BOOKS:
         raise HTTPException(404)
@@ -120,7 +135,7 @@ def change(book, before, patch, uid, grant):
         if before.get('removed'):
             raise HTTPException(403, '事项已移除')
         if book == 'meetings' and before and uid in before.get('owners', []) and book in pages(grant):
-            if patch.keys() - FEEDBACK:
+            if patch.keys() - FEEDBACK - {'feedbackStyles'}:
                 raise HTTPException(403, '仅可反馈本人事项')
             patch = dict(patch, review='待复核')
         elif not (book in pages(grant) and ((book == 'zeyu' and grant.get('editZeyu')) or
@@ -128,6 +143,14 @@ def change(book, before, patch, uid, grant):
             raise HTTPException(403, '没有编辑权限')
     if any(not isinstance(value, str) for key, value in patch.items() if key in FEEDBACK):
         raise HTTPException(422, '反馈字段必须为文本')
+    if book == 'meetings':
+        if 'feedbackStyles' in patch:
+            validate_feedback_styles(patch.get('feedback'), patch['feedbackStyles'])
+        elif before.get('feedbackStyles') and 'feedback' in patch and patch['feedback'] != before.get('feedback'):
+            patch = dict(patch, feedbackStyles=[])
+        if 'due' in patch and patch['due'] != before.get('due') and before.get('due') and 'originalDue' not in before:
+            first = next((h['old']['due'] for h in before.get('history', []) if h.get('old', {}).get('due')), before['due'])
+            patch = {'originalDue': first, **patch}
     if book == 'access' and uid == patch.get('userId'):
         raise HTTPException(403, '不能修改本人授权')
     if {'id', 'history', 'version'} & patch.keys():
