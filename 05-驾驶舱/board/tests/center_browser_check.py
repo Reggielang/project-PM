@@ -1,16 +1,20 @@
 """本地构建、合成接口，不接入真实数据。"""
+import sys
+from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 from ant_business_browser_check import ROOT, fixture
 
-out = ROOT / 'outputs/center-check'
-ui = ROOT / 'outputs/center-project-ui'
+ui = Path(sys.argv[1]).resolve() if len(sys.argv)>1 else ROOT / 'outputs/center-project-ui'
+out = ui.parent / 'unified-browser' if len(sys.argv)>1 else ROOT / 'outputs/center-check'
 base = 'http://127.0.0.1:5196'
 snapshot = fixture()
 calls = []
 errors = []
 manager = {'manager':True, 'pages':['overview','progress','meetings','daily','construction','zeyu','launch','optimization'], 'uid':'m','board':True}
 admin = False
+entry_context = None
+space_writes = []
 
 
 def serve(route):
@@ -30,6 +34,16 @@ def serve(route):
                      '/api/center/recycle/meetings':[], '/api/center/rows/minutes':[], '/api/center/rows/daily':[], '/api/center/rows/construction':[],
                      '/api/center/rows/zeyu':[dict(id='z',title='关联建设', codes=['P1'])],
                      '/api/center/draft':dict(minutes='测试纪要',items=[dict(title='复核材料',names='甲')])})
+    if entry_context is not None:
+        if path == '/api/center/spaces' and route.request.method == 'POST':
+            space_writes.append(route.request.post_data_json)
+            return route.fulfill(json={'ok': True})
+        member = dict(directManager=False,id='u', name='门户测试员', departments=['研发'], reader=True, board=True,
+                      center=True, pages=[], roles=[], version=2, inherited=[],
+                      modules=dict(version=0, pages=[], codes=[], limited=False))
+        data.update({'/api/center':entry_context,'/api/center/spaces':[member],
+                     '/api/center/spaces/projects':['P1'],
+                     '/api/center/roster':dict(total=1544,updated='2026-12-17T02:00:00Z',running=False,failed=False)})
     route.fulfill(json=data.get(path, {'ok':True}))
 
 
@@ -40,7 +54,39 @@ if __name__ == '__main__':
         page = browser.new_page(viewport={'width':1440,'height':900})
         page.route('**/*', serve)
         page.on('pageerror', lambda exc: errors.append(str(exc)))
-        page.goto(base + '/portal')
+        for board,pages,superuser,label in [
+                (True,[],True,'空间权限管理'), (True,[],False,'返回门户'),
+                (False,['meetings'],False,'合成事项'), (False,[],False,'暂无访问权限')]:
+            entry_context=dict(board=board,pages=pages,spaceAdmin=superuser,uid='u',manager=False)
+            page.goto(base + '/', wait_until='commit')
+            expect(page.get_by_text(label,exact=True).first).to_be_visible(timeout=12000)
+            if superuser:
+                page.get_by_text(label,exact=True).click()
+                expect(page.get_by_text('同步钉钉通讯录')).to_be_visible()
+                page.get_by_role('button', name='配置', exact=True).click(timeout=5000)
+                page.get_by_role('checkbox', name='项目总览').check()
+                page.get_by_role('checkbox', name='仅查看指定研发项目').check()
+                page.get_by_role('combobox', name='研发项目范围').click()
+                page.get_by_text('P1', exact=True).last.click()
+                page.get_by_role('button', name='保存授权').click()
+                expect(page.get_by_text('空间授权已保存')).to_be_visible()
+                assert space_writes == [dict(id='u', board=True, center=True, version=2,
+                    modules=dict(version=0, pages=['overview'], codes=['P1'], limited=True))]
+                print('PASS portal self modules and project scope')
+                page.get_by_role('button', name='配置', exact=True).click()
+                page.get_by_role('switch', name='项目管理部管理权限').click()
+                expect(page.get_by_text('日常事项跟进',exact=True)).to_be_visible()
+                page.get_by_role('button', name='保存授权').click()
+                expect(page.get_by_text('已授予个人项管管理权')).to_be_visible()
+                assert space_writes[-1] == dict(id='u', board=True, center=True, version=2,
+                                               modules=dict(version=0, manager=True))
+                print('PASS portal self manager grant')
+            if board and not superuser:
+                page.get_by_text(label,exact=True).click()
+                expect(page.get_by_text('进入驾驶舱')).to_be_visible()
+        print('PASS portal admin / board only / center only / denied / roster')
+        entry_context=None
+        page.goto(base + '/', wait_until='commit')
         expect(page.get_by_text('进入驾驶舱')).to_be_visible()
         page.screenshot(path=out / 'portal.png')
         page.get_by_text('进入统筹中心').click()
@@ -65,7 +111,7 @@ if __name__ == '__main__':
         expect(page.get_by_text('进入驾驶舱')).to_be_visible()
         page.evaluate('sessionStorage.clear()')
         page.goto(base + '/#/overview', wait_until='networkidle')
-        expect(page.get_by_text('返回门户')).to_have_count(0)
+        expect(page.get_by_text('返回门户')).to_be_visible()
         expect(page.get_by_text('AI 助手',exact=False).first).to_be_visible()
         page.screenshot(path=out / 'direct.png')
         admin = True

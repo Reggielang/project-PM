@@ -299,3 +299,85 @@ def test_roster_excludes_departed_recipients(monkeypatch):
     monkeypatch.setattr(center.engine, 'get_conn', lambda: conn)
     monkeypatch.setattr(push, 'active_grants', lambda: {k: {'id': k} for k in ('current', 'gone')})
     assert push.recipients() == [{'id': 'current'}]
+
+
+@pytest.mark.parametrize('target', ['super', 'other'])
+def test_portal_module_grants_are_scoped(monkeypatch, target):
+    from unittest.mock import MagicMock
+    from pydantic import ValidationError
+    rc = routes_center
+    monkeypatch.setattr(rc.engine, 'get_conn', MagicMock())
+    monkeypatch.setattr(rc, 'roster', lambda: [dict(id=k, name=k) for k in ['super', 'other']])
+    monkeypatch.setattr(rc, 'project_codes', lambda: ['P1'])
+    data = {'center_administrators': ({'admins':['super']}, 1), 'center_spaces': ({}, 1),
+            'center_access': ({'manager':False, 'editConstruction':True}, 2)}
+    monkeypatch.setattr(rc, 'locked', lambda cur, dataset, key: data[dataset])
+    writes = {}
+    monkeypatch.setattr(rc, 'store', lambda cur, dataset, key, row, *rest: writes.update({dataset:row}))
+    payload = dict(id=target, version=1, center=True, board=True)
+    modules = dict(version=2, pages=['overview'], limited=True, codes=['P1'])
+    for flag in ['manager', 'editConstruction', 'readAll', 'editZeyu']:
+        with pytest.raises(ValidationError):
+            rc.SpaceChange(**payload, modules={**modules, flag:True})
+    for override, status in [({'pages':['daily']},422), ({'codes':['unknown']},422),
+                              ({'codes':[]},422), ({'version':1},409)]:
+        with pytest.raises(HTTPException) as err:
+            rc.update_directory('super', rc.SpaceChange(**payload, modules={**modules, **override}))
+        assert err.value.status_code == status
+    writes.clear()
+    rc.update_directory('super', rc.SpaceChange(**payload, modules=modules))
+    saved = writes['center_access']
+    assert saved['userId'] == target and saved['codes'] == ['P1'] and saved['limited']
+    assert saved['editConstruction'] and not saved['manager']
+    assert saved['pages'] == ['overview'] and saved['history'][0]['actor'] == 'super'
+    assert set(writes) == {'center_access', 'center_spaces', 'center_administrators'}
+
+
+@pytest.mark.parametrize('target', ['super', 'other'])
+def test_portal_manager_switch_and_restore(monkeypatch, target):
+    from unittest.mock import MagicMock
+    from pydantic import ValidationError
+    rc = routes_center
+    monkeypatch.setattr(rc.engine, 'get_conn', MagicMock())
+    monkeypatch.setattr(rc, 'roster', lambda: [dict(id=k, name=k) for k in ['super', 'other']])
+    before = dict(userId=target, pages=['overview'], limited=True, codes=['P1'], editZeyu=True)
+    records = {'center_administrators': ({'admins': ['super']}, 1), 'center_spaces': ({'board':True}, 2),
+               'center_access': (before.copy(), 3)}
+    monkeypatch.setattr(rc, 'locked', lambda cur, dataset, key: records[dataset])
+    def store(cur, dataset, key, row, actor, version):
+        assert actor == 'super' and dataset in records
+        records[dataset] = row, version + 1
+    monkeypatch.setattr(rc, 'store', store)
+    def change(enabled, version=3, center=True):
+        return rc.SpaceChange(id=target, version=version-1, board=True, center=center,
+                              modules={'version':version, 'manager':enabled})
+    with pytest.raises(ValidationError):
+        change('true')
+    for user, command, status in [('other', change(True), 403), ('super', change(True, center=False), 422),
+                                  ('super', change(True, 2), 409)]:
+        with pytest.raises(HTTPException) as error:
+            rc.update_directory(user, command)
+        assert error.value.status_code == status
+    rc.update_directory('super', change(True))
+    saved = records['center_access'][0]
+    assert saved['manager'] and center.pages(saved) == list(center.PAGES)
+    assert saved['history'][0]['new'] == {'manager': True}
+    assert records['center_administrators'][0]['admins'] == ['super']
+    assert '授予个人项管' in records['center_administrators'][0]['events'][0]['action']
+    rc.update_directory('super', change(False, 4))
+    restored = records['center_access'][0]
+    assert not restored['manager'] and center.pages(restored) == ['overview']
+    assert all(restored[key] == value for key, value in before.items())
+    assert records['center_spaces'][0] == {'board': True, 'center': True}
+    assert '撤销个人项管' in records['center_administrators'][0]['events'][0]['action']
+    combined = center.effective_grants([dict(restored, id=target)], [dict(manager=True, members=[target])])
+    assert combined[target]['manager']
+
+
+def test_center_manager_cannot_use_portal_grant(monkeypatch):
+    monkeypatch.setattr(routes_center, 'actor', lambda request: ('pmo', {'manager':True}))
+    monkeypatch.setattr(routes_center, 'auth_enabled', lambda: True)
+    monkeypatch.setattr(center, 'space_admin', lambda uid: False)
+    response = TestClient(app).post('/api/center/spaces', json=dict(
+        id='pmo', version=1, center=True, board=True, modules=dict(version=0, manager=True)))
+    assert response.status_code == 403

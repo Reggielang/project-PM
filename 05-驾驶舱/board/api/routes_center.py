@@ -218,7 +218,9 @@ def spaces(request: Request):
     portal_admin(request)
     boards = deps.PERMISSIONS.all_grants()
     roles = center.rows('roles')
-    grants = center.effective_grants(center.rows('access'), roles)
+    individual = {row['id']: row for row in center.rows('access')}
+    grants = center.effective_grants(individual.values(), roles)
+    inherited = center.effective_grants([], roles)
     switches = {r['id']: r for r in center.rows('spaces')}
     people = roster()
     for person in people:
@@ -227,7 +229,11 @@ def spaces(request: Request):
         board = boards.get(uid)
         reader = bool(board and board.scope != SCOPE_NONE and board.effective_pages)
         pages = center.pages(grants.get(uid, {}))
+        direct = individual.get(uid, {})
         person.update(reader=reader, pages=pages, version=switch.get('version', 0),
+                      inherited=center.pages(inherited.get(uid, {})), directManager=bool(direct.get('manager')),
+                      modules=dict(version=direct.get('version', 0), pages=center.pages({'pages': direct.get('pages', [])}),
+                                   limited=direct.get('limited', False), codes=direct.get('codes', [])),
                       board=switch.get('board', reader), center=switch.get('center', bool(pages)),
                       roles=[r['title'] for r in roles if uid in r.get('members', [])])
     return people
@@ -243,11 +249,37 @@ def administrators(request: Request):
                 events=state.get('events', []))
 
 
+def project_codes():
+    return sorted({row['code'] for row in projects('overview', {})})
+
+
+@router.get('/api/center/spaces/projects')
+def space_projects(request: Request):
+    portal_admin(request)
+    return project_codes()
+
+
+class ModuleChange(BaseModel):
+    model_config = {'extra': 'forbid'}
+    version: int
+    pages: list[str]
+    limited: bool = Field(strict=True)
+    codes: list[str]
+
+
+class ManagerChange(BaseModel):
+    model_config = {'extra': 'forbid'}
+    version: int
+    manager: bool = Field(strict=True)
+
+
 class SpaceChange(BaseModel):
+    model_config = {'extra': 'forbid'}
     id: str
     version: int
     board: bool = Field(strict=True)
     center: bool = Field(strict=True)
+    modules: ModuleChange | ManagerChange | None = None
 
 
 class AdminChange(BaseModel):
@@ -276,6 +308,14 @@ def store(cur, dataset, key, data, uid, version):
 def update_directory(uid, change):
     people = {p['id']: p['name'] for p in roster()}
     target = change.id
+    modules = change.modules if isinstance(change, SpaceChange) else None
+    if modules and not change.center:
+        raise HTTPException(422, '请先开启统筹中心')
+    if isinstance(modules, ModuleChange):
+        if set(modules.pages) - (set(center.PAGES) - {'daily'}):
+            raise HTTPException(422, '请核对可见模块，日常事项仅限项管')
+        if modules.limited and (not modules.codes or set(modules.codes) - set(project_codes())):
+            raise HTTPException(422, '请选择有效的项目编号')
     with engine.get_conn() as conn, conn.cursor() as cur:
         state, version = locked(cur, 'center_administrators', 'portal')
         if uid not in state.get('admins', []):
@@ -300,6 +340,21 @@ def update_directory(uid, change):
                 raise HTTPException(409, '空间授权已更新，请刷新')
             store(cur, 'center_spaces', target, dict(board=change.board, center=change.center), uid, previous)
             action = '驾驶舱' + ('开启' if change.board else '关闭') + '，统筹中心' + ('开启' if change.center else '关闭')
+            if modules:
+                direct, revision = locked(cur, 'center_access', target)
+                if revision != modules.version:
+                    raise HTTPException(409, '个人授权已更新，请刷新后重试')
+                if isinstance(modules, ManagerChange):
+                    patch = {'manager': modules.manager}
+                    action += '，授予个人项管管理权' if modules.manager else '，撤销个人项管管理权'
+                else:
+                    patch = dict(pages=modules.pages, limited=modules.limited,
+                                 codes=modules.codes if modules.limited else [])
+                    action += '，更新个人模块和项目范围'
+                direct.setdefault('history', []).append(dict(actor=uid, time=datetime.now(center.BEIJING).isoformat(),
+                    old={k: direct.get(k) for k in patch}, new=patch))
+                direct.update(patch, userId=target)
+                store(cur, 'center_access', target, direct, uid, revision)
         state.setdefault('events', []).insert(0, dict(time=datetime.now(center.BEIJING).strftime('%Y-%m-%d %H:%M:%S'),
             actor=people.get(uid, uid), target=people.get(target, target), action=action))
         store(cur, 'center_administrators', 'portal', state, uid, version)

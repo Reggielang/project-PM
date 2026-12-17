@@ -75,9 +75,21 @@ class Roster:
         return bool(entry and entry.get("inside"))
 
 
+def _read_directory(request, *args):
+    """仅重试通讯录读取的暂时性网络失败，不重试授权拒绝和数据库写入。"""
+    for attempt in range(3):
+        try:
+            return request(*args)
+        except DingTalkDirectoryError as exc:
+            cause = exc.__cause__
+            if attempt == 2 or not isinstance(cause, OSError) or getattr(cause, 'code', 500) < 500:
+                raise
+            time.sleep(2 ** attempt)
+
+
 def _authorized_roots(client: DingTalkDirectoryClient) -> list[int]:
     """应用的通讯录授权部门。根部门不在授权内时逐个部门拉会直接 50004，先问清楚。"""
-    payload = client.get_json("/auth/scopes")
+    payload = _read_directory(client.get_json, "/auth/scopes")
     scopes = payload.get("auth_org_scopes") or {}
     roots = [int(x) for x in (scopes.get("authed_dept") or []) if str(x).strip()]
     if not roots:
@@ -93,13 +105,13 @@ def _walk_departments(client: DingTalkDirectoryClient, roots: Iterable[int]) -> 
         dept_id, parent = queue.pop(0)
         if dept_id in out:
             continue
-        detail = client.post_json("/topapi/v2/department/get", {"dept_id": dept_id})
+        detail = _read_directory(client.post_json, "/topapi/v2/department/get", {"dept_id": dept_id})
         result = detail.get("result") or {}
         out[dept_id] = {
             "name": str(result.get("name") or ""),
             "parent": int(result.get("parent_id")) if result.get("parent_id") is not None else parent,
         }
-        subs = client.post_json("/topapi/v2/department/listsub", {"dept_id": dept_id})
+        subs = _read_directory(client.post_json, "/topapi/v2/department/listsub", {"dept_id": dept_id})
         for sub in (subs.get("result") or []):
             sub_id = sub.get("dept_id")
             if sub_id is not None and int(sub_id) not in out:
@@ -135,7 +147,7 @@ def _walk_members(
         dept_name = info.get("name") or ""
         cursor: int | None = 0
         while cursor is not None:
-            page = client.post_json(
+            page = _read_directory(client.post_json,
                 "/topapi/v2/user/list",
                 {"dept_id": dept_id, "cursor": cursor, "size": 100},
             ).get("result") or {}

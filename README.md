@@ -809,14 +809,14 @@ Postman 测试时，直接设置请求头 `X-API-Key: <PM_API_KEY>`；不需要�
 以下命令每次从项目根目录 `.env` 读取 `PM_API_KEY`，通过标准输入交给 curl 作为请求头，不另存密钥文件。先直接请求一次刷新接口和推送预演接口（两次都不会发通知）：
 
 ```bash
-/usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 900 --config - -X POST http://127.0.0.1:8000/internal/roster/refresh
+cd /home/hy/project-PM/05-驾驶舱 && /usr/bin/docker compose --env-file ../.env exec -T board-web python -c 'import config,datetime,http.client,sys; print(datetime.datetime.now().isoformat(),flush=True); c=http.client.HTTPConnection("127.0.0.1",8000,timeout=1800); c.request("POST","/internal/roster/refresh",headers={"X-API-Key":config.PM_API_KEY}); r=c.getresponse(); print(r.status,r.read().decode()[:512]); sys.exit(r.status!=200)'
 /usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 930 --config - -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:8000/internal/issue-reminders
 ```
 
 以 `hy` 用户运行 `crontab -e`，删掉旧推送行，再加入以下两行。这里以 `BOARD_PORT=8000` 为例；如服务器端口不同，替换 URL 中的端口：
 
 ```cron
-0 2 * * * ( /usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 900 --config - -X POST http://127.0.0.1:8000/internal/roster/refresh ) >> "$HOME/board_roster.log" 2>&1
+0 2 * * * ( cd /home/hy/project-PM/05-驾驶舱 && /usr/bin/docker compose --env-file ../.env exec -T board-web python -c 'import config,datetime,http.client,sys; print(datetime.datetime.now().isoformat(),flush=True); c=http.client.HTTPConnection("127.0.0.1",8000,timeout=1800); c.request("POST","/internal/roster/refresh",headers={"X-API-Key":config.PM_API_KEY}); r=c.getresponse(); print(r.status,r.read().decode()[:512]); sys.exit(r.status!=200)' ) >> "$HOME/board_roster.log" 2>&1
 0 10 * * 1 ( /usr/bin/sed -n 's/^PM_API_KEY=\(.*\)$/header = "X-API-Key: \1"/p' "$HOME/project-server/project-PM/.env" | /usr/bin/curl -fsS --max-time 930 --config - -H 'Content-Type: application/json' --data '{"commit":true}' http://127.0.0.1:8000/internal/issue-reminders ) >> "$HOME/board_push.log" 2>&1
 ```
 

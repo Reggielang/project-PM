@@ -237,3 +237,54 @@ def test_结构化行可还原跨部门与重名索引(monkeypatch):
     assert saved.resolve("李四") == (roster.RESOLVED, "u3", "生产部")
     assert saved.inside("李四") is False
     assert db.rows[0]["snapshot_at"] == dt.datetime(1970, 1, 1, 0, 0, 2)
+
+
+def test_portal_roster_requires_admin_and_serializes(monkeypatch):
+    from api import routes_center, routes_roster
+    from fastapi import HTTPException
+    client = TestClient(app)
+    path = '/api/center/roster/refresh'
+    def deny(request):
+        raise HTTPException(403)
+    monkeypatch.setattr(routes_center, 'portal_admin', deny)
+    assert client.post(path).status_code == 403
+    assert client.get('/api/center/roster').status_code == 403
+    monkeypatch.setattr(routes_center, 'portal_admin', lambda request: 'admin')
+    saved = []
+    monkeypatch.setattr(roster, 'build', lambda: 'fresh')
+    monkeypatch.setattr(roster, 'save_snapshot', saved.append)
+    with routes_roster._refreshing:
+        assert client.post(path).status_code == 409
+    assert not saved
+    assert client.post(path).status_code == 202
+    assert saved == ['fresh']
+    assert not routes_roster._failed and not routes_roster._refreshing.locked()
+
+
+def test_manual_roster_failure_unlocks(monkeypatch):
+    from api import routes_roster
+    monkeypatch.setattr(routes_roster, '_failed', False)
+    def fail():
+        raise DingTalkDirectoryError('failed')
+    monkeypatch.setattr(roster, 'build', fail)
+    assert routes_roster._refreshing.acquire(blocking=False)
+    routes_roster._manual_refresh()
+    assert routes_roster._failed and not routes_roster._refreshing.locked()
+
+
+def test_directory_retry_only_network(monkeypatch):
+    attempts = []
+    monkeypatch.setattr(roster.time, 'sleep', lambda seconds: None)
+    def request():
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise DingTalkDirectoryError('network') from TimeoutError()
+        return 'done'
+    assert roster._read_directory(request) == 'done'
+    assert len(attempts) == 3
+    def denied():
+        attempts.append(1)
+        raise DingTalkDirectoryError('denied')
+    with pytest.raises(DingTalkDirectoryError):
+        roster._read_directory(denied)
+    assert len(attempts) == 4
