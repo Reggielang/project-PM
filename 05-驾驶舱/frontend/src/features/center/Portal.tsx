@@ -13,7 +13,7 @@ import Construction, { Weekly, Zeyu } from './Construction';
 import Permissions from './Permissions';
 import Spaces from './Spaces';
 
-export type Context = { pages: Page[]; uid: string; manager: boolean; editZeyu: boolean; editConstruction: boolean; asOf?: string; board: boolean; localPreview?: boolean; spaceAdmin?:boolean; previewName?:string };
+export type Context = { displayName?:string; roleNames?:string[]; pages: Page[]; uid: string; manager: boolean; editZeyu: boolean; editConstruction: boolean; asOf?: string; board: boolean; localPreview?: boolean; spaceAdmin?:boolean; previewName?:string };
 export type Person = { id: string; name: string; departments: string[] };
 type Row = Record<string, any>;
 type Entry = { book: string; id: string; version: number; patch: Row };

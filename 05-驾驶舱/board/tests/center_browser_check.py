@@ -25,7 +25,8 @@ def serve(route):
         return route.fulfill(path=ui / 'assets' / path.split('/')[-1])
     if path == '/api/center/save':
         calls.append(route.request.post_data_json)
-    data = {'/api/alerts': {'alerts':[], 'counts':{}}, '/api/center': dict(board=True,uid='u',manager=False,pages=['meetings']),
+    data = {'/api/alerts': {'alerts':[], 'counts':{}}, '/api/center': dict(board=True,uid='u',manager=False,pages=['meetings'],
+                    displayName='测试成员长姓名', roleNames=['会议责任人','研发项目查看','工程建设项目进度维护']),
             '/api/center/rows/meetings': [dict(id='1',version=1,title='合成事项',owners=['u'],feedback='待更新')],
             '/api/bootstrap':snapshot['context']['bootstrap'],'/api/ui-context':snapshot}
     if admin:
@@ -90,6 +91,20 @@ if __name__ == '__main__':
         expect(page.get_by_text('进入驾驶舱')).to_be_visible()
         page.screenshot(path=out / 'portal.png')
         page.get_by_text('进入统筹中心').click()
+        bar = page.locator('.cc-bar')
+        expect(page.locator('.cc-notice')).to_have_count(0)
+        expect(page.locator('.cc-side-end')).not_to_contain_text('钉钉登录')
+        expect(bar.get_by_text('返回门户')).to_be_visible()
+        expect(bar.get_by_text('测试成员长姓名')).to_be_visible()
+        expect(bar.locator('.cc-identity small')).to_have_text('会议责任人、研发项目查看、工程建设项目进度维护')
+        for width in (1440, 390, 320):
+            page.set_viewport_size({'width':width, 'height':900})
+            page.wait_for_timeout(400)
+            assert bar.evaluate('el=>el.scrollWidth<=el.clientWidth')
+            assert bar.locator('.cc-identity small').bounding_box()['width'] > 0
+            bar.screenshot(path=out / f'bar-{width}.png')
+        page.set_viewport_size({'width':1440, 'height':900})
+        print('PASS identity / roles / header 1440, 390, 320')
         page.get_by_text('详情',exact=True).click()
         page.get_by_label('最新反馈').fill('已跟进')
         page.screenshot(path=out / 'feedback.png', animations='disabled')
