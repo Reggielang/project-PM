@@ -1,8 +1,9 @@
-import { Button, Input, Progress, Select, Table, Tag } from 'antd';
+import { Button, Input, Popconfirm, Progress, Select, Table, Tag } from 'antd';
 import { CalendarOutlined, ContainerOutlined, DownloadOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useState } from 'react';
+import { FeedbackText } from './MeetingFeedback';
 import { Facts, Heading, Panel, complete, exportRows, late, percent, scrollToList, validDay, type Row } from './Workspace';
-const meetingType=(r:Row)=>/研发月例会/.test(r.source)?'研发月例会':/生产月例会/.test(r.source)?'生产月例会':'项目专项会议';
+export const meetingType=(r:Row)=>/研发月例会/.test(r.source)?'研发月例会':/生产月例会/.test(r.source)?'生产月例会':'项目专项会议';
 const sourceType=(r:Row)=>/邮件/.test(r.source)?'邮件':/群/.test(r.source)?'群消息':/沟通|口头|电话/.test(r.source)?'单独沟通':'其他来源';
 export function Analysis({groups,asOf,refresh}:{groups:{name:string;items:Row[]}[];asOf:string;refresh:()=>void}){
   const data=groups.map(({name,items})=>{
@@ -11,7 +12,7 @@ export function Analysis({groups,asOf,refresh}:{groups:{name:string;items:Row[]}
     return {name,n,finished,lag,due:due.length,missing:pending.length-due.length,blocked:pending.filter(r=>r.bottleneck).length};
   });
   const lateN=data.reduce((n,r)=>n+r.lag,0),missing=data.reduce((n,r)=>n+r.missing,0);
-  return <Panel title="进度分析 · 本地规则" extra={<Button size="small" icon={<ReloadOutlined/>} onClick={refresh}>重新分析</Button>}>
+  return <Panel title="进度分析" extra={<Button size="small" icon={<ReloadOutlined/>} onClick={refresh}>重新分析</Button>}>
     <div className="cc-analysis"><Table<Row> rowKey="name" dataSource={data} pagination={false} size="small" scroll={{x:700}} columns={[
       {title:'分析范围',dataIndex:'name'},{title:'总数',dataIndex:'n'},
       {title:'完成率',render:(_,r)=>percent(r.finished,r.n)+' （'+r.finished+'/'+r.n+'）'},
@@ -34,7 +35,7 @@ export function MeetingHome({rows,minutes,asOf,manage,refresh,go}:{rows:Row[];mi
     <Analysis groups={['研发月例会','生产月例会','项目专项会议'].map(name=>({name,items:rows.filter(r=>meetingType(r)===name)}))} refresh={refresh} asOf={asOf}/>
   </>;
 }
-export function Tasks({daily,rows,asOf,setAsOf,open,actions,projectPage}:{daily:boolean;rows:Row[];asOf:string;setAsOf:(s:string)=>void;open:(r:Row)=>void;actions:React.ReactNode;projectPage:string}){
+export function Tasks({daily,rows,asOf,setAsOf,open,actions,projectPage,remove}:{remove?:(r:Row)=>Promise<void>;daily:boolean;rows:Row[];asOf:string;setAsOf:(s:string)=>void;open:(r:Row)=>void;actions:React.ReactNode;projectPage:string}){
   const [query,setQuery]=useState(''),[owner,setOwner]=useState(''),[source,setSource]=useState(''),[state,setState]=useState('');
   const sourceOf=daily?sourceType:meetingType;
   const sources=daily?['邮件','群消息','单独沟通','其他来源']:['研发月例会','生产月例会','项目专项会议'];
@@ -44,7 +45,7 @@ export function Tasks({daily,rows,asOf,setAsOf,open,actions,projectPage}:{daily:
   const subset=(r:Row,k:string)=>!k||({open:!complete(r),late:late(r,asOf),assessed:r.assessment==='是',done:complete(r),star:r.star,risk:r.risk,review:r.review==='待复核'})[k];
   const [conditions,setConditions]=useState<Record<string,{op:string;value:string}>>({});
   const [column,setColumn]=useState('title'),[operator,setOperator]=useState('包含关键词'),[keyword,setKeyword]=useState('');
-  const fields:Record<string,string>={source:'来源',priority:'级别',title:'事项',department:'责任部门',names:'责任人',due:'预计完成',status:'状态',progress:'进度',feedback:'最新反馈',assessment:'绩效考核'};
+  const fields:Record<string,string>={source:'来源',priority:'级别',title:'事项',...(!daily?{codes:'研发项目编号'}:{}),department:'责任部门',names:'责任人',due:'预计完成',status:'状态',progress:'进度',feedback:'最新反馈',assessment:'绩效考核'};
   const filterBy=(key:string)=>({filterSearch:true,filters:Array.from(new Set(matches.map(r=>String(r[key]||'未填写')))).map(value=>({text:value,value})),onFilter:(value:React.Key|boolean,r:Row)=>String(r[key]||'未填写')===value});
   const filtered=matches.filter(r=>subset(r,state)&&Object.entries(conditions).every(([key,{op,value}])=>{
     const v=String(r[key]??'').trim();
@@ -56,7 +57,7 @@ export function Tasks({daily,rows,asOf,setAsOf,open,actions,projectPage}:{daily:
   const count=(key:string)=>matches.filter(r=>subset(r,key)).length;
   return <>
     <Heading book={daily?'daily':'meetings'} title={name+'跟进'} asOf={asOf} setAsOf={setAsOf}>
-      {actions}<Button icon={<DownloadOutlined/>} onClick={()=>exportRows(name,filtered,{source:'来源',priority:'重要级别',title:'事项',department:'责任部门',names:'责任人',due:'预计完成',status:'状态',progress:'进度',feedback:'最新反馈',codes:'项目编号'})}>导出事项</Button>
+      {actions}<Button icon={<DownloadOutlined/>} onClick={()=>exportRows(name,filtered,{source:'来源',priority:'重要级别',title:'事项',department:'责任部门',names:'责任人',due:'预计完成',status:'状态',progress:'进度',feedback:'最新反馈',codes:daily?'项目编号':'研发项目编号'})}>导出事项</Button>
     </Heading>
     {id&&<div className="cc-panel center-tools"><strong>{kind==='project'?id+' · 项目事项':'本场会议事项'}　{matches.length} 条</strong><Button href="#meetings/minutes">返回会议纪要</Button><Button href="#meetings/tasks">查看全部事项</Button></div>}
     <Facts items={[[name+'总数',matches.length,'当前筛选范围',()=>pick(''),0],['未完成事项',count('open'),'点击切换未完成筛选',()=>pick('open'),4],
@@ -76,17 +77,24 @@ export function Tasks({daily,rows,asOf,setAsOf,open,actions,projectPage}:{daily:
         <Button onClick={()=>setConditions({})}>清除筛选</Button>
       </div></details>
       {Object.entries(conditions).map(([key,v])=><Tag key={key} closable onClose={()=>{const next={...conditions};delete next[key];setConditions(next);}}>{fields[key]} {v.op} {v.value}</Tag>)}
-      <Table<Row> size="small" rowKey="id"  scroll={{x:1170}} dataSource={filtered} pagination={{showSizeChanger:true}} columns={[
+      <Table<Row> size="small" rowKey="id"  scroll={{x:daily?1170:remove?1520:1460}} dataSource={filtered} pagination={{showSizeChanger:true}} columns={[
         {title:'来源',width:137,render:(_,r)=><><Tag color="blue">{sourceOf(r)}</Tag><small className="cc-cut">{r.source}</small></>},
         {title:'级别',width:65,render:(_,r)=>r.priority||'—',sorter:(a,b)=>+a.priority-+b.priority},
-        {title:'事项',width:245,render:(_,r)=><><a className="cc-cut" onClick={()=>open(r)}>{r.star?'★ ':''}{r.title}</a>{projectPage&&r.codes?.map((c:string)=><a key={c} href={'#'+projectPage+'/'+encodeURIComponent(c)}><Tag color="cyan">{c}</Tag></a>)}</>},
+        {title:'事项',width:245,render:(_,r)=><><a className="cc-cut" onClick={()=>open(r)}>{r.star?'★ ':''}{r.title}</a>{daily&&projectPage&&r.codes?.map((c:string)=><a key={c} href={'#'+projectPage+'/'+encodeURIComponent(c)}><Tag color="cyan">{c}</Tag></a>)}</>},
+        ...(!daily?[{title:'研发项目编号',width:142,render:(_:unknown,r:Row)=>r.codes?.length?
+          <div className="cc-meeting-codes">{r.codes.map((code:string)=>projectPage?
+            <a key={code} href={'#'+projectPage+'/'+encodeURIComponent(code)}>{code}</a>:<span key={code}>{code}</span>)}</div>:'—'}]:[]),
         {title:'责任部门',width:110,dataIndex:'department',...filterBy('department')},{title:'责任人',width:112,dataIndex:'names',...filterBy('names')},
         {title:'预计完成',width:120,render:(_,r)=><span style={{color:late(r,asOf)?'#ba3939':''}}>{r.due||'待补充'}</span>,sorter:(a,b)=>String(a.due).localeCompare(String(b.due))},
         {title:'状态 / 进度',...filterBy('status'),width:125,render:(_,r)=><><Tag color={complete(r)?'green':'gold'}>{r.status||'待反馈'}</Tag>{r.progress&&<div>{Number.isFinite(+r.progress)?<Progress size="small" percent={+r.progress<=1?Math.round(+r.progress*100):+r.progress}/>:r.progress}</div>}</>},
-        {title:'最新反馈',width:180,render:(_,r)=><span className="cc-cut">{r.feedback||'暂无反馈'}</span>},
+        {title:'最新反馈',width:180,render:(_,r)=><span className="cc-cut"><FeedbackText text={r.feedback||'暂无反馈'} marks={r.feedbackStyles}/></span>},
         {title:'更新历史',width:108,render:(_,r)=>r.history?.length?<Button type="link" onClick={()=>open(r)}>{r.history.length} 次</Button>:'—'},
         {title:'绩效考核',width:112,dataIndex:'assessment',...filterBy('assessment')},
-        {title:'操作',fixed:'right',width:72,render:(_,r)=><Button type="link" onClick={()=>open(r)}>详情</Button>},
+        {title:'操作',fixed:'right',width:remove?126:72,render:(_,r)=><div className="cc-task-actions">
+          <Button type="link" size="small" onClick={()=>open(r)}>详情</Button>
+          {remove&&<Popconfirm title="将这条会议事项移入回收站？" description="移入后停止提醒，可从回收站恢复。" okText="确认删除" cancelText="取消"
+            okButtonProps={{danger:true}} onConfirm={()=>remove(r)}><Button type="link" size="small" danger>删除</Button></Popconfirm>}
+        </div>},
       ]}/>
     </section>
   </>;
