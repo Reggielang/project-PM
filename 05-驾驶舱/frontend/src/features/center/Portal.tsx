@@ -12,6 +12,7 @@ import Projects from './Projects';
 import Construction, { Weekly, Zeyu } from './Construction';
 import Permissions from './Permissions';
 import Spaces from './Spaces';
+import CenterAccess from './CenterAccess';
 
 export type Context = { displayName?:string; roleNames?:string[]; pages: Page[]; uid: string; manager: boolean; editZeyu: boolean; editConstruction: boolean; asOf?: string; board: boolean; localPreview?: boolean; spaceAdmin?:boolean; previewName?:string };
 export type Person = { id: string; name: string; departments: string[] };
@@ -388,12 +389,12 @@ export default function Portal() {
       </a>)}
     </div>
   </div></main>;
-  if (ctx.manager && (['#permissions','#individual'].includes(hash)||ctx.spaceAdmin&&hash.startsWith('#individual/'))) return <Workspace ctx={ctx} page="permissions" revision={revision}>
+  if (ctx.manager && (['#permissions','#individual','#space-access'].includes(hash)||ctx.spaceAdmin&&hash.startsWith('#individual/'))) return <Workspace ctx={ctx} page="permissions" revision={revision}>
     <Heading title="权限配置中心" book="permissions" asOf={nowDay()} setAsOf={()=>{}}/>
     <div className="cc-panel cc-admin">
-      <Space wrap className="cc-admin-tabs">{ctx.spaceAdmin&&<Button href="#spaces">空间权限管理</Button>}{[['#permissions','角色权限管理'],['#individual','个人授权与项目范围']].map(([url,title])=>
+      <Space wrap className="cc-admin-tabs">{ctx.spaceAdmin&&<Button href="#spaces">空间权限管理</Button>}{[['#permissions','角色权限管理'],['#individual','个人授权与项目范围'],['#space-access','统筹空间访问']].map(([url,title])=>
         <Button key={url} type={hash.split('/')[0]===url?'primary':'text'} href={url}>{title}</Button>)}</Space>
-      {hash==='#permissions'?<Permissions/>:<Workbench key={hash} page="overview" ctx={ctx} changed={()=>revise(n=>n+1)}/>}
+      {hash==='#permissions'?<Permissions/>:hash==='#space-access'?<CenterAccess uid={ctx.uid}/>:<Workbench key={hash} page="overview" ctx={ctx} changed={()=>revise(n=>n+1)}/>}
     </div>
   </Workspace>;
   const page = menu.find(i => i.key === hash.slice(1).split('/')[0])?.key;

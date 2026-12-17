@@ -472,3 +472,125 @@ def test_auto_meetings_directory_login_and_reminders(monkeypatch):
              dict(id='2',due='2026-12-18',owners=['auto'],status='关闭')]
     groups = push.batches(date(2026,12,17), grants.values(), tasks, [])
     assert list(groups) == ['auto'] and list(groups['auto']) == ['meetings:1']
+
+
+@pytest.fixture
+def manager_directory(monkeypatch):
+    from copy import deepcopy
+    from unittest.mock import MagicMock
+    records = {
+        ('center_administrators','portal'): ({'admins':['super']},1),
+        ('center_access','u'): (dict(pages=['overview'],limited=True,codes=['P1'],editZeyu=True),3),
+        ('center_spaces','blocked'): (dict(center=False,board=True),2),
+    }
+    def rows(book):
+        if book == 'roles':
+            return [dict(title='项目管理部',manager=True,members=['pm']),
+                    dict(title='研发查看',pages=['progress'],members=['blocked'])]
+        return [dict(data,id=uid,version=v) for (name,uid),(data,v) in records.items() if name=='center_'+book]
+
+    def store(cur, name, key, data, uid, version):
+        records[name,key] = deepcopy(data),version+1
+
+    monkeypatch.setattr(routes_center.engine,'get_conn',MagicMock())
+    monkeypatch.setattr(routes_center,'locked',lambda cur,name,key:deepcopy(records.get((name,key),({},0))))
+    monkeypatch.setattr(routes_center,'store',store)
+    monkeypatch.setattr(routes_center,'roster',lambda:[dict(id=k,name=k,departments=[]) for k in ['u','pm','blocked','super']])
+    monkeypatch.setattr(center,'rows',rows)
+    monkeypatch.setattr(center,'meeting_owners',lambda uid=None:{'blocked','u'})
+    monkeypatch.setattr(routes_center,'auth_enabled',lambda:True)
+    monkeypatch.setattr(deps,'principal_from_request',lambda request:Principal(request.headers.get('test-user','pm'),'测试'))
+    monkeypatch.setattr(deps.PERMISSIONS,'all_grants',lambda:pytest.fail('项管不应读取驾驶舱权限'))
+    return TestClient(app), records
+
+
+def test_manager_directory_is_center_only(manager_directory):
+    client, records = manager_directory
+    path = '/api/center/space-access'
+    data = client.get(path).json()
+    assert all('board' not in r and 'reader' not in r for r in data)
+    assert data[0]['inherited'] == ['meetings'] and data[2]['portalDisabled']
+    for route in ['spaces','spaces/projects','administrators']:
+        assert client.get('/api/center/'+route).status_code == 403
+    body = dict(id='u',version=0,center=True)
+    for uid in ['u','blocked','super']:
+        headers = {'test-user':uid}
+        assert client.get(path,headers=headers).status_code == 403
+        assert client.post(path,json=body,headers=headers).status_code == 403
+    assert client.post(path,json=dict(body,id='pm')).status_code == 403
+    for patch in [dict(board=False),dict(disabledBy='manager'),dict(modules=dict(version=3,manager=True)),
+                  dict(modules=dict(version=3,pages=['daily'])),dict(modules=dict(version=3,pages=[],limited=False,codes=[])),
+                  dict(modules=dict(version=3,pages=['progress'],editZeyu=True)),
+                  dict(center=False,modules=dict(version=3,pages=[]))]:
+        assert client.post(path,json={**body,**patch}).status_code == 422
+    assert client.post(path,json=dict(body,modules=dict(version=1,pages=['progress']))).status_code == 409
+    assert ('center_spaces','u') not in records
+    assert records['center_administrators','portal'] == ({'admins':['super']},1)
+
+
+@pytest.mark.parametrize('board_switch',[{}, {'board':False}, {'board':True}])
+def test_manager_space_cycle_preserves_board_scope_and_owner(manager_directory,board_switch):
+    client, records = manager_directory
+    path = '/api/center/space-access'
+    if board_switch:
+        records['center_spaces','u'] = (dict(board_switch,center=True),1)
+    version = int(bool(board_switch))
+    body = dict(id='u',version=version,center=True,modules=dict(version=3,pages=['progress']))
+    assert client.post(path,json=body).status_code == 200
+    direct, revision = records['center_access','u']
+    assert direct['pages'] == ['progress'] and direct['limited'] and direct['codes'] == ['P1'] and direct['editZeyu']
+    assert revision == 4 and direct['history'][-1]['actor'] == 'pm'
+    assert client.post(path,json=body).status_code == 409
+    assert client.post(path,json=dict(id='u',version=version+1,center=False)).status_code == 200
+    assert records['center_spaces','u'][0] == dict(board_switch,center=False,disabledBy='manager')
+    assert not center.rights('u') and 'u' not in center.active_grants()
+    assert not client.get(path).json()[0]['portalDisabled']
+    assert client.post(path,json=dict(id='u',version=version+2,center=True)).status_code == 200
+    assert records['center_spaces','u'][0] == dict(board_switch,center=True)
+    assert center.pages(center.rights('u')) == ['progress','meetings']
+    assert records['center_access','u'][1] == 4
+    audit = records['center_administrators','portal'][0]
+    assert audit['admins'] == ['super'] and audit['events'][0]['actor'] == 'pm'
+
+
+def test_portal_disable_blocks_existing_and_stale_manager_changes(manager_directory):
+    client, records = manager_directory
+    path = '/api/center/space-access'
+    for enabled in [True,False]:
+        assert client.post(path,json=dict(id='blocked',version=2,center=enabled)).status_code == 403
+    assert not center.rights('blocked')
+    assert client.post(path,json=dict(id='u',version=0,center=False)).status_code == 200
+    portal = dict(id='u',version=1,board=True,center=False)
+    headers = {'test-user':'super'}
+    assert client.post('/api/center/spaces',headers=headers,json=portal).status_code == 200
+    for version in [1,2]:
+        body = dict(id='u',version=version,center=True,modules=dict(version=3,pages=['overview']))
+        assert client.post(path,json=body).status_code == 403
+    assert records['center_spaces','u'] == ({'board':True,'center':False},2)
+    assert records['center_access','u'][1] == 3
+    assert not center.rights('u') and 'u' not in center.active_grants()
+    assert client.get('/api/center/rows/meetings',headers={'test-user':'u'}).status_code == 403
+    assert client.post('/api/center/spaces',headers=headers,json=dict(portal,center=True,version=2)).status_code == 200
+    assert center.pages(center.rights('u')) == ['overview','meetings']
+    records['center_spaces','pm'] = (dict(center=False),1)
+    assert client.get(path).status_code == client.post(path,json=body).status_code == 403
+
+
+def test_manager_revoked_during_save_or_preview_cannot_authorize(manager_directory,monkeypatch):
+    client, records = manager_directory
+    path = '/api/center/space-access'
+    body = dict(id='u',version=0,center=True)
+    original = routes_center.locked
+
+    def lock_after_revoke(cur, name, key):
+        if name == 'center_administrators':
+            records['center_spaces','pm'] = (dict(center=False),1)
+        return original(cur,name,key)
+
+    monkeypatch.setattr(routes_center,'locked',lock_after_revoke)
+    assert client.post(path,json=body).status_code == 403
+    assert ('center_spaces','pm') in records
+    monkeypatch.setattr(routes_center,'auth_enabled',lambda:False)
+    assert client.get(path).status_code == client.post(path,json=body).status_code == 403
+    assert ('center_spaces','u') not in records
+    assert records['center_administrators','portal'] == ({'admins':['super']},1)
