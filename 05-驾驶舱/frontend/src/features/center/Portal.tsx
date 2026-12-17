@@ -341,6 +341,7 @@ export default function Portal() {
   const [revision,revise]=useState(0);
   const [ctx, setContext] = useState<Context>();
   const [error, setError] = useState('');
+  const choose=new URLSearchParams(location.search).get('choose')==='1';
   const [hash, setHash] = useState(() => {
     const saved=sessionStorage.getItem('pm-portal-target');
     sessionStorage.removeItem('pm-portal-target');
@@ -354,15 +355,14 @@ export default function Portal() {
     return () => window.removeEventListener('hashchange', update);
   }, []);
   useEffect(()=>{
-    if(!ctx||ctx.spaceAdmin||hash||!ctx.board||ctx.pages.length)return;
-    sessionStorage.setItem('pm-from-portal','1');
-    location.replace('/');
-  },[ctx,hash]);
+    if(!ctx||ctx.spaceAdmin||hash||!ctx.board||ctx.pages.length||choose)return;
+    location.replace('/?space=board');
+  },[ctx,hash,choose]);
   if (error) return <Result status="error" title={error}/>;
   if (!ctx) return <Spin fullscreen/>;
   const menu = centerMenu(ctx.pages);
   if(['#spaces','#spaces/admins'].includes(hash)&&ctx.spaceAdmin)return <Spaces local={!!ctx.localPreview} manager={ctx.manager} readonly={!!ctx.previewName}/>;
-  if(!hash&&!ctx.spaceAdmin){
+  if(!hash&&!ctx.spaceAdmin&&!choose){
     if(!ctx.board&&!menu.length)return <Result status="403" title="暂无访问权限" subTitle="请联系管理员开通空间和模块权限"/>;
     if(ctx.board&&!menu.length)return <Spin fullscreen/>;
     if(!ctx.board&&menu.length)return <Workspace ctx={ctx} page={menu[0].key} revision={revision}>
@@ -376,10 +376,10 @@ export default function Portal() {
     </header>
     <div className="center-choices">
       {[
-        {title:'一所项目管理驾驶舱',description:'查看研发项目总览、年度目标与关键节点。',action:'进入驾驶舱',enabled:ctx.board,url:'/'},
+        {title:'一所项目管理驾驶舱',description:'查看研发项目总览、年度目标与关键节点。',action:'进入驾驶舱',enabled:ctx.board,url:'/?space=board'},
         {title:centerName,description:'跟进会议决议、日常事项及工程建设进度。',action:'进入统筹中心',enabled:!!menu.length,url:'#'+menu[0]?.key},
       ].map(({title,description,action,enabled,url})=><a className="cc-space-entry" key={title} aria-label={action}
-        href={enabled?url:undefined} aria-disabled={!enabled} onClick={()=>{if(enabled&&url==='/')sessionStorage.setItem('pm-from-portal','1');}}>
+        href={enabled?url:undefined} aria-disabled={!enabled}>
         <div className="cc-space-art" aria-hidden="true"/>
         <div className="cc-space-text"><h2>{title}</h2><p>{description}</p>
           <span>{enabled?action:'暂无访问权限'}{enabled&&<ArrowRightOutlined/>}</span>
