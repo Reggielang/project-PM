@@ -15,6 +15,9 @@ manager = {'manager':True, 'pages':['overview','progress','meetings','daily','co
 admin = False
 entry_context = None
 space_writes = []
+center_writes = []
+member_access = dict(id='u',name='甲',departments=['研发'],version=0,center=False,portalDisabled=False,
+                     directManager=False,roles=[],pages=[],inherited=[],modules=dict(version=0,pages=[]))
 
 
 def serve(route):
@@ -30,6 +33,16 @@ def serve(route):
             '/api/center/rows/meetings': [dict(id='1',version=1,title='合成事项',owners=['u'],feedback='待更新')],
             '/api/bootstrap':snapshot['context']['bootstrap'],'/api/ui-context':snapshot}
     if admin:
+        if path == '/api/center/space-access' and route.request.method == 'POST':
+            body = route.request.post_data_json
+            center_writes.append(body)
+            member_access.update(center=body['center'],version=member_access['version']+1)
+            if 'modules' in body:
+                member_access.update(modules=dict(version=1,pages=body['modules']['pages']),pages=body['modules']['pages'])
+            return route.fulfill(json={'ok':True})
+        data['/api/center/space-access'] = [member_access,dict(member_access,id='b',name='乙',portalDisabled=True,center=False),
+                                              dict(member_access,id='m',name='丙',center=True,directManager=True)]
+        data['/api/center/rows/roles'] = []
         data.update({'/api/center':manager, '/api/center/people':[dict(id='u',name='甲',departments=['研发'])],
                      '/api/center/rows/overview':[dict(code='P1',name='LA114',goals=[])],
                      '/api/center/recycle/meetings':[], '/api/center/rows/minutes':[], '/api/center/rows/daily':[], '/api/center/rows/construction':[],
@@ -131,10 +144,10 @@ if __name__ == '__main__':
         expect(page.get_by_text('已保存')).to_be_visible()
         assert calls[0][0]['patch'] == {'feedback':'已跟进'}, calls
         expect(page.locator('.cc-admin-link')).to_have_count(0)
-        for fragment in ('permissions', 'individual'):
+        for fragment in ('permissions', 'individual', 'space-access'):
             page.goto(base + '/portal#' + fragment)
             expect(page.get_by_text('无权查看该板块')).to_be_visible()
-        print('PASS member denied permissions / individual')
+        print('PASS member denied permissions / individual / space-access')
         page.goto(base + '/portal#daily')
         expect(page.get_by_text('无权查看该板块')).to_be_visible()
         page.goto(base + '/portal')
@@ -149,6 +162,30 @@ if __name__ == '__main__':
         expect(page.get_by_text('AI 助手',exact=False).first).to_be_visible()
         page.screenshot(path=out / 'direct.png')
         admin = True
+        page.goto(base + '/portal#spaces')
+        expect(page.get_by_text('无权查看该板块')).to_be_visible()
+        page.goto(base + '/portal#permissions')
+        page.get_by_text('统筹空间访问',exact=True).click()
+        expect(page.get_by_text('空间权限管理',exact=True)).to_have_count(0)
+        expect(page.get_by_role('row').filter(has_text='门户禁用').get_by_role('button')).to_be_disabled()
+        expect(page.get_by_role('row').filter(has_text='丙').get_by_text('本人')).to_be_visible()
+        row = page.get_by_role('row').filter(has_text='甲')
+        row.get_by_role('button').click()
+        dialog = page.get_by_role('dialog').last
+        dialog.get_by_role('switch').click()
+        save_access = dialog.get_by_role('button',name='保存授权')
+        expect(save_access).to_be_disabled()
+        dialog.get_by_role('checkbox',name='项目进度',exact=True).check()
+        page.screenshot(path=out / 'center-access.png',animations='disabled')
+        save_access.click()
+        expect(row.get_by_text('已开通')).to_be_visible()
+        assert center_writes == [dict(id='u',version=0,center=True,modules=dict(version=0,pages=['progress']))]
+        row.get_by_role('button').click()
+        dialog.get_by_role('switch').click()
+        save_access.click()
+        expect(row.get_by_text('项管关闭')).to_be_visible()
+        assert center_writes[-1] == dict(id='u',version=1,center=False)
+        print('PASS PM center access, page grant, disable, portal lock and self protection')
         page.goto(base + '/portal#overview')
         expect(page.get_by_role('menuitem')).to_have_count(8)
         page.get_by_text('详情',exact=True).click()

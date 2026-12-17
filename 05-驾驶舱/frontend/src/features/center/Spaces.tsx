@@ -7,7 +7,7 @@ import Administrators from './Administrators';
 import './spaces.css';
 
 type Modules={version:number;pages:Page[];limited:boolean;codes:string[]};
-type Member = Person & { directManager?:boolean; modules?:Modules; inherited?:Page[]; board:boolean; center:boolean; reader:boolean; roles:string[]; pages:Page[]; version:number };
+type Member = Person & { portalDisabled?:boolean; directManager?:boolean; modules?:Modules; inherited?:Page[]; board:boolean; center:boolean; reader:boolean; roles:string[]; pages:Page[]; version:number };
 const access = (r:Member) => (r.board&&r.reader?1:0)+(r.center&&r.pages.length?2:0);
 const groups = ['均未开通','仅驾驶舱','仅统筹中心','两个空间'];
 const status = (enabled:boolean, configured:boolean) => !enabled?<Tag>未开通</Tag>:configured?<Tag color="success">已开通</Tag>:<Tag color="warning">待配模块</Tag>;
@@ -130,7 +130,7 @@ export default function Spaces({tab,readonly,local,manager}:{tab:'members'|'admi
           {title:'姓名',dataIndex:'name',width:145,render:(v,r)=><strong title={r.id}>{v}</strong>},
           {title:'所属部门',render:(_,r)=>r.departments.join('、')||'—'},
           {title:'一所项目管理驾驶舱',width:200,render:(_,r)=><>{status(r.board,r.reader)}<small>{r.reader?(local?'本地只读':'已有驾驶舱授权'):'未配置角色'}</small></>},
-          {title:'项目管理统筹中心',width:230,render:(_,r)=><>{status(r.center,!!r.pages.length)}<small>{r.directManager?'项目管理部（个人授权）':r.roles.join('、')||(r.pages.length?'个人授权':'未配置模块')}</small></>},
+          {title:'项目管理统筹中心',width:230,render:(_,r)=><>{r.portalDisabled?<Tag color="red">门户禁用</Tag>:!r.center&&r.version>0?<Tag>项管关闭</Tag>:status(r.center,!!r.pages.length)}<small>{r.directManager?'项目管理部（个人授权）':r.roles.join('、')||(r.pages.length?'个人授权':'未配置模块')}</small></>},
           {title:'操作',fixed:'right',width:172,render:(_,r)=>readonly?'只读预览':<Space><Button size="small" onClick={()=>setEdit(r)}>配置</Button>{local&&<Button type="link" size="small" icon={<EyeOutlined/>} onClick={()=>preview(r.id)}>预览</Button>}</Space>}
         ]}/>
       </div>
@@ -147,6 +147,7 @@ export default function Spaces({tab,readonly,local,manager}:{tab:'members'|'admi
           {edit.board&&!edit.reader&&<p>{local?'请先选择本地只读角色。':'请先在驾驶舱配置角色。'}</p>}
         </div>
         <div className="cc-sp-box"><header><strong>项目管理统筹中心</strong><Switch aria-label="统筹中心空间" checked={edit.center} onChange={center=>setEdit({...edit,center})}/></header>
+          {!local&&!edit.center&&<Alert type="warning" showIcon title="保存后将由门户禁用统筹空间，仅门户超级管理员可重新开启。"/>}
           <p>{edit.roles.join('、')||'未加入角色'}</p>
           <Space wrap>{edit.pages.map(p=><Tag color="green" key={p}>{labels[p]}</Tag>)}</Space>
           {local&&manager&&<p><Button href={'#individual/'+encodeURIComponent(edit.id)} disabled={dirty}>管理个人模块与项目范围</Button></p>}

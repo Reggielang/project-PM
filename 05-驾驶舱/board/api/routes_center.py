@@ -218,7 +218,29 @@ def portal_admin(request):
 @router.get('/api/center/spaces')
 def spaces(request: Request):
     portal_admin(request)
-    boards = deps.PERMISSIONS.all_grants()
+    return directory_members(deps.PERMISSIONS.all_grants())
+
+
+def space_manager(request):
+    # 未启用登录时 actor 的本地预览身份不能用于空间授权。
+    if not auth_enabled():
+        raise HTTPException(403, '空间授权需要登录')
+    uid, _ = actor(request, True)
+    return uid
+
+
+@router.get('/api/center/space-access')
+def center_spaces(request: Request):
+    space_manager(request)
+    return directory_members()
+
+
+def portal_disabled(switch):
+    # 旧版只有门户能关闭空间，未记录来源的禁用一律由门户解除。
+    return switch.get('center') is False and switch.get('disabledBy') != 'manager'
+
+
+def directory_members(boards=None):
     roles = center.rows('roles')
     individual = {row['id']: row for row in center.rows('access')}
     grants = center.effective_grants(individual.values(), roles)
@@ -231,15 +253,17 @@ def spaces(request: Request):
     for person in people:
         uid = person['id']
         switch = switches.get(uid, {})
-        board = boards.get(uid)
-        reader = bool(board and board.scope != SCOPE_NONE and board.effective_pages)
+        if boards is not None:
+            board = boards.get(uid)
+            reader = bool(board and board.scope != SCOPE_NONE and board.effective_pages)
+            person.update(reader=reader, board=switch.get('board', reader))
         pages = center.pages(grants.get(uid, {}))
         direct = individual.get(uid, {})
-        person.update(reader=reader, pages=pages, version=switch.get('version', 0),
+        person.update(portalDisabled=portal_disabled(switch), pages=pages, version=switch.get('version', 0),
                       inherited=center.pages(inherited.get(uid, {})), directManager=bool(direct.get('manager')),
                       modules=dict(version=direct.get('version', 0), pages=center.pages({'pages': direct.get('pages', [])}),
                                    limited=direct.get('limited', False), codes=direct.get('codes', [])),
-                      board=switch.get('board', reader), center=switch.get('center', bool(pages)),
+                      center=switch.get('center', bool(pages)),
                       roles=grants.get(uid, {}).get('roleNames', []))
     return people
 
@@ -264,10 +288,13 @@ def space_projects(request: Request):
     return project_codes()
 
 
-class ModuleChange(BaseModel):
+class CenterPages(BaseModel):
     model_config = {'extra': 'forbid'}
     version: int
     pages: list[str]
+
+
+class ModuleChange(CenterPages):
     limited: bool = Field(strict=True)
     codes: list[str]
 
@@ -276,6 +303,14 @@ class ManagerChange(BaseModel):
     model_config = {'extra': 'forbid'}
     version: int
     manager: bool = Field(strict=True)
+
+
+class CenterSpaceChange(BaseModel):
+    model_config = {'extra': 'forbid'}
+    id: str
+    version: int
+    center: bool = Field(strict=True)
+    modules: CenterPages | None = None
 
 
 class SpaceChange(BaseModel):
@@ -313,20 +348,29 @@ def store(cur, dataset, key, data, uid, version):
 def update_directory(uid, change):
     people = {p['id']: p['name'] for p in roster()}
     target = change.id
-    modules = change.modules if isinstance(change, SpaceChange) else None
+    by_manager = isinstance(change, CenterSpaceChange)
+    if by_manager and uid.strip().casefold() == target.strip().casefold():
+        raise HTTPException(403, '不能修改本人的统筹空间授权')
+    modules = change.modules if isinstance(change, (SpaceChange, CenterSpaceChange)) else None
     if modules and not change.center:
         raise HTTPException(422, '请先开启统筹中心')
-    if isinstance(modules, ModuleChange):
+    if isinstance(modules, CenterPages):
         if set(modules.pages) - (set(center.PAGES) - {'daily'}):
             raise HTTPException(422, '请核对可见模块，日常事项仅限项管')
-        if modules.limited and (not modules.codes or set(modules.codes) - set(project_codes())):
+        if isinstance(modules, ModuleChange) and modules.limited and (not modules.codes or set(modules.codes) - set(project_codes())):
             raise HTTPException(422, '请选择有效的项目编号')
     with engine.get_conn() as conn, conn.cursor() as cur:
         state, version = locked(cur, 'center_administrators', 'portal')
-        if uid not in state.get('admins', []):
+        if by_manager:
+            # 等待门户写入结束后重新核对操作人，防止沿用刚被撤销的项管权限。
+            if not center.rights(uid).get('manager'):
+                raise HTTPException(403, '项管权限已变更')
+            if not state.get('admins'):
+                raise HTTPException(403, '门户超级管理员尚未初始化')
+        elif uid not in state.get('admins', []):
             raise HTTPException(403, '管理员权限已变更')
-        admins = state['admins']
         if isinstance(change, AdminChange):
+            admins = state['admins']
             if change.version != version:
                 raise HTTPException(409, '管理员名单已更新，请刷新')
             if change.action == 'add' and target in people and target not in admins:
@@ -340,11 +384,21 @@ def update_directory(uid, change):
         else:
             if target not in people:
                 raise HTTPException(422, '账号不在花名册')
-            _, previous = locked(cur, 'center_spaces', target)
+            current, previous = locked(cur, 'center_spaces', target)
+            if by_manager and portal_disabled(current):
+                raise HTTPException(403, '门户超级管理员已禁用该账号的统筹空间，请联系门户超级管理员解除')
             if previous != change.version:
                 raise HTTPException(409, '空间授权已更新，请刷新')
-            store(cur, 'center_spaces', target, dict(board=change.board, center=change.center), uid, previous)
-            action = '驾驶舱' + ('开启' if change.board else '关闭') + '，统筹中心' + ('开启' if change.center else '关闭')
+            if by_manager:
+                switch = dict(current, center=change.center)
+                if change.center:
+                    switch.pop('disabledBy', None)
+                else:
+                    switch['disabledBy'] = 'manager'
+                action = '项管' + ('开启' if change.center else '关闭') + '统筹中心'
+            else:
+                switch = dict(board=change.board, center=change.center)
+                action = '驾驶舱' + ('开启' if change.board else '关闭') + '，统筹中心' + ('开启' if change.center else '关闭')
             if modules:
                 direct, revision = locked(cur, 'center_access', target)
                 if revision != modules.version:
@@ -352,6 +406,9 @@ def update_directory(uid, change):
                 if isinstance(modules, ManagerChange):
                     patch = {'manager': modules.manager}
                     action += '，授予个人项管管理权' if modules.manager else '，撤销个人项管管理权'
+                elif by_manager:
+                    patch = dict(pages=modules.pages)
+                    action += '，更新个人模块'
                 else:
                     patch = dict(pages=modules.pages, limited=modules.limited,
                                  codes=modules.codes if modules.limited else [])
@@ -360,6 +417,7 @@ def update_directory(uid, change):
                     old={k: direct.get(k) for k in patch}, new=patch))
                 direct.update(patch, userId=target)
                 store(cur, 'center_access', target, direct, uid, revision)
+            store(cur, 'center_spaces', target, switch, uid, previous)
         state.setdefault('events', []).insert(0, dict(time=datetime.now(center.BEIJING).strftime('%Y-%m-%d %H:%M:%S'),
             actor=people.get(uid, uid), target=people.get(target, target), action=action))
         store(cur, 'center_administrators', 'portal', state, uid, version)
@@ -370,6 +428,11 @@ def update_directory(uid, change):
 @router.post('/api/center/spaces')
 def save_spaces(request: Request, change: SpaceChange):
     return update_directory(portal_admin(request), change)
+
+
+@router.post('/api/center/space-access')
+def save_center_space(request: Request, change: CenterSpaceChange):
+    return update_directory(space_manager(request), change)
 
 
 @router.post('/api/center/administrators')
