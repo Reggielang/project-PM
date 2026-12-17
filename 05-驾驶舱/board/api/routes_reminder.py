@@ -107,3 +107,25 @@ def push_km_weekly_update(request: Request, response: Response, body: KmWeeklyUp
         raise HTTPException(status_code=500, detail="Invalid reminder task result.") from exc
     response.headers["Cache-Control"] = "no-store"
     return payload
+
+
+class CenterReminderRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    commit: bool = Field(default=False, strict=True)
+
+
+@router.post("/internal/center-weekly-reminders", include_in_schema=False)
+def push_center(request: Request, response: Response, body: CenterReminderRequest):
+    require_internal(request)
+    from datetime import datetime
+    from scripts.push_center_weekly import BEIJING, run
+    from scripts.push_issue_reminder import PushBusy
+
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        count = run(datetime.now(BEIJING), body.commit)
+    except PushBusy as exc:
+        raise HTTPException(409, "统筹提醒正在执行") from exc
+    except RuntimeError as exc:
+        raise HTTPException(500, "统筹提醒未完成，请核对配置和推送日志") from exc
+    return {"committed": body.commit, "recipients": count}

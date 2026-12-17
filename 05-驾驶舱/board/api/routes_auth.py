@@ -55,7 +55,8 @@ def dingtalk_login(request: Request, payload: DingTalkAuthCodeRequest):
     if not auth_enabled():
         return {"userId": "local-development", "displayName": "本地开发"}
     try:
-        principal = authenticate_auth_code(payload.auth_code)
+        principal = (authenticate_auth_code(payload.auth_code, portal=True) if request.query_params.get("portal") == "true"
+                     else authenticate_auth_code(payload.auth_code))
         _record_login(principal, request, "钉钉工作台免登")
         response = JSONResponse({
             "userId": principal.user_id,
@@ -69,7 +70,7 @@ def dingtalk_login(request: Request, payload: DingTalkAuthCodeRequest):
 
 
 @router.get("/auth/dingtalk/start")
-def dingtalk_sso_start():
+def dingtalk_sso_start(portal: bool = False):
     """Start browser OAuth for users who did not open the app inside DingTalk."""
     if not auth_enabled():
         return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
@@ -77,6 +78,8 @@ def dingtalk_sso_start():
         state = create_sso_state()
         response = RedirectResponse(build_authorization_url(state), status_code=status.HTTP_303_SEE_OTHER)
         set_sso_state_cookie(response, state)
+        if portal:
+            response.set_cookie("pm_portal", state, max_age=600, httponly=True, samesite="lax")
         return response
     except AuthError as exc:
         raise HTTPException(status_code=auth_error_status(exc.code), detail=str(exc)) from exc
@@ -100,9 +103,11 @@ def dingtalk_sso_callback(
     if not auth_code:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="缺少钉钉授权码。")
     try:
-        principal = authenticate_auth_code(auth_code)
+        portal = request.cookies.get("pm_portal") == state
+        principal = authenticate_auth_code(auth_code, portal=True) if portal else authenticate_auth_code(auth_code)
         _record_login(principal, request, "浏览器钉钉扫码")
-        response = RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
+        target = "/portal" if portal else "/"
+        response = RedirectResponse(target, status_code=status.HTTP_303_SEE_OTHER)
         clear_sso_state_cookie(response)
         set_session_cookie(response, principal)
         return response

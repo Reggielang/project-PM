@@ -204,7 +204,10 @@ class PermissionDirectory:
                         "p.`permissions`, p.`allowed_pages`, p.`issue_categories` "
                         "FROM `board_access_grants` g "
                         "JOIN `board_role_policies` p ON p.`role` = g.`role` "
-                        "WHERE g.`user_id` = %s",
+                        "WHERE g.`user_id` = %s AND NOT EXISTS ("
+                        "SELECT 1 FROM board_dataset_rows s WHERE s.dataset='center_spaces' "
+                        "AND s.row_key=g.user_id AND s.deleted_at IS NULL "
+                        "AND JSON_UNQUOTE(JSON_EXTRACT(s.payload,'$.board'))='false')",
                         (user_id,),
                     )
                     row = cur.fetchone()

@@ -23,7 +23,7 @@ export function requestLogin(config: { clientId: string; corpId: string }, sdk: 
     const code = result?.code || result?.authCode;
     if (!code) { fail('未获取到钉钉授权码，请从钉钉工作台重新打开。'); return; }
     completed = true; handlers.status('正在验证当前人员权限…');
-    void request('/auth/dingtalk/login', { method: 'POST', body: { authCode: code } })
+    void request(location.pathname === '/portal' ? '/auth/dingtalk/login?portal=true' : '/auth/dingtalk/login', { method: 'POST', body: { authCode: code } })
       .then(() => handlers.redirect('/', true)).catch((error: Error) => fail(error.message));
   }
   function invoke() {

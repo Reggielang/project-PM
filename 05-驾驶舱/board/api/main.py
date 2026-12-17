@@ -10,7 +10,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Request, Response
 
 import config
-from api import routes_ai, routes_auth, routes_board, routes_km, routes_km_attachments, routes_km_extra, routes_permissions, routes_projects, routes_reminder, routes_roster, routes_state
+from api import routes_center, routes_ai, routes_auth, routes_board, routes_km, routes_km_attachments, routes_km_extra, routes_permissions, routes_projects, routes_reminder, routes_roster, routes_state
 from auth.permissions import ROLE_TO_BOARD_ROLE
 from db import engine
 from db.engine import DatabaseNotConfigured
@@ -108,6 +108,7 @@ if not config.BOARD_AUTH_ENABLED:
     LOGGER.warning("board_auth_disabled 所有访问者将以全权限的本地开发身份运行")
 
 app.include_router(routes_auth.router)
+app.include_router(routes_center.router)
 app.include_router(routes_board.router)
 app.include_router(routes_permissions.router)
 app.include_router(routes_state.router)

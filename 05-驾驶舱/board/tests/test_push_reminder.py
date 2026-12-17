@@ -127,14 +127,16 @@ def test_跨年那几天用ISO年而不是日历年():
 
 # ---------- 发送 ----------
 
-def test_一条失败不中断其余():
-    n = WorkNotifier(agent_id="1", transport=lambda url, body: {"errcode": 0, "task_id": "t"})
+def test_一条失败不中断其余(monkeypatch):
+    monkeypatch.setattr("dingtalk.robot.DingTalkDirectoryClient.access_token", lambda self: "test-token")
+    n = WorkNotifier(agent_id="1", app_key="test", app_secret="test", transport=lambda url, body: {"errcode": 0, "task_id": "t"})
     out = send_many(n, [(["u1"], "a", "b"), ([], "c", "d"), (["u2"], "e", "f")])
     assert [r["ok"] for r in out] == [True, False, True]
 
 
-def test_钉钉拒绝时带上它给的说明():
-    n = WorkNotifier(agent_id="1",
+def test_钉钉拒绝时带上它给的说明(monkeypatch):
+    monkeypatch.setattr("dingtalk.robot.DingTalkDirectoryClient.access_token", lambda self: "test-token")
+    n = WorkNotifier(agent_id="1", app_key="test", app_secret="test",
                      transport=lambda url, body: {"errcode": 60011, "errmsg": "应用尚未开通权限"})
     with pytest.raises(RobotError, match="应用尚未开通权限"):
         n.send_markdown(["u1"], "t", "x")

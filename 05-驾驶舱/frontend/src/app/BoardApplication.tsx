@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Button, Card, Result, Spin, Typography } from 'antd';
 import { createHashRouter, Navigate, RouterProvider, useLocation } from 'react-router';
 import { BoardTheme } from './BoardTheme';
@@ -15,6 +15,8 @@ import { KmPage } from '../features/km/KmPage';
 import { readUiEntry } from '../features/auth/entry';
 import { LoginPage } from '../features/auth/LoginPage';
 import { WhoamiPage } from '../features/auth/WhoamiPage';
+
+const Portal = lazy(() => import('../features/center/Portal'));
 
 function CurrentPage() {
   const { bootstrap, userState, saveUserState } = useBoard();
@@ -73,6 +75,7 @@ export function BoardApplication() {
   if (mode.kind === 'denied') return <BoardTheme><main className="auth-page"><Card className="denied-card"><Typography.Title level={2}>暂无驾驶舱访问权限</Typography.Title><p>{mode.displayName ? `当前人员：${mode.displayName}。` : ''}请联系 Admin 在驾驶舱「权限管理」中添加授权。</p></Card></main></BoardTheme>;
   if (mode.kind === 'whoami') return <BoardTheme>{mode.bootstrap ? <WhoamiPage bootstrap={mode.bootstrap} />
     : <BoardProvider entry="whoami"><WhoamiRoot /></BoardProvider>}</BoardTheme>;
+  if (location.pathname === '/portal') return <BoardTheme><Suspense fallback={<Spin />}><Portal /></Suspense></BoardTheme>;
   const entry = mode.kind === 'permissions' ? 'permissions' : 'board';
   return <BoardTheme><BoardProvider entry={entry}><ApplicationRoot /></BoardProvider></BoardTheme>;
 }

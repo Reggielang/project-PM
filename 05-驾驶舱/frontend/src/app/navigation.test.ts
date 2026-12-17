@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { initialPath, menuItems, pageForPath } from './navigation';
+import { centerMenu, labels } from '../features/center/menu';
 import type { Bootstrap } from '../api/types';
 
 const bootstrap = (pages: string[], admin = false): Bootstrap => ({
@@ -11,6 +12,12 @@ const bootstrap = (pages: string[], admin = false): Bootstrap => ({
 });
 
 describe('服务端授权导航', () => {
+  it('统筹独立八项，未授权时没有入口，不继承原菜单', () => {
+    expect(centerMenu([])).toEqual([]);
+    expect(centerMenu([...Object.keys(labels), 'it', 'log', 'engineering', 'risk']).map(i => i.key))
+      .toEqual(['overview','progress','meetings','daily','construction','zeyu','launch','optimization']);
+    expect(centerMenu(['daily','meetings']).map(i => i.key)).toEqual(['meetings','daily']);
+  });
   it('IT双子页共用it授权，工程部为独立键', () => {
     const items = menuItems(bootstrap(['issues', 'it', 'engineering']));
     expect(items.map((i) => i.key)).toEqual(['issues', 'it', 'engineering']);
