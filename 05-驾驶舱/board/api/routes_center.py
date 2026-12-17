@@ -1,11 +1,12 @@
 """门户和统筹接口。只认服务端会话，独立检查中心授权。"""
 import json
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal
 from pathlib import Path
 from io import BytesIO
 from zipfile import BadZipFile, ZipFile
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
@@ -15,7 +16,7 @@ from api import deps
 from api.pages import render_app_page, render_auth_page
 from auth.permissions import SCOPE_ALL, SCOPE_NONE
 from auth.session import auth_enabled
-from data import coordination as center, center_import
+from data import coordination as center, center_import, center_log
 from data.payload import build_merged_board_data
 from db import engine
 
@@ -41,13 +42,51 @@ def actor(request, manager=False):
     return uid, grant
 
 
+def can_view_log(uid, grant, admin):
+    if not auth_enabled():
+        return False
+    # 项管已由 rights 过滤空间停用。门户管理员即使无业务页面也可单独查看日志。
+    if grant.get('manager'):
+        return True
+    return admin and not any(s['id'] == uid and s.get('center') is False for s in center.rows('spaces'))
+
+
+@router.get('/api/center/action-log')
+def action_log(request: Request, response: Response, start_date: date | None = None, end_date: date | None = None,
+               actor_name: str = Query('', alias='actor'), page: int = Query(1, ge=1),
+               sort: Literal['id','t','who','ip','pg','act','det'] = 'id',
+               direction: Literal['asc','desc'] = 'desc', export: bool = False):
+    uid, grant = actor(request)
+    if not can_view_log(uid, grant, center.space_admin(uid)):
+        raise HTTPException(403, '没有统筹中心系统日志权限')
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(422, '开始日期不能晚于结束日期')
+    response.headers['Cache-Control'] = 'no-store'
+    names = {p['id']:p['name'] for p in roster()}
+    return center_log.search(center_log.entries(names), start_date, end_date, actor_name,
+                             sort, direction, 1 if export else page, 800 if export else 50)
+
+
+@router.post('/api/center/visit')
+def visit(request: Request):
+    uid, grant = actor(request)
+    if not auth_enabled() or not (center.pages(grant) or can_view_log(uid, grant, center.space_admin(uid))):
+        raise HTTPException(403, '没有统筹中心访问权限')
+    with engine.get_conn() as conn, conn.cursor() as cur:
+        center_log.record(cur, uid, deps.principal_from_request(request).display_name, deps.client_ip(request),
+                          '统筹中心', '进入空间', '打开项目管理统筹中心')
+        conn.commit()
+    return {'ok': True}
+
+
 @router.get('/api/center')
 def context(request: Request):
     uid, grant = actor(request)
     principal = deps.principal_from_request(request)
     board = deps.grant_for_principal(principal)
+    admin = auth_enabled() and center.space_admin(uid)
     return dict(displayName=principal.display_name, roleNames=grant.get('roleNames', []),
-                spaceAdmin=auth_enabled() and center.space_admin(uid), board=bool(board and board.scope != SCOPE_NONE and board.effective_pages),
+                spaceAdmin=admin, viewLog=can_view_log(uid, grant, admin), board=bool(board and board.scope != SCOPE_NONE and board.effective_pages),
                 pages=center.pages(grant), manager=bool(grant.get('manager')),
                 editZeyu=bool(grant.get('editZeyu')), editConstruction=bool(grant.get('editConstruction')), uid=uid)
 
@@ -156,7 +195,8 @@ class Change(BaseModel):
 @router.post('/api/center/save')
 def save(request: Request, changes: list[Change]):
     uid, grant = actor(request)
-    center.save_batch(uid, grant, [entry.model_dump() for entry in changes])
+    center.save_batch(uid, grant, [entry.model_dump() for entry in changes],
+                      actor_name=deps.principal_from_request(request).display_name, ip=deps.client_ip(request))
     return {'ok': True}
 
 
@@ -345,7 +385,7 @@ def store(cur, dataset, key, data, uid, version):
                     (dataset, key, payload, uid))
 
 
-def update_directory(uid, change):
+def update_directory(uid, change, ip=''):
     people = {p['id']: p['name'] for p in roster()}
     target = change.id
     by_manager = isinstance(change, CenterSpaceChange)
@@ -413,13 +453,13 @@ def update_directory(uid, change):
                     patch = dict(pages=modules.pages, limited=modules.limited,
                                  codes=modules.codes if modules.limited else [])
                     action += '，更新个人模块和项目范围'
-                direct.setdefault('history', []).append(dict(actor=uid, time=datetime.now(center.BEIJING).isoformat(),
+                direct.setdefault('history', []).append(dict(actor=uid, viaSpace=True, time=datetime.now(center.BEIJING).isoformat(),
                     old={k: direct.get(k) for k in patch}, new=patch))
                 direct.update(patch, userId=target)
                 store(cur, 'center_access', target, direct, uid, revision)
             store(cur, 'center_spaces', target, switch, uid, previous)
         state.setdefault('events', []).insert(0, dict(time=datetime.now(center.BEIJING).strftime('%Y-%m-%d %H:%M:%S'),
-            actor=people.get(uid, uid), target=people.get(target, target), action=action))
+            actor=people.get(uid, uid), target=people.get(target, target), action=action, ip=ip))
         store(cur, 'center_administrators', 'portal', state, uid, version)
         conn.commit()
     return {'ok': True}
@@ -427,17 +467,17 @@ def update_directory(uid, change):
 
 @router.post('/api/center/spaces')
 def save_spaces(request: Request, change: SpaceChange):
-    return update_directory(portal_admin(request), change)
+    return update_directory(portal_admin(request), change, deps.client_ip(request))
 
 
 @router.post('/api/center/space-access')
 def save_center_space(request: Request, change: CenterSpaceChange):
-    return update_directory(space_manager(request), change)
+    return update_directory(space_manager(request), change, deps.client_ip(request))
 
 
 @router.post('/api/center/administrators')
 def save_admins(request: Request, change: AdminChange):
-    return update_directory(portal_admin(request), change)
+    return update_directory(portal_admin(request), change, deps.client_ip(request))
 
 
 def engineering_access(request):
@@ -479,5 +519,10 @@ def save_engineering(request: Request, body: dict):
             raise HTTPException(409, '工程数据已更新，请刷新后重试')
         data.update(changes, meta=dict(revision=version + 1, actor=uid))
         store(cur, 'center_engineering45', 'plans', data, uid, version)
+        labels = {'engineeringBoard':'工程看板', 'progressBooks':'计划底单', 'progressEdits':'计划进度',
+                  'phase3Followup':'三期跟进', 'buildingReports':'楼栋周报', 'progressVersions':'进度版本'}
+        detail = '、'.join(v for k,v in labels.items() if k in changes) or '工程记录'
+        center_log.record(cur, uid, deps.principal_from_request(request).display_name, deps.client_ip(request),
+                          '工程建设项目', '更新', detail + ' · 版本 ' + str(version + 1))
         conn.commit()
     return data['meta']

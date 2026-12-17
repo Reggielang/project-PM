@@ -14,8 +14,9 @@ import Construction, { Weekly, Zeyu } from './Construction';
 import Permissions from './Permissions';
 import Spaces from './Spaces';
 import CenterAccess from './CenterAccess';
+import CenterLog from './CenterLog';
 
-export type Context = { displayName?:string; roleNames?:string[]; pages: Page[]; uid: string; manager: boolean; editZeyu: boolean; editConstruction: boolean; asOf?: string; board: boolean; localPreview?: boolean; spaceAdmin?:boolean; previewName?:string };
+export type Context = { displayName?:string; roleNames?:string[]; pages: Page[]; uid: string; manager: boolean; editZeyu: boolean; editConstruction: boolean; asOf?: string; board: boolean; localPreview?: boolean; spaceAdmin?:boolean; viewLog?:boolean; previewName?:string };
 export type Person = { id: string; name: string; departments: string[] };
 type Row = Record<string, any>;
 type Entry = { book: string; id: string; version: number; patch: Row };
@@ -368,6 +369,8 @@ export default function Portal() {
   if (error) return <Result status="error" title={error}/>;
   if (!ctx) return <Spin fullscreen/>;
   const menu = centerMenu(ctx.pages);
+  const logAccess=ctx.viewLog&&!ctx.previewName;
+  if(hash==='#log'&&logAccess)return <Workspace ctx={ctx} page="log" revision={revision}><CenterLog/></Workspace>;
   if(['#spaces','#spaces/admins'].includes(hash)&&ctx.spaceAdmin)return <Spaces tab={hash==='#spaces/admins'?'admins':'members'} local={!!ctx.localPreview} manager={ctx.manager} readonly={!!ctx.previewName}/>;
   if(!hash&&!ctx.spaceAdmin&&!choose){
     if(!ctx.board&&!menu.length)return <Result status="403" title="暂无访问权限" subTitle="请联系管理员开通空间和模块权限"/>;
@@ -384,7 +387,7 @@ export default function Portal() {
     <div className="center-choices">
       {[
         {title:'一所项目管理驾驶舱',description:'查看研发项目总览、年度目标与关键节点。',action:'进入驾驶舱',enabled:ctx.board,url:'/?space=board'},
-        {title:centerName,description:'跟进会议决议、日常事项及工程建设进度。',action:'进入统筹中心',enabled:!!menu.length,url:'#'+menu[0]?.key},
+        {title:centerName,description:!menu.length&&logAccess?'查看统筹中心系统日志。':'跟进会议决议、日常事项及工程建设进度。',action:'进入统筹中心',enabled:!!menu.length||!!logAccess,url:'#'+(menu[0]?.key||'log')},
       ].map(({title,description,action,enabled,url})=><a className="cc-space-entry" key={title} aria-label={action}
         href={enabled?url:undefined} aria-disabled={!enabled}>
         <div className="cc-space-art" aria-hidden="true"/>

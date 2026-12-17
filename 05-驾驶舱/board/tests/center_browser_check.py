@@ -2,7 +2,7 @@
 import re
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import expect, sync_playwright
 from ant_business_browser_check import ROOT, fixture
 
@@ -12,7 +12,7 @@ base = 'http://pm-check.test:5196'
 snapshot = fixture()
 calls = []
 errors = []
-manager = {'manager':True, 'pages':['overview','progress','meetings','daily','construction','zeyu','launch','optimization'], 'uid':'m','board':True}
+manager = {'manager':True,'viewLog':True, 'pages':['overview','progress','meetings','daily','construction','zeyu','launch','optimization'], 'uid':'m','board':True}
 admin = False
 entry_context = None
 space_writes = []
@@ -30,6 +30,14 @@ def serve(route):
         return route.fulfill(path=ui / 'index.html')
     if path.startswith('/static/ui/assets/'):
         return route.fulfill(path=ui / 'assets' / path.split('/')[-1])
+    if path == '/api/center/action-log':
+        query=parse_qs(urlsplit(route.request.url).query)
+        actor=query.get('actor',[''])[0]
+        number=int(query['page'][0])
+        item=dict(id=number,t='2026-12-17 10:30:00',who='测试甲' if number==1 else '测试乙',ip='127.0.0.1',
+                  pg='会议事项跟进',act='反馈进度',det='资料核对 · 反馈')
+        return route.fulfill(json=dict(items=[item] if not actor or actor in item['who'] else [],
+                                       pageSize=50,total=0 if actor else 51,page=number))
     if path == '/api/center/save':
         calls.append(route.request.post_data_json)
         for item in calls[-1]:
@@ -126,6 +134,27 @@ if __name__ == '__main__':
                 page.get_by_text(label,exact=True).click()
                 expect(page.get_by_text('进入驾驶舱')).to_be_visible()
         print('PASS portal admin / board only / center only / denied / roster')
+        entry_context=dict(board=False,pages=[],spaceAdmin=True,viewLog=True,uid='s',manager=False)
+        page.goto(base+'/portal')
+        page.get_by_text('进入统筹中心').click(timeout=6000)
+        expect(page).to_have_url(base+'/portal#log')
+        expect(page.get_by_role('menuitem')).to_have_count(1)
+        expect(page.get_by_text('测试甲',exact=True)).to_be_visible()
+        expect(page.locator('.cc-admin-link')).to_have_count(0)
+        page.get_by_text('下一页 ›',exact=True).click()
+        expect(page.get_by_text('测试乙',exact=True)).to_be_visible()
+        page.get_by_role('textbox',name='操作人',exact=True).fill('无匹配')
+        page.get_by_role('textbox',name='操作人',exact=True).press('Enter')
+        expect(page.get_by_text('无符合条件的日志')).to_be_visible()
+        page.get_by_role('button',name=re.compile(r'重\s*置')).click(timeout=5000)
+        expect(page.get_by_text('测试甲',exact=True)).to_be_visible()
+        with page.expect_request(lambda req:'sort=who' in req.url,timeout=6000):
+            page.get_by_role('columnheader',name='操作人').first.click()
+        expect(page.get_by_text('测试甲',exact=True)).to_be_visible()
+        with page.expect_download(timeout=6000) as download:
+            page.get_by_role('button',name='导出日志').click()
+        assert '统筹中心系统日志' in download.value.suggested_filename
+        print('PASS portal admin log-only access / pagination / search / reset / sorting / export')
         entry_context=None
         page.goto(base + '/', wait_until='commit')
         expect(page.get_by_text('进入驾驶舱')).to_be_visible()
@@ -158,7 +187,7 @@ if __name__ == '__main__':
         expect(page.get_by_text('已保存')).to_be_visible()
         assert calls[0][0]['patch'] == {'feedback':'已跟进'}, calls
         expect(page.locator('.cc-admin-link')).to_have_count(0)
-        for fragment in ('permissions', 'individual', 'space-access'):
+        for fragment in ('permissions', 'individual', 'space-access', 'log'):
             page.goto(base + '/portal#' + fragment)
             expect(page.get_by_text('无权查看该板块')).to_be_visible()
         print('PASS member denied permissions / individual / space-access')
@@ -201,7 +230,13 @@ if __name__ == '__main__':
         assert center_writes[-1] == dict(id='u',version=1,center=False)
         print('PASS PM center access, page grant, disable, portal lock and self protection')
         page.goto(base + '/portal#overview')
-        expect(page.get_by_role('menuitem')).to_have_count(8)
+        expect(page.get_by_role('menuitem')).to_have_count(9)
+        page.get_by_role('menuitem',name='系统日志').click()
+        expect(page.get_by_text('资料核对 · 反馈')).to_be_visible()
+        expect(page.locator('.ant-message-notice')).to_have_count(0)
+        page.screenshot(path=out / 'center-system-log.png',animations='disabled')
+        page.get_by_role('menuitem',name='项目总览').click()
+        print('PASS PM log sidebar / ordinary user denied deep link')
         page.get_by_text('详情',exact=True).click()
         expect(page.get_by_text('关联建设')).to_be_visible()
         page.goto(base + '/portal#meetings/tasks')

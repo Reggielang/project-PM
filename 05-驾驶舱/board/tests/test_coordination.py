@@ -294,6 +294,8 @@ def test_engineering_save_permissions_and_conflict(monkeypatch):
     from unittest.mock import MagicMock
     rc = routes_center
     grant = {'pages': ['construction']}
+    monkeypatch.setattr(deps, 'principal_from_request', lambda request: Principal('user', '测试工程'))
+    monkeypatch.setattr(deps, 'client_ip', lambda request: '127.0.0.1')
     monkeypatch.setattr(rc, 'actor', lambda request: ('user', grant))
     monkeypatch.setattr(rc.engine, 'get_conn', MagicMock())
     monkeypatch.setattr(rc, 'locked', lambda *args: ({'engineeringBoard': {}, 'progressBooks': {}}, 4))
@@ -615,3 +617,91 @@ def test_manager_revoked_during_save_or_preview_cannot_authorize(manager_directo
     assert client.get(path).status_code == client.post(path,json=body).status_code == 403
     assert ('center_spaces','u') not in records
     assert records['center_administrators','portal'] == ({'admins':['super']},1)
+
+
+def test_center_log_roles_and_disabled(manager_directory,monkeypatch):
+    from data import center_log
+    from types import SimpleNamespace
+    client, records = manager_directory
+    path = '/api/center/action-log'
+    monkeypatch.setattr(deps,'grant_for_principal',lambda p:SimpleNamespace(role='Admin',scope='all',effective_pages=['log']))
+    hits = []
+    monkeypatch.setattr(center_log,'entries',lambda names:hits.append(True) or [])
+    for uid,allowed in [('super',True),('pm',True),('u',False),('board-only',False),('blocked',False)]:
+        headers={'test-user':uid}
+        ctx=client.get('/api/center',headers=headers).json()
+        assert ctx['viewLog'] is allowed and 'log' not in ctx['pages']
+        if uid=='super':
+            assert ctx['pages']==[] and not ctx['manager']
+            assert client.get('/api/center/rows/meetings',headers=headers).status_code==403
+        for query in ('','?export=true'):
+            assert client.get(path+query,headers=headers).status_code==(200 if allowed else 403)
+        assert client.get('/api/center/rows/activity',headers=headers).status_code==403
+    for uid in ('super','pm'):
+        records['center_spaces',uid]=({'center':False},1)
+        headers={'test-user':uid}
+        assert not client.get('/api/center',headers=headers).json()['viewLog']
+        assert client.get(path,headers=headers).status_code==403
+        assert client.post('/api/center/visit',headers=headers,json={}).status_code==403
+    assert len(hits)==4
+    monkeypatch.setattr(deps,'principal_from_request',lambda req:None)
+    assert client.get(path).status_code==401
+
+
+def test_center_log_filters_sort_and_limits(manager_directory,monkeypatch):
+    from data import center_log
+    client, _=manager_directory
+    path='/api/center/action-log'
+    def events(names):
+        return [dict(t='2026-12-17T16:01:00+00:00',who='项目甲',ip='',pg='统筹中心',act='进入空间',det=str(i))
+                for i in range(802)]+[dict(t='2026-12-17 08:00:00',who='乙',ip='',pg='统筹中心',act='进入空间',det='历史')]
+    monkeypatch.setattr(center_log,'entries',events)
+    response=client.get(path,params=dict(start_date='2026-12-18',end_date='2026-12-18',actor=' 甲 ',page=2))
+    result=response.json()
+    assert response.headers['cache-control']=='no-store'
+    assert result['total']==802 and len(result['items'])==50 and result['items'][0]['t']=='2026-12-18 00:01:00'
+    assert result['items'][0]['det']=='751'
+    assert client.get(path+'?sort=t&direction=asc').json()['items'][0]['who']=='乙'
+    assert client.get(path+'?actor=乙&export=true').json()['total']==1
+    assert len(client.get(path+'?export=true').json()['items'])==800
+    for query in ('?page=-1','?sort=payload','?start_date=2026-12-18&end_date=2026-12-17'):
+        assert client.get(path+query).status_code==422
+
+
+def test_center_log_sources_are_scoped(monkeypatch):
+    import json
+    from unittest.mock import MagicMock
+    from data import center_log
+    conn=MagicMock()
+    cur=conn.__enter__.return_value.cursor.return_value.__enter__.return_value
+    monkeypatch.setattr(center.engine,'get_conn',lambda:conn)
+    t='2026-12-17 12:00:00'
+    history=[dict(time=t,actor='u',new=patch,old={}) for patch in [
+        dict(title='测试事项',text='会议原文保密'),dict(feedback='反馈正文保密'),dict(removed=True),dict(removed=False)]]
+    cur.fetchall.return_value=[dict(dataset='center_meetings',row_key='a',title='测试事项',history=json.dumps(history))]
+    events=[dict(time=t,actor='超级管理员',target='乙',action=action) for action in [
+        '驾驶舱关闭，统筹中心开启','添加超级管理员','项管关闭统筹中心']]
+    books=dict(administrators=[dict(events=events)],activity=[dict(t=t,who='甲',ip='127.0.0.1',pg='工程建设项目',act='更新',det='工程看板')])
+    monkeypatch.setattr(center,'rows',books.__getitem__)
+    result=list(center_log.entries({'u':'甲'}))
+    sql, parameters=cur.execute.call_args.args
+    assert 'board_action_log' not in sql and all(k.startswith('center_') for k in parameters)
+    assert result[0]['who']=='甲' and result[0]['ip']==''
+    assert [r['act'] for r in result]==['新增','反馈进度','移入回收站','恢复','项管关闭统筹中心','统筹中心开启','更新']
+    assert all(k not in str(result) for k in ('驾驶舱','添加超级管理员','保密'))
+
+
+def test_center_log_visit_and_change_identity(manager_directory):
+    import json
+    client,_=manager_directory
+    conn=center.engine.get_conn().__enter__.return_value
+    cur=conn.cursor.return_value.__enter__.return_value
+    assert client.post('/api/center/visit',json={'who':'伪造','ip':'伪造'}).status_code==200
+    dataset,_,payload,uid=cur.execute.call_args.args[1]
+    entry=json.loads(payload)
+    assert dataset=='center_activity' and uid=='pm' and entry['who']=='测试' and entry['ip']=='testclient'
+    assert entry['act']=='进入空间'
+    cur.fetchone.return_value=None
+    assert client.post('/api/center/save',json=[dict(book='meetings',id='m',version=0,patch=dict(title='新增事项'))]).status_code==200
+    h=json.loads(cur.execute.call_args.args[1][2])['history'][0]
+    assert h['actorName']=='测试' and h['actor']=='pm' and h['ip']=='testclient'
