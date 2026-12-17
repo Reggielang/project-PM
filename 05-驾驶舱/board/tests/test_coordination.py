@@ -203,6 +203,7 @@ def test_space_denial_applies_to_reminder_and_direct_link(monkeypatch):
     data = dict(access=[dict(id='blocked', manager=True)], roles=[dict(members=['open'], pages=['meetings'])],
                 spaces=[dict(id='blocked', center=False)], administrators=[dict(admins=['super'])])
     monkeypatch.setattr(center, 'rows', data.get)
+    monkeypatch.setattr(center, 'meeting_owners', lambda uid=None: {'blocked'})
     assert center.rights('blocked') == {}
     assert center.space_admin('super') and not center.space_admin('blocked')
     assert set(center.active_grants()) == {'open'}
@@ -395,3 +396,79 @@ def test_workspace_identity_uses_own_session_and_roles(monkeypatch):
     assert result['displayName'] == '当前成员'
     assert result['roleNames'] == ['会议责任人', '研发项目查看']
     assert not result['manager'] and result['pages'] == ['overview', 'meetings']
+
+
+def test_history_owner_portal_isolation_and_reassignment(monkeypatch):
+    import copy
+    accounts = {'a', 'b', 'c', 'blocked'}
+    old = dict(id='old', title='历史事项', owners=['a', 'b'], status='关闭', history=[{'actor':'admin'}])
+    other = dict(id='other', title='其他事项', owners=['b'], due='2026-12-18')
+    books = dict(access=[dict(id='a', pages=['progress'], readAll=True)], roles=[],
+                 spaces=[dict(id='blocked', center=False)], administrators=[],
+                 meetings=[old, other, dict(id='text', names='同名', owners=[]),
+                           dict(id='x', owners=['gone', 'blocked'])], daily=[dict(id='daily', owners=['c'])])
+
+    def owners(uid=None):
+        bound = {o for r in books['meetings'] if not r.get('removed') for o in r['owners']}
+        return bound & (accounts if uid is None else accounts & {uid})
+
+    monkeypatch.setattr(center, 'rows', lambda book: copy.deepcopy(books[book]))
+    monkeypatch.setattr(center, 'meeting_owners', owners)
+    monkeypatch.setattr(routes_center, 'auth_enabled', lambda: True)
+    monkeypatch.setattr(deps, 'principal_from_request', lambda req: Principal('a', '同名'))
+    monkeypatch.setattr(deps, 'grant_for_principal', lambda principal: None)
+    client = TestClient(app)
+    assert center.pages(center.rights('a')) == ['progress','meetings']
+    assert center.pages(center.rights('b')) == ['meetings']
+    assert not center.rights('c') and not center.rights('gone') and not center.rights('blocked')
+    assert client.get('/api/center').json()['roleNames'] == ['会议责任人（自动）']
+    assert [r['id'] for r in client.get('/api/center/rows/meetings').json()] == ['old']
+    for path in ('rows/daily','rows/minutes','rows/roles','recycle/meetings','spaces','people'):
+        assert client.get('/api/center/'+path).status_code == 403
+    grant = center.rights('a')
+    assert center.change('meetings', old.copy(), {'feedback':'进展'}, 'a', grant)['review'] == '待复核'
+    for patch in [{'owners':['a']}, {'title':'伪造'}, {'removed':True}, {'review':'通过'}, {'codes':['x']}]:
+        with pytest.raises(HTTPException) as error:
+            center.change('meetings', old, patch, 'a', grant)
+        assert error.value.status_code == 403
+    old['owners'] = ['b', 'c']
+    assert center.pages(center.rights('a')) == ['progress']
+    assert client.get('/api/center/rows/meetings').status_code == 403
+    with pytest.raises(HTTPException):
+        center.change('meetings', old, {'feedback':'旧权限'}, 'a', grant)
+    assert center.pages(center.rights('c')) == ['meetings']
+    old['removed'] = True
+    assert not center.rights('c') and center.pages(center.rights('b')) == ['meetings']
+    old['removed'] = False
+    assert center.pages(center.rights('c')) == ['meetings']
+    accounts.remove('c')
+    assert not center.rights('c')
+    assert books['access'] == [dict(id='a', pages=['progress'], readAll=True)]
+
+
+def test_auto_meetings_directory_login_and_reminders(monkeypatch):
+    from errors import AuthError
+    books = dict(access=[], roles=[dict(title='手动角色', members=['all'], pages=['meetings'],readAll=True)],
+                 spaces=[dict(id='blocked',center=False)], administrators=[])
+    monkeypatch.setattr(center, 'rows', books.get)
+    monkeypatch.setattr(center, 'meeting_owners', lambda uid=None: {'auto','blocked','all'} & ({uid} if uid else {'auto','blocked','all'}))
+    monkeypatch.setattr(routes_center, 'portal_admin', lambda request:'admin')
+    monkeypatch.setattr(routes_center, 'roster', lambda: [dict(id=uid) for uid in ['auto','blocked','all']])
+    monkeypatch.setattr(deps.PERMISSIONS, 'all_grants', lambda: {})
+    monkeypatch.setattr(deps.DingTalkSSOClient, 'exchange_auth_code', lambda self, code: Principal(code, '同名'))
+    monkeypatch.setattr(deps, 'grant_for_principal', lambda principal: None)
+    monkeypatch.setattr(center.engine, 'mysql_configured', lambda: True)
+    assert deps.authenticate_auth_code('auto', portal=True).user_id == 'auto'
+    for code, portal in [('auto',False),('blocked',True),('other',True)]:
+        with pytest.raises(AuthError):
+            deps.authenticate_auth_code(code, portal=portal)
+    auto,blocked,manual = routes_center.spaces(None)
+    assert auto['center'] and not auto['board'] and auto['pages'] == auto['inherited'] == ['meetings']
+    assert auto['roles'] == ['会议责任人（自动）'] and auto['modules']['pages'] == []
+    assert not blocked['center'] and manual['roles'] == ['手动角色']
+    grants = center.active_grants()
+    assert grants['all']['readAll'] and not grants['auto']['readAll']
+    tasks = [dict(id='1',due='2026-12-18',owners=['auto','blocked']),
+             dict(id='2',due='2026-12-18',owners=['auto'],status='关闭')]
+    groups = push.batches(date(2026,12,17), grants.values(), tasks, [])
+    assert list(groups) == ['auto'] and list(groups['auto']) == ['meetings:1']

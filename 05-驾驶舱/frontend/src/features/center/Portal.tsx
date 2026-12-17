@@ -28,6 +28,7 @@ const fieldNames: Record<string, string> = {
   work: '工作内容', plan: '计划', latest: '最新计划', node: '节点', st: '开始', en: '结束', question: '待核实',
   text: '会议原文', minutes: '纪要草稿', note: '备注', assessment: '纳入考核', ppt: 'PPT 展示', category: '类别',
 };
+const newEntryId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2,'0')).join('');
 const feedback = ['due', 'status', 'progress', 'feedback'];
 const columns = (keys: string[]) => keys.map(key => ({
   title: fieldNames[key] || key, dataIndex: key, width: ['title','work','feedback'].includes(key) ? 280 : 134,
@@ -145,7 +146,7 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
     } catch (e) { error(e as Error); } finally { setBusy(false); }
   };
   const entry = (values: Row): Entry => {
-    const id = active?.id || (book === 'access' ? values.userId : Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2,'0')).join(''));
+    const id = active?.id || (book === 'access' ? values.userId : newEntryId());
     if (book === 'meetings' && manager && values.owners?.length) {
       values.names = values.owners.map((id: string) => people.find(p => p.id === id)?.name || id).join('、');
     }
@@ -192,7 +193,7 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
       const title=item.title.trim();
       if(titles.has(identity(item)))continue;
       titles.add(identity(item));
-      pending.push({book:'meetings',id:source.id+'-'+crypto.randomUUID(),version:0,patch:{...item,title,minutesId:source.id,codes:[],source:[values.source,values.meetingDate,values.title].filter(Boolean).join(' · ')}});
+      pending.push({book:'meetings',id:source.id+'-'+newEntryId(),version:0,patch:{...item,title,minutesId:source.id,codes:[],source:[values.source,values.meetingDate,values.title].filter(Boolean).join(' · ')}});
     }
     if(!pending.length)return message.warning('没有新增跟进事项，请检查空项和已提交事项');
     showPreview(pending);
@@ -233,7 +234,7 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
         </>}
         {book==='zeyu'&&<Form.Item name="civil" label="土建验收计划" valuePropName="checked"><Switch disabled={!editable}/></Form.Item>}
         {manager&&task&&<Form.Item name="star" label="标星重点" valuePropName="checked"><Switch/></Form.Item>}
-        {manager && book === 'meetings' && <Form.Item name="owners" label="绑定责任人账号"><Select mode="multiple" showSearch optionFilterProp="label" options={directory}/></Form.Item>}
+        {manager && book === 'meetings' && <Form.Item name="owners" label="绑定责任人账号" extra="在册责任人可查看和反馈本人事项，改派后按新名单生效。关闭统筹空间的账号除外。"><Select mode="multiple" showSearch optionFilterProp="label" options={directory}/></Form.Item>}
         {(engineering||book==='zeyu') && <Form.Item name="star"  label="周会重点" valuePropName="checked"><Switch disabled={!editable}/></Form.Item>}
         {editable && ['access','meetings','minutes','daily','zeyu','construction'].includes(book) && <Form.Item name="codes" dependencies={['source']} rules={[({getFieldValue})=>({validator:(_,v)=>book==='minutes'&&getFieldValue('source')==='项目专项会议'&&!v?.length?Promise.reject(new Error('请关联专项会议项目')):Promise.resolve()})]} label={book==='meetings'?'研发项目编号（选填，手动关联）':'确认关联的研发项目编号'}><Select mode={catalog.length && book!=='access'?'multiple':'tags'} options={catalog.map(r=>({value:r.code,label:r.code+' · '+r.name}))} optionFilterProp="label" tokenSeparators={['、',',']}/></Form.Item>}
         {book==='minutes'&&<Space wrap>
@@ -296,13 +297,13 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
       {ctx.localPreview && book==='zeyu' && <div className="cc-panel center-tools" id="cc-sheets"><SheetView book={book}/></div>}
       </>}
     {manager&&task&&<>
-      {adding&&<TaskEntry daily={book==='daily'} rows={rows} close={()=>setAdding(false)} review={items=>showPreview(items.map(patch=>({id:crypto.randomUUID(),book,patch,version:0})))}/>}
+      {adding&&<TaskEntry daily={book==='daily'} rows={rows} close={()=>setAdding(false)} review={items=>showPreview(items.map(patch=>({id:newEntryId(),book,patch,version:0})))}/>}
       <Modal title="批量粘贴事项" open={paste!==undefined} onCancel={()=>setPaste(undefined)} okText="核对事项" onOk={()=>{
         const lines=paste?.split(/\r?\n/).filter(line=>line.trim())||[];
         if(!lines.length||lines.some(line=>!line.split('\t')[0].trim()||line.split('\t').length>5))return message.warning('请核对事项内容及列数');
         showPreview(lines.map(line=>{
           const [title,names='',department='',due='',source='']=line.split('\t').map(x=>x.trim());
-          return {book,id:crypto.randomUUID(),version:0,patch:{title,names,department,due,source}};
+          return {book,id:newEntryId(),version:0,patch:{title,names,department,due,source}};
         }));setPaste(undefined);
       }}>
         <p>每行一项，可直接复制 Excel 单元格。按事项内容、责任人、责任部门、预计完成、来源排列，不含表头。</p>
@@ -361,7 +362,7 @@ export default function Portal() {
   if (error) return <Result status="error" title={error}/>;
   if (!ctx) return <Spin fullscreen/>;
   const menu = centerMenu(ctx.pages);
-  if(['#spaces','#spaces/admins'].includes(hash)&&ctx.spaceAdmin)return <Spaces local={!!ctx.localPreview} manager={ctx.manager} readonly={!!ctx.previewName}/>;
+  if(['#spaces','#spaces/admins'].includes(hash)&&ctx.spaceAdmin)return <Spaces tab={hash==='#spaces/admins'?'admins':'members'} local={!!ctx.localPreview} manager={ctx.manager} readonly={!!ctx.previewName}/>;
   if(!hash&&!ctx.spaceAdmin&&!choose){
     if(!ctx.board&&!menu.length)return <Result status="403" title="暂无访问权限" subTitle="请联系管理员开通空间和模块权限"/>;
     if(ctx.board&&!menu.length)return <Spin fullscreen/>;

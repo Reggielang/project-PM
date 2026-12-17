@@ -12,8 +12,7 @@ const access = (r:Member) => (r.board&&r.reader?1:0)+(r.center&&r.pages.length?2
 const groups = ['均未开通','仅驾驶舱','仅统筹中心','两个空间'];
 const status = (enabled:boolean, configured:boolean) => !enabled?<Tag>未开通</Tag>:configured?<Tag color="success">已开通</Tag>:<Tag color="warning">待配模块</Tag>;
 
-export default function Spaces({readonly,local,manager}:{readonly:boolean;local:boolean;manager:boolean}){
-  const [tab,setTab]=useState(location.hash==='#spaces/admins'?'admins':'members');
+export default function Spaces({tab,readonly,local,manager}:{tab:'members'|'admins';readonly:boolean;local:boolean;manager:boolean}){
   type Snapshot={total:number;updated:string|null;running:boolean;failed:boolean};
   const [snapshot,setSnapshot]=useState<Snapshot>();
   const [projects,setProjects]=useState<string[]>([]);
@@ -55,6 +54,7 @@ export default function Spaces({readonly,local,manager}:{readonly:boolean;local:
   const original=members.find(m=>m.id===edit?.id);
   const dirty=edit&&original&&(edit.board!==original.board||edit.center!==original.center||edit.reader!==original.reader);
   const close=()=>{setEdit(undefined);setAdding(false);setExpanded(false);};
+  useEffect(()=>{if(tab==='admins')close();},[tab]);
   const modules=edit?.modules;
   const managerChanged=!!edit?.directManager!==!!original?.directManager;
   const roleManager=edit?.inherited?.includes('daily');
@@ -116,9 +116,9 @@ export default function Spaces({readonly,local,manager}:{readonly:boolean;local:
         <Button loading={snapshot.running} disabled={readonly} onClick={refreshRoster}>{snapshot.running?'正在同步':'同步钉钉通讯录'}</Button>
         {snapshot.failed&&<Tag color="error">上次同步失败，已保留原名单</Tag>}
       </Space>}
-      <Tabs activeKey={tab} onChange={key=>{setTab(key);history.replaceState(null,'',key==='admins'?'#spaces/admins':'#spaces');}} items={[{key:'members',label:'人员空间授权'},{key:'admins',label:'超级管理员'}]}/>
+      <Tabs activeKey={tab} onChange={key=>{location.hash=key==='admins'?'spaces/admins':'spaces';}} items={[{key:'members',label:'人员空间授权'},{key:'admins',label:'超级管理员'}]}/>
       {tab==='admins'?<Administrators preview={local?preview:undefined}/>:<>
-      <Alert showIcon type="info" title={local?"本地预览，使用演示角色":"驾驶舱沿用原有角色。空间开关仅控制入口和访问，模块授权由各空间管理员维护。"}/>
+      <Alert showIcon type="info" title={local?"本地预览，使用演示角色":"在册会议责任人自动获得本人事项的查看和反馈权限。关闭统筹空间后，自动权限也会停用。"}/>
       <div className="cc-sp-stats">{[-1,3,1,2,0].map(n=><button key={n} aria-pressed={group===n} onClick={()=>setGroup(n)}>
         {n===-1?'全部人员':groups[n]}<strong>{members.filter(m=>n===-1||access(m)===n).length}</strong></button>)}</div>
       <div className="cc-sp-list">
@@ -160,7 +160,7 @@ export default function Spaces({readonly,local,manager}:{readonly:boolean;local:
             {!edit.directManager&&!roleManager&&!managerChanged&&<>
             {!!edit.pages.length&&<p><Button onClick={()=>setExpanded(!expanded)}>{expanded?'收起配置':'管理个人模块与项目范围'}</Button></p>}
             {showModules&&<>
-              <p>个人可见模块 · 角色已有权限不可在此取消</p>
+              <p>个人可见模块 · 角色和事项自动授予的权限不可在此取消</p>
               <div style={{display:'grid',gap:8}}>
                 {(Object.keys(labels) as Page[]).filter(k=>k!=='daily').map(k=>
                   <Checkbox key={k} checked={edit.pages.includes(k)} disabled={edit.inherited?.includes(k)}

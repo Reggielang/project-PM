@@ -7,7 +7,7 @@ from ant_business_browser_check import ROOT, fixture
 
 ui = Path(sys.argv[1]).resolve() if len(sys.argv)>1 else ROOT / 'outputs/center-project-ui'
 out = ui.parent / 'unified-browser' if len(sys.argv)>1 else ROOT / 'outputs/center-check'
-base = 'http://127.0.0.1:5196'
+base = 'http://pm-check.test:5196'
 snapshot = fixture()
 calls = []
 errors = []
@@ -44,6 +44,7 @@ def serve(route):
                       modules=dict(version=0, pages=[], codes=[], limited=False))
         data.update({'/api/center':entry_context,'/api/center/spaces':[member],
                      '/api/center/spaces/projects':['P1'],
+                     '/api/center/administrators':dict(current='u',version=1,admins=[member],candidates=[member],events=[],readonly=False),
                      '/api/center/roster':dict(total=1544,updated='2026-12-17T02:00:00Z',running=False,failed=False)})
     route.fulfill(json=data.get(path, {'ok':True}))
 
@@ -64,6 +65,24 @@ if __name__ == '__main__':
             if superuser:
                 page.get_by_text(label,exact=True).click()
                 expect(page.get_by_text('同步钉钉通讯录')).to_be_visible()
+                admins=page.get_by_role('tab', name='超级管理员')
+                members=page.get_by_role('tab', name='人员空间授权')
+                admins.click()
+                expect(page.get_by_text('添加超级管理员',exact=True)).to_be_visible()
+                expect(page).to_have_url(base+'/portal#spaces/admins')
+                page.go_back()
+                expect(members).to_have_attribute('aria-selected','true')
+                page.go_forward()
+                expect(admins).to_have_attribute('aria-selected','true')
+                page.goto(base+'/portal#spaces')
+                expect(members).to_have_attribute('aria-selected','true')
+                page.goto(base+'/portal#spaces/admins')
+                expect(admins).to_have_attribute('aria-selected','true')
+                page.reload()
+                expect(admins).to_have_attribute('aria-selected','true')
+                members.click()
+                expect(page).to_have_url(base+'/portal#spaces')
+                print('PASS space tabs / direct links / back forward / reload')
                 page.get_by_role('button', name='配置', exact=True).click(timeout=5000)
                 page.get_by_role('checkbox', name='项目总览').check()
                 page.get_by_role('checkbox', name='仅查看指定研发项目').check()
@@ -134,6 +153,17 @@ if __name__ == '__main__':
         expect(page.get_by_role('menuitem')).to_have_count(8)
         page.get_by_text('详情',exact=True).click()
         expect(page.get_by_text('关联建设')).to_be_visible()
+        page.goto(base + '/portal#meetings/tasks')
+        page.get_by_role('button', name='新增事项').click(timeout=6000)
+        page.get_by_label('事项具体内容1',exact=True).fill('新建绑定测试')
+        page.get_by_label('责任人1',exact=True).fill('甲')
+        page.get_by_role('button',name='核对事项').click()
+        dialog = page.get_by_role('dialog').last
+        dialog.get_by_role('checkbox').last.check()
+        dialog.get_by_role('button', name='确 定').click(timeout=4000)
+        expect(page.get_by_text('已保存').first).to_be_visible()
+        assert calls[-1][0]['book']=='meetings' and calls[-1][0]['patch']['owners']==['u']
+        print('PASS HTTP manual task owner binding')
         page.goto(base + '/portal#meetings')
         page.get_by_text('进入纪要整理',exact=False).click()
         page.get_by_role('button', name='整理纪要').click(timeout=5000)
