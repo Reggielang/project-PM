@@ -62,7 +62,7 @@ export function Workspace({ctx,page,children,revision}:{ctx:Context;page:Page|"p
       </Layout.Sider>
       <Layout className="cc-main">
         <div className="cc-notice"><span>{isLocal?'本地预览　研发数据为只读快照，统筹修改仅保存在本机':'项目管理统筹中心'}</span>
-          <Space><Button size="small" href="/portal">返回门户</Button></Space></div>
+          <Space><Button size="small" href="/portal?choose=1">返回门户</Button></Space></div>
         <div className="cc-bar"><span>工作空间　›　{page==='permissions'?'权限配置中心':labels[page]}</span>
           <AutoComplete value={query} onSearch={setQuery} onChange={setQuery} popupMatchSelectWidth={365} options={query.trim()?records.filter(r=>r.name.toLowerCase().includes(query.toLowerCase())).slice(0,25).map(r=>({value:url(r),label:labels[r.book as Page]+' · '+r.name.slice(0,30)})):[]}
             onSelect={value=>{location.hash=value;setQuery('');}}><Input placeholder="搜索项目或事项" prefix={<SearchOutlined/>} allowClear/></AutoComplete>

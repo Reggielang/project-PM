@@ -58,7 +58,7 @@ export function BoardShell({ children, kmRevision = 0 }: { children: ReactNode; 
       <Layout.Header className="board-header">
         <Typography.Title level={4}>{title}</Typography.Title>
         <div className="board-identity"><span>{bootstrap.displayName || '未授权'}</span><span className="role-static">{bootstrap.configuredRole}</span><span className="scope-static">{scope}</span></div>
-        {sessionStorage.getItem('pm-from-portal') && <Button type="text" href="/portal">返回门户</Button>}
+        <Button type="text" href="/portal?choose=1">返回门户</Button>
         <Button type="text" loading={loggingOut} onClick={() => void logout()}>退出登录</Button>
         {snapshot && bootstrap.allowedPages.includes('km') && <AlertBell source={snapshot} revision={kmRevision} />}
         {snapshot && bootstrap.allowedPages.some((key) => ['overview', 'progress', 'cost', 'staff', 'issues', 'risk', 'data'].includes(key))
