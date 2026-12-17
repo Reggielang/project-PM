@@ -223,6 +223,9 @@ def spaces(request: Request):
     individual = {row['id']: row for row in center.rows('access')}
     grants = center.effective_grants(individual.values(), roles)
     inherited = center.effective_grants([], roles)
+    owners = center.meeting_owners()
+    center.add_meeting_access(grants, owners)
+    center.add_meeting_access(inherited, owners)
     switches = {r['id']: r for r in center.rows('spaces')}
     people = roster()
     for person in people:
@@ -237,7 +240,7 @@ def spaces(request: Request):
                       modules=dict(version=direct.get('version', 0), pages=center.pages({'pages': direct.get('pages', [])}),
                                    limited=direct.get('limited', False), codes=direct.get('codes', [])),
                       board=switch.get('board', reader), center=switch.get('center', bool(pages)),
-                      roles=[r['title'] for r in roles if uid in r.get('members', [])])
+                      roles=grants.get(uid, {}).get('roleNames', []))
     return people
 
 

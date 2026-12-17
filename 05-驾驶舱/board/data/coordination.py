@@ -36,8 +36,40 @@ def space_admin(uid):
     return any(uid in entry['admins'] for entry in rows('administrators'))
 
 
-def active_grants():
+def meeting_owners(uid=None):
+    # 只取当前绑定账号，避免把整份底单、原表和修改历史载入登录流程。
+    with engine.get_conn() as conn, conn.cursor() as cur:
+        sql = ("SELECT JSON_EXTRACT(payload, '$.owners') AS owners FROM board_dataset_rows "
+               "WHERE dataset='center_meetings' AND deleted_at IS NULL "
+               "AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.removed')), 'false')='false'")
+        if uid is not None:
+            cur.execute(sql + " AND JSON_CONTAINS(payload, JSON_QUOTE(%s), '$.owners') LIMIT 1", (uid,))
+            if not cur.fetchone():
+                return set()
+            cur.execute("SELECT user_id FROM board_roster_members WHERE user_id=%s LIMIT 1", (uid,))
+            person = cur.fetchone()
+            return {uid} if person and person['user_id'] == uid else set()
+        cur.execute(sql)
+        owners = {owner for row in cur.fetchall() for owner in (json.loads(row['owners'] or '[]') or [])}
+        cur.execute("SELECT DISTINCT user_id FROM board_roster_members")
+        return owners.intersection(person['user_id'] for person in cur.fetchall())
+
+
+def add_meeting_access(grants, owners):
+    for uid in owners:
+        grant = grants.setdefault(uid, {'id': uid})
+        if 'meetings' in pages(grant):
+            continue
+        grant['pages'] = [*grant.get('pages', []), 'meetings']
+        # 只因本人事项获得入口时，不激活其他授权中未配会议模块的“查看全部”。
+        grant['readAll'] = False
+        grant['roleNames'] = [*grant.get('roleNames', []), '会议责任人（自动）']
+
+
+def active_grants(uid=None):
     grants = effective_grants(rows('access'), rows('roles'))
+    if uid is None or 'meetings' not in pages(grants.get(uid, {})):
+        add_meeting_access(grants, meeting_owners(uid))
     for entry in rows('spaces'):
         if not entry.get('center', True):
             grants.pop(entry['id'], None)
@@ -45,7 +77,7 @@ def active_grants():
 
 
 def rights(uid):
-    return active_grants().get(uid, {})
+    return active_grants(uid).get(uid, {})
 
 
 def pages(grant):
