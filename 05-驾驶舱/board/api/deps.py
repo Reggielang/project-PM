@@ -71,7 +71,7 @@ def principal_from_request(request: Request) -> Principal | None:
     return session_from_request(request)
 
 
-def authenticate_auth_code(auth_code: str) -> Principal:
+def authenticate_auth_code(auth_code: str, *, portal: bool = False) -> Principal:
     """换取身份并当场校验权限，未授权的人不签发会话。"""
     client = DingTalkSSOClient(
         config.DINGTALK_SSO_APP_KEY,
@@ -81,6 +81,10 @@ def authenticate_auth_code(auth_code: str) -> Principal:
     principal = client.exchange_auth_code(auth_code)
     grant = grant_for_principal(principal)
     if grant is None or grant.scope == SCOPE_NONE:
+        from data.coordination import pages, rights, space_admin
+        from db.engine import mysql_configured
+        if portal and mysql_configured() and (pages(rights(principal.user_id)) or space_admin(principal.user_id)):
+            return principal
         raise AuthError("PERMISSION_DENIED", "当前人员没有驾驶舱访问权限。")
     return principal
 

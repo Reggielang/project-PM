@@ -1,0 +1,301 @@
+from contextlib import nullcontext
+from datetime import date, datetime, timedelta
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from api import deps, routes_center
+from api.main import app
+from auth.session import Principal
+from data import coordination as center
+from scripts import push_center_weekly as push
+
+
+def test_center_scope(monkeypatch):
+    monkeypatch.setattr(deps, 'principal_from_request', lambda req: Principal('own', '测试'))
+    monkeypatch.setattr(deps, 'grant_for_principal', lambda principal: None)
+    monkeypatch.setattr(center, 'rights', lambda uid: dict(pages=['meetings', 'daily']))
+    monkeypatch.setattr(center, 'rows', lambda book: [] if book == 'administrators' else [dict(owners=[owner], history=['secret']) for owner in ('own','other')])
+    client = TestClient(app)
+    assert client.get('/api/center').json()['pages'] == ['meetings']
+    assert client.get('/api/center/rows/meetings').json() == [{'owners':['own'], 'risk':''}]
+    for path in ('/api/center/rows/daily','/api/center/rows/access','/api/center/rows/overview',
+                 '/api/center/people','/api/bootstrap','/api/datasets'):
+        assert client.get(path).status_code == 403
+
+
+def test_portal_login_does_not_grant_board(monkeypatch):
+    from errors import AuthError
+    user = Principal('center-only', '测试')
+    monkeypatch.setattr(deps.DingTalkSSOClient, 'exchange_auth_code', lambda self, code: user)
+    monkeypatch.setattr(deps, 'grant_for_principal', lambda principal: None)
+    monkeypatch.setattr(center.engine, 'mysql_configured', lambda: True)
+    monkeypatch.setattr(center, 'rights', lambda uid: {'pages':['meetings']})
+    with pytest.raises(AuthError):
+        deps.authenticate_auth_code('test')
+    assert deps.authenticate_auth_code('test', portal=True) == user
+    monkeypatch.setattr(center, 'rights', lambda uid: {})
+    with pytest.raises(AuthError):
+        deps.authenticate_auth_code('test', portal=True)
+
+
+def test_draft(monkeypatch):
+    import json
+    monkeypatch.setattr(routes_center, 'actor', lambda *args: ('manager', {}))
+    reply = {'minutes':'LA114 专项会', 'items':[{'title':'联合复核','names':'甲、乙','question':'日期待核实'}]}
+    calls = []
+    def fake(messages):
+        calls.append(messages)
+        raw = json.dumps(reply)
+        yield raw[:10]
+        yield raw[10:]
+    monkeypatch.setattr(routes_center.client, 'stream_chat', fake)
+    assert routes_center.draft(routes_center.Notes(text='LA114 联合复核'), None) == reply
+    assert calls[0][1] == {'role':'user', 'content':'LA114 联合复核'}
+    assert '保留原意和执行细节' in calls[0][0]['content']
+    reply['items'] = [None]
+    with pytest.raises(HTTPException) as error:
+        routes_center.draft(routes_center.Notes(text='模拟异常结构'), None)
+    assert error.value.status_code == 502
+
+
+def test_removed_tasks(monkeypatch):
+    row = dict(id='x', owners=['u'], title='示例', due='2026-12-01', removed=True)
+    monkeypatch.setattr(routes_center, 'actor', lambda *args: ('manager', {'manager':True}))
+    monkeypatch.setattr(center, 'rows', lambda book: [row])
+    assert routes_center.listing('meetings', None) == []
+    assert routes_center.recycle('meetings', None) == [row]
+    assert not center.risk(row, date(2026,12,14))
+    with pytest.raises(HTTPException) as error:
+        center.change('meetings', row, {'feedback':'反馈'}, 'u', {'pages':['meetings']})
+    assert error.value.status_code == 403
+    restored = center.change('meetings', row, {'removed':False}, 'manager', {'manager':True})
+    assert center.risk(restored, date(2026,12,14))
+
+
+
+def test_projects(monkeypatch):
+    data = dict(projects=[dict(code='A', totB=200),dict(code='B')], tasks=[dict(code='A',work='测试')])
+    monkeypatch.setattr(routes_center, 'build_merged_board_data', lambda *args: data)
+    grant = dict(limited=True, codes=['A'])
+    result = routes_center.projects('progress', grant)
+    assert len(result) == 1 and 'totB' not in result[0] and result[0]['tasks'][0]['work'] == '测试'
+    data['tasks'][0]['work'] = '已更新'
+    assert routes_center.projects('progress', grant)[0]['tasks'][0]['work'] == '已更新'
+
+
+def test_engineering_permissions_and_import(monkeypatch):
+    from data.construction import records
+    from openpyxl import load_workbook
+    from io import BytesIO
+    entries = records({'自动化项目': [['', '分类','任务','完成日期','责任人','12.09'],
+                                    ['1','设备','调试','2026.12.05','甲','待确认'],
+                                    ['','','验收','2026/12','乙','']]})
+    first,second = (e['patch'] for e in entries)
+    assert first['due']=='2026-12-05' and first['feedback']=='待确认'
+    assert second['area']=='设备' and second['due']=='2026/12'
+    grant={'pages':['construction']}
+    with pytest.raises(HTTPException):
+        center.change('construction',first,{'codes':['P1']},'a',grant)
+    changed=center.change('construction',first,{'codes':['P1'],'feedback':'已复核'},'a',dict(grant,editConstruction=True))
+    assert changed['history'][0]['old']['feedback']=='待确认'
+    assert changed['codes']==['P1']
+    monkeypatch.setattr(routes_center,'actor',lambda req: ('a',grant))
+    monkeypatch.setattr(center,'rows',lambda book:[dict(changed,id='x',title='=SUM(A1)'),dict(second,id='y')])
+    response=routes_center.export_construction(None,['x'])
+    sheet=load_workbook(BytesIO(response.body)).active
+    assert sheet.max_row==2 and sheet['C2'].data_type=='s' and sheet['L2'].value=='P1'
+    grant.clear()
+    with pytest.raises(HTTPException):
+        routes_center.export_construction(None,['x'])
+
+
+def test_feedback():
+    row = dict(title='任务', owners=['a','b'])
+    g = dict(pages=['meetings'])
+    for uid, patch in [('c', {'feedback':'伪造'}), ('a', {'names':'本人'}), ('a', {'owners':['a']})]:
+        with pytest.raises(HTTPException) as exc:
+            center.change('meetings', row, patch, uid, g)
+        assert exc.value.status_code == 403
+    changed = center.change('meetings', row, {'feedback':'完成'}, 'b', g)
+    assert changed['review'] == '待复核' and changed['history'][0]['actor'] == 'b'
+
+
+def test_atomic_duplicate(monkeypatch):
+    class Connection:
+        committed = False
+        def cursor(self):
+            return nullcontext(self)
+        def execute(self, sql, args):
+            self.key = args[1]
+        def fetchone(self):
+            return {'version':2} if self.key == 'existing' else None
+        def commit(self):
+            self.committed = True
+    db = Connection()
+    monkeypatch.setattr(center.engine,'get_conn',lambda: nullcontext(db))
+    for version in (0,1):
+        with pytest.raises(HTTPException) as exc:
+            center.save_batch('a', {'manager':True}, [
+                dict(book='minutes', id='new', version=0, patch={'title':'LA114'}),
+                dict(book='meetings', id='existing', version=version, patch={'title':'重复'})])
+        assert exc.value.status_code == 409 and not db.committed
+
+
+@pytest.mark.parametrize('days,normal,urgent', [
+    (16,'',''),(15,'低','中'),(8,'低','中'),(7,'中','高'),(4,'中','高'),(3,'高','高'),
+    (0,'高','高'),(-1,'高','严重'),(-7,'高','严重'),(-8,'严重','严重')])
+def test_levels(days,normal,urgent):
+    today = date(2026,12,14)
+    item = {'due':str(today+timedelta(days=days))}
+    assert center.risk(item,today) == normal
+    assert center.risk(dict(item,priority=1),today) == urgent
+    for status in ('关闭','已完成'):
+        assert not center.risk(dict(item,status=status),today)
+    assert not center.risk({'due':'TBD'},today)
+
+
+def test_center_roles():
+    direct = [{'id':'a', 'limited':True, 'codes':['P1']}]
+    roles = [dict(members=['a'],pages=['progress']),dict(members=['a','b'],pages=['meetings'])]
+    grants = center.effective_grants(direct, roles)
+    assert center.pages(grants['a']) == ['progress','meetings']
+    assert grants['a']['limited'] and grants['a']['codes'] == ['P1']
+    assert center.pages(grants['b']) == ['meetings']
+    assert 'b' not in center.effective_grants(direct, roles[:1])
+    with pytest.raises(HTTPException):
+        center.change('roles', {}, {'title':'test','members':['a']}, 'a', grants['a'])
+    with pytest.raises(HTTPException):
+        center.change('roles', dict(title='管理',manager=True,members=['a']), {'members':[]}, 'a', {'manager':True})
+
+
+def test_weekly(monkeypatch):
+    sent = set()
+    data = dict(roles=[], access=[dict(id='p', manager=True),dict(id='a', pages=['meetings']),dict(id='b',pages=['meetings'])],
+                meetings=[dict(id='1',due='2026-12-01',owners=['a','b'])],
+                daily=[dict(id='2',due='2026-12-15',owners=['a'])])
+    monkeypatch.setattr(push, 'rows', data.get)
+    monkeypatch.setattr(push, 'recipients', lambda: data['access'])
+    monkeypatch.setattr(push, 'already_sent', lambda *args: sent)
+    monkeypatch.setattr(push, 'push_lock', lambda week:nullcontext())
+    monkeypatch.setattr(push.config,'PUSH_BOARD_URL','https://example.invalid')
+    calls = []
+    class Fake:
+        configured = True
+        def send_markdown(self, ids,title,text):
+            calls.append((ids[0],text))
+            if ids == ['a'] and len(calls) == 1:
+                raise RuntimeError
+            return 'test-task'
+    monkeypatch.setattr(push,'WorkNotifier', Fake)
+    monkeypatch.setattr(push,'record',lambda *args: sent.add(args[2]) if args[5] else None)
+    now = datetime(2026,12,14,10)
+    with pytest.raises(RuntimeError):
+        push.run(now,True)
+    assert sent == {'b','p'}
+    assert push.run(now,True) == 1 and push.run(now,True) == 0
+    assert calls[2][1].count('meetings/1') == 1 and 'daily/2' in calls[2][1]
+    assert 'daily/2' not in calls[0][1]
+
+
+def test_space_denial_applies_to_reminder_and_direct_link(monkeypatch):
+    data = dict(access=[dict(id='blocked', manager=True)], roles=[dict(members=['open'], pages=['meetings'])],
+                spaces=[dict(id='blocked', center=False)], administrators=[dict(admins=['super'])])
+    monkeypatch.setattr(center, 'rows', data.get)
+    assert center.rights('blocked') == {}
+    assert center.space_admin('super') and not center.space_admin('blocked')
+    assert set(center.active_grants()) == {'open'}
+    assert not push.batches(date(2026, 12, 14), center.active_grants().values(), [],
+                            [dict(id='2', due='2026-12-15', owners=['blocked'])])
+    monkeypatch.setattr(deps, 'principal_from_request', lambda req: Principal('blocked', '测试'))
+    monkeypatch.setattr(routes_center, 'auth_enabled', lambda: True)
+    client = TestClient(app)
+    for path in ['spaces', 'administrators', 'engineering45', 'rows/meetings']:
+        assert client.get('/api/center/' + path).status_code == 403
+
+
+def test_internal_center_reminders(monkeypatch):
+    import config
+    from scripts.push_issue_reminder import PushBusy
+    monkeypatch.setattr(config, 'PM_API_KEY', 'test-only')
+    calls = []
+    monkeypatch.setattr(push, 'run', lambda now, commit: calls.append(commit) or 3)
+    client = TestClient(app)
+    path = '/internal/center-weekly-reminders'
+    headers = {'X-API-Key': 'test-only'}
+    assert client.post(path, json={'commit': True}).status_code == 403
+    assert client.post(path, headers=headers, json={'commit': 'true'}).status_code == 422
+    assert client.post(path, headers=headers, json={}).json() == {'committed': False, 'recipients': 3}
+    assert client.post(path, headers=headers, json={'commit': True}).status_code == 200
+    assert calls == [False, True]
+
+    def busy(*args):
+        raise PushBusy()
+    monkeypatch.setattr(push, 'run', busy)
+    assert client.post(path, headers=headers, json={}).status_code == 409
+
+
+def test_directory_version_and_self_protection(monkeypatch):
+    from api import routes_center as rc
+    from unittest.mock import MagicMock
+    conn = MagicMock()
+    monkeypatch.setattr(rc.engine, 'get_conn', lambda: conn)
+    monkeypatch.setattr(rc, 'roster', lambda: [dict(id=k, name=k) for k in ['a', 'b']])
+    state = {'admins': ['a']}
+    monkeypatch.setattr(rc, 'locked', lambda cur, dataset, key: (state, 1))
+    writes = []
+    monkeypatch.setattr(rc, 'store', lambda *args: writes.append(args[1]))
+    for user, target, version, action, status in [('b', 'b', 1, 'add', 403), ('a', 'a', 1, 'remove', 422),
+                                                   ('a', 'b', 0, 'add', 409)]:
+        with pytest.raises(HTTPException) as error:
+            rc.update_directory(user, rc.AdminChange(id=target, version=version, action=action))
+        assert error.value.status_code == status
+    assert not writes
+    rc.update_directory('a', rc.AdminChange(id='b', version=1, action='add'))
+    rc.update_directory('b', rc.SpaceChange(id='a', version=1, board=False, center=True))
+    assert writes == ['center_administrators', 'center_spaces', 'center_administrators']
+    assert len(state['events']) == 2
+
+
+def test_init_does_not_overwrite(monkeypatch):
+    from scripts.init_center import initialize
+    from unittest.mock import MagicMock
+    conn = MagicMock()
+    monkeypatch.setattr(center.engine, 'get_conn', lambda: conn)
+    with pytest.raises(ValueError, match='未覆盖'):
+        initialize({'roles': {'a': {}}}, 'admin', True)
+    conn.__enter__.return_value.commit.assert_not_called()
+
+
+def test_engineering_save_permissions_and_conflict(monkeypatch):
+    from unittest.mock import MagicMock
+    rc = routes_center
+    grant = {'pages': ['construction']}
+    monkeypatch.setattr(rc, 'actor', lambda request: ('user', grant))
+    monkeypatch.setattr(rc.engine, 'get_conn', MagicMock())
+    monkeypatch.setattr(rc, 'locked', lambda *args: ({'engineeringBoard': {}, 'progressBooks': {}}, 4))
+    writes = []
+    monkeypatch.setattr(rc, 'store', lambda *args: writes.append(args[3]))
+    body = {'changes': {'progressBooks': {}}, 'version': 4}
+    for editor in (False, True):
+        grant['editConstruction'] = editor
+        with pytest.raises(HTTPException) as err:
+            rc.save_engineering(None, body)
+        assert err.value.status_code == 403
+    body.update(changes={'progressEdits': {'8': {}}}, version=3)
+    with pytest.raises(HTTPException) as err:
+        rc.save_engineering(None, body)
+    assert err.value.status_code == 409 and not writes
+    body['version'] = 4
+    assert rc.save_engineering(None, body)['revision'] == 5
+    assert writes[0]['progressBooks'] == {}
+
+
+def test_roster_excludes_departed_recipients(monkeypatch):
+    from unittest.mock import MagicMock
+    conn = MagicMock()
+    conn.__enter__.return_value.cursor.return_value.__enter__.return_value.fetchall.return_value = [{'user_id': 'current'}]
+    monkeypatch.setattr(center.engine, 'get_conn', lambda: conn)
+    monkeypatch.setattr(push, 'active_grants', lambda: {k: {'id': k} for k in ('current', 'gone')})
+    assert push.recipients() == [{'id': 'current'}]

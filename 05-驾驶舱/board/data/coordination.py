@@ -1,0 +1,155 @@
+"""统筹中心私有底单，不注册到一所的通用读写接口。"""
+import json
+from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
+
+from fastapi import HTTPException
+from db import engine
+
+BEIJING = timezone(timedelta(hours=8))
+PAGES = ('overview', 'progress', 'meetings', 'daily', 'construction', 'zeyu', 'launch', 'optimization')
+BOOKS = {'meetings', 'daily', 'minutes', 'zeyu', 'construction', 'access', 'roles'}
+FEEDBACK = {'due', 'status', 'progress', 'feedback'}
+
+
+def rows(book):
+    name = 'center_' + book
+    records = engine.fetch_dataset_rows_with_versions([name]).get(name, [])
+    return [dict(data, id=key, version=v) for key, data, v in records]
+
+
+def effective_grants(individuals, roles):
+    grants = {row['id']: dict(row) for row in individuals}
+    for role in roles:
+        for uid in role.get('members', []):
+            grant = grants.setdefault(uid, {'id': uid})
+            grant['pages'] = sorted(set(grant.get('pages', [])) | set(role.get('pages', [])))
+            for key in ('manager', 'editZeyu', 'editConstruction', 'readAll'):
+                if role.get(key):
+                    grant[key] = True
+    return grants
+
+
+def space_admin(uid):
+    return any(uid in entry['admins'] for entry in rows('administrators'))
+
+
+def active_grants():
+    grants = effective_grants(rows('access'), rows('roles'))
+    for entry in rows('spaces'):
+        if not entry.get('center', True):
+            grants.pop(entry['id'], None)
+    return grants
+
+
+def rights(uid):
+    return active_grants().get(uid, {})
+
+
+def pages(grant):
+    if grant.get('manager'):
+        return list(PAGES)
+    return [key for key in PAGES if key in grant.get('pages', []) and key != 'daily']
+
+
+def visible(book, row, uid, grant):
+    if grant.get('manager'):
+        return True
+    if book not in pages(grant):
+        return False
+    return book != 'meetings' or grant.get('readAll') or uid in row.get('owners', [])
+
+
+def risk(item, today):
+    if item.get('removed') or item.get('status') in ('完成', '已完成', '已关闭', '关闭'):
+        return ''
+    try:
+        days = (date.fromisoformat(item.get('due') or '') - today).days
+    except ValueError:
+        return ''
+    if days > 15:
+        return ''
+    level = 0 if days > 7 else 1 if days > 3 else 2 if days >= -7 else 3
+    if str(item.get('priority')) == '1':
+        level = min(level + 1, 2 if days >= 0 else 3)
+    return ('低', '中', '高', '严重')[level]
+
+
+def digest(text):
+    return sha256(text.encode()).hexdigest()
+
+
+def change(book, before, patch, uid, grant):
+    if book not in BOOKS:
+        raise HTTPException(404)
+    if not grant.get('manager'):
+        if before.get('removed'):
+            raise HTTPException(403, '事项已移除')
+        if book == 'meetings' and before and uid in before.get('owners', []) and book in pages(grant):
+            if patch.keys() - FEEDBACK:
+                raise HTTPException(403, '仅可反馈本人事项')
+            patch = dict(patch, review='待复核')
+        elif not (book in pages(grant) and ((book == 'zeyu' and grant.get('editZeyu')) or
+                                          (book == 'construction' and grant.get('editConstruction')))):
+            raise HTTPException(403, '没有编辑权限')
+    if any(not isinstance(value, str) for key, value in patch.items() if key in FEEDBACK):
+        raise HTTPException(422, '反馈字段必须为文本')
+    if book == 'access' and uid == patch.get('userId'):
+        raise HTTPException(403, '不能修改本人授权')
+    if {'id', 'history', 'version'} & patch.keys():
+        raise HTTPException(422, '不可修改系统字段')
+    data = {**before, **patch}
+    if book in ('access', 'roles'):
+        if book == 'roles':
+            members = data.get('members', [])
+            if not isinstance(members, list) or any(not isinstance(m, str) or not m for m in members):
+                raise HTTPException(422, '成员账号无效')
+            if not isinstance(data.get('title'), str) or not data['title'].strip():
+                raise HTTPException(422, '请填写角色名')
+            if before.get('manager') and uid in before.get('members', []) and (
+                    not data.get('manager') or uid not in members):
+                raise HTTPException(403, '不可取消本人的管理权限')
+        if any(type(data.get(key, False)) is not bool for key in ('limited','editZeyu','editConstruction','readAll','manager')):
+            raise HTTPException(422, '无效的授权选项')
+        if not isinstance(data.get('pages', []), list) or any(p not in PAGES for p in data.get('pages', [])):
+            raise HTTPException(422, '未知板块')
+    elif not data.get('title'):
+        raise HTTPException(422, '请填写内容')
+    if not isinstance(data.get('owners', []), list) or not isinstance(data.get('codes', []), list):
+        raise HTTPException(422, '人员与项目应为列表')
+    if any(not isinstance(value, str) for key in ('owners', 'codes') for value in data.get(key, [])):
+        raise HTTPException(422, '无效的人员或项目编号')
+    history = data.setdefault('history', [])
+    history.append(dict(actor=uid, time=datetime.now(BEIJING).isoformat(timespec='seconds'),
+                        old={k: before.get(k) for k in patch}, new=patch))
+    return data
+
+
+def save_batch(uid, grant, changes):
+    if not changes:
+        raise HTTPException(422, '没有提交记录')
+    if not grant.get('manager') and not pages(grant):
+        raise HTTPException(403, '没有中心权限')
+    with engine.get_conn() as conn:
+        with conn.cursor() as cur:
+            for entry in changes:
+                book, key = entry['book'], entry['id']
+                if book not in BOOKS or not key or len(key) > 191:
+                    raise HTTPException(422, '无效的记录标识')
+                if book == 'access' and (key.strip().casefold() == uid.strip().casefold() or key != entry['patch'].get('userId')):
+                    raise HTTPException(403, '请核对授权账号')
+                name = 'center_' + book
+                cur.execute('SELECT payload,version FROM board_dataset_rows WHERE dataset=%s AND row_key=%s FOR UPDATE',
+                            (name, key))
+                old = cur.fetchone()
+                if (old['version'] if old else 0) != entry['version']:
+                    raise HTTPException(409, '记录已存在或已被更新，请刷新核对。本批未保存。')
+                data = change(book, json.loads(old['payload']) if old else {}, entry['patch'], uid, grant)
+                payload = json.dumps(data, ensure_ascii=False)
+                if old:
+                    cur.execute('UPDATE board_dataset_rows SET payload=%s,version=version+1,updated_by=%s '
+                                'WHERE dataset=%s AND row_key=%s', (payload, uid, name, key))
+                else:
+                    cur.execute('INSERT INTO board_dataset_rows(dataset,row_key,payload,updated_by) VALUES(%s,%s,%s,%s)',
+                                (name, key, payload, uid))
+        conn.commit()
