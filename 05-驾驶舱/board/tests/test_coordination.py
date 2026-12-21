@@ -173,6 +173,25 @@ def test_meeting_feedback_formatting_is_scoped():
     assert error.value.status_code == 422
 
 
+def test_daily_feedback_is_manager_only():
+    row = dict(title='日常跟进', owners=['u'], due='2026-12-21')
+    style = dict(start=0,end=2,bold=True,color='green')
+    patch = dict(feedback='已核对',feedbackStyles=[style])
+    for grant in ({'pages':['daily']}, {'pages':['meetings'], 'readAll':True}, {}):
+        with pytest.raises(HTTPException) as error:
+            center.change('daily',row,patch,'u',grant)
+        assert error.value.status_code == 403
+    manager = {'manager':True}
+    changed = center.change('daily',row,patch,'m',manager)
+    assert changed['feedbackStyles']==[style] and 'review' not in changed
+    assert changed['history'][-1]['new']==patch
+    with pytest.raises(HTTPException) as error:
+        center.change('daily',changed,dict(feedback='短',feedbackStyles=[style]),'m',manager)
+    assert error.value.status_code == 422
+    plain = center.change('daily',changed,dict(feedback='补充说明',due='2026-12-23'),'m',manager)
+    assert plain['feedbackStyles']==[] and plain['originalDue']=='2026-12-21'
+
+
 def test_feedback():
     row = dict(title='任务', owners=['a','b'])
     g = dict(pages=['meetings'])

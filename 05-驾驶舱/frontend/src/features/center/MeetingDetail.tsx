@@ -1,12 +1,12 @@
 import { App, Button, Drawer, Form, Input, Select, Space, Switch } from 'antd';
 import { SaveOutlined } from '@ant-design/icons';
 import { complete, late, type Row } from './Workspace';
-import { meetingType } from './TaskViews';
+import { meetingType, sourceType } from './TaskViews';
 import { FeedbackEditor, FeedbackText, useFeedback } from './MeetingFeedback';
 import './meeting-detail.css';
 
 type Props = {
-  row:Row; asOf:string; manager:boolean; owner:boolean; busy:boolean; projectPage:string;
+  daily:boolean; row:Row; asOf:string; manager:boolean; owner:boolean; busy:boolean; projectPage:string;
   catalog:Row[]; directory:{value:string;label:string}[];
   close:()=>void; submit:(patch:Row)=>Promise<void>;
 };
@@ -17,11 +17,11 @@ const changeLabels:Record<string,string> = {
   owners:'责任人账号',assessment:'绩效考核',review:'复核',question:'待核实',ppt:'PPT 展示',source:'来源',basis:'完成依据',
   meetingDate:'会议日期',finishedAt:'实际完成时间',star:'标星重点',removed:'删除',linkSource:'关联来源',
 };
-export default function MeetingDetail({row,asOf,manager,owner,busy,projectPage,catalog,directory,close,submit}:Props){
+export default function TaskDetail({daily,row,asOf,manager,owner,busy,projectPage,catalog,directory,close,submit}:Props){
   const {message}=App.useApp();
   const {editing,edit,patch:feedbackPatch,editor}=useFeedback(row);
   const [form]=Form.useForm();
-  const canEdit=manager||owner;
+  const canEdit=manager||(!daily&&owner);
   const history:Row[] = row.history||[];
   const lastFeedback = history.filter(h=>h.new.feedback!==undefined&&h.new.feedback!==h.old?.feedback).at(-1);
   const originalDue = row.originalDue??history.find(h=>h.old?.due!=null&&h.old.due!==h.new.due)?.old.due??row.due;
@@ -29,7 +29,7 @@ export default function MeetingDetail({row,asOf,manager,owner,busy,projectPage,c
   const percent = Number.isFinite(+progress)?Math.min(100,Math.max(0,Math.round(+progress*(!String(row.progress).includes('%')&&+progress<=1?100:1)))):0;
   const initial = {...row,originalDue,progress:progress===''?'':String(percent),due:row.due===originalDue?'':row.due};
   const original = Object.entries(row.original||{}).filter(([label,v])=>v&&/进度|反馈|^\d{4}[./-]/.test(label)&&!['完成进度','进度详情'].includes(label));
-  const state = complete(row)?'已完成':late(row,asOf)?'已延期':row.status||'待反馈';
+  const state = complete(row)?'已完成':late(row,asOf)?'已延期':row.status||(daily&&row.feedback?'未标记':'待反馈');
   function update(values:Row) {
     const patch:Row={};
     for(const key of Object.keys(values)){
@@ -44,11 +44,11 @@ export default function MeetingDetail({row,asOf,manager,owner,busy,projectPage,c
   return <Drawer open size="min(760px, 95vw)" rootClassName="cc-meeting-drawer" onClose={close} closable={{placement:'end'}}
     title={<><div className="cc-action-label">ACTION DETAIL</div><h2>事项详情与进度反馈</h2></>}>
     <Space wrap size={9}>
-      <span className="cc-action-badge">{meetingType(row)}</span>
+      <span className="cc-action-badge">{daily?sourceType(row):meetingType(row)}</span>
       <span className={'cc-action-badge '+(complete(row)?'done':late(row,asOf)?'overdue':'')}>{state}</span>
       {row.assessment==='是'&&<span className="cc-action-badge assessed">纳入绩效</span>}
     </Space>
-    {meetingType(row)==='项目专项会议'&&<p>{row.source}</p>}
+    {!daily&&meetingType(row)==='项目专项会议'&&<p>{row.source}</p>}
     <div className="cc-action-content">{row.title}</div>
     {!!row.codes?.length&&<Space wrap>{row.codes.map((code:string)=>projectPage?
       <a key={code} href={'#'+projectPage+'/'+encodeURIComponent(code)}>{code}</a>:<span key={code}>{code}</span>)}</Space>}
@@ -82,8 +82,10 @@ export default function MeetingDetail({row,asOf,manager,owner,busy,projectPage,c
           <Form.Item name="priority" label="重要级别（1 最高）"><Select options={options(['','1','2','3'])}/></Form.Item>
           <Form.Item name="assessment" label="是否纳入绩效考核"><Select options={options(['','是','否'])}/></Form.Item>
           <Form.Item name="department" label="责任部门" className="cc-wide"><Input/></Form.Item>
-          <Form.Item name="owners" label="责任人（可新增 / 移除）" className="cc-wide"><Select mode="multiple" showSearch optionFilterProp="label" options={directory}/></Form.Item>
-          {!row.owners?.length&&<Form.Item name="names" label="原责任人姓名" className="cc-wide"><Input/></Form.Item>}
+          {daily?<Form.Item name="names" label="责任人" className="cc-wide"><Input/></Form.Item>:<>
+            <Form.Item name="owners" label="责任人（可新增 / 移除）" className="cc-wide"><Select mode="multiple" showSearch optionFilterProp="label" options={directory}/></Form.Item>
+            {!row.owners?.length&&<Form.Item name="names" label="原责任人姓名" className="cc-wide"><Input/></Form.Item>}
+          </>}
           <Form.Item name="originalDue" label="计划完成日期（调整会记录变更）"><Input placeholder="YYYY-MM-DD"/></Form.Item>
         </>}
         <Form.Item name="status" label="当前状态"><Select options={options(['待反馈','未启动','进行中','受阻','暂停','已完成','已关闭','关闭'])}/></Form.Item>
@@ -93,13 +95,15 @@ export default function MeetingDetail({row,asOf,manager,owner,busy,projectPage,c
           <Form.Item name="note" label="备注" className="cc-wide"><Input.TextArea rows={3}/></Form.Item>
           <Form.Item name="codes" label="研发项目编号" className="cc-wide"><Select mode={catalog.length?'multiple':'tags'} showSearch
             options={catalog.map(r=>({value:r.code,label:r.code+' · '+r.name}))} optionFilterProp="label" tokenSeparators={['、',',']}/></Form.Item>
-          <Form.Item name="source" label="信息来源"><Input/></Form.Item>
-          <Form.Item name="meetingDate" label="会议日期"><Input placeholder="YYYY-MM-DD 或 YYYY-MM"/></Form.Item>
+          <Form.Item name="source" label="信息来源" className={daily?'cc-wide':''}><Input/></Form.Item>
+          {!daily&&<Form.Item name="meetingDate" label="会议日期"><Input placeholder="YYYY-MM-DD 或 YYYY-MM"/></Form.Item>}
           <Form.Item name="finishedAt" label="实际完成时间"><Input/></Form.Item>
           <Form.Item name="basis" label="完成依据"><Input/></Form.Item>
-          <Form.Item name="ppt" label="PPT 展示"><Input/></Form.Item>
-          <Form.Item name="review" label="复核"><Select options={options(['待复核','通过','退回补充'])}/></Form.Item>
-          <Form.Item name="question" label="待核实"><Input/></Form.Item>
+          {!daily&&<>
+            <Form.Item name="ppt" label="PPT 展示"><Input/></Form.Item>
+            <Form.Item name="review" label="复核"><Select options={options(['待复核','通过','退回补充'])}/></Form.Item>
+            <Form.Item name="question" label="待核实"><Input/></Form.Item>
+          </>}
           <Form.Item name="star" label="标星重点" valuePropName="checked"><Switch/></Form.Item>
         </>}
       </div>

@@ -78,6 +78,107 @@ def serve(route):
     route.fulfill(json=data.get(path, {'ok':True}))
 
 
+def check_daily(browser):
+    page = browser.new_page(viewport={'width':1536,'height':820})
+    page.set_default_timeout(8000)
+    page.on('pageerror', lambda exc: errors.append(str(exc)))
+    page.route('**/*',serve)
+    user = dict(board=True,uid='m',manager=True,pages=['daily'],displayName='项管测试')
+    page.route('**/api/center',lambda r:r.fulfill(json=user))
+    page.route('**/api/center/people',lambda r:r.fulfill(json=[]))
+    note = '已收集进展，待周四复核。\n第二批样品已交接。\n下周确认排期。\n保留第四行。'
+    rows = [dict(meeting,id='d'+str(i),title='日常事项'+str(i),source='2026.08.18 例会邮件',
+                 original={'序号':str(i)},category='设备维护',owners=['u']) for i in range(1,7)]
+    rows[0].update(status=note,feedback='',original={'序号':'1','完成情况':note})
+    rows[1].update(source='研发群消息',status='已完成',feedback='',original={'序号':'2','完成情况':'已完成'})
+    rows[2].update(source='日常跟进内容.xlsx / 事项跟进')
+    writes=[]
+    def write(route):
+        entry,=route.request.post_data_json
+        writes.append(entry)
+        item=next(r for r in rows if r['id']==entry['id'])
+        if item['version']!=entry['version']:
+            return route.fulfill(status=409,json={'detail':'版本冲突，未保存'})
+        item.update(entry['patch'],version=item['version']+1)
+        item.setdefault('history',[]).append(dict(actor='测试',time='2026-12-21',old={},new=entry['patch']))
+        route.fulfill(json={'ok':True})
+    page.route('**/api/center/rows/daily',lambda r:r.fulfill(json=[v for v in rows if not v.get('removed')]))
+    page.route('**/api/center/recycle/daily',lambda r:r.fulfill(json=[v for v in rows if v.get('removed')]))
+    page.route('**/api/center/save',write)
+    page.goto(base+'/portal#daily')
+    owner=page.get_by_placeholder('我是谁',exact=True)
+    expect(owner).to_have_value('')
+    table=page.locator('.cc-task-list')
+    body=table.locator('.ant-table-body')
+    cells=body.locator('.cc-current-feedback')
+    expect(cells).to_have_count(5)
+    expect(body).to_contain_text('2026-08-18')
+    expect(body).to_contain_text('#1 · 设备维护')
+    expect(body).not_to_contain_text('.xlsx')
+    owner.fill('不存在的人员')
+    expect(cells).to_have_count(0)
+    owner.fill('甲')
+    expect(cells).to_have_count(5)
+    owner.clear()
+    expect(body).not_to_contain_text('P1')
+    expect(cells.first).to_have_text(note)
+    expect(body.locator('.ant-table-row').nth(1)).to_contain_text('已完成')
+    for width in (1280,1366,1536):
+        page.set_viewport_size({'width':width,'height':820})
+        assert body.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+        assert cells.first.evaluate('e=>e.scrollHeight<=e.clientHeight+1')
+    table.locator('.ant-pagination-item-2').click()
+    expect(cells).to_have_count(1)
+    cells.first.dblclick()
+    editor=table.locator('.cc-feedback-editor')
+    editor.locator('textarea').fill('取消测试')
+    editor.get_by_role('button',name=re.compile(r'取\s*消')).click()
+    assert not writes
+    cells.first.dblclick()
+    editor.locator('textarea').fill('已核对')
+    editor.locator('textarea').select_text()
+    editor.get_by_role('button',name=re.compile(r'加\s*粗')).click()
+    editor.get_by_label('文字颜色').select_option('green')
+    editor.get_by_role('button',name=re.compile(r'保\s*存')).click()
+    expect(cells.first).to_have_text('已核对')
+    expect(cells).to_have_count(1)
+    assert writes==[dict(book='daily',id='d6',version=1,patch=dict(feedback='已核对',
+                    feedbackStyles=[dict(start=0,end=3,bold=True,color='green')]))]
+    body.get_by_text('更新历史（1）').click()
+    dialog=page.get_by_role('dialog').last
+    expect(dialog.get_by_text('事项详情与进度反馈')).to_be_visible()
+    expect(dialog.get_by_text('会议日期')).to_have_count(0)
+    expect(dialog.get_by_text('PPT 展示')).to_have_count(0)
+    expect(dialog.get_by_title('点击编辑最新反馈')).to_have_text('已核对')
+    expect(dialog.get_by_text('P1',exact=True).first).to_be_visible()
+    dialog.get_by_label('责任人',exact=True).fill('测试乙')
+    dialog.get_by_role('button',name='保存更新').click()
+    expect(body).to_contain_text('测试乙')
+    assert writes[-1]==dict(book='daily',id='d6',version=2,patch={'names':'测试乙'})
+    body.get_by_text('删除',exact=True).click()
+    page.get_by_text('确认删除',exact=True).click()
+    expect(cells).to_have_count(5)
+    assert writes[-1]['patch']=={'removed':True}
+    page.get_by_text('回收站',exact=True).click()
+    dialog.get_by_role('button',name=re.compile(r'恢\s*复')).click()
+    expect(table.locator('.ant-pagination-item-2')).to_be_visible()
+    assert writes[-1]['patch']=={'removed':False}
+    page.get_by_role('button',name=re.compile('群消息')).click()
+    expect(cells).to_have_count(1)
+    expect(body).to_contain_text('日常事项2')
+    page.get_by_role('button',name=re.compile('全部事项')).click()
+    expect(cells).to_have_count(5)
+    cells.first.dblclick()
+    expect(editor.locator('textarea')).to_have_value(note)
+    editor.locator('textarea').fill('待核实的修改')
+    rows[0]['version']+=1
+    editor.get_by_role('button',name=re.compile(r'保\s*存')).click()
+    expect(page.get_by_text('版本冲突，未保存')).to_be_visible()
+    expect(editor.locator('textarea')).to_have_value('待核实的修改')
+    page.close()
+    print('PASS daily 5+1 / source / feedback / manager edit / history / delete+restore / filters / 409')
+
+
 def check_meeting_and_progress(browser):
     page = browser.new_page(viewport={'width':1536,'height':790})
     page.set_default_timeout(6500)
@@ -105,7 +206,9 @@ def check_meeting_and_progress(browser):
               for i,(goal,big) in enumerate([('获得批件','制剂'),('获得批件','原料药'),('提交申请','制剂')])]
     page.route('**/api/center/rows/progress',lambda r:r.fulfill(json=projects))
     page.goto(base+'/portal#meetings/tasks')
-    table=page.locator('.cc-meeting-list')
+    owner=page.get_by_placeholder('我是谁',exact=True)
+    expect(owner).to_have_value('')
+    table=page.locator('.cc-task-list')
     body=table.locator('.ant-table-body')
     cells=body.locator('.cc-current-feedback')
     expect(cells).to_have_count(5)
@@ -153,7 +256,7 @@ def check_meeting_and_progress(browser):
     expect(summary.locator('.ant-table-row')).to_have_count(3)
     for i,label in enumerate(('获得批件','制剂')):
         summary.locator('.ant-table-filter-trigger').nth(i).click()
-        dropdown=page.locator('.ant-table-filter-dropdown:visible')
+        dropdown=page.locator('.ant-table-filter-dropdown:visible').filter(has=page.get_by_text(label,exact=True))
         dropdown.get_by_text(label,exact=True).click()
         dropdown.locator('.ant-btn-primary').click()
         expect(summary.locator('.ant-table-row')).to_have_count(2-i)
@@ -175,6 +278,7 @@ if __name__ == '__main__':
         page = browser.new_page(viewport={'width':1440,'height':900})
         page.route('**/*', serve)
         page.on('pageerror', lambda exc: errors.append(str(exc)))
+        check_daily(browser)
         check_meeting_and_progress(browser)
         for board,pages,superuser,label in [
                 (True,[],True,'空间权限管理'), (True,[],False,'返回门户'),
@@ -333,7 +437,7 @@ if __name__ == '__main__':
         expect(page.get_by_text('关联建设')).to_be_visible()
         page.goto(base + '/portal#meetings/tasks')
         expect(page.get_by_role('columnheader',name='研发项目编号')).to_have_count(0)
-        expect(page.locator('.cc-meeting-list .cc-current-feedback')).to_have_text('已跟进')
+        expect(page.locator('.cc-task-list .cc-current-feedback')).to_have_text('已跟进')
         expect(page.locator('.ant-message-notice')).to_have_count(0)
         page.screenshot(path=out / 'meeting-list.png',animations='disabled')
         page.get_by_text('详情',exact=True).click()

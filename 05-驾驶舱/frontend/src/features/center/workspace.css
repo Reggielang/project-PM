@@ -83,7 +83,6 @@
 .cc-choice b{font-size:20px}
 .cc-analysis{padding:14px 22px}
 .cc-source{background:#f3f9ff;display:flex;flex-wrap:wrap;border-bottom:1px solid var(--edge)}
-.cc-cut{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:normal}
 .cc-week{padding:0 20px 12px}
 .cc-week .ant-tabs-tab{font-size:13px}
 .cc-counts{padding:20px 22px 0}
