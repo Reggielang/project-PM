@@ -143,7 +143,7 @@ def change(book, before, patch, uid, grant):
             raise HTTPException(403, '没有编辑权限')
     if any(not isinstance(value, str) for key, value in patch.items() if key in FEEDBACK):
         raise HTTPException(422, '反馈字段必须为文本')
-    if book == 'meetings':
+    if book in ('meetings', 'daily'):
         if 'feedbackStyles' in patch:
             validate_feedback_styles(patch.get('feedback'), patch['feedbackStyles'])
         elif before.get('feedbackStyles') and 'feedback' in patch and patch['feedback'] != before.get('feedback'):

@@ -1,11 +1,11 @@
 import { lazy, Suspense } from 'react';
 import { TaskEntry } from './TaskEntry';
 import { complete, Panel, exportRows, Heading, Workspace, nowDay } from './Workspace';
-import MeetingDetail from './MeetingDetail';
-import { Tasks, MeetingHome } from './TaskViews';
+import TaskDetail from './MeetingDetail';
+import { Tasks, MeetingHome, dailyItem } from './TaskViews';
 import { ArrowRightOutlined, AppstoreFilled, SafetyCertificateOutlined, ImportOutlined, PlusOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
-import { App, Button, Card, Collapse, Empty, Form, Input, Modal, Popconfirm, Result, Select, Space, Spin, Switch, Table, Tag, Typography } from 'antd';
+import { App, Button, Card, Collapse, Empty, Form, Input, Modal, Result, Select, Space, Spin, Switch, Table, Tag, Typography } from 'antd';
 import { centerMenu, labels, type Page } from './menu';
 import './portal.css';
 import './workspace.css';
@@ -100,6 +100,7 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
   const project = book === 'overview' || book === 'progress';
   const empty = ['launch', 'optimization'].includes(book);
   const manager = ctx.manager;
+  const task=book==='meetings'||book==='daily';
   const engineering = book === 'construction';
   const [catalog,setCatalog] = useState<Row[]>([]);
   const editable = manager || (engineering && ctx.editConstruction) || (book === 'zeyu' && ctx.editZeyu);
@@ -107,7 +108,7 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
   const error = (e: Error) => message.error(e.message);
   useEffect(() => {
     let stale = false;
-    if (!project && !(book==='meetings' && revision)) { setRows([]); setLinks([]); }
+    if (!project && !(task && revision)) { setRows([]); setLinks([]); }
     setSearch('');
     if (empty) return;
     if (manager && book==='meetings') api<Row[]>('/rows/minutes').then(data=>{if(!stale)setMinutesCount(data.length);}).catch(error);
@@ -116,7 +117,8 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
     Promise.all([fetchRows(book), ...(['meetings','zeyu','construction','daily','overview'] as Page[]).filter(k => project && k!==book && ctx.pages.includes(k)).map(async k => (await fetchRows(k)).map(r => ({...r,book:k})))])
       .then(([data, ...related]) => { if (!stale) { const flat:Row[]=related.flat();
         const goals=new Map(flat.filter(r=>r.book==='overview').map(r=>[r.code,r.goals]));
-        setRows(book==='progress'?data.map(r=>({...r,goals:goals.get(r.code)||r.goals||[]})):data);
+        const items=book==='daily'?data.map(dailyItem):data;
+        setRows(book==='progress'?items.map(r=>({...r,goals:goals.get(r.code)||r.goals||[]})):items);
         setLinks(flat.filter(r=>r.book!=='overview'));
         const deepLink = location.hash.split('/')[1];
         if(book==='access'&&deepLink&&!revision){
@@ -124,7 +126,7 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
           open(data.find(r=>r.userId===userId)||{userId,pages:[]});
         }
         if (!project && deepLink && deepLink!=="tasks" && !revision && book === page) {
-          const row = data.find(r => r.id === decodeURIComponent(deepLink));
+          const row = items.find(r => r.id === decodeURIComponent(deepLink));
           if (row) open(row); else message.error('无权查看或记录已变更');
         } } })
       .catch(error).finally(() => { if (!stale) setBusy(false); });
@@ -139,8 +141,9 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
   const fields = engineering ? ['source','area','title','names','start','due','finishedAt','status','progress','feedback','bottleneck','note'] : book === 'minutes' ? ['source','title','meetingDate','text','minutes'] : book === 'zeyu'
     ? ['area','project','title','names','start','status','progress','due','feedback','bottleneck','note']
     : ['title','source','department','names','priority','category',...feedback,'finishedAt','basis','assessment','note'];
+  const canOwnMeeting = (row:Row)=>book==='meetings'&&!!row.owners?.includes(ctx.uid);
   const open = (row: Row) => {
-    if(book!=='meetings'){form.resetFields(); form.setFieldsValue(row);}
+    if(!task){form.resetFields(); form.setFieldsValue(row);}
     setActive(row); if(book==='minutes')document.getElementById('cc-minutes')?.scrollIntoView(); };
   const save = async (batch: Entry[], onSaved?:()=>void) => {
     setBusy(true);
@@ -205,7 +208,6 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
     showPreview(pending);
   };
   const home=book==='meetings'&&!meetingList;
-  const task=['meetings','daily'].includes(book);
   const data = rows.filter(r => (!onlyOpen||!complete(r))&&String(r.names||'').includes(responsible)&&(!plan||!!r.civil===(plan==='civil'))&&(!search||JSON.stringify(r).includes(search))&&
     (book!=='minutes'||((!code||r.codes?.includes(code))&&(!day||r.meetingDate===day))));
   if(book==='minutes')data.sort((a,b)=>String(b.meetingDate||'').localeCompare(a.meetingDate||''));
@@ -239,9 +241,8 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
           </>}</Form.List>
         </>}
         {book==='zeyu'&&<Form.Item name="civil" label="土建验收计划" valuePropName="checked"><Switch disabled={!editable}/></Form.Item>}
-        {manager&&task&&<Form.Item name="star" label="标星重点" valuePropName="checked"><Switch/></Form.Item>}
         {(engineering||book==='zeyu') && <Form.Item name="star"  label="周会重点" valuePropName="checked"><Switch disabled={!editable}/></Form.Item>}
-        {editable && ['access','minutes','daily','zeyu','construction'].includes(book) && <Form.Item name="codes" dependencies={['source']} rules={[({getFieldValue})=>({validator:(_,v)=>book==='minutes'&&getFieldValue('source')==='项目专项会议'&&!v?.length?Promise.reject(new Error('请关联专项会议项目')):Promise.resolve()})]} label="确认关联的研发项目编号"><Select mode={catalog.length && book!=='access'?'multiple':'tags'} options={catalog.map(r=>({value:r.code,label:r.code+' · '+r.name}))} optionFilterProp="label" tokenSeparators={['、',',']}/></Form.Item>}
+        {editable && ['access','minutes','zeyu','construction'].includes(book) && <Form.Item name="codes" dependencies={['source']} rules={[({getFieldValue})=>({validator:(_,v)=>book==='minutes'&&getFieldValue('source')==='项目专项会议'&&!v?.length?Promise.reject(new Error('请关联专项会议项目')):Promise.resolve()})]} label="确认关联的研发项目编号"><Select mode={catalog.length && book!=='access'?'multiple':'tags'} options={catalog.map(r=>({value:r.code,label:r.code+' · '+r.name}))} optionFilterProp="label" tokenSeparators={['、',',']}/></Form.Item>}
         {book==='minutes'&&<Space wrap>
           <Button loading={busy} onClick={()=>generate()}>生成纪要草稿</Button>
           <Button loading={busy} onClick={()=>form.submit()}>仅保存纪要</Button>
@@ -256,11 +257,10 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
       home ? <><Heading title="会议事项总览" book="home" asOf={asOf} setAsOf={setAsOf}/>
         <MeetingHome manage={manager} rows={rows} minutes={minutesCount} asOf={asOf} refresh={()=>setRevision(r=>r+1)}
           go={minutes=>{if(minutes)location.hash='meetings/minutes';else location.hash='meetings/tasks';}}/></> :
-      book==='daily'||book==='meetings' ? <Tasks daily={book==='daily'} rows={rows} actions={actions} asOf={asOf} setAsOf={setAsOf} open={open}
-        busy={busy} canFeedback={r=>!ctx.previewName&&(manager||!!r.owners?.includes(ctx.uid))}
+      task ? <Tasks daily={book==='daily'} rows={rows} actions={actions} asOf={asOf} setAsOf={setAsOf} open={open}
+        busy={busy} canFeedback={r=>!ctx.previewName&&(manager||canOwnMeeting(r))}
         saveFeedback={(r,patch,done)=>save([{book,id:r.id,version:r.version,patch}],done)}
-        remove={manager&&book==='meetings'&&!ctx.previewName?r=>save([{book,id:r.id,version:r.version,patch:{removed:true}}]):undefined}
-        projectPage={projectPage}/> :
+        remove={manager&&!ctx.previewName?r=>save([{book,id:r.id,version:r.version,patch:{removed:true}}]):undefined}/> :
       <>{!engineering&&<Heading title={books[book as keyof typeof books]} book={book} asOf={asOf} setAsOf={setAsOf}>{!engineering&&!empty&&book!=='zeyu'&&actions}</Heading>}
       {engineering ? <Suspense fallback={<Spin/>}><TrialEngineering asOf={asOf} changeDate={setAsOf} manager={manager&&!ctx.previewName} editable={editable&&!ctx.previewName}>
         <Construction asOf={asOf} rows={rows} busy={busy} open={open} manager={manager} editable={editable} upload={upload} refresh={()=>setRevision(r=>r+1)}/>
@@ -321,13 +321,12 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
         <Table<Row> rowKey="id" dataSource={recycle} columns={[{title:'事项内容',dataIndex:'title'},{title:'操作',render:(_,r)=><Button loading={busy} onClick={()=>save([{book,id:r.id,version:r.version,patch:{removed:false}}])}>恢复</Button>}]}/>
       </Modal>
     </>}
-    {book==='meetings'&&active&&<MeetingDetail projectPage={projectPage} key={active.id} row={active} asOf={asOf} busy={busy}
-      manager={manager&&!ctx.previewName} owner={!ctx.previewName&&!!active.owners?.includes(ctx.uid)}
+    {task&&active&&<TaskDetail daily={book==='daily'} projectPage={projectPage} key={active.id} row={active} asOf={asOf} busy={busy}
+      manager={manager&&!ctx.previewName} owner={!ctx.previewName&&canOwnMeeting(active)}
       catalog={catalog} directory={directory} close={()=>setActive(undefined)} submit={patch=>save([entry(patch)])}/>}
-    {!project && book!=='minutes' && book!=='meetings' && <Modal forceRender width={840} title={active?.name || books[book as keyof typeof books]} open={!!active} onCancel={() => setActive(undefined)}
+    {!project && book!=='minutes' && !task && <Modal forceRender width={840} title={active?.name || books[book as keyof typeof books]} open={!!active} onCancel={() => setActive(undefined)}
       footer={!editable ? null :
-        <Space wrap>{manager&&task&&active?.id&&<Popconfirm title="移入回收站并停止提醒？" onConfirm={()=>save([entry({removed:true})])}><Button danger>删除</Button></Popconfirm>}
-          <Button type="primary" loading={busy} onClick={() => form.submit()}>保存</Button></Space>}>
+        <Button type="primary" loading={busy} onClick={() => form.submit()}>保存</Button>}>
       {!project && !editable && <p>{active?.title || active?.project}</p>}
       {editor}
     </Modal>}
