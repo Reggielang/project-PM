@@ -31,7 +31,7 @@ const fieldNames: Record<string, string> = {
   work: '工作内容', plan: '计划', latest: '最新计划', node: '节点', st: '开始', en: '结束', question: '待核实',
   text: '会议原文', minutes: '纪要草稿', note: '备注', assessment: '纳入考核', ppt: 'PPT 展示', category: '类别',
 };
-const newEntryId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2,'0')).join('');
+export const newEntryId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2,'0')).join('');
 const feedback = ['due', 'status', 'progress', 'feedback'];
 const columns = (keys: string[]) => keys.map(key => ({
   title: fieldNames[key] || key, dataIndex: key, width: ['title','work','feedback'].includes(key) ? 280 : 134,

@@ -78,6 +78,78 @@ def serve(route):
     route.fulfill(json=data.get(path, {'ok':True}))
 
 
+def check_engineering_http(browser):
+    import base64
+    from io import BytesIO
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = '注射剂车间（XIV）项目'
+    sheet['E3'], sheet['H3'] = '事项', '最新进度反馈'
+    sheet['E6'], sheet['H6'] = '施工图审核', '初版方案审批通过'
+    stream = BytesIO()
+    workbook.save(stream)
+    node = dict(id='n1', title='设计', planned='', forecast='', actual='', state='进行中',
+                note='', owner='', targetNode=False)
+    project = dict(id='p1', name='测试车间', short='车间', roles='', source='', targetLabel='目标',
+                   target='', targetName='', progress='', owner='', focus='', plan='', impact='', nodes=[node], issues=[])
+    model = dict(meta=dict(revision=1), engineeringBoard=dict(date='2026-12-21', revision=0, projects=[project]),
+                 progressBooks={'8':dict(name='测试.xlsx', base64=base64.b64encode(stream.getvalue()).decode())})
+    user = dict(uid='u', manager=False, editConstruction=True, pages=['construction'])
+    writes = []
+
+    def engineering(route):
+        if route.request.method == 'GET':
+            return route.fulfill(json=model)
+        data = route.request.post_data_json
+        writes.append(data)
+        if data['version'] != model['meta']['revision']:
+            return route.fulfill(status=409, json={'detail':'工程数据已更新，请刷新后重试'})
+        model.update(data['changes'])
+        model['meta']['revision'] += 1
+        route.fulfill(json=model['meta'])
+
+    page = browser.new_page()
+    page.on('pageerror', lambda exc: errors.append(str(exc)))
+    page.route('**/*', serve)
+    page.route('**/api/center', lambda r:r.fulfill(json=user))
+    page.route('**/api/center/rows/construction', lambda r:r.fulfill(json=[]))
+    page.route('**/api/center/engineering45', engineering)
+    page.goto(base+'/portal#construction')
+    assert page.evaluate('!isSecureContext && typeof crypto.randomUUID === "undefined"')
+    page.get_by_text('详细计划', exact=True).click()
+    page.get_by_text('查看详细计划', exact=True).click()
+    page.locator('.progressBookTable .inlineTaskValue').filter(has_text='初版方案审批通过').click()
+    editor = page.locator('.inlineTaskEditor')
+    editor.locator('textarea').fill('施工图已确认')
+    editor.get_by_text('保存', exact=True).click()
+    expect(page.locator('.progressBookTable')).to_contain_text('施工图已确认')
+    assert writes[0]['changes']['progressEdits']['8'][sheet.title]['H6'] == '施工图已确认'
+    page.get_by_text('进度看板', exact=True).click()
+    page.locator('.enCard').click()
+    page.get_by_text('新增节点', exact=True).click()
+    page.locator('input[name=title]').fill('设备进场')
+    page.get_by_text('保存节点', exact=True).click()
+    expect(page.get_by_text('设备进场', exact=True).first).to_be_visible()
+    added = model['engineeringBoard']['projects'][0]['nodes'][-1]
+    assert len({added['id'], *(entry['id'] for entry in model['logs'])}) == 3
+    model['meta']['revision'] += 1
+    page.get_by_text('新增节点', exact=True).click()
+    page.locator('input[name=title]').fill('冲突节点')
+    page.get_by_text('保存节点', exact=True).click()
+    expect(page.get_by_text('工程数据已更新，请刷新后重试')).to_be_visible()
+    assert [w['version'] for w in writes] == [1, 2, 3]
+    user['editConstruction'] = False
+    page.reload()
+    page.get_by_text('详细计划', exact=True).click()
+    page.get_by_text('查看详细计划', exact=True).click()
+    expect(page.locator('.progressBookTable')).to_contain_text('施工图已确认')
+    expect(page.locator('.progressBookTable .inlineTaskValue')).to_have_count(0)
+    page.close()
+    print('PASS engineering HTTP / plan save / node creation / 409 / read-only')
+
+
 def check_daily(browser):
     page = browser.new_page(viewport={'width':1536,'height':820})
     page.set_default_timeout(8000)
@@ -278,6 +350,7 @@ if __name__ == '__main__':
         page = browser.new_page(viewport={'width':1440,'height':900})
         page.route('**/*', serve)
         page.on('pageerror', lambda exc: errors.append(str(exc)))
+        check_engineering_http(browser)
         check_daily(browser)
         check_meeting_and_progress(browser)
         for board,pages,superuser,label in [
