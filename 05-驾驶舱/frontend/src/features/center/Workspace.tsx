@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AutoComplete, Avatar, Badge, Button, ConfigProvider, DatePicker, Drawer, Empty, Input, Layout, Menu, Space, Tag, Tooltip, Typography } from 'antd';
-import { AppstoreOutlined, ApartmentOutlined, BarChartOutlined, BellOutlined, BuildOutlined, CalendarOutlined, CarryOutOutlined, CheckCircleOutlined, ClockCircleOutlined, ContainerOutlined, FolderOpenOutlined, HistoryOutlined, LineChartOutlined, ProjectOutlined, SearchOutlined, SettingOutlined, WarningOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, ApartmentOutlined, ArrowLeftOutlined, BarChartOutlined, BellOutlined, BuildOutlined, CalendarOutlined, CarryOutOutlined, CheckCircleOutlined, ClockCircleOutlined, ContainerOutlined, FolderOpenOutlined, HistoryOutlined, LineChartOutlined, ProjectOutlined, SearchOutlined, SettingOutlined, WarningOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { api, type Context } from './Portal';
 import { centerMenu, labels, type Page } from './menu';
@@ -72,7 +72,7 @@ export function Workspace({ctx,page,children,revision}:{ctx:Context;page:Page|"p
       </Layout.Sider>
       <Layout className="cc-main">
         <div className="cc-bar"><span>工作空间　›　{page==='permissions'?'权限配置中心':page==='log'?'系统日志':labels[page]}</span>
-          <Button size="small" href="/portal?choose=1">返回门户</Button>
+          <Button className="cc-return" type="primary" icon={<ArrowLeftOutlined/>} href="/portal?choose=1">返回门户</Button>
           <AutoComplete value={query} onSearch={setQuery} onChange={setQuery} popupMatchSelectWidth={365} options={query.trim()?records.filter(r=>r.name.toLowerCase().includes(query.toLowerCase())).slice(0,25).map(r=>({value:url(r),label:labels[r.book as Page]+' · '+r.name.slice(0,30)})):[]}
             onSelect={value=>{location.hash=value;setQuery('');}}><Input placeholder="搜索项目或事项" prefix={<SearchOutlined/>} allowClear/></AutoComplete>
           <Badge count={alerts.length} size="small"><Button type="text" icon={<BellOutlined/>} aria-label="查看预警" onClick={()=>setWarnings(true)}/></Badge>

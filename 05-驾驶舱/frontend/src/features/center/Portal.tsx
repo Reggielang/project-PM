@@ -96,6 +96,7 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [form] = Form.useForm();
+  const projectPage=ctx.pages.includes('overview')?'overview':ctx.pages.includes('progress')?'progress':'';
   const project = book === 'overview' || book === 'progress';
   const empty = ['launch', 'optimization'].includes(book);
   const manager = ctx.manager;
@@ -106,7 +107,7 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
   const error = (e: Error) => message.error(e.message);
   useEffect(() => {
     let stale = false;
-    if (!project) { setRows([]); setLinks([]); }
+    if (!project && !(book==='meetings' && revision)) { setRows([]); setLinks([]); }
     setSearch('');
     if (empty) return;
     if (manager && book==='meetings') api<Row[]>('/rows/minutes').then(data=>{if(!stale)setMinutesCount(data.length);}).catch(error);
@@ -141,10 +142,11 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
   const open = (row: Row) => {
     if(book!=='meetings'){form.resetFields(); form.setFieldsValue(row);}
     setActive(row); if(book==='minutes')document.getElementById('cc-minutes')?.scrollIntoView(); };
-  const save = async (batch: Entry[]) => {
+  const save = async (batch: Entry[], onSaved?:()=>void) => {
     setBusy(true);
     try {
       await api('/save', batch);
+      onSaved?.();
       if(book==='minutes')form.resetFields();
       setActive(undefined); setAdding(false); setPreview([]); setRecycle(undefined); changed(); setRevision(r => r + 1); message.success('已保存');
     } catch (e) { error(e as Error); } finally { setBusy(false); }
@@ -197,7 +199,7 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
       const title=item.title.trim();
       if(titles.has(identity(item)))continue;
       titles.add(identity(item));
-      pending.push({book:'meetings',id:source.id+'-'+newEntryId(),version:0,patch:{...item,title,minutesId:source.id,codes:[],source:[values.source,values.meetingDate,values.title].filter(Boolean).join(' · ')}});
+      pending.push({book:'meetings',id:source.id+'-'+newEntryId(),version:0,patch:{...item,title,minutesId:source.id,codes:[],meetingDate:values.meetingDate,source:[values.source,values.meetingDate,values.title].filter(Boolean).join(' · ')}});
     }
     if(!pending.length)return message.warning('没有新增跟进事项，请检查空项和已提交事项');
     showPreview(pending);
@@ -255,8 +257,10 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
         <MeetingHome manage={manager} rows={rows} minutes={minutesCount} asOf={asOf} refresh={()=>setRevision(r=>r+1)}
           go={minutes=>{if(minutes)location.hash='meetings/minutes';else location.hash='meetings/tasks';}}/></> :
       book==='daily'||book==='meetings' ? <Tasks daily={book==='daily'} rows={rows} actions={actions} asOf={asOf} setAsOf={setAsOf} open={open}
+        busy={busy} canFeedback={r=>!ctx.previewName&&(manager||!!r.owners?.includes(ctx.uid))}
+        saveFeedback={(r,patch,done)=>save([{book,id:r.id,version:r.version,patch}],done)}
         remove={manager&&book==='meetings'&&!ctx.previewName?r=>save([{book,id:r.id,version:r.version,patch:{removed:true}}]):undefined}
-        projectPage={ctx.pages.includes('overview')?'overview':ctx.pages.includes('progress')?'progress':''}/> :
+        projectPage={projectPage}/> :
       <>{!engineering&&<Heading title={books[book as keyof typeof books]} book={book} asOf={asOf} setAsOf={setAsOf}>{!engineering&&!empty&&book!=='zeyu'&&actions}</Heading>}
       {engineering ? <Suspense fallback={<Spin/>}><TrialEngineering asOf={asOf} changeDate={setAsOf} manager={manager&&!ctx.previewName} editable={editable&&!ctx.previewName}>
         <Construction asOf={asOf} rows={rows} busy={busy} open={open} manager={manager} editable={editable} upload={upload} refresh={()=>setRevision(r=>r+1)}/>
@@ -317,7 +321,7 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
         <Table<Row> rowKey="id" dataSource={recycle} columns={[{title:'事项内容',dataIndex:'title'},{title:'操作',render:(_,r)=><Button loading={busy} onClick={()=>save([{book,id:r.id,version:r.version,patch:{removed:false}}])}>恢复</Button>}]}/>
       </Modal>
     </>}
-    {book==='meetings'&&active&&<MeetingDetail key={active.id} row={active} asOf={asOf} busy={busy}
+    {book==='meetings'&&active&&<MeetingDetail projectPage={projectPage} key={active.id} row={active} asOf={asOf} busy={busy}
       manager={manager&&!ctx.previewName} owner={!ctx.previewName&&!!active.owners?.includes(ctx.uid)}
       catalog={catalog} directory={directory} close={()=>setActive(undefined)} submit={patch=>save([entry(patch)])}/>}
     {!project && book!=='minutes' && book!=='meetings' && <Modal forceRender width={840} title={active?.name || books[book as keyof typeof books]} open={!!active} onCancel={() => setActive(undefined)}
@@ -387,7 +391,7 @@ export default function Portal() {
     <div className="center-choices">
       {[
         {title:'一所项目管理驾驶舱',description:'查看研发项目总览、年度目标与关键节点。',action:'进入驾驶舱',enabled:ctx.board,url:'/?space=board'},
-        {title:centerName,description:!menu.length&&logAccess?'查看统筹中心系统日志。':'跟进会议决议、日常事项及工程建设进度。',action:'进入统筹中心',enabled:!!menu.length||!!logAccess,url:'#'+(menu[0]?.key||'log')},
+        {title:centerName,description:!menu.length&&logAccess?'查看统筹中心系统日志。':'工程建设、IT、上市筹备等项目总览、瓶颈；会议决议落地',action:'进入统筹中心',enabled:!!menu.length||!!logAccess,url:'#'+(menu[0]?.key||'log')},
       ].map(({title,description,action,enabled,url})=><a className="cc-space-entry" key={title} aria-label={action}
         href={enabled?url:undefined} aria-disabled={!enabled}>
         <div className="cc-space-art" aria-hidden="true"/>

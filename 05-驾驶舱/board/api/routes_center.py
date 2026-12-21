@@ -145,6 +145,8 @@ def listing(book: str, request: Request):
         if not row.get('removed') and center.visible(book, row, uid, grant):
             if not grant.get('manager'):
                 row.pop('history', None)
+            if book == 'meetings':
+                center_import.meeting_display(row)
             if book in ('meetings', 'daily'):
                 row['risk'] = center.risk(row, datetime.now(center.BEIJING).date())
             result.append(row)

@@ -78,6 +78,96 @@ def serve(route):
     route.fulfill(json=data.get(path, {'ok':True}))
 
 
+def check_meeting_and_progress(browser):
+    page = browser.new_page(viewport={'width':1536,'height':790})
+    page.set_default_timeout(6500)
+    page.on('pageerror', lambda exc: errors.append(str(exc)))
+    page.route('**/*', serve)
+    user = dict(board=True,uid='u',manager=False,pages=['meetings','progress'],displayName='测试成员')
+    page.route('**/api/center',lambda r:r.fulfill(json=user))
+    notes='已完成三批样品复核，记录均已整理。\n下一步由质量组确认变更范围，周五前汇总评审意见。\n请重点核对第二批的补充资料。\n本次不调整预计完成日期。'
+    rows=[dict(meeting,id=str(i),title='事项'+str(i)+' · 核对批次记录并更新进展',
+               original={'序号':str(i)},source='研发月例会任务项.xlsx / 往期会议任务项',
+               meetingDate='2026-04',owners=['other'] if i==2 else ['u'],
+               feedback=notes if i==1 else '待更新') for i in range(1,7)]
+    rows[2].update(source='生产月例会 · 2026-12-03 · 讨论',meetingDate='2026-12-03')
+    writes=[]
+    def write(route):
+        entry,=route.request.post_data_json
+        writes.append(entry)
+        if entry['version']!=rows[0]['version']:
+            return route.fulfill(status=409,json={'detail':'版本冲突，未保存'})
+        rows[0].update(entry['patch'],version=entry['version']+1)
+        route.fulfill(json={'ok':True})
+    page.route('**/api/center/rows/meetings',lambda r:r.fulfill(json=rows))
+    page.route('**/api/center/save',write)
+    projects=[dict(code='P'+str(i),name='测试研发'+str(i),big=big,tasks=[],nodes=[],goals=[dict(goal=goal)])
+              for i,(goal,big) in enumerate([('获得批件','制剂'),('获得批件','原料药'),('提交申请','制剂')])]
+    page.route('**/api/center/rows/progress',lambda r:r.fulfill(json=projects))
+    page.goto(base+'/portal#meetings/tasks')
+    table=page.locator('.cc-meeting-list')
+    body=table.locator('.ant-table-body')
+    cells=body.locator('.cc-current-feedback')
+    expect(cells).to_have_count(5)
+    expect(body).not_to_contain_text('.xlsx')
+    expect(body).to_contain_text('2026 / 4')
+    expect(body).to_contain_text('2026-12-03')
+    expect(body).to_contain_text('#1 · 资料复核')
+    expect(cells.first).to_have_text(notes)
+    assert cells.first.evaluate('e=>e.scrollHeight<=e.clientHeight+1')
+    assert table.locator('thead th').evaluate_all('cells=>cells.every(el=>el.clientHeight<50)')
+    assert body.evaluate('e=>e.scrollWidth<=e.clientWidth+1'),body.evaluate('e=>[e.scrollWidth,e.clientWidth]')
+    expect(page.locator('.cc-return')).to_have_attribute('href','/portal?choose=1')
+    page.locator('#cc-list').screenshot(path=out/'meeting-compact.png',animations='disabled')
+    for width in (1280,1366,1536):
+        page.set_viewport_size({'width':width,'height':790})
+        assert body.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+    table.locator('.ant-pagination-item-2').click()
+    expect(cells).to_have_count(1)
+    table.locator('.ant-pagination-item-1').click()
+    expect(cells).to_have_count(5)
+    cells.nth(1).dblclick()
+    expect(table.locator('textarea')).to_have_count(0)
+    cells.first.dblclick()
+    editor=table.locator('.cc-feedback-editor')
+    editor.locator('textarea').fill('取消测试')
+    page.locator('#cc-list').screenshot(path=out/'meeting-inline.png',animations='disabled')
+    editor.get_by_role('button',name=re.compile(r'取\s*消')).click()
+    assert not writes
+    cells.first.dblclick()
+    expect(editor.locator('textarea')).to_have_value(notes)
+    editor.locator('textarea').fill('进展已确认')
+    editor.get_by_role('button',name=re.compile(r'保\s*存')).click()
+    expect(cells.first).to_have_text('进展已确认')
+    assert writes==[dict(book='meetings',id='1',version=1,patch=dict(feedback='进展已确认'))]
+    cells.first.dblclick()
+    editor.locator('textarea').fill('冲突草稿')
+    rows[0].update(version=3,feedback='其他人的更新')
+    editor.get_by_role('button',name=re.compile(r'保\s*存')).click()
+    expect(page.get_by_text('版本冲突，未保存')).to_be_visible()
+    expect(editor.locator('textarea')).to_have_value('冲突草稿')
+    assert writes[-1]['version']==2 and rows[0]['feedback']=='其他人的更新'
+    print('PASS meetings 5+1 / date / category / full feedback / read-only / cancel / owner save / 409')
+    page.goto(base+'/portal#progress')
+    summary=page.locator('.cc-panel').filter(has_text='年度目标达成汇总')
+    expect(summary.locator('.ant-table-row')).to_have_count(3)
+    for i,label in enumerate(('获得批件','制剂')):
+        summary.locator('.ant-table-filter-trigger').nth(i).click()
+        dropdown=page.locator('.ant-table-filter-dropdown:visible')
+        dropdown.get_by_text(label,exact=True).click()
+        dropdown.locator('.ant-btn-primary').click()
+        expect(summary.locator('.ant-table-row')).to_have_count(2-i)
+        expect(page.locator('.cc-facts strong').first).to_have_text(str(2-i))
+    summary.screenshot(path=out/'progress-filters.png',animations='disabled')
+    summary.locator('.ant-table-row').first.click()
+    expect(page.get_by_role('dialog').get_by_text('测试研发0')).to_be_visible()
+    page.keyboard.press('Escape')
+    page.get_by_role('button',name=re.compile(r'重\s*置')).first.click()
+    expect(summary.locator('.ant-table-row')).to_have_count(3)
+    print('PASS annual goal + category filters / counts / drilldown / reset')
+    page.close()
+
+
 if __name__ == '__main__':
     out.mkdir(exist_ok=True, parents=True)
     with sync_playwright() as driver:
@@ -85,6 +175,7 @@ if __name__ == '__main__':
         page = browser.new_page(viewport={'width':1440,'height':900})
         page.route('**/*', serve)
         page.on('pageerror', lambda exc: errors.append(str(exc)))
+        check_meeting_and_progress(browser)
         for board,pages,superuser,label in [
                 (True,[],True,'空间权限管理'), (True,[],False,'返回门户'),
                 (False,['meetings'],False,'合成事项'), (False,[],False,'暂无访问权限')]:
@@ -158,6 +249,7 @@ if __name__ == '__main__':
         entry_context=None
         page.goto(base + '/', wait_until='commit')
         expect(page.get_by_text('进入驾驶舱')).to_be_visible()
+        expect(page.get_by_text('工程建设、IT、上市筹备等项目总览、瓶颈；会议决议落地',exact=True)).to_be_visible()
         page.screenshot(path=out / 'portal.png')
         page.get_by_text('进入统筹中心').click()
         bar = page.locator('.cc-bar')
@@ -240,14 +332,15 @@ if __name__ == '__main__':
         page.get_by_text('详情',exact=True).click()
         expect(page.get_by_text('关联建设')).to_be_visible()
         page.goto(base + '/portal#meetings/tasks')
-        expect(page.get_by_role('columnheader',name='研发项目编号').first).to_be_visible()
-        expect(page.get_by_role('link',name='P1',exact=True).first).to_have_attribute('href','#overview/P1')
-        expect(page.get_by_role('link',name='P2',exact=True).first).to_have_attribute('href','#overview/P2')
+        expect(page.get_by_role('columnheader',name='研发项目编号')).to_have_count(0)
+        expect(page.locator('.cc-meeting-list .cc-current-feedback')).to_have_text('已跟进')
         expect(page.locator('.ant-message-notice')).to_have_count(0)
         page.screenshot(path=out / 'meeting-list.png',animations='disabled')
         page.get_by_text('详情',exact=True).click()
         dialog = page.get_by_role('dialog').last
         expect(dialog.get_by_text('当前进度反馈')).to_be_visible()
+        for code in ('P1','P2'):
+            expect(dialog.get_by_role('link',name=code,exact=True)).to_have_attribute('href','#overview/'+code)
         expect(dialog.get_by_text('编辑信息与进度')).to_be_visible()
         expect(dialog.get_by_text('研发项目编号',exact=True)).to_be_visible()
         expect(dialog.get_by_text('手动关联',exact=False)).to_have_count(0)

@@ -1,4 +1,12 @@
-.cc-meeting-codes{display:grid;gap:4px;overflow-wrap:anywhere}
+.center-app .cc-meeting-list .ant-table.ant-table-small .ant-table-cell{padding:10px 7px;overflow-wrap:anywhere}
+.center-app .cc-meeting-list .ant-table-thead th.ant-table-cell{white-space:nowrap}
+.cc-meeting-list .ant-tag{margin-inline-end:0;font-size:11px;padding-inline:5px}
+.cc-meeting-list .cc-task-meta{display:block;margin-top:6px;color:#516a77;font-size:12px}
+.cc-meeting-list .cc-meeting-title,.cc-meeting-list .cc-current-feedback{white-space:pre-wrap;line-height:1.7;overflow-wrap:anywhere}
+.cc-meeting-list .cc-task-history{border:0;background:none;color:#167754;font-size:12px;cursor:pointer;padding:5px 0 0}
+.cc-meeting-list .cc-task-actions{gap:4px;flex-direction:column}
+.cc-meeting-list .cc-task-actions .ant-btn{padding-inline:5px}
+.cc-meeting-list .ant-pagination{flex-wrap:wrap}
 .cc-task-actions{display:flex;align-items:center;gap:4px;white-space:nowrap}
 .cc-meeting-drawer .ant-drawer-header{padding:22px 26px;background:#f6fbff;border-bottom:1px solid #d3e7f3}
 .cc-meeting-drawer .ant-drawer-close{color:#35685b}
