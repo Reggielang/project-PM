@@ -1,6 +1,7 @@
 /* 项目统筹中心_本地试用版 (45) · 工程看板、工作簿及编辑组件 */
 import React from 'react';
 import * as runtime from 'react/jsx-runtime';
+import { newEntryId } from './Portal';
 import './engineering45.css';
 const Access=React.createContext(false);
 // 随原文件分发的压缩与解压逻辑。
@@ -2283,7 +2284,7 @@ var EngData = (() => {
       if(!p || !Object.hasOwn(fields,section))throw Error('项目或字段无效，请刷新看板');
       title+=' · '+p.name;
       if(op==='add'&&['nodes','issues'].includes(section)){
-        const id=crypto.randomUUID();
+        const id=newEntryId();
         const added=section==='nodes'?{id,title:value.title?.trim(),planned:value.planned||'',forecast:'',actual:'',
           state:'待核实',note:'',owner:value.owner||'',targetNode:false}:
           {id,nodeId:value.nodeId,state:value.state,deadline:value.deadline||'',owner:value.owner?.trim()||'',
@@ -2301,7 +2302,7 @@ var EngData = (() => {
     }
     board={...board,revision:previous.revision+1};
     validate(board);
-    const entry={id:crypto.randomUUID(),record_id:title,actor:'本地编辑',created_at:new Date().toISOString(),
+    const entry={id:newEntryId(),record_id:title,actor:'本地编辑',created_at:new Date().toISOString(),
       before:JSON.stringify(before),after:JSON.stringify(after)};
     return {...data,engineeringBoard:board,logs:[entry,...(data.logs||[])].slice(0,200),meta:{...data.meta,revision:(data.meta.revision||0)+1}};
   }
@@ -2770,7 +2771,7 @@ export function applyChange(l,e,t){let result;const ya=v=>{result=v};function ap
       }
     }
     let w = {
-      id: crypto.randomUUID(),
+      id: newEntryId(),
       record_id: r + " · " + x,
       actor: "本地编辑",
       created_at: v,
