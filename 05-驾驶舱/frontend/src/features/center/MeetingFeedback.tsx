@@ -1,9 +1,19 @@
 import { Button, Space } from 'antd';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 
 type Mark = { start:number; end:number; bold:boolean; color:string };
 export type Feedback = { feedback:string; feedbackStyles:Mark[] };
 const colors:Record<string,string> = {red:'#bd3439',orange:'#ae5900',green:'#147550',blue:'#2062a4'};
+
+export function useFeedback(row:Partial<Feedback>){
+  const [editing,setEditing]=useState(false);
+  const saved:Feedback={feedback:row.feedback||'',feedbackStyles:row.feedbackStyles||[]};
+  const [draft,setDraft]=useState(saved);
+  const dirty=JSON.stringify(draft)!==JSON.stringify(saved);
+  const patch=draft.feedbackStyles.length||saved.feedbackStyles.length?draft:{feedback:draft.feedback};
+  return {editing,edit:()=>{setDraft(saved);setEditing(true);},patch,
+    editor:{draft,change:setDraft,dirty,cancel:()=>setEditing(false)}};
+}
 
 export function FeedbackText({text,marks=[]}:{text:string;marks?:Mark[]}){
   let offset=0;
@@ -58,10 +68,10 @@ export function FeedbackEditor({draft,change,save,cancel,busy,dirty}:{
     change({feedback:value,feedbackStyles:next});
   }
   return <div className="cc-feedback-editor">
-    <textarea ref={input} aria-label="最新反馈" autoFocus value={text} rows={4} onChange={e=>update(e.target.value)}/>
+    <textarea ref={input} aria-label="最新反馈" autoFocus readOnly={busy} value={text} rows={4} onChange={e=>update(e.target.value)}/>
     <Space wrap size={6}>
-      <Button size="small" disabled={!text} onClick={()=>format()}><b>加粗</b></Button>
-      <select aria-label="文字颜色" disabled={!text} value="" onChange={e=>format(e.target.value==='clear'?'':e.target.value)}>
+      <Button size="small" disabled={busy||!text} onClick={()=>format()}><b>加粗</b></Button>
+      <select aria-label="文字颜色" disabled={busy||!text} value="" onChange={e=>format(e.target.value==='clear'?'':e.target.value)}>
         <option value="" disabled>文字颜色</option><option value="red">红色</option><option value="orange">橙色</option>
         <option value="green">绿色</option><option value="blue">蓝色</option><option value="clear">恢复默认颜色</option>
       </select>
@@ -69,6 +79,6 @@ export function FeedbackEditor({draft,change,save,cancel,busy,dirty}:{
     <small>选中文字后设置格式，未选择时应用于整段</small>
     {!!marks.length&&<div className="cc-current-feedback" aria-label="格式预览"><FeedbackText text={text} marks={marks}/></div>}
     <Space size={6}><Button type="primary" size="small" loading={busy} onClick={save} disabled={!dirty}>保存</Button>
-      <Button size="small" onClick={cancel}>取消</Button></Space>
+      <Button size="small" disabled={busy} onClick={cancel}>取消</Button></Space>
   </div>;
 }

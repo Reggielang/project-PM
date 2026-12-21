@@ -38,6 +38,10 @@ export function ProjectViews({rows,scope,progress,asOf,setAsOf,open,setCodes,ref
   const [sort,setSort]=useState('priority');
   const [report,setReport]=useState(false);
   const [owner,setOwner]=useState(''),[dept,setDept]=useState(''),[big,setBig]=useState(''),[sub,setSub]=useState(''),[goal,setGoal]=useState('');
+  const summaryFilter=(key:'goal'|'big',selected:string)=>({
+    filters:show(key==='goal'?rows.flatMap(r=>r.goals||[]):rows,key).map(({value})=>({text:value,value})),
+    filteredValue:selected?[selected]:null,filterMultiple:false,filterSearch:true,
+  });
   const [unfinished,setUnfinished]=useState(false),[q,setQ]=useState('');
   const filtered=rows.filter(r=>(!progress||((!dept||dept===r.dept)&&(!big||r.big===big)&&(!sub||r.sub===sub)&&String(r.owner||'').includes(owner)
     &&[r.name,r.code,r.owner].join(' ').toLowerCase().includes(q.toLowerCase()))));
@@ -59,7 +63,7 @@ export function ProjectViews({rows,scope,progress,asOf,setAsOf,open,setCodes,ref
     return {key,items,goal:items[0].goal,big:items[0].big,n:items.length,fin,on,lag:items.filter(g=>g.ontime==='逾期'&&complete(g)).length};
   });
   const build=scope.filter(r=>['construction','zeyu'].includes(r.book));
-  const summary=['项目进度简报　'+asOf,'统计范围为当前筛选的 '+filtered.length+' 个研发项目，事项和工程按当前账号可见范围汇总。',
+  const summary=['项目进度简报　'+asOf,'统计范围为当前筛选的 '+(progress&&(goal||unfinished)?new Set(goals.map(g=>g.code)).size:filtered.length)+' 个研发项目，事项和工程按当前账号可见范围汇总。',
     '一、目标执行','年度目标 '+goals.length+' 项，已完成 '+completed.length+' 项，完成率 '+percent(completed.length,goals.length)+'。其中按期完成 '+timely.length+' 项，逾期完成 '+completed.filter(g=>g.ontime==='逾期').length+' 项，延期未完成 '+delayed.length+' 项。',
     '二、事项跟进','待办会议事项 '+meetings.length+' 项，日常事项 '+daily.length+' 项，合计逾期未关闭 '+[...meetings,...daily].filter(r=>late(r,asOf)).length+' 项。',
     '三、工程进度','可见工程节点 '+build.length+' 项，完成 '+build.filter(complete).length+' 项，未完成且有瓶颈 '+build.filter(r=>r.bottleneck&&!complete(r)).length+' 项。',
@@ -110,8 +114,9 @@ export function ProjectViews({rows,scope,progress,asOf,setAsOf,open,setCodes,ref
     ]}/>
     {progress?<Panel title="年度目标达成汇总" extra="点击目标查看项目，再点项目查看完整详情">
       <Table<Row> rowKey="key" dataSource={groupRows} size="small" pagination={false} scroll={{x:980}}
+        onChange={(_,filters)=>{setGoal(String(filters.goal?.[0]??''));setBig(String(filters.big?.[0]??''));}}
         onRow={r=>({onClick:()=>focus(r.items,r.goal+' · '+r.big),style:{cursor:'pointer'}})} columns={[
-          {title:'年度目标',dataIndex:'goal',render:v=><a>{v}</a>},{title:'大类',dataIndex:'big'},{title:'计划',dataIndex:'n'},
+          {title:'年度目标',dataIndex:'goal',...summaryFilter('goal',goal),render:v=><a>{v}</a>},{title:'大类',dataIndex:'big',...summaryFilter('big',big)},{title:'计划',dataIndex:'n'},
           {title:'实际完成',dataIndex:'fin'},{title:'其中按期',dataIndex:'on'},{title:'其中延期完成',dataIndex:'lag'},
           {title:'未完成',render:(_,r)=>r.n-r.fin},{title:'完成率',width:135,render:(_,r)=><Progress size="small" percent={Math.round(r.fin*100/r.n)}/>},
           {title:'按期率',render:(_,r)=>percent(r.on,r.fin)},{title:'KPI 分组',render:(_,r)=>category(r)},

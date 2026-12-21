@@ -12,6 +12,47 @@ from data import coordination as center
 from scripts import push_center_weekly as push
 
 
+def test_meeting_display_and_import(monkeypatch):
+    from io import BytesIO
+    from openpyxl import Workbook
+    from data import center_import
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = '往期'
+    sheet.append(['年份', '月份', '类别', '事项', '事项具体内容'])
+    sheet.append([2025, '9月', 'PZ123', '项目申报', '复核'])
+    sheet.append([None, None, 'ALL', '人员招聘', '招聘'])
+    sheet.merge_cells('A2:A3')
+    sheet.merge_cells('B2:B3')
+    sheet.append([None, None, '', '质量提升', '另议'])
+    current = workbook.create_sheet('当月')
+    current.append(['版本号：20260509', '会议时间：2026-12-3'])
+    current.append(['类别', '事项', '事项具体内容'])
+    current.append(['智能体', 'ALL', '培训'])
+    buf = BytesIO()
+    workbook.save(buf)
+    items = center_import.preview(buf.getvalue(), 'meetings', '研发月例会.xlsx')
+    assert [(i['patch']['meetingDate'], i['patch']['category']) for i in items] == [
+        ('2025-09', '项目申报'), ('2025-09', '人员招聘'), ('', '质量提升'), ('2026-12-03', '智能体')]
+    assert items[1]['id'] == center.digest('研发月例会.xlsx / 往期|||招聘|')
+    assert '年份' not in items[1]['patch']['original']
+    assert center_import.meeting_category({'类别':'SU083', '事项':'SU083'}) == '项目相关'
+    minutes = {'source':'生产月例会 · 2026-12-03 · 例会讨论'}
+    center_import.meeting_display(minutes)
+    assert minutes['meetingDate'] == '2026-12-03'
+    # 老记录没有合并单元格的年月，责任人也可能只能看到该组中的一行。
+    old = dict(id=items[1]['id'], owners=['u'], category='ALL', original=items[1]['patch']['original'])
+    monkeypatch.setitem(center_import._LEGACY_DATES, old['id'], '2025-09')
+    monkeypatch.setattr(routes_center, 'actor', lambda request: ('u', {'pages':['meetings']}))
+    monkeypatch.setattr(center, 'rows', lambda book: [dict(old),dict(old,owners=['other'])])
+    result, = routes_center.listing('meetings', None)
+    assert (result['meetingDate'], result['category']) == ('2025-09', '人员招聘')
+    old.update(category='招聘管理', meetingDate='2025-09-09')
+    result, = routes_center.listing('meetings', None)
+    assert (result['meetingDate'], result['category']) == ('2025-09-09', '招聘管理')
+
+
 def test_center_scope(monkeypatch):
     monkeypatch.setattr(deps, 'principal_from_request', lambda req: Principal('own', '测试'))
     monkeypatch.setattr(deps, 'grant_for_principal', lambda principal: None)

@@ -1,13 +1,12 @@
-import { useState } from 'react';
 import { App, Button, Drawer, Form, Input, Select, Space, Switch } from 'antd';
 import { SaveOutlined } from '@ant-design/icons';
 import { complete, late, type Row } from './Workspace';
 import { meetingType } from './TaskViews';
-import { FeedbackEditor, FeedbackText, type Feedback } from './MeetingFeedback';
+import { FeedbackEditor, FeedbackText, useFeedback } from './MeetingFeedback';
 import './meeting-detail.css';
 
 type Props = {
-  row:Row; asOf:string; manager:boolean; owner:boolean; busy:boolean;
+  row:Row; asOf:string; manager:boolean; owner:boolean; busy:boolean; projectPage:string;
   catalog:Row[]; directory:{value:string;label:string}[];
   close:()=>void; submit:(patch:Row)=>Promise<void>;
 };
@@ -16,15 +15,11 @@ const changeLabels:Record<string,string> = {
   title:'事项内容',category:'事项分类 / 主题',names:'责任人',department:'责任部门',due:'预计完成时间',originalDue:'原计划完成时间',
   status:'当前状态',progress:'完成进度',feedback:'最新反馈',codes:'研发项目编号',note:'备注',priority:'重要级别',
   owners:'责任人账号',assessment:'绩效考核',review:'复核',question:'待核实',ppt:'PPT 展示',source:'来源',basis:'完成依据',
-  finishedAt:'实际完成时间',star:'标星重点',removed:'删除',linkSource:'关联来源',
+  meetingDate:'会议日期',finishedAt:'实际完成时间',star:'标星重点',removed:'删除',linkSource:'关联来源',
 };
-export default function MeetingDetail({row,asOf,manager,owner,busy,catalog,directory,close,submit}:Props){
+export default function MeetingDetail({row,asOf,manager,owner,busy,projectPage,catalog,directory,close,submit}:Props){
   const {message}=App.useApp();
-  const [editing,setEditing]=useState(false);
-  const saved:Feedback={feedback:row.feedback||'',feedbackStyles:row.feedbackStyles||[]};
-  const [draft,setDraft]=useState(saved);
-  const feedbackChanged=JSON.stringify(draft)!==JSON.stringify(saved);
-  const feedbackPatch=draft.feedbackStyles.length||saved.feedbackStyles.length?draft:{feedback:draft.feedback};
+  const {editing,edit,patch:feedbackPatch,editor}=useFeedback(row);
   const [form]=Form.useForm();
   const canEdit=manager||owner;
   const history:Row[] = row.history||[];
@@ -42,7 +37,7 @@ export default function MeetingDetail({row,asOf,manager,owner,busy,catalog,direc
     }
     if('due' in patch || ('originalDue' in patch&&!values.due))patch.due=values.due||(values.originalDue??originalDue??'');
     if('progress' in patch && patch.progress!=='')patch.progress=String(+patch.progress/100);
-    if(editing&&feedbackChanged)Object.assign(patch,feedbackPatch);
+    if(editing&&editor.dirty)Object.assign(patch,feedbackPatch);
     if(!Object.keys(patch).length)return message.warning('请先修改需要更新的内容');
     void submit(patch);
   }
@@ -55,6 +50,8 @@ export default function MeetingDetail({row,asOf,manager,owner,busy,catalog,direc
     </Space>
     {meetingType(row)==='项目专项会议'&&<p>{row.source}</p>}
     <div className="cc-action-content">{row.title}</div>
+    {!!row.codes?.length&&<Space wrap>{row.codes.map((code:string)=>projectPage?
+      <a key={code} href={'#'+projectPage+'/'+encodeURIComponent(code)}>{code}</a>:<span key={code}>{code}</span>)}</Space>}
     <div className="cc-action-facts">
       <div><label>责任人</label><Space wrap size={4}>{row.names?String(row.names).split(/[、,，；;]/).filter(Boolean).map((n,i)=><span key={i}>{n}</span>):'未提供'}</Space></div>
       <div><label>责任部门</label>{row.department||'未提供'}</div>
@@ -62,9 +59,9 @@ export default function MeetingDetail({row,asOf,manager,owner,busy,catalog,direc
       <div><label>完成进度</label><div className="cc-action-progress"><i><b style={{width:percent+'%'}}/></i>{percent}%</div></div>
     </div>
     <h3>当前进度反馈</h3>
-    {editing?<FeedbackEditor draft={draft} change={setDraft} busy={busy} dirty={feedbackChanged}
-      save={()=>void submit(feedbackPatch)} cancel={()=>{setDraft(saved);setEditing(false);}}/>
-      :canEdit?<button type="button" className="cc-current-feedback" title="点击编辑最新反馈" onClick={()=>setEditing(true)}>
+    {editing?<FeedbackEditor {...editor} busy={busy}
+      save={()=>void submit(feedbackPatch)}/>
+      :canEdit?<button type="button" className="cc-current-feedback" title="点击编辑最新反馈" onClick={edit}>
         {row.feedback?<FeedbackText text={row.feedback} marks={row.feedbackStyles}/>:'暂无反馈，点击填写'}</button>:
       <div className="cc-current-feedback"><FeedbackText text={row.feedback||'暂无反馈'} marks={row.feedbackStyles}/></div>}
     {lastFeedback?<div>{lastFeedback.actor} 录入　{lastFeedback.time}</div>:manager&&<div>暂无记录</div>}
@@ -96,7 +93,8 @@ export default function MeetingDetail({row,asOf,manager,owner,busy,catalog,direc
           <Form.Item name="note" label="备注" className="cc-wide"><Input.TextArea rows={3}/></Form.Item>
           <Form.Item name="codes" label="研发项目编号" className="cc-wide"><Select mode={catalog.length?'multiple':'tags'} showSearch
             options={catalog.map(r=>({value:r.code,label:r.code+' · '+r.name}))} optionFilterProp="label" tokenSeparators={['、',',']}/></Form.Item>
-          <Form.Item name="source" label="信息来源" className="cc-wide"><Input/></Form.Item>
+          <Form.Item name="source" label="信息来源"><Input/></Form.Item>
+          <Form.Item name="meetingDate" label="会议日期"><Input placeholder="YYYY-MM-DD 或 YYYY-MM"/></Form.Item>
           <Form.Item name="finishedAt" label="实际完成时间"><Input/></Form.Item>
           <Form.Item name="basis" label="完成依据"><Input/></Form.Item>
           <Form.Item name="ppt" label="PPT 展示"><Input/></Form.Item>

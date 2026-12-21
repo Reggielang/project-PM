@@ -4,6 +4,7 @@ import type { Row } from './Workspace';
 
 export function TaskEntry({daily,rows,close,review}:{daily:boolean;rows:Row[];close:()=>void;review:(items:Row[])=>void}){
   const sources=daily?['日常事项','邮件','群消息','单独沟通','其他来源']:['研发月例会','生产月例会','项目专项会议'];
+  const [meetingDate,setMeetingDate]=useState('');
   const [source,setSource]=useState(sources[0]);
   const [items,setItems]=useState<Row[]>(()=>Array.from({length:4},()=>({})));
   const filled=items.filter(r=>r.title?.trim());
@@ -24,9 +25,10 @@ export function TaskEntry({daily,rows,close,review}:{daily:boolean;rows:Row[];cl
       return <AutoComplete {...props} options={options} filterOption={(v,o)=>String(o?.value).includes(v)} onChange={v=>update(i,key,v)}/>;
     }};
   }
-  return <Modal title="新增事项" width="95%" open onCancel={close} okText="核对事项" okButtonProps={{disabled:!filled.length||partial}} onOk={()=>review(filled.map(r=>({...r,title:r.title.trim(),source})))}>
+  return <Modal title="新增事项" width="95%" open onCancel={close} okText="核对事项" okButtonProps={{disabled:!filled.length||partial}} onOk={()=>review(filled.map(r=>({...r,title:r.title.trim(),source,...(meetingDate?{meetingDate}:{})})))}>
     <p>事项来源</p>
     <Select style={{width:'100%'}} value={source} options={sources.map(value=>({value}))} onChange={setSource}/>
+    {!daily&&<label>会议日期<Input type="date" value={meetingDate} onChange={e=>setMeetingDate(e.target.value)}/></label>}
     <p>逐行填写事项具体内容，最后一行输入后自动增加空行。可直接输入或选择已有分类、部门和责任人。</p>
     <Table<Row> size="small" pagination={false} scroll={{x:1080,y:420}} dataSource={items.map((r,key)=>({...r,key}))}
       columns={[{title:'序号',width:60,render:(_,__,i)=>rows.length+i+1},field('priority','重要级别',100),field('category','事项',145),
