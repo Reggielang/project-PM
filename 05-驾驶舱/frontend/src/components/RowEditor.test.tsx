@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { BoardTheme } from '../app/BoardTheme';
-import { snapshot } from '../test/fixtures';
+import { issueDirectory, snapshot } from '../test/fixtures';
 import { RowEditor } from './RowEditor';
 
 const project = { rowKey: 'P1', version: 8, value: (snapshot.data.projects as Record<string, unknown>[])[0] };
@@ -25,6 +25,7 @@ describe('新建与项目编辑弹窗', { timeout: 15000 }, () => {
     const source = structuredClone(snapshot);
     source.context.writableDatasets.push('issues');
     source.context.createFields.issues = ['respDept'];
+    source.context.issueDepartments = issueDirectory;
     source.data.issues = [{ respDept: '国际注册、国际注册部、国际注册部一组、国内注册' }];
     const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{"rowKey":"I1"}'));
     const close = vi.fn();
@@ -33,20 +34,21 @@ describe('新建与项目编辑弹窗', { timeout: 15000 }, () => {
     const input = await screen.findByRole('combobox', { name: '责任部门 新增' });
     fireEvent.mouseDown(input);
     fireEvent.change(input, { target: { value: '国际注册' } });
-    const options = () => [...document.querySelectorAll('.ant-select-item-option-content')];
-    await waitFor(() => expect(options().map((node) => node.textContent)).toEqual(['国际注册部', '国际注册部一组']));
-    fireEvent.click(options()[0]);
-    await waitFor(() => expect(options().find((node) => node.textContent === '国内注册部')).toBeDefined());
-    fireEvent.click(options().find((node) => node.textContent === '国内注册部')!);
+    const option = (name: string) => screen.findByText(name, { selector: '.ant-select-tree-title' });
+    expect(await option('国际注册部一组')).toBeInTheDocument();
+    fireEvent.click(await option('国际注册部'));
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.click(await option('国内注册部'));
     fireEvent.click(screen.getByRole('button', { name: /新\s*增/ }));
     await waitFor(() => expect(close).toHaveBeenCalledOnce());
     const sent = fetcher.mock.calls.find(([url]) => url === '/api/rows');
-    expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ dataset: 'issues', payload: { respDept: '质量部、项目管理部、国内注册部' } });
+    expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ dataset: 'issues', payload: { respDept: '汇宇制药-质量部、汇宇制药-项目管理部、汇宇制药-国内注册部' } });
   });
   it('旧问题恢复同一部门集合后只提交进度', async () => {
     const source = structuredClone(snapshot);
     source.context.writableDatasets.push('issues');
     source.context.editableFields.issues = ['respDept', 'prog'];
+    source.context.issueDepartments = issueDirectory;
     source.context.fieldRules.prog = { kind: 'num' };
     const row = { rowKey: 'I1', version: 5, value: { respDept: ' 国内注册、质量部、国内注册部 ', prog: 20 } };
     source.data.issues = [row.value];
@@ -54,7 +56,7 @@ describe('新建与项目编辑弹窗', { timeout: 15000 }, () => {
     const close = vi.fn();
     render(<BoardTheme><RowEditor dataset="issues" row={row} snapshot={source} refresh={vi.fn()} onClose={close} /></BoardTheme>);
     fireEvent.mouseDown(await screen.findByRole('combobox', { name: '责任部门 I1' }));
-    const option = await screen.findByText('国内注册部', { selector: '.ant-select-item-option-content' });
+    const option = await screen.findByText('国内注册部', { selector: '.ant-select-tree-title' });
     fireEvent.click(option);
     fireEvent.click(option);
     fireEvent.change(screen.getByRole('textbox', { name: '进度 I1' }), { target: { value: '55' } });

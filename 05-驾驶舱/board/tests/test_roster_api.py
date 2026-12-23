@@ -17,6 +17,8 @@ class FakeRosterDb:
     def __init__(self):
         self.rows = []
         self.fail_insert = False
+        self.paths = None
+        self.fail_paths = False
 
     def connect(self):
         return FakeConn(self)
@@ -26,6 +28,7 @@ class FakeConn:
     def __init__(self, db):
         self.db = db
         self.pending = None
+        self.paths = db.paths
         self.result = None
 
     def cursor(self):
@@ -37,11 +40,16 @@ class FakeConn:
     def __exit__(self, *_args):
         pass
 
-    def execute(self, sql):
+    def execute(self, sql, params=None):
         if "GET_LOCK" in sql:
             self.result = {"acquired": 1}
         elif "RELEASE_LOCK" in sql:
             self.result = None
+        elif sql.startswith("INSERT INTO `board_shared_state`"):
+            assert params[0] == roster.SNAPSHOT_KEY
+            if self.db.fail_paths:
+                raise RuntimeError("部门快照写入失败")
+            self.paths = json.loads(params[1])
         elif sql.startswith("DELETE"):
             self.pending = []
         elif sql.startswith("SELECT MAX"):
@@ -69,6 +77,7 @@ class FakeConn:
 
     def commit(self):
         self.db.rows = self.pending
+        self.db.paths = self.paths
 
     def rollback(self):
         self.pending = None
@@ -213,6 +222,36 @@ def test_数据库写入失败旧快照仍可读(monkeypatch):
         roster.save_snapshot(roster.Roster({}, 2.0, [("new", "新人", 2, "新部门", False)]))
     assert roster.load_snapshot(ttl=-1).resolve("张三")[1] == "u1"
     assert roster.load_snapshot(ttl=-1).resolve("新人")[0] == roster.UNKNOWN
+
+
+def test_部门路径使用真实上下级且与成员一起回滚(monkeypatch):
+    db = _stored_roster(monkeypatch)
+    monkeypatch.setattr(roster, "PUSH_INSTITUTE_DEPT_ID", 1)
+
+    class Client:
+        configured = True
+
+        def get_json(self, path):
+            return {"auth_org_scopes": {"authed_dept": [1]}}
+
+        def post_json(self, path, data):
+            dept = data["dept_id"]
+            if path.endswith("department/get"):
+                return {"result": {"name": ["汇宇制药", "生产体系", "制剂生产中心"][dept-1], "parent_id": dept-1}}
+            if path.endswith("department/listsub"):
+                return {"result": [{"dept_id": dept+1}] if dept < 3 else []}
+            return {"result": {"list": [{"name": "新人", "userid": "new"}] if dept == 3 else []}}
+
+    fresh = roster.build(Client())
+    roster.save_snapshot(fresh)
+    assert db.paths == [["汇宇制药"], ["汇宇制药", "生产体系"], ["汇宇制药", "生产体系", "制剂生产中心"]]
+    db.fail_paths = True
+    with pytest.raises(RuntimeError, match="部门快照写入失败"):
+        roster.save_snapshot(roster.Roster({}, fresh.built_at + 1, [("x", "其他人", 1, "其他部门", False)], [["其他部门"]]))
+    assert db.paths[-1][-1] == "制剂生产中心"
+    assert roster.load_snapshot(ttl=-1).resolve("新人")[1] == "new"
+    with pytest.raises(roster.RosterError):
+        roster._department_paths({1: {"name": "循环节点", "parent": 1}})
 
 
 def test_旧刷新不能覆盖较新的数据库快照(monkeypatch):

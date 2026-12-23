@@ -42,7 +42,7 @@ from data.datasets import (
 from data import projects as project_rules
 from data import spreadsheet
 from data.payload import EDITABLE_DATASETS, build_board_payload
-from data import spend, staff_efficiency
+from data import issue_departments, spend, staff_efficiency
 from db import engine
 from errors import FinanceInputError
 
@@ -207,6 +207,27 @@ def _check_fields(dataset: str, patch: dict | None, creating: bool = False,
         raise HTTPException(status_code=422, detail=f"这些值填得不对：{detail}")
 
 
+def _check_issue_departments(patches: list[dict]) -> None:
+    requested = [patch for patch in patches if patch.get("respDept")]
+    if not requested:
+        return
+    catalog = issue_departments.directory(engine.fetch_shared_state(issue_departments.SNAPSHOT_KEY))
+    paths = {"-".join(parts) for parts in catalog["paths"]}
+    if not paths:
+        raise HTTPException(status_code=503, detail="暂无钉钉部门，请联系门户管理员同步通讯录。")
+    for patch in requested:
+        selected = []
+        for item in patch["respDept"].split("、"):
+            name = item.strip()
+            path = name if name in paths else catalog["aliases"].get(name)
+            if not path:
+                raise HTTPException(status_code=422, detail="责任部门未匹配或存在同名，请从钉钉部门树重新选择。")
+            if path not in selected:
+                selected.append(path)
+        patch["respDept"] = "、".join(selected)
+        _check_fields("issues", {"respDept": patch["respDept"]})
+
+
 def _check_row_visible(dataset: str, row_key: str, scope: dict) -> None:
     """写之前确认这一行在自己的可见范围内。
 
@@ -300,6 +321,7 @@ def save_edits(request: Request, body: RowEditBatch):
             raise HTTPException(status_code=403, detail="当前问题类别权限要求关联本人可见项目。")
         if change.patch and "code" in change.patch:
             _check_code_visible(change.dataset, change.patch["code"], scope)
+    _check_issue_departments([item.patch for item in body.changes if item.dataset == "issues" and item.patch])
     changes = [
         {"dataset": item.dataset, "rowKey": item.row_key, "patch": item.patch, "version": item.version}
         for item in body.changes
@@ -383,6 +405,8 @@ def create_row(request: Request, body: NewRow):
         raise HTTPException(status_code=403, detail="当前问题类别权限要求关联本人可见项目。")
     # 新增行还没有 row_key 可校验，能卡的是它挂在哪个项目上。
     _check_code_visible(body.dataset, body.payload.get("code"), _writable(principal, grant))
+    if body.dataset == "issues":
+        _check_issue_departments([body.payload])
     dataset = DATASETS_BY_NAME[body.dataset]
     # 自然主键（如 projects.code）若存在就沿用，否则给一个不会与序号冲突的新键。
     row_key = row_key_for(dataset, body.payload, -1)

@@ -31,10 +31,10 @@ export function useDatasetDrafts(dataset: string, snapshot: UiSnapshot, refresh:
   }
   const edit = useCallback((row: BoundRow, field: string, value: unknown) => {
     const next = changeCell(held.current, row, field, dataset === 'issues' && field === 'respDept'
-      ? issueDepartmentEdit(row.value[field], value) : value);
+      ? issueDepartmentEdit(row.value[field], value, baseline.context.issueDepartments) : value);
     held.current = next; setDrafts(next);
     setFailedRows([]);
-  }, [dataset]);
+  }, [dataset, baseline.context.issueDepartments]);
   const discard = useCallback(() => { held.current = {}; setDrafts({}); setError(''); setFailedRows([]); }, []);
   async function reload() {
     try { await refresh(); discard(); setNeedsReload(false); }

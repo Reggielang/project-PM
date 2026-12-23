@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from api import deps, routes_board
 from api.main import app
-from auth.permissions import BoardGrant, PermissionSourceError, PERM_VIEW_ALL, PERM_EDIT_EXPORT
+from auth.permissions import BoardGrant, PermissionSourceError, PERM_VIEW_ALL, PERM_EDIT_EXPORT, PERM_DIRECT
 from auth.session import SESSION_COOKIE_NAME
 from tests.test_api import FakeDirectory, _login_cookie, _use_board_payload
 
@@ -27,6 +27,40 @@ def grant(*, role="Admin", pages=("overview", "data")):
 def authorize(client, monkeypatch, value):
     monkeypatch.setattr(deps, "PERMISSIONS", FakeDirectory({"uid-1": value} if value else {}))
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
+
+
+def test_责任部门仅维护人员可跨部门选择只读只返回可见路径(client, monkeypatch):
+    from dataclasses import replace
+    paths = [["公司"], ["公司", "国内注册部"], ["公司", "一厂", "质量部"],
+             ["公司", "二厂", "质量部"], ["公司", "其他部门"]]
+    _use_board_payload(monkeypatch)
+    build = routes_board.build_board_payload
+
+    def sample(scope, dept, person, datasets, categories=None, all_projects=False):
+        payload = build(scope, dept, person, datasets)
+        payload["data"]["meta"]["issueCats"] = ["批示事项"] if categories is None else list(categories)
+        payload["data"]["issues"] = [{"respDept": "国内注册、质量部、公司-一厂-质量部、历史人名"}]
+        return payload
+
+    monkeypatch.setattr(routes_board, "build_board_payload", sample)
+    monkeypatch.setattr(routes_board.engine, "fetch_shared_state",
+                        lambda k: paths if k == "dingtalk_department_paths" else [])
+    editor = grant(pages=("issues",))
+    authorize(client, monkeypatch, editor)
+    departments = client.get("/api/ui-context").json()["context"]["issueDepartments"]
+    assert departments["paths"] == paths
+    assert "质量部" not in departments["aliases"]
+    authorize(client, monkeypatch, replace(editor, permissions=frozenset({PERM_VIEW_ALL})))
+    limited = client.get("/api/ui-context").json()["context"]["issueDepartments"]
+    assert limited["paths"] == paths[1:3]
+    assert limited["aliases"] == {"国内注册": "公司-国内注册部", "国内注册部": "公司-国内注册部"}
+    authorize(client, monkeypatch, replace(editor, issue_categories=frozenset()))
+    assert "issueDepartments" not in client.get("/api/ui-context").json()["context"]
+    overview = grant(pages=("overview",))
+    authorize(client, monkeypatch, overview)
+    assert "issueDepartments" not in client.get("/api/ui-context").json()["context"]
+    authorize(client, monkeypatch, replace(overview, permissions=overview.permissions | {PERM_DIRECT}))
+    assert client.get("/api/ui-context").json()["context"]["issueDepartments"]["paths"] == paths
 
 
 def test_ui_context_requires_login(client):
