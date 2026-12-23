@@ -27,12 +27,12 @@ def issue_department_checks(page, current, writes, archives):
     dept = page.get_by_role("combobox", name="责任部门 I1")
     clean = page.get_by_text("改动会先攒着，点保存才写入数据库")
     save = page.get_by_role("button", name="保存（1处）")
-    options = page.locator(".ant-select-dropdown:visible .ant-select-item-option")
-    domestic = page.locator('.ant-select-dropdown:visible .ant-select-item-option[title="国内注册部"]')
+    options = page.locator(".ant-select-dropdown:visible .ant-select-tree-title")
+    domestic = options.filter(has_text=re.compile("^国内注册部$"))
 
     dept.click()
     expect(domestic).to_have_count(1)
-    expect(domestic).to_have_class(re.compile("option-selected"))
+    expect(page.locator(".ant-select-dropdown:visible .ant-select-tree-checkbox-checked")).to_have_count(3)
     expect(options.filter(has_text="国际注册")).to_have_count(0)
     page.keyboard.press("Escape")
     expect(clean).to_be_visible()
@@ -69,7 +69,7 @@ def issue_department_checks(page, current, writes, archives):
     expect(clean).to_be_visible()
     assert len(writes) == before + 2
     assert writes[-1]["changes"] == [{"dataset": "issues", "rowKey": "I1", "version": 10,
-                                      "patch": {"respDept": "质量部、化学研究一室"}}]
+                                      "patch": {"respDept": "汇宇制药-质量部、汇宇制药-化学研究一室"}}]
     assert set(row["resp"].split("、")) == {"李四", "张三", "王五"}
 
 
@@ -194,6 +194,9 @@ def main():
         current["data"]["people"] = [{"name": name} for name in ("张三", "李四", "王五")]
         current["context"]["allowedDatasets"].append("issues")
         current["context"]["writableDatasets"].append("issues")
+        paths = [["汇宇制药"]] + [["汇宇制药", name] for name in ("国内注册部", "质量部", "化学研究一室")]
+        current["context"]["issueDepartments"] = {
+            "paths": paths, "aliases": {**{p[-1]: "-".join(p) for p in paths}, "国内注册": "汇宇制药-国内注册部"}}
         current["context"]["editableFields"]["issues"] = ["resp", "respDept", "prog"]
         current["context"]["fieldRules"]["prog"] = {"kind": "num", "min": 0, "max": 100}
         current["data"]["meta"]["issueCats"] = ["IT"]

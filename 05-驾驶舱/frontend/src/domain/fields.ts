@@ -1,25 +1,18 @@
-import type { BusinessRow, FieldRule, UiSnapshot } from '../api/types';
+import type { BusinessRow, FieldRule, IssueDepartments, UiSnapshot } from '../api/types';
 
 export const multipleFields = new Set(['projects.owner', 'issues.resp', 'issues.respDept']);
 export const rowsOf = (snapshot: UiSnapshot, dataset: string) => (snapshot.data[dataset] ?? []) as BusinessRow[];
 export const splitValues = (value: unknown) => String(value ?? '').split('、').map((v) => v.trim()).filter(Boolean);
 
-const registrationNames = new Map([['国内注册', '国内注册部'], ['国际注册', '国际注册部']]);
-
-const registrationDepartments = new Set(registrationNames.values());
-export const isRegistrationDepartment = (value: string) => registrationDepartments.has(value);
-
-export function issueDepartments(value: unknown): string[] {
+export function issueDepartments(value: unknown, directory?: IssueDepartments): string[] {
   const names = Array.isArray(value) ? value.map((v) => String(v ?? '').trim()).filter(Boolean) : splitValues(value);
-  return [...new Set(names.map((name) => registrationNames.get(name) ?? name))];
+  const aliases = directory?.aliases;
+  return [...new Set(names.map((name) => aliases && Object.hasOwn(aliases, name) ? aliases[name] : name))];
 }
 
-// 恢复原集合时交回原文，避免简称、重复项或顺序变化产生额外的保存字段。
-export function issueDepartmentEdit(original: unknown, value: unknown): unknown {
-  const before = issueDepartments(original);
-  if (!before.length && !value) return original;
-  if (!before.some(isRegistrationDepartment)) return value;
-  const after = issueDepartments(value);
+// 恢复原选择时保留原文，包括简称、重复项、旧称及原顺序。
+export function issueDepartmentEdit(original: unknown, value: unknown, directory?: IssueDepartments): unknown {
+  const before = issueDepartments(original, directory), after = issueDepartments(value, directory);
   return before.length === after.length && before.every((name) => after.includes(name)) ? original : value;
 }
 
@@ -100,8 +93,10 @@ export function fieldOptions(snapshot: UiSnapshot, dataset: string, field: strin
   const rule = fieldRule(snapshot.context.fieldRules, dataset, field);
   const id = `${dataset}.${field}`;
   const multi = multipleFields.has(id) || rule.multi;
-  const current = id === 'issues.respDept' ? issueDepartments(row[field])
-    : Array.isArray(row[field]) ? row[field] : multi ? splitValues(row[field]) : [row[field]];
+  if (id === 'issues.respDept') {
+    return cachedOptions(snapshot, id, () => snapshot.context.issueDepartments?.paths.map((parts) => parts.join('-')) ?? []);
+  }
+  const current = Array.isArray(row[field]) ? row[field] : multi ? splitValues(row[field]) : [row[field]];
   const merge = (values: unknown[]) => sortedOptions([...values, ...current], ['dept', 'respDept'].includes(field));
   const shared = (key: string, collect: () => unknown[]) => {
     const options = cachedOptions(snapshot, key, collect, ['dept', 'respDept'].includes(field));
@@ -109,12 +104,8 @@ export function fieldOptions(snapshot: UiSnapshot, dataset: string, field: strin
       ? options : merge(options);
   };
   if (multipleFields.has(id)) {
-    return shared(id, () => {
-      const source = field === 'respDept' ? rowsOf(snapshot, 'depts').map((r) => r.dept)
-        : rowsOf(snapshot, 'people').map((r) => r.name);
-      const values = [...source, ...rowsOf(snapshot, dataset).flatMap((r) => splitValues(r[field]))];
-      return id === 'issues.respDept' ? issueDepartments(values) : values;
-    });
+    return shared(id, () => [...rowsOf(snapshot, 'people').map((r) => r.name),
+      ...rowsOf(snapshot, dataset).flatMap((r) => splitValues(r[field]))]);
   }
   if (id === 'goals.goal') return shared(`${id}:${String(row.big ?? '')}`,
     () => rowsOf(snapshot, 'achieve').filter((r) => !row.big || r.big === row.big).map((r) => r.goal));

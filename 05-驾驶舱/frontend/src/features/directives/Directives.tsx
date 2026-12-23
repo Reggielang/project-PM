@@ -3,7 +3,7 @@ import { Alert, App, Button, Checkbox, Form, Input, Modal, Select, Table } from 
 import type { BusinessRow, RowChange, UiSnapshot } from '../../api/types';
 import { ApiError, request } from '../../api/client';
 import { exportDate } from '../../api/files';
-import { rowsOf } from '../../domain/fields';
+import { fieldOptions, issueDepartments, rowsOf } from '../../domain/fields';
 import { addMonth, names, projectStats } from '../../domain/business';
 import { budgetRate } from '../../domain/projectViews';
 import { auditEntry, writeAudit } from '../../domain/audit';
@@ -20,6 +20,10 @@ export function Directives({ snapshot, refresh, onClose, initialIndex = null }: 
     && (base.data.meta.issueCats as string[] | undefined)?.includes('批示事项');
   const code = Form.useWatch('code', form) ?? '全部';
   const project = projects.find((row) => row.code === code), director = rowsOf(base, 'depts').find((row) => String(project?.dept ?? '').includes(String(row.dept)))?.director;
+  const linking = Form.useWatch('createIssue', form);
+  const deptNames = issueDepartments(project ? project.dept : '化学药物研究所', base.context.issueDepartments);
+  const official = canCreateIssue ? fieldOptions(base, 'issues', 'respDept', {}) : undefined;
+  const respDept = deptNames.every((name) => official?.includes(name)) ? deptNames.join('、') : '';
   const recipients = project ? [...new Set([...names(project.owner), ...names(director)])]
     : [...new Set(rowsOf(base, 'depts').flatMap((row) => names(row.director)))];
   const selectedRecord = selected === null ? null : records[selected];
@@ -59,7 +63,7 @@ export function Directives({ snapshot, refresh, onClose, initialIndex = null }: 
         incoming.push({ code: values.code, txt: text, by: identity.displayName, date, to: recipients.join('、'), fb: '', fbBy: '', st: '待落实' });
         action = '下达批示'; detail = `${values.code} → ${recipients.join('、')}：${text.slice(0, 40)}`;
         if (values.createIssue && canCreateIssue) linkedIssue = { cat: '批示事项', prio: '高', code: project ? values.code : '', desc: `【${identity.displayName} ${date} 批示】${text}`,
-          respDept: project ? project.dept : '化学药物研究所', resp: recipients.join('、'), raiseYm: base.context.defaultMonth,
+          respDept, resp: recipients.join('、'), raiseYm: base.context.defaultMonth,
           targetYm: addMonth(base.context.defaultMonth, 1), prog: 0, status: '进行中', detail: '' };
       }
       await request('/api/shared/directives', { method: 'PUT', body: { payload: incoming } });
@@ -91,6 +95,7 @@ export function Directives({ snapshot, refresh, onClose, initialIndex = null }: 
         <div className="directive-project-info">{project ? <><b>{String(project.code)}</b>　{String(project.name)}<br />负责人 <b>{String(project.owner || '—')}</b>　科室 {String(project.dept || '—')}　主任 <b>{String(director || '—')}</b>　阶段 {String(project.stage || '—')}<br />年度目标 {projectStats(base, code).total} 项（已完成 {projectStats(base, code).done}）　立项预算 {String(project.totB ?? '—')} 万元（使用率 {budgetRate(project.totB, project.totS)?.toFixed(1) ?? '—'}%）　未闭环问题 {rowsOf(base,'issues').filter((row) => row.code === code && row.status !== '已闭环').length} 条<br />批示将提醒：<b>{recipients.join('、')}</b></> : <><b>全所通用批示</b>　将提醒全部 {recipients.length} 位科室主任：{recipients.join('、')}</>}</div>
         <Form.Item label="批示内容" name="txt" rules={[{ required: true, whitespace: true, message: '请填写批示内容' }]}><Input.TextArea rows={3} placeholder="例：四季度冲刺获批，所有处于申报/发补节点项目倒排计划，资源优先保障。" /></Form.Item>
         <Form.Item name="createIssue" valuePropName="checked"><Checkbox disabled={!canCreateIssue || saving || acknowledged}>同时生成问题闭环条目，自动指派给项目负责人与科室主任跟进</Checkbox></Form.Item>
+        {linking && canCreateIssue && !respDept && <Alert type="warning" showIcon title="钉钉中未匹配到唯一部门，关联问题将保留责任人，责任部门留空。可在问题底单中补选。" />}
       </>}
       {canWrite ? <Button type="primary" aria-label={selectedRecord ? '保存落实反馈' : '下达批示'} loading={saving} onClick={() => void save()}>{selectedRecord ? '保存并标记已落实' : '下达批示'}</Button> : <div className="km-chain-note">需「下达批示」权限才能下达批示。</div>}
     </Form>

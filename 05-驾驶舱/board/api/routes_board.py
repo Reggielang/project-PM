@@ -32,6 +32,7 @@ from auth.permissions import (
 from auth.page_access import DIRECTIVE_PAGES, PAGE_ORDER, meta_for_pages
 from auth.session import Principal, auth_enabled
 from api.routes_state import DELETABLE_DATASETS, SHARED_DIRECTIVES
+from data import issue_departments
 from data.ui_assets import read_ui_asset
 from data.datasets import (
     DATASETS_BY_NAME,
@@ -236,6 +237,12 @@ def _ui_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict]:
             payload = build_board_payload(identity.scope, identity.department, identity.person,
                                           required_datasets, grant.issue_categories,
                                           grant.issue_all_projects)
+        meta = meta_for_pages(payload["data"].get("meta") or {}, grant.effective_pages)
+        # 仅有项目总览等页面时也可能通过批示生成问题。
+        can_link_issue = grant.can_direct and grant.can_edit and "批示事项" in (meta.get("issueCats") or [])
+        with_departments = ("issues" in allowed_datasets and grant.issue_categories != frozenset()
+                            and (bool({"issues", "data"}.intersection(grant.effective_pages)) or can_link_issue))
+        paths = engine.fetch_shared_state(issue_departments.SNAPSHOT_KEY) if with_departments else None
         user_state = engine.fetch_user_state(principal.user_id) or {}
         # 日志一律服务端收口：看不到这一页的人，连数据都不下发——只藏页签的话，
         # 打开开发者工具查看响应就能读到别人的登录记录和 IP。
@@ -253,7 +260,7 @@ def _ui_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict]:
         for key in ("rowKeys", "rowVersions", "datasetTokens", "edits"):
             payload[key].pop("people", None)
     data = payload["data"]
-    data["meta"] = meta_for_pages(data.get("meta") or {}, grant.effective_pages)
+    data["meta"] = meta
     context = {
         "bootstrap": build_bootstrap(principal, grant),
         "rowKeys": payload["rowKeys"],
@@ -344,6 +351,9 @@ def _ui_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict]:
         "directives": _visible_directives(directives, data.get("projects", [])),
         "defaultMonth": _latest_month(data),
     }
+    if with_departments:
+        context["issueDepartments"] = issue_departments.directory(
+            paths, None if "issues" in context["writableDatasets"] else data.get("issues", []))
     return data, context
 
 

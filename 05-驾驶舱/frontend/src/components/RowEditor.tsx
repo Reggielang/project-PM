@@ -70,8 +70,8 @@ export function RowEditor({ dataset, snapshot, row: suppliedRow, refresh, onClos
         .map((column) => [column.field, typeof entered[column.field] === 'string'
           ? (entered[column.field] as string).trim() : entered[column.field]]));
       if (dataset === 'issues' && Object.hasOwn(payload, 'respDept')) {
-        if (!creating) payload.respDept = issueDepartmentEdit(initial.respDept, entered.respDept);
-        else if (payload.respDept) payload.respDept = issueDepartments(payload.respDept).join('、');
+        if (!creating) payload.respDept = issueDepartmentEdit(initial.respDept, entered.respDept, source.context.issueDepartments);
+        else if (payload.respDept) payload.respDept = issueDepartments(payload.respDept, source.context.issueDepartments).join('、');
       }
       if (dataset === 'goals' && (creating ? creatable.includes('ontime') : !readonly('ontime'))
         && ['fin', 'planLast'].some((field) => Object.hasOwn(payload, field) && payload[field] !== initial[field])) {

@@ -743,7 +743,28 @@ def test_an_issue_cannot_be_pinned_to_an_invisible_project(client, monkeypatch, 
         {"dataset": "issues", "rowKey": "#3", "patch": {"code": ""}}]}).status_code == 200
 
 
+def test_问题责任部门按钉钉路径校验且不影响其他字段(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
+    def edit(patch):
+        return client.post("/api/edits", json={"changes": [
+            {"dataset": "issues", "rowKey": "#3", "version": 4, "patch": patch}]})
+
+    assert edit({"respDept": "某人"}).status_code == 503
+    assert edit({"prog": 30}).status_code == 200
+    assert fake_engine.edits[0][0]["patch"] == {"prog": 30}
+    fake_engine.edits = None
+    fake_engine.shared["dingtalk_department_paths"] = ([["公司", "国内注册部"], ["公司", "一厂", "质量部"],
+                                                       ["公司", "二厂", "质量部"]], "roster")
+    for bad in ("历史人名", "生产基地总经理", "质量部", "公司-一厂-质量部、错误部门"):
+        assert edit({"respDept": bad}).status_code == 422
+        assert client.post("/api/rows", json={"dataset": "issues", "payload": {"respDept": bad}}).status_code == 422
+    assert fake_engine.edits is None and not fake_engine.rows
+    assert edit({"respDept": "国内注册、公司-一厂-质量部、公司-国内注册部"}).status_code == 200
+    assert fake_engine.edits[0][0]["patch"] == {"respDept": "公司-国内注册部、公司-一厂-质量部"}
+
+
 def test_new_rows_are_checked_too(client, monkeypatch, fake_engine):
+    fake_engine.shared["dingtalk_department_paths"] = ([["公司", "化学研究一室"]], "roster")
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     assert client.post("/api/rows", json={"dataset": "issues", "payload": {
         "code": "别人科室的项目", "desc": "越权新增"}}).status_code == 403
@@ -751,6 +772,7 @@ def test_new_rows_are_checked_too(client, monkeypatch, fake_engine):
         "code": "P1", "cat": "项目相关", "prio": "高", "desc": "正常新增",
         "respDept": "化学研究一室", "resp": "张瑜1", "raiseYm": "2026-06",
         "targetYm": "2026-09", "prog": 0, "status": "进行中", "detail": ""}}).status_code == 200
+    assert fake_engine.rows[-1][2]["respDept"] == "公司-化学研究一室"
 
 
 @pytest.mark.parametrize("dataset, payload", [

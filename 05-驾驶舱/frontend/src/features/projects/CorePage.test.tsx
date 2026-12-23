@@ -2,12 +2,12 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import { BoardTheme } from '../../app/BoardTheme';
-import { snapshot } from '../../test/fixtures';
+import { issueDirectory, snapshot } from '../../test/fixtures';
 import { CorePage } from './CorePage';
 
 const saveUserState = vi.fn();
 vi.mock('../../app/BoardProvider', () => ({ useBoard: () => ({
-  snapshot: { ...snapshot, data: { ...snapshot.data, issues: [
+  snapshot: { ...snapshot, context: { ...snapshot.context, issueDepartments: issueDirectory }, data: { ...snapshot.data, issues: [
     { desc: '旧简称', respDept: '质量部、国内注册', status: '进行中' },
     { desc: '新全称', respDept: '项目管理部、国内注册部', status: '已闭环' },
     { desc: '相似部门', respDept: '国内注册部一组', status: '进行中' },
@@ -30,16 +30,17 @@ it('部门筛选恢复旧简称，多选按问题去重，与状态取交集，�
   expect(saveUserState).not.toHaveBeenCalled();
   fireEvent.mouseDown(combo);
   const option = (name: string) => screen.findByText(name, { selector: '.ant-select-item-option-content' });
-  const domestic = await option('国内注册部');
-  expect(document.querySelectorAll('.ant-select-item-option-selected')).toHaveLength(1);
-  expect(document.querySelector('.ant-select-item-option-selected')).toHaveTextContent('国际注册部');
-  expect(document.querySelector('.ant-select-dropdown')).not.toHaveTextContent('其他科室');
+  const domestic = await screen.findByText('国内注册部', { selector: '.ant-select-tree-title' });
+  expect(document.querySelectorAll('.ant-select-tree-checkbox-checked')).toHaveLength(1);
+  expect(container.querySelector('.filter-bar')).toHaveTextContent('汇宇制药-国际注册部');
+  expect(document.querySelector('.ant-select-dropdown')).toHaveTextContent('其他科室');
+  expect(document.querySelector('.ant-select-dropdown')).not.toHaveTextContent('生产体系');
   fireEvent.click(domestic);
   expect(count()).toBe('4');
   expect(rows()).toContain('旧简称');
   expect(rows()).toContain('新全称');
   expect(rows()).not.toContain('相似部门');
-  expect(saveUserState).toHaveBeenLastCalledWith({ f: expect.objectContaining({ idept: ['国际注册部', '国内注册部'] }) });
+  expect(saveUserState).toHaveBeenLastCalledWith({ f: expect.objectContaining({ idept: ['汇宇制药-国际注册部', '汇宇制药-国内注册部'] }) });
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '状态' }));
   fireEvent.click(await option('进行中'));
   expect(count()).toBe('2');

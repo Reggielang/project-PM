@@ -17,6 +17,7 @@ as an identity key」——那条约束在这里依然成立，本模块的处�
 from __future__ import annotations
 
 import datetime as dt
+import json
 import time
 from typing import Any, Iterable
 
@@ -26,6 +27,7 @@ from config import (
     PUSH_INSTITUTE_DEPT_ID,
     ROSTER_CACHE_TTL,
 )
+from data.issue_departments import SNAPSHOT_KEY
 from db import engine
 from dingtalk.directory import DingTalkDirectoryClient, DingTalkDirectoryError
 
@@ -45,10 +47,12 @@ class Roster:
     """一份{姓名 → 账号}索引的快照。"""
 
     def __init__(self, people: dict[str, dict[str, Any]], built_at: float,
-                 memberships: list[tuple[str, str, int, str, bool]] | None = None):
+                 memberships: list[tuple[str, str, int, str, bool]] | None = None,
+                 department_paths: list[list[str]] | None = None):
         self.people = people
         self.built_at = built_at
         self.memberships = memberships
+        self.department_paths = department_paths
 
     def __len__(self) -> int:
         return len(self.people)
@@ -117,6 +121,22 @@ def _walk_departments(client: DingTalkDirectoryClient, roots: Iterable[int]) -> 
             if sub_id is not None and int(sub_id) not in out:
                 queue.append((int(sub_id), dept_id))
     return out
+
+
+def _department_paths(departments: dict[int, dict]) -> list[list[str]]:
+    paths = []
+    for dept_id in departments:
+        branch = []
+        seen = set()
+        while dept_id in departments:
+            name = departments[dept_id]["name"].strip()
+            if dept_id in seen or not name:
+                raise RosterError("部门层级不完整，保留上次通讯录。")
+            seen.add(dept_id)
+            branch.append(name)
+            dept_id = departments[dept_id]["parent"]
+        paths.append(branch[::-1])
+    return paths
 
 
 def subtree_ids(departments: dict[int, dict], root: int) -> set[int]:
@@ -188,7 +208,7 @@ def build(client: DingTalkDirectoryClient | None = None) -> Roster:
         # 空索引比拉取失败更危险：所有人都会被判成「查不到」而涌向兜底收件人，
         # 一条消息里塞进全部未闭环问题。宁可报错不发。
         raise RosterError("花名册是空的，拒绝按「全员查不到」继续。")
-    return Roster(people, time.time(), memberships)
+    return Roster(people, time.time(), memberships, _department_paths(departments))
 
 
 def load_snapshot(ttl: float | None = None) -> Roster | None:
@@ -249,6 +269,13 @@ def save_snapshot(roster: Roster) -> None:
                 [(user_id, name, dept_id, dept_name, int(inside), snapshot_at)
                  for user_id, name, dept_id, dept_name, inside in roster.memberships],
             )
+            if roster.department_paths:
+                # 与成员快照共用上述刷新锁和事务，任一写入失败都保留旧版本。
+                cur.execute(
+                    "INSERT INTO `board_shared_state` (`k`, `payload`, `updated_by`) VALUES (%s, %s, 'roster') "
+                    "ON DUPLICATE KEY UPDATE `payload` = VALUES(`payload`), `updated_by` = VALUES(`updated_by`)",
+                    (SNAPSHOT_KEY, json.dumps(roster.department_paths, ensure_ascii=False)),
+                )
         conn.commit()
     except Exception:
         conn.rollback()

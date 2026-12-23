@@ -4,7 +4,8 @@ import dayjs from 'dayjs';
 import customParseFormat from 'dayjs/plugin/customParseFormat';
 import type { BusinessRow, FieldRule, UiSnapshot } from '../api/types';
 import { stageOf } from '../domain/itOverview';
-import { coerceValue, fieldOptions, fieldRule, issueDepartments, multipleFields, splitValues, valueError } from '../domain/fields';
+import { coerceValue, fieldOptions, fieldRule, multipleFields, splitValues, valueError } from '../domain/fields';
+import { IssueDepartmentSelect } from './IssueDepartmentSelect';
 
 dayjs.extend(customParseFormat);
 
@@ -15,12 +16,14 @@ export function FieldEditor({ snapshot, dataset, field, title, rowKey, row, valu
   const rule = fieldRule(snapshot.context.fieldRules, dataset, field);
   const label = `${title} ${rowKey}`;
   const status = error ? 'error' as const : undefined;
+  if (dataset === 'issues' && field === 'respDept') return <IssueDepartmentSelect id={id} label={label}
+    directory={snapshot.context.issueDepartments} value={value} error={error}
+    onChange={(selected) => onChange(selected.join('、'))} />;
   const options = fieldOptions(snapshot, dataset, field, row);
   const multiple = multipleFields.has(`${dataset}.${field}`) || rule.multi;
-  const issueDept = dataset === 'issues' && field === 'respDept';
   if (multiple) return <Select id={id} aria-label={label} status={status} mode="multiple" className="field-control"
-    value={issueDept ? issueDepartments(value) : splitValues(value)} options={options?.map((option) => ({ value: option, label: option }))}
-    onChange={(selected: string[]) => onChange((issueDept ? issueDepartments(selected) : [...new Set(selected)]).join('、'))} showSearch
+    value={splitValues(value)} options={options?.map((option) => ({ value: option, label: option }))}
+    onChange={(selected: string[]) => onChange([...new Set(selected)].join('、'))} showSearch
     optionFilterProp="label" maxTagCount="responsive" />;
   if (dataset === 'achieve' && ['goal', 'group'].includes(field)) return <AutoComplete id={id} aria-label={label}
     status={status} className="field-control" value={String(value ?? '')}

@@ -27,7 +27,12 @@ export interface FieldRule {
   min?: number;
   max?: number;
 }
+export interface IssueDepartments {
+  paths: string[][];
+  aliases: Record<string, string>;
+}
 export interface UiContext {
+  issueDepartments?: IssueDepartments;
   bootstrap: Bootstrap;
   rowKeys: Record<string, string[]>;
   rowVersions: Record<string, number[]>;

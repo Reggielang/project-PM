@@ -78,13 +78,20 @@ def issue_fixture():
         ("相似名称", "国内注册部一组", "进行中"),
         ("共同负责", "国际注册、国际注册部、国内注册", "进行中"),
         ("国际新问题", "国际注册部、其他科室", "已闭环"),
-        ("国际分组", "国际注册部一组", "进行中"),
+        ("国际分组", "国际注册部一组、历史人名、生产基地总经理", "进行中"),
     ]]
     for issue in issues[2:]:
         issue["cat"] = "研发"
     sample["data"]["meta"]["issueCats"] = ["IT", "研发"]
     sample["data"]["issues"] = issues
     ctx = sample["context"]
+    paths = [["汇宇制药"], ["汇宇制药", "注册体系"], ["汇宇制药", "生产体系"],
+             ["汇宇制药", "生产体系", "制剂生产中心"]]
+    paths.extend(["汇宇制药", name] for name in ("质量部", "项目管理部", "其他科室"))
+    paths.extend(["汇宇制药", "注册体系", name] for name in ("国内注册部", "国际注册部", "国内注册部一组", "国际注册部一组"))
+    aliases = {parts[-1]: "-".join(parts) for parts in paths}
+    aliases.update({short: aliases[short + "部"] for short in ("国内注册", "国际注册")})
+    ctx["issueDepartments"] = {"paths": paths, "aliases": aliases}
     ctx["rowKeys"]["issues"] = [f"I{i+1}" for i in range(len(issues))]
     ctx["rowVersions"]["issues"] = [4] * len(issues)
     ctx["state"] = {"page": "issues", "f": {}}
@@ -108,9 +115,20 @@ def issue_department_checks(page, current, writes, state_writes):
         page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter(
             has_text=re.compile(f"^{re.escape(label)}$")).click()
 
+    titles = page.locator(".ant-select-dropdown:visible .ant-select-tree-title")
+
+    def title(name):
+        return titles.filter(has_text=re.compile(f"^{re.escape(name)}$"))
+
+    def expand(name):
+        title(name).locator("xpath=ancestor::*[contains(@class,'ant-select-tree-treenode')][1]").locator(
+            ".ant-select-tree-switcher_close").click()
+
     def assert_names():
-        expect(options.first).to_be_visible()
-        names = options.all_text_contents()
+        expand("注册体系")
+        expect(title("国际注册部一组")).to_be_visible()
+        names = titles.all_text_contents()
+        assert not {"历史人名", "生产基地总经理"}.intersection(names), names
         for name in ["国内注册", "国际注册"]:
             assert name not in names and names.count(name + "部") == 1, names
             assert name + "部一组" in names
@@ -133,28 +151,37 @@ def issue_department_checks(page, current, writes, state_writes):
     editor = dialog.get_by_role("combobox", name="责任部门 新增")
     editor.click()
     assert_names()
+    expand("生产体系")
+    expect(title("制剂生产中心")).to_be_visible()
     page.screenshot(path=str(OUT / "issue-department-create.png"), animations="disabled")
+    title("制剂生产中心").click()
+    expect(dialog.get_by_text("汇宇制药-生产体系-制剂生产中心", exact=True)).to_be_visible()
+    page.screenshot(path=str(OUT / "issue-department-paths.png"), animations="disabled")
+    title("制剂生产中心").click()
     editor.fill("国际注册")
-    expect(options).to_have_text(["国际注册部", "国际注册部一组"])
-    choose("国际注册部")
-    choose("国内注册部")
+    expect(title("国内注册部")).to_have_count(0)
+    expect(title("国际注册部")).to_be_visible()
+    title("国际注册部").click()
+    editor.fill("国内注册")
+    title("国内注册部").click()
     dialog.get_by_role("textbox", name="问题描述 新增").click()
     assert len(writes) == before
     dialog.get_by_role("button", name=re.compile(r"^新\s*增$")).click()
     expect(dialog).to_have_count(0)
     expect(count).to_have_text("7")
     assert writes[before:] == [{"dataset": "issues", "payload": {
-        "cat": "IT", "desc": "新增注册问题", "respDept": "国际注册部、国内注册部"}}]
+        "cat": "IT", "desc": "新增注册问题", "respDept": "汇宇制药-注册体系-国际注册部、汇宇制药-注册体系-国内注册部"}}]
 
     department.click()
     assert_names()
-    assert "其他科室" not in options.all_text_contents()
+    assert "其他科室" in titles.all_text_contents()
+    expect(title("生产体系")).to_have_count(0)
     page.screenshot(path=str(OUT / "issue-department-filter.png"), animations="disabled")
-    choose("国内注册部")
+    title("国内注册部").click()
     expect(count).to_have_text("4")
     expect(page.get_by_text("国内旧问题", exact=True)).to_be_visible()
     expect(page.get_by_text("相似名称", exact=True)).to_have_count(0)
-    choose("国际注册部")
+    title("国际注册部").click()
     expect(count).to_have_text("5")
     page.keyboard.press("Escape")
     page.get_by_role("button", name="清除筛选").click()
@@ -165,14 +192,14 @@ def issue_department_checks(page, current, writes, state_writes):
     saved = len(state_writes)
     page.reload(wait_until="networkidle")
     expect(count).to_have_text("3")
-    expect(page.locator(".filter-field").filter(has=department).locator(".ant-select")).to_have_text("国际注册部", use_inner_text=True)
+    expect(page.locator(".filter-field").filter(has=department).locator(".ant-select")).to_have_text("汇宇制药-注册体系-国际注册部", use_inner_text=True)
     assert len(state_writes) == saved
     page.get_by_role("combobox", name="状态", exact=True).click()
     choose("进行中")
     page.keyboard.press("Escape")
     expect(count).to_have_text("1")
     page.wait_for_load_state("networkidle")
-    assert state_writes[-1]["f"]["idept"] == ["国际注册部"]
+    assert state_writes[-1]["f"]["idept"] == ["汇宇制药-注册体系-国际注册部"]
 
     # 服务端按 IT 类别裁剪的同一批问题，不能补出研发问题中的国际注册选项。
     sample = issue_fixture()
@@ -186,17 +213,18 @@ def issue_department_checks(page, current, writes, state_writes):
     page.reload(wait_until="networkidle")
     expect(count).to_have_text("2")
     department.click()
-    expect(options.first).to_be_visible()
-    assert "国内注册部" in options.all_text_contents()
-    expect(options.filter(has_text="国际注册")).to_have_count(0)
+    expand("注册体系")
+    expect(title("国内注册部")).to_be_visible()
+    expect(titles.filter(has_text="国际注册")).to_have_count(0)
     page.keyboard.press("Escape")
     page.get_by_role("button", name="+ 新增问题").click()
     dialog.get_by_role("combobox", name="类别 新增").click()
     expect(options).to_have_text(["IT"])
     choose("IT")
     editor.click()
-    expect(options.first).to_be_visible()
-    expect(options.filter(has_text="国际注册")).to_have_count(0)
+    # 维护人员可跨部门指派，问题类别与筛选仍受限。
+    assert_names()
+    expect(title("生产体系")).to_be_visible()
     dialog.locator(".ant-modal-close").click()
     expect(dialog).to_have_count(0)
     assert len(writes) == before + 1
@@ -274,6 +302,7 @@ def achievement_checks(page, current, writes):
     table.get_by_role("columnheader", name="情况", exact=True).click()
     expect(table.locator("tbody tr.ant-table-row .business-tag")).to_have_text(["进行中 · 已逾期", "滞后完成"])
     table.locator("tbody tr.ant-table-row").first.dblclick()
+    expect(detail).not_to_be_visible()  # 等详情弹窗退场，避免焦点切换关闭新表单的下拉框。
     form = page.get_by_role("dialog", name="编辑年度目标进度", exact=True)
     expect(form.get_by_role("combobox", name="状态 P1|质量研究", exact=True)).to_be_visible()
     status_option("状态 P1|质量研究", "滞后")
@@ -524,7 +553,7 @@ def main():
             achievement_checks(page, current, writes)
             issue_department_checks(page, current, writes, state_writes)
             assert errors == [] and unexpected == [], (errors, unexpected)
-            report = {"checks": ["核心六页与工程页三种宽度", "完成目标下钻", "弹窗显式保存", "稳定版本", "下钻刷新后继续编辑", "手填项目总人数", "IT区域与工程筛选独立", "IT只读历史", "个人状态映射", "年度目标状态单独修改", "进度任务状态单独修改", "目标与详情按派生状态排序后编辑", "任务完成后恢复滞后", "刷新重进和下钻统计", "完成日期优先于进行中任务", "无派生状态回写", "进行中与逾期并列", "完成缺日期不保存", "M4详情取消及统计退出", "取消恢复与全取消边界", "财务月前后独立于逾期", "M4详情与进度逾期23天一致", "北京时间今天及次日边界", "日期变化不写业务数据", "新增问题责任部门", "简称筛选及个人条件", "历史详情及快捷编辑权限"],
+            report = {"checks": ["核心六页与工程页三种宽度", "完成目标下钻", "弹窗显式保存", "稳定版本", "下钻刷新后继续编辑", "手填项目总人数", "IT区域与工程筛选独立", "IT只读历史", "个人状态映射", "年度目标状态单独修改", "进度任务状态单独修改", "目标与详情按派生状态排序后编辑", "任务完成后恢复滞后", "刷新重进和下钻统计", "完成日期优先于进行中任务", "无派生状态回写", "进行中与逾期并列", "完成缺日期不保存", "M4详情取消及统计退出", "取消恢复与全取消边界", "财务月前后独立于逾期", "M4详情与进度逾期23天一致", "北京时间今天及次日边界", "日期变化不写业务数据", "钉钉部门逐级展开、搜索及多选", "完整路径保存及可见问题筛选", "历史人名与岗位不进入候选", "简称筛选及个人条件", "历史详情及快捷编辑权限"],
                       "business_writes_to_synthetic_handler": len(writes), "state_writes": len(state_writes), "unexpected_requests": unexpected, "page_errors": errors}
             (OUT / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
             print("Ant Design business browser checks: PASS")
