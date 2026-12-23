@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { request } from '../api/client';
 import type { UiSnapshot } from '../api/types';
 import { bindRows, changeCell, collectChanges, type BoundRow, type Drafts } from '../domain/records';
-import { fieldRule, goalCompletionError, rowsOf, valueError } from '../domain/fields';
+import { fieldRule, goalCompletionError, issueDepartmentEdit, rowsOf, valueError } from '../domain/fields';
 import { changesAudit, writeAudit } from '../domain/audit';
 
 export function useDatasetDrafts(dataset: string, snapshot: UiSnapshot, refresh: () => Promise<void>) {
@@ -30,10 +30,11 @@ export function useDatasetDrafts(dataset: string, snapshot: UiSnapshot, refresh:
     if (message) errors[key + '\0fin'] = message;
   }
   const edit = useCallback((row: BoundRow, field: string, value: unknown) => {
-    const next = changeCell(held.current, row, field, value);
+    const next = changeCell(held.current, row, field, dataset === 'issues' && field === 'respDept'
+      ? issueDepartmentEdit(row.value[field], value) : value);
     held.current = next; setDrafts(next);
     setFailedRows([]);
-  }, []);
+  }, [dataset]);
   const discard = useCallback(() => { held.current = {}; setDrafts({}); setError(''); setFailedRows([]); }, []);
   async function reload() {
     try { await refresh(); discard(); setNeedsReload(false); }

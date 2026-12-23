@@ -21,6 +21,49 @@ describe('新建与项目编辑弹窗', { timeout: 15000 }, () => {
     await waitFor(() => expect(close).toHaveBeenCalledOnce());
     expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ changes: [{ dataset: 'goals', rowKey: 'G1', version: 6, patch: { fin: '2026-11-15', ontime: '按期' } }] });
   });
+  it('新增问题按简称搜索、取消一次移除整组，按选择顺序提交全称', async () => {
+    const source = structuredClone(snapshot);
+    source.context.writableDatasets.push('issues');
+    source.context.createFields.issues = ['respDept'];
+    source.data.issues = [{ respDept: '国际注册、国际注册部、国际注册部一组、国内注册' }];
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{"rowKey":"I1"}'));
+    const close = vi.fn();
+    render(<BoardTheme><RowEditor dataset="issues" snapshot={source} refresh={vi.fn()} onClose={close}
+      defaults={{ respDept: '质量部、国际注册、国际注册部、项目管理部' }} /></BoardTheme>);
+    const input = await screen.findByRole('combobox', { name: '责任部门 新增' });
+    fireEvent.mouseDown(input);
+    fireEvent.change(input, { target: { value: '国际注册' } });
+    const options = () => [...document.querySelectorAll('.ant-select-item-option-content')];
+    await waitFor(() => expect(options().map((node) => node.textContent)).toEqual(['国际注册部', '国际注册部一组']));
+    fireEvent.click(options()[0]);
+    await waitFor(() => expect(options().find((node) => node.textContent === '国内注册部')).toBeDefined());
+    fireEvent.click(options().find((node) => node.textContent === '国内注册部')!);
+    fireEvent.click(screen.getByRole('button', { name: /新\s*增/ }));
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    const sent = fetcher.mock.calls.find(([url]) => url === '/api/rows');
+    expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ dataset: 'issues', payload: { respDept: '质量部、项目管理部、国内注册部' } });
+  });
+  it('旧问题恢复同一部门集合后只提交进度', async () => {
+    const source = structuredClone(snapshot);
+    source.context.writableDatasets.push('issues');
+    source.context.editableFields.issues = ['respDept', 'prog'];
+    source.context.fieldRules.prog = { kind: 'num' };
+    const row = { rowKey: 'I1', version: 5, value: { respDept: ' 国内注册、质量部、国内注册部 ', prog: 20 } };
+    source.data.issues = [row.value];
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{"ok":true}'));
+    const close = vi.fn();
+    render(<BoardTheme><RowEditor dataset="issues" row={row} snapshot={source} refresh={vi.fn()} onClose={close} /></BoardTheme>);
+    fireEvent.mouseDown(await screen.findByRole('combobox', { name: '责任部门 I1' }));
+    const option = await screen.findByText('国内注册部', { selector: '.ant-select-item-option-content' });
+    fireEvent.click(option);
+    fireEvent.click(option);
+    fireEvent.change(screen.getByRole('textbox', { name: '进度 I1' }), { target: { value: '55' } });
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({
+      changes: [{ dataset: 'issues', rowKey: 'I1', version: 5, patch: { prog: 55 } }],
+    });
+  });
   it('新增项目使用专用payload接口，允许填写全新代码且不重复提交', async () => {
     const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => new Response(url === '/api/log' ? '{"saved":1}' : '{"code":"P-NEW"}'));
     const refresh = vi.fn().mockResolvedValue(undefined);

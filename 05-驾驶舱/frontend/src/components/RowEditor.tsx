@@ -3,7 +3,7 @@ import { Alert, App, Button, Form, Input, Modal, Select, Typography } from 'antd
 import { request } from '../api/client';
 import type { BusinessRow, UiSnapshot } from '../api/types';
 import { datasets, projectEditorColumns, staffDatasets } from '../domain/datasets';
-import { fieldOptions, fieldRule, goalCompletionError, valueError } from '../domain/fields';
+import { fieldOptions, fieldRule, goalCompletionError, issueDepartmentEdit, issueDepartments, valueError } from '../domain/fields';
 import type { BoundRow } from '../domain/records';
 import { FieldEditor } from './FieldEditor';
 import { DeleteRow } from './DeleteRow';
@@ -69,6 +69,10 @@ export function RowEditor({ dataset, snapshot, row: suppliedRow, refresh, onClos
       const payload = Object.fromEntries(fields.filter((column) => !readonly(column.field) || creating)
         .map((column) => [column.field, typeof entered[column.field] === 'string'
           ? (entered[column.field] as string).trim() : entered[column.field]]));
+      if (dataset === 'issues' && Object.hasOwn(payload, 'respDept')) {
+        if (!creating) payload.respDept = issueDepartmentEdit(initial.respDept, entered.respDept);
+        else if (payload.respDept) payload.respDept = issueDepartments(payload.respDept).join('、');
+      }
       if (dataset === 'goals' && (creating ? creatable.includes('ontime') : !readonly('ontime'))
         && ['fin', 'planLast'].some((field) => Object.hasOwn(payload, field) && payload[field] !== initial[field])) {
         const dates = { ...initial, ...payload }, finished = String(dates.fin || ''), planned = String(dates.planLast || '');
