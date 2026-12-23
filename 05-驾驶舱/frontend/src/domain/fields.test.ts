@@ -1,6 +1,6 @@
 import { goalCompletionError } from './fields';
 import { describe, expect, it } from 'vitest';
-import { coerceValue, fieldOptions, fieldRule, sortedOptions, valueError } from './fields';
+import { coerceValue, fieldOptions, fieldRule, issueDepartmentEdit, issueDepartments, sortedOptions, valueError } from './fields';
 import { snapshot } from '../test/fixtures';
 import { datasets } from './datasets';
 
@@ -43,6 +43,35 @@ describe('原字段值域与多值格式', () => {
     const current = { ...snapshot, data: { ...snapshot.data,
       people: [{ name: '张三' }, { name: '李四' }], issues: [{ resp: '王五、张三' }] } };
     expect(fieldOptions(current, 'issues', 'resp', {})).toEqual(['李四', '王五', '张三']);
+  });
+  it('问题责任部门按完整名称去重，保留其他名称和首次出现顺序', () => {
+    expect(issueDepartments(' 国际注册 、质量部、国际注册部、、国内注册、质量部、国内注册部一组 '))
+      .toEqual(['国际注册部', '质量部', '国内注册部', '国内注册部一组']);
+    const current = { ...snapshot, data: { ...snapshot.data, depts: [{ dept: '国内注册' }, { dept: '化学研究一室' }],
+      issues: [{ respDept: ' 国内注册部、国内注册、质量部、国际注册部一组' }, { respDept: '质量部、国际注册' }] } };
+    expect(fieldOptions(current, 'issues', 'respDept', {}))
+      .toEqual(sortedOptions(['化学研究一室', '国内注册部', '国际注册部', '国际注册部一组', '质量部'], true));
+    expect(fieldOptions(current, 'projects', 'dept', {})).toEqual(['化学研究一室', '国内注册']);
+    expect(fieldOptions(current, 'issues', 'resp', { resp: '国内注册、国际注册' })).toEqual(expect.arrayContaining(['国内注册', '国际注册']));
+  });
+  it('仅恢复含注册部门的原集合时撤销部门草稿，其余编辑保留新值和顺序', () => {
+    const raw = ' 国内注册、质量部、国内注册部 ';
+    expect(issueDepartmentEdit(raw, '质量部、国内注册部')).toBe(raw);
+    expect(issueDepartmentEdit(raw, '国际注册部、质量部')).toBe('国际注册部、质量部');
+    expect(issueDepartmentEdit(raw, '')).toBe('');
+    expect(issueDepartmentEdit(undefined, '')).toBeUndefined();
+    expect(issueDepartmentEdit('质量部、项目管理部', '项目管理部、质量部')).toBe('项目管理部、质量部');
+  });
+  it('选项缓存按授权快照区分，行内补充的全称不流入其他行', () => {
+    const current = { ...snapshot, data: { ...snapshot.data, depts: [], issues: [{ respDept: '质量部、国内注册' }] } };
+    const options = (respDept = '') => fieldOptions(current, 'issues', 'respDept', { respDept });
+    const shared = options();
+    expect(shared).toEqual(sortedOptions(['质量部', '国内注册部'], true));
+    expect(options('国内注册、国内注册部')).toBe(shared);
+    expect(options('国际注册、 国际注册部 ')).toEqual(sortedOptions([...shared!, '国际注册部'], true));
+    expect(options()).toBe(shared);
+    expect(shared).not.toContain('国际注册部');
+    expect(fieldOptions({ ...current, data: { ...current.data, issues: [] } }, 'issues', 'respDept', {})).toEqual([]);
   });
   it('同一快照复用来源，逐行历史值与新快照人员仍即时更新', () => {
     const current = { ...snapshot, data: { ...snapshot.data, people: [{ name: '张三' }], projects: [] } };

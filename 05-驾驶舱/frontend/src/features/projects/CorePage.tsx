@@ -13,7 +13,7 @@ import { RowEditor } from '../../components/RowEditor';
 import { DeleteRow } from '../../components/DeleteRow';
 import { UnsavedChangesGuard } from '../../components/UnsavedChangesGuard';
 import { bindRows, type BoundRow } from '../../domain/records';
-import { rowsOf, sortedOptions } from '../../domain/fields';
+import { isRegistrationDepartment, issueDepartments, rowsOf, sortedOptions } from '../../domain/fields';
 import { achievements, cancelled, done, goalLateDays, goalOverdue, goalStatus, number, portfolio, projectStats, sum } from '../../domain/business';
 import { budgetRate, costModel, progressModel, type ProjectFilters as FilterState } from '../../domain/projectViews';
 import { useNavigate } from 'react-router';
@@ -42,7 +42,10 @@ export function CorePage({ view }: { view: CoreView }) {
     : { dept: 'cdept', big: 'big', sub: 'sub', category: 'pcat', market: 'pmkt', goal: 'pgoal' };
   const issueKeys: Record<string, string> = { cat: 'cat', status: 'ist', respDept: 'idept', year: 'iyear', month: 'imonth', inPerf: 'iperf' };
   const [filters, setFilters] = useState<FilterState>(() => Object.fromEntries(Object.entries(filterKeys).map(([key, legacy]) => [key, multipleState(stored[legacy])])));
-  const [issueFilters, setIssueFilters] = useState<Record<string, string[]>>(() => Object.fromEntries(Object.entries(issueKeys).map(([key, legacy]) => [key, multipleState(stored[legacy])])));
+  const [issueFilters, setIssueFilters] = useState<Record<string, string[]>>(() => Object.fromEntries(Object.entries(issueKeys).map(([key, legacy]) => {
+    const values = multipleState(stored[legacy]);
+    return [key, key === 'respDept' ? issueDepartments(values) : values];
+  })));
   const changeFilters = (next: FilterState) => {
     setFilters(next); saveUserState({ f: Object.fromEntries(Object.entries(filterKeys).map(([key, legacy]) => [legacy, next[key as keyof FilterState] ?? []])) });
   };
@@ -192,15 +195,23 @@ export function CorePage({ view }: { view: CoreView }) {
     const overdue = issues.filter((issue) => issue.status !== '已闭环' && issue.targetYm && String(issue.targetYm) < context.defaultMonth);
     const high = issues.filter((issue) => issue.prio === '高' && issue.status !== '已闭环');
     const valueOf = (row: BusinessRow, field: string) => field === 'year' ? String(row.raiseYm ?? '').slice(0, 4) : field === 'month' ? `${Number(String(row.raiseYm ?? '').slice(5, 7))}月` : String(row[field] ?? '');
-    const filtered = issues.filter((issue) => Object.entries(issueFilters).every(([field, values]) => !values.length
-      || values.some((value) => field === 'respDept' ? valueOf(issue, field).includes(value) : valueOf(issue, field) === value)));
+    const departments = sortedOptions(issues.flatMap((issue) => {
+      const [first, ...others] = valueOf(issue, 'respDept').split('、');
+      return [...issueDepartments([first]), ...issueDepartments(others).filter(isRegistrationDepartment)];
+    }));
+    const filtered = issues.filter((issue) => Object.entries(issueFilters).every(([field, values]) => {
+      if (!values.length) return true;
+      const raw = valueOf(issue, field);
+      if (field !== 'respDept') return values.includes(raw);
+      return values.some((name) => isRegistrationDepartment(name) ? issueDepartments(raw).includes(name) : raw.includes(name));
+    }));
     aiSource = analysisSource(source, view, filters, issues);
     content = <>
       <div className="business-kpis"><Metric title="问题总数" value={issues.length} unit="条" help={`截止 ${context.defaultMonth}`} onClick={() => showDrill('全部问题', 'issues', issues)} /><Metric title="已闭环" value={closed.length} unit="条" onClick={() => showDrill('已闭环问题', 'issues', closed)} tone={closed.length / (issues.length || 1) >= .5 ? 'ok' : 'warn'} help={`闭环率${pct(issues.length ? closed.length / issues.length * 100 : 0)}`} />
         <Metric title="高优先未闭环" value={high.length} unit="条" help="需重点督办" tone={high.length > 10 ? 'bad' : high.length ? 'warn' : 'ok'} onClick={() => showDrill('高优先级未闭环问题', 'issues', high)} />
         <Metric title="滞后" value={overdue.length} unit="条" help="目标闭环月已过" tone={overdue.length ? 'bad' : 'ok'} onClick={() => showDrill('滞后问题', 'issues', overdue)} /></div>
       <div className="filter-bar">{[['cat', '类别'], ['status', '状态'], ['respDept', '责任部门'], ['year', '提出年'], ['month', '提出月'], ['inPerf', '纳入绩效考核']].map(([field, label]) => <label className="filter-field" key={field}><span>{label}</span><Select mode="multiple" allowClear aria-label={label} placeholder={({cat:'全部类别',status:'全部状态',respDept:'全部部门',year:'全部年份',month:'全部月份',inPerf:'全部'} as Record<string,string>)[field]} style={{ minWidth: 108, maxWidth: 220 }} maxTagCount={1} value={issueFilters[field] ?? []}
-        options={(field === 'inPerf' ? ['是', '否'] : field === 'cat' ? (meta.issueCats as string[] ?? []) : field === 'respDept' ? sortedOptions(issues.map((issue) => String(issue.respDept || '').split('、')[0])) : field === 'month' ? Array.from({length:12},(_,i) => `${i+1}月`) : sortedOptions(issues.map((issue) => valueOf(issue, field)))).map((value) => ({ value, label: value }))}
+        options={(field === 'inPerf' ? ['是', '否'] : field === 'cat' ? (meta.issueCats as string[] ?? []) : field === 'respDept' ? departments : field === 'month' ? Array.from({length:12},(_,i) => `${i+1}月`) : sortedOptions(issues.map((issue) => valueOf(issue, field)))).map((value) => ({ value, label: value }))}
         onChange={(value) => changeIssues({ ...issueFilters, [field]: value })} /></label>)}
         {canEdit('issues') && <Button type="primary" onClick={() => setEditing({ dataset: 'issues' })}>+ 新增问题</Button>}
         <span className="filter-summary">筛选出 <b>{filtered.length}</b> 条{Object.values(issueFilters).some((values) => values.length) && <Button type="link" onClick={() => changeIssues({})}>清除筛选</Button>}</span></div>

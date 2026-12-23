@@ -20,6 +20,59 @@ OUT = ROOT / "output" / "ant-design-frontend" / "foundation"
 BASE = "http://127.0.0.1:5196/static/ui/"
 
 
+def issue_department_checks(page, current, writes, archives):
+    row = current["data"]["issues"][0]
+    original = row["respDept"]
+    before = len(writes)
+    dept = page.get_by_role("combobox", name="责任部门 I1")
+    clean = page.get_by_text("改动会先攒着，点保存才写入数据库")
+    save = page.get_by_role("button", name="保存（1处）")
+    options = page.locator(".ant-select-dropdown:visible .ant-select-item-option")
+    domestic = page.locator('.ant-select-dropdown:visible .ant-select-item-option[title="国内注册部"]')
+
+    dept.click()
+    expect(domestic).to_have_count(1)
+    expect(domestic).to_have_class(re.compile("option-selected"))
+    expect(options.filter(has_text="国际注册")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(clean).to_be_visible()
+    dept.click()
+    domestic.click()
+    page.get_by_label("搜索底单").click()
+    page.get_by_role("button", name="放弃修改").click()
+    expect(clean).to_be_visible()
+
+    # 恢复时顺序发生变化，进度草稿必须保留，导出仍取已保存原文。
+    page.get_by_role("textbox", name="进度 I1").fill("55")
+    dept.click()
+    domestic.click()
+    expect(page.get_by_text("2 处改动未保存（1 行）")).to_be_visible()
+    page.get_by_label("搜索底单").click()
+    with page.expect_download():
+        page.get_by_role("button", name="⬇ 导出 Excel", exact=True).click()
+    exported = list(csv.reader(StringIO(archives[-1]["content"])))
+    assert original in exported[1] and "55" not in exported[1], exported
+    dept.click()
+    domestic.click()
+    page.get_by_label("搜索底单").click()
+    expect(save).to_be_visible()
+    assert len(writes) == before
+    save.click()
+    expect(clean).to_be_visible()
+    assert writes[before:] == [{"changes": [{"dataset": "issues", "rowKey": "I1", "version": 9, "patch": {"prog": 55}}]}]
+    assert row["respDept"] == original
+
+    dept.click()
+    domestic.click()
+    page.get_by_label("搜索底单").click()
+    save.click()
+    expect(clean).to_be_visible()
+    assert len(writes) == before + 2
+    assert writes[-1]["changes"] == [{"dataset": "issues", "rowKey": "I1", "version": 10,
+                                      "patch": {"respDept": "质量部、化学研究一室"}}]
+    assert set(row["resp"].split("、")) == {"李四", "张三", "王五"}
+
+
 def main():
     console_errors = []
     OUT.mkdir(parents=True, exist_ok=True)
@@ -94,7 +147,7 @@ def main():
             expect(page.get_by_role("textbox", name="项目名称 P1")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "宽表撑开了整页"
             expect(page.get_by_role("button", name="保存", exact=True)).to_be_visible()
-            assert page.locator(".ant-table-body").evaluate("el => el.scrollWidth > el.clientWidth"), "宽表缺少容器内滚动"
+            assert page.locator(".dataset-grid .ant-table-content").evaluate("el => el.scrollWidth > el.clientWidth"), "宽表缺少容器内滚动"
             page.screenshot(path=str(OUT / f"grid-{width}.png"), full_page=True)
         page.set_viewport_size({"width": 1440, "height": 900})
         name = page.get_by_role("textbox", name="项目名称 P1")
@@ -128,7 +181,7 @@ def main():
         current["context"]["rowVersions"]["projects"] = list(range(4, 60))
         page.reload(wait_until="networkidle")
         page.get_by_role("textbox", name="项目名称 P1", exact=True).fill("隐藏行草稿")
-        page.get_by_title("2", exact=True).click()
+        page.locator(".dataset-grid .ant-pagination-item-4").click()
         page.get_by_role("textbox", name="项目名称 P53", exact=True).fill("跨页草稿")
         expect(page.get_by_text("2 处改动未保存（2 行）")).to_be_visible()
         page.get_by_role("button", name="保存（2处）").click()
@@ -137,11 +190,13 @@ def main():
         assert {(item["rowKey"], item["version"]) for item in writes[-1]["changes"]} == {("P1", 4), ("P53", 56)}
         # 多责任人值增选一人不会丢掉原有人员，也不自动保存。
         current = copy.deepcopy(source)
-        current["data"]["issues"] = [{"cat": "IT", "code": "P1", "desc": "合成问题", "resp": "李四、王五", "respDept": "化学研究一室"}]
+        current["data"]["issues"] = [{"cat": "IT", "code": "P1", "desc": "合成问题", "resp": "李四、王五", "respDept": "国内注册、质量部、国内注册部、化学研究一室", "prog": 20}]
         current["data"]["people"] = [{"name": name} for name in ("张三", "李四", "王五")]
         current["context"]["allowedDatasets"].append("issues")
         current["context"]["writableDatasets"].append("issues")
-        current["context"]["editableFields"]["issues"] = ["resp", "respDept"]
+        current["context"]["editableFields"]["issues"] = ["resp", "respDept", "prog"]
+        current["context"]["fieldRules"]["prog"] = {"kind": "num", "min": 0, "max": 100}
+        current["data"]["meta"]["issueCats"] = ["IT"]
         current["context"]["rowKeys"]["issues"] = ["I1"]
         current["context"]["rowVersions"]["issues"] = [8]
         page.goto(BASE + "#/data/issues", wait_until="networkidle")
@@ -155,8 +210,18 @@ def main():
         expect(page.get_by_text("改动会先攒着，点保存才写入数据库")).to_be_visible()
         assert len(writes) == 4
         assert set(writes[-1]["changes"][0]["patch"]["resp"].split("、")) == {"李四", "王五", "张三"}
+        assert list(writes[-1]["changes"][0]["patch"]) == ["resp"]
         assert len(audit) == 4
         assert all(entry["who"] == "合成用户" for entry in audit)
+        readonly = copy.deepcopy(current)
+        issue_department_checks(page, current, writes, archives)
+        current = readonly
+        current["context"]["writableDatasets"].remove("issues")
+        page.reload(wait_until="networkidle")
+        expect(page.get_by_role("combobox", name="责任部门 I1")).to_have_count(0)
+        expect(page.get_by_text(current["data"]["issues"][0]["respDept"], exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="保存", exact=True)).to_be_disabled()
+        assert len(writes) == 6
         # 导出覆盖所有匹配页，仍使用已保存值，不带网格草稿。
         current = copy.deepcopy(source)
         current['data']['projects'] = [dict(source['data']['projects'][0], code=f'P{i}', name=f'合成项目{i:02d}') for i in range(1, 57)]
@@ -171,11 +236,11 @@ def main():
         exported = list(csv.reader(StringIO(archives[-1]['content'])))
         assert len(exported) == 57 and '不应导出的草稿' not in archives[-1]['content']
         assert all(f'P{i}' in archives[-1]['content'] for i in range(1, 57))
-        assert len(writes) == 4
+        assert len(writes) == 6
         assert errors == [], errors
         assert unexpected == [], unexpected
         browser.close()
-    report = {"checks": ["中文布局", "服务端身份", "三种窗口尺寸", "显式保存", "行版本", "取消离开保留草稿", "409保留输入", "放弃恢复", "跨页隐藏草稿", "多人选择保留", "筛选跨页全部已保存数据留档及Excel下载"],
+    report = {"checks": ["中文布局", "服务端身份", "三种窗口尺寸", "显式保存", "行版本", "取消离开保留草稿", "409保留输入", "放弃恢复", "跨页隐藏草稿", "多人选择保留", "责任部门原文导出及恢复草稿", "进度与部门分开保存", "问题底单只读", "筛选跨页全部已保存数据留档及Excel下载"],
               "visual_cases":visual_cases,"writes_to_synthetic_handler": len(writes), "unexpected_requests": unexpected, "page_errors": errors}
     (OUT / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print("Ant Design foundation browser checks: PASS")
