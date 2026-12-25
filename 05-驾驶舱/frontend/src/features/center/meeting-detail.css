@@ -34,9 +34,10 @@ button.cc-current-feedback:hover{background:#f0f9ff;outline:1px dashed #abcada}
 .cc-inline-cell{display:block;min-height:20px;border-radius:4px;line-height:1.5}
 .cc-inline-cell.editable{cursor:text}
 .cc-inline-cell.editable:hover{background:#f0f9ff;outline:1px dashed #abcada}
-.cc-inline-editor{min-width:0;max-width:100%}
+.cc-inline-cell.editing{background:#f0f9ff;outline:1px dashed #84d3a4}
+.cc-inline-editor{position:fixed;z-index:1040;box-sizing:border-box;max-width:calc(100vw - 16px);background:#fff;border:1px solid #b5d6ec;border-radius:8px;padding:9px;box-shadow:0 6px 20px #27362733}
 .cc-inline-editor .ant-input,.cc-inline-editor .ant-select{width:100%;min-width:0}
-.cc-inline-actions{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.cc-inline-actions{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
 .cc-inline-actions .ant-btn{min-width:0;padding-inline:5px;font-size:12px}
 .cc-inline-empty{color:#8a9aa3}
 .cc-meeting-drawer .cc-action-form{border:1px solid #d3e7f3;border-radius:9px;padding:18px;margin-top:18px;background:#f6fbff}
