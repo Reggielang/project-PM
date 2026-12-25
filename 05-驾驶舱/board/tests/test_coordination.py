@@ -209,22 +209,30 @@ def test_meeting_editor_updates_all_meeting_progress_only():
     assert error.value.status_code == 422
 
 
-def test_daily_feedback_is_manager_only():
+def test_daily_owner_updates_progress_and_manager_updates_all():
     row = dict(title='日常跟进', owners=['u'], due='2026-12-21')
     style = dict(start=0,end=2,bold=True,color='green')
     patch = dict(feedback='已核对',feedbackStyles=[style])
-    for grant in ({'pages':['daily']}, {'pages':['meetings'], 'readAll':True}, {}):
+    grant = {'pages':['daily'], 'autoDaily':True}
+    changed = center.change('daily',row,patch,'u',grant)
+    assert changed['feedbackStyles']==[style] and 'review' not in changed
+    assert center.change('daily',row,dict(status='进行中',progress='0.5',due='2026-12-23'),'u',grant)['progress'] == '0.5'
+    for extra in ({'title':'伪造'},{'owners':['u']},{'removed':True},{'department':'x'}):
         with pytest.raises(HTTPException) as error:
-            center.change('daily',row,patch,'u',grant)
+            center.change('daily',row,extra,'u',grant)
+        assert error.value.status_code == 403
+    for uid, other in (('other',grant),('u',{'pages':['meetings'],'readAll':True}),('u',{})):
+        with pytest.raises(HTTPException) as error:
+            center.change('daily',row,patch,uid,other)
         assert error.value.status_code == 403
     manager = {'manager':True}
-    changed = center.change('daily',row,patch,'m',manager)
-    assert changed['feedbackStyles']==[style] and 'review' not in changed
-    assert changed['history'][-1]['new']==patch
+    managed = center.change('daily',row,patch,'m',manager)
+    assert managed['feedbackStyles']==[style] and 'review' not in managed
+    assert managed['history'][-1]['new']==patch
     with pytest.raises(HTTPException) as error:
-        center.change('daily',changed,dict(feedback='短',feedbackStyles=[style]),'m',manager)
+        center.change('daily',managed,dict(feedback='短',feedbackStyles=[style]),'m',manager)
     assert error.value.status_code == 422
-    plain = center.change('daily',changed,dict(feedback='补充说明',due='2026-12-23'),'m',manager)
+    plain = center.change('daily',managed,dict(feedback='补充说明',due='2026-12-23'),'m',manager)
     assert plain['feedbackStyles']==[] and plain['originalDue']=='2026-12-21'
 
 
@@ -321,6 +329,7 @@ def test_space_denial_applies_to_reminder_and_direct_link(monkeypatch):
                 spaces=[dict(id='blocked', center=False)], administrators=[dict(admins=['super'])])
     monkeypatch.setattr(center, 'rows', data.get)
     monkeypatch.setattr(center, 'meeting_owners', lambda uid=None: {'blocked'})
+    monkeypatch.setattr(center, 'daily_owners', lambda uid=None: set())
     assert center.rights('blocked') == {}
     assert center.space_admin('super') and not center.space_admin('blocked')
     assert set(center.active_grants()) == {'open'}
@@ -511,6 +520,7 @@ def test_workspace_identity_uses_own_session_and_roles(monkeypatch):
              dict(title='研发项目查看', members=['u'], pages=['overview']),
              dict(title='项目管理部', members=['other'], manager=True)]
     monkeypatch.setattr(center, 'rows', lambda book: roles if book == 'roles' else [])
+    monkeypatch.setattr(center, 'daily_owners', lambda uid=None: set())
     result = TestClient(app).get('/api/center').json()
     assert result['displayName'] == '当前成员'
     assert result['roleNames'] == ['会议责任人', '研发项目查看']
@@ -525,21 +535,29 @@ def test_history_owner_portal_isolation_and_reassignment(monkeypatch):
     books = dict(access=[dict(id='a', pages=['progress'], readAll=True)], roles=[],
                  spaces=[dict(id='blocked', center=False)], administrators=[],
                  meetings=[old, other, dict(id='text', names='同名', owners=[]),
-                           dict(id='x', owners=['gone', 'blocked'])], daily=[dict(id='daily', owners=['c'])])
+                           dict(id='x', owners=['gone', 'blocked'])], daily=[dict(id='daily', title='日常事项', owners=['c'])])
 
-    def owners(uid=None):
-        bound = {o for r in books['meetings'] if not r.get('removed') for o in r['owners']}
-        return bound & (accounts if uid is None else accounts & {uid})
+    def owners_of(book):
+        def bound(uid=None):
+            found = {o for r in books[book] if not r.get('removed') for o in r['owners']}
+            return found & (accounts if uid is None else accounts & {uid})
+        return bound
 
     monkeypatch.setattr(center, 'rows', lambda book: copy.deepcopy(books[book]))
-    monkeypatch.setattr(center, 'meeting_owners', owners)
+    monkeypatch.setattr(center, 'meeting_owners', owners_of('meetings'))
+    monkeypatch.setattr(center, 'daily_owners', owners_of('daily'))
     monkeypatch.setattr(routes_center, 'auth_enabled', lambda: True)
     monkeypatch.setattr(deps, 'principal_from_request', lambda req: Principal('a', '同名'))
     monkeypatch.setattr(deps, 'grant_for_principal', lambda principal: None)
     client = TestClient(app)
     assert center.pages(center.rights('a')) == ['progress','meetings']
     assert center.pages(center.rights('b')) == ['meetings']
-    assert not center.rights('c') and not center.rights('gone') and not center.rights('blocked')
+    assert center.pages(center.rights('c')) == ['daily']
+    assert not center.rights('gone') and not center.rights('blocked')
+    daily_grant = center.rights('c')
+    assert center.visible('daily', books['daily'][0], 'c', daily_grant)
+    assert not center.visible('daily', dict(books['daily'][0], owners=['a']), 'c', daily_grant)
+    assert center.change('daily', books['daily'][0], {'progress':'0.5'}, 'c', daily_grant)['progress'] == '0.5'
     assert client.get('/api/center').json()['roleNames'] == ['会议责任人（自动）']
     assert [r['id'] for r in client.get('/api/center/rows/meetings').json()] == ['old']
     for path in ('rows/daily','rows/minutes','rows/roles','recycle/meetings','spaces','people'):
@@ -555,11 +573,11 @@ def test_history_owner_portal_isolation_and_reassignment(monkeypatch):
     assert client.get('/api/center/rows/meetings').status_code == 403
     with pytest.raises(HTTPException):
         center.change('meetings', old, {'feedback':'旧权限'}, 'a', grant)
-    assert center.pages(center.rights('c')) == ['meetings']
+    assert center.pages(center.rights('c')) == ['meetings','daily']
     old['removed'] = True
-    assert not center.rights('c') and center.pages(center.rights('b')) == ['meetings']
+    assert center.pages(center.rights('c')) == ['daily'] and center.pages(center.rights('b')) == ['meetings']
     old['removed'] = False
-    assert center.pages(center.rights('c')) == ['meetings']
+    assert center.pages(center.rights('c')) == ['meetings','daily']
     accounts.remove('c')
     assert not center.rights('c')
     assert books['access'] == [dict(id='a', pages=['progress'], readAll=True)]
@@ -571,6 +589,7 @@ def test_auto_meetings_directory_login_and_reminders(monkeypatch):
                  spaces=[dict(id='blocked',center=False)], administrators=[])
     monkeypatch.setattr(center, 'rows', books.get)
     monkeypatch.setattr(center, 'meeting_owners', lambda uid=None: {'auto','blocked','all'} & ({uid} if uid else {'auto','blocked','all'}))
+    monkeypatch.setattr(center, 'daily_owners', lambda uid=None: set())
     monkeypatch.setattr(routes_center, 'portal_admin', lambda request:'admin')
     monkeypatch.setattr(routes_center, 'roster', lambda: [dict(id=uid) for uid in ['auto','blocked','all']])
     monkeypatch.setattr(deps.PERMISSIONS, 'all_grants', lambda: {})
@@ -617,6 +636,7 @@ def manager_directory(monkeypatch):
     monkeypatch.setattr(routes_center,'roster',lambda:[dict(id=k,name=k,departments=[]) for k in ['u','pm','blocked','super']])
     monkeypatch.setattr(center,'rows',rows)
     monkeypatch.setattr(center,'meeting_owners',lambda uid=None:{'blocked','u'})
+    monkeypatch.setattr(center,'daily_owners',lambda uid=None:set())
     monkeypatch.setattr(routes_center,'auth_enabled',lambda:True)
     monkeypatch.setattr(deps,'principal_from_request',lambda request:Principal(request.headers.get('test-user','pm'),'测试'))
     monkeypatch.setattr(deps.PERMISSIONS,'all_grants',lambda:pytest.fail('项管不应读取驾驶舱权限'))

@@ -291,6 +291,9 @@ def directory_members(boards=None):
     owners = center.meeting_owners()
     center.add_meeting_access(grants, owners)
     center.add_meeting_access(inherited, owners)
+    daily_owners = center.daily_owners()
+    center.add_daily_access(grants, daily_owners)
+    center.add_daily_access(inherited, daily_owners)
     switches = {r['id']: r for r in center.rows('spaces')}
     people = roster()
     for person in people:
