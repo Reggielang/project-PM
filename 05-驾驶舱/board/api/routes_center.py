@@ -88,6 +88,7 @@ def context(request: Request):
     return dict(displayName=principal.display_name, roleNames=grant.get('roleNames', []),
                 spaceAdmin=admin, viewLog=can_view_log(uid, grant, admin), board=bool(board and board.scope != SCOPE_NONE and board.effective_pages),
                 pages=center.pages(grant), manager=bool(grant.get('manager')),
+                editMeetings=bool(grant.get('editMeetings')),
                 editZeyu=bool(grant.get('editZeyu')), editConstruction=bool(grant.get('editConstruction')), uid=uid)
 
 

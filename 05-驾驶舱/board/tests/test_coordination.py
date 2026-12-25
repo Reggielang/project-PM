@@ -173,6 +173,42 @@ def test_meeting_feedback_formatting_is_scoped():
     assert error.value.status_code == 422
 
 
+def test_limited_access_requires_selected_projects():
+    grant = {'manager': True}
+    patch = dict(userId='u', pages=['overview'], limited=True, codes=[])
+    with pytest.raises(HTTPException) as error:
+        center.change('access', {}, patch, 'admin', grant)
+    assert error.value.status_code == 422
+    assert center.change('access', {}, {**patch, 'codes': ['P1']}, 'admin', grant)['codes'] == ['P1']
+    assert center.change('access', {}, dict(userId='u', pages=['overview'], limited=False, codes=[]), 'admin', grant)['limited'] is False
+
+
+def test_meeting_editor_updates_all_meeting_progress_only():
+    row = dict(title='他人事项', owners=['owner'], due='2026-12-21', feedbackStyles=[])
+    grant = {'pages': ['meetings'], 'editMeetings': True}
+    changed = center.change('meetings', row, {'status': '进行中', 'progress': '0.5', 'due': '2026-12-25',
+                                              'feedback': '更新'}, 'editor', grant)
+    assert changed['review'] == '待复核' and changed['progress'] == '0.5' and changed['originalDue'] == '2026-12-21'
+    for patch in ({'title': '改标题'}, {'owners': ['editor']}, {'removed': True}, {'review': '通过'}, {'codes': ['P1']}):
+        with pytest.raises(HTTPException) as error:
+            center.change('meetings', row, patch, 'editor', grant)
+        assert error.value.status_code == 403
+    for blocked in ({'pages': ['overview'], 'editMeetings': True}, {'pages': ['meetings'], 'readAll': True}):
+        with pytest.raises(HTTPException) as error:
+            center.change('meetings', row, {'feedback': 'x'}, 'u', blocked)
+        assert error.value.status_code == 403
+    with pytest.raises(HTTPException) as error:
+        center.change('meetings', {}, {'title': '新增'}, 'editor', grant)
+    assert error.value.status_code == 403
+    assert center.visible('meetings', row, 'editor', grant)
+    grants = center.effective_grants([], [dict(title='会议维护', members=['editor'], pages=['meetings'], editMeetings=True)])
+    assert grants['editor']['editMeetings'] and center.visible('meetings', row, 'editor', grants['editor'])
+    with pytest.raises(HTTPException) as error:
+        center.change('roles', {}, {'title': '会议维护', 'members': ['editor'], 'pages': ['meetings'],
+                                    'editMeetings': 'yes'}, 'admin', {'manager': True})
+    assert error.value.status_code == 422
+
+
 def test_daily_feedback_is_manager_only():
     row = dict(title='日常跟进', owners=['u'], due='2026-12-21')
     style = dict(start=0,end=2,bold=True,color='green')
