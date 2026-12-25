@@ -5,7 +5,7 @@ import { api, type Person } from './Portal';
 
 interface Role {
   id: string; version: number; title: string; members: string[]; pages: string[];
-  manager?: boolean; editConstruction?: boolean; editZeyu?: boolean; readAll?: boolean;
+  manager?: boolean; editMeetings?: boolean; editConstruction?: boolean; editZeyu?: boolean; readAll?: boolean;
 }
 const options = Object.entries(labels).filter(([key]) => key !== 'daily').map(([value,label]) => ({value,label}));
 
@@ -40,13 +40,13 @@ export default function Permissions() {
   const update = (changes: Partial<Role>) => { if (draft) { setDraft({...draft,...changes}); setDirty(true); } };
   const save = async () => {
     if (!draft) return;
-    const {id,version,title,members,pages,manager,readAll,editZeyu,editConstruction} = draft;
+    const {id,version,title,members,pages,manager,readAll,editMeetings,editZeyu,editConstruction} = draft;
     if (!title.trim() || roles.some(r => r.id !== id && r.title === title.trim())) {
       message.error('请填写唯一角色名'); return;
     }
     try {
       setLoading(true);
-      await api('/save',[{book:'roles',id,version,patch:{title:title.trim(),members,pages,manager,readAll,editZeyu,editConstruction}}]);
+      await api('/save',[{book:'roles',id,version,patch:{title:title.trim(),members,pages,manager,readAll,editMeetings,editZeyu,editConstruction}}]);
       await load(id); message.success('角色权限已保存');
     } catch(e) { message.error((e as Error).message); setLoading(false); }
   };
@@ -67,9 +67,10 @@ export default function Permissions() {
         <strong>操作权限</strong>
         <Checkbox checked={!!draft.manager} onChange={e => update({manager:e.target.checked})}>项目管理部管理权限（含日常事项、全部板块和授权）</Checkbox>
         <Checkbox disabled={draft.manager || !draft.pages.includes('meetings')} checked={!!draft.readAll || !!draft.manager} onChange={e => update({readAll:e.target.checked})}>查看全部会议事项</Checkbox>
+        <Checkbox disabled={draft.manager || !draft.pages.includes('meetings')} checked={!!draft.editMeetings || !!draft.manager} onChange={e => update({editMeetings:e.target.checked})}>编辑全部会议事项（仅进度和反馈）</Checkbox>
         <Checkbox disabled={draft.manager || !draft.pages.includes('zeyu')} checked={!!draft.editZeyu || !!draft.manager} onChange={e => update({editZeyu:e.target.checked})}>编辑泽宇进度</Checkbox>
         <Checkbox disabled={draft.manager || !draft.pages.includes('construction')} checked={!!draft.editConstruction || !!draft.manager} onChange={e => update({editConstruction:e.target.checked})}>编辑工程建设项目</Checkbox>
-        <Alert type="info" title="会议责任人可反馈本人事项。研发总览与进度只读，项目范围在个人授权中设置。"/>
+        <Alert type="info" title="会议责任人可反馈本人事项；有编辑全部会议事项权限者可更新全部会议事项的进度和反馈。研发总览与进度只读，项目范围在个人授权中设置。"/>
         <strong>角色成员 · {members.length} 人</strong>
         <Select showSearch optionFilterProp="label" style={{width:'100%'}} placeholder="搜索姓名、部门或账号添加成员" value={null}
           options={people.filter(p => !draft.members.includes(p.id)).map(p => ({value:p.id,label:[p.name,...p.departments,p.id].join(' · ')}))}

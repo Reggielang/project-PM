@@ -13,7 +13,7 @@ FIELDS = {'title': '标题', 'names': '责任人', 'owners': '责任人账号', 
           'status': '状态', 'progress': '进度', 'review': '复核', 'star': '标星', 'note': '备注',
           'codes': '项目编号', 'department': '责任部门', 'assessment': '考核', 'priority': '级别',
           'pages': '可见页面', 'members': '角色成员', 'manager': '项管权限', 'limited': '项目范围',
-          'readAll': '查看全部会议事项', 'editZeyu': '泽宇编辑权', 'editConstruction': '工程编辑权',
+          'readAll': '查看全部会议事项', 'editMeetings': '会议编辑权', 'editZeyu': '泽宇编辑权', 'editConstruction': '工程编辑权',
           'minutes': '纪要', 'text': '会议原文', 'items': '跟进事项', 'source': '来源',
           'bottleneck': '瓶颈', 'question': '待核实', 'finishedAt': '实际完成时间', 'basis': '完成依据'}
 

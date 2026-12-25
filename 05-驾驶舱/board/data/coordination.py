@@ -26,7 +26,7 @@ def effective_grants(individuals, roles):
             if role.get('title'):
                 grant.setdefault('roleNames', []).append(role['title'])
             grant['pages'] = sorted(set(grant.get('pages', [])) | set(role.get('pages', [])))
-            for key in ('manager', 'editZeyu', 'editConstruction', 'readAll'):
+            for key in ('manager', 'editMeetings', 'editZeyu', 'editConstruction', 'readAll'):
                 if role.get(key):
                     grant[key] = True
     return grants
@@ -91,7 +91,7 @@ def visible(book, row, uid, grant):
         return True
     if book not in pages(grant):
         return False
-    return book != 'meetings' or grant.get('readAll') or uid in row.get('owners', [])
+    return book != 'meetings' or grant.get('readAll') or grant.get('editMeetings') or uid in row.get('owners', [])
 
 
 def risk(item, today):
@@ -134,9 +134,11 @@ def change(book, before, patch, uid, grant):
     if not grant.get('manager'):
         if before.get('removed'):
             raise HTTPException(403, '事项已移除')
-        if book == 'meetings' and before and uid in before.get('owners', []) and book in pages(grant):
+        owner = book == 'meetings' and before and book in pages(grant) and uid in before.get('owners', [])
+        meetings_editor = book == 'meetings' and before and book in pages(grant) and grant.get('editMeetings')
+        if owner or meetings_editor:
             if patch.keys() - FEEDBACK - {'feedbackStyles'}:
-                raise HTTPException(403, '仅可反馈本人事项')
+                raise HTTPException(403, '仅可更新会议事项进度' if meetings_editor else '仅可反馈本人事项')
             patch = dict(patch, review='待复核')
         elif not (book in pages(grant) and ((book == 'zeyu' and grant.get('editZeyu')) or
                                           (book == 'construction' and grant.get('editConstruction')))):
@@ -166,7 +168,7 @@ def change(book, before, patch, uid, grant):
             if before.get('manager') and uid in before.get('members', []) and (
                     not data.get('manager') or uid not in members):
                 raise HTTPException(403, '不可取消本人的管理权限')
-        if any(type(data.get(key, False)) is not bool for key in ('limited','editZeyu','editConstruction','readAll','manager')):
+        if any(type(data.get(key, False)) is not bool for key in ('limited','editMeetings','editZeyu','editConstruction','readAll','manager')):
             raise HTTPException(422, '无效的授权选项')
         if not isinstance(data.get('pages', []), list) or any(p not in PAGES for p in data.get('pages', [])):
             raise HTTPException(422, '未知板块')
@@ -176,6 +178,8 @@ def change(book, before, patch, uid, grant):
         raise HTTPException(422, '人员与项目应为列表')
     if any(not isinstance(value, str) for key in ('owners', 'codes') for value in data.get(key, [])):
         raise HTTPException(422, '无效的人员或项目编号')
+    if data.get('limited') and not data.get('codes'):
+        raise HTTPException(422, '请选择指定研发项目')
     history = data.setdefault('history', [])
     history.append(dict(actor=uid, time=datetime.now(BEIJING).isoformat(timespec='seconds'),
                         old={k: before.get(k) for k in patch}, new=patch))
