@@ -36,23 +36,31 @@ def space_admin(uid):
     return any(uid in entry['admins'] for entry in rows('administrators'))
 
 
-def meeting_owners(uid=None):
+def _book_owners(dataset, uid=None):
     # 只取当前绑定账号，避免把整份底单、原表和修改历史载入登录流程。
     with engine.get_conn() as conn, conn.cursor() as cur:
         sql = ("SELECT JSON_EXTRACT(payload, '$.owners') AS owners FROM board_dataset_rows "
-               "WHERE dataset='center_meetings' AND deleted_at IS NULL "
+               "WHERE dataset=%s AND deleted_at IS NULL "
                "AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.removed')), 'false')='false'")
         if uid is not None:
-            cur.execute(sql + " AND JSON_CONTAINS(payload, JSON_QUOTE(%s), '$.owners') LIMIT 1", (uid,))
+            cur.execute(sql + " AND JSON_CONTAINS(payload, JSON_QUOTE(%s), '$.owners') LIMIT 1", (dataset, uid))
             if not cur.fetchone():
                 return set()
             cur.execute("SELECT user_id FROM board_roster_members WHERE user_id=%s LIMIT 1", (uid,))
             person = cur.fetchone()
             return {uid} if person and person['user_id'] == uid else set()
-        cur.execute(sql)
+        cur.execute(sql, (dataset,))
         owners = {owner for row in cur.fetchall() for owner in (json.loads(row['owners'] or '[]') or [])}
         cur.execute("SELECT DISTINCT user_id FROM board_roster_members")
         return owners.intersection(person['user_id'] for person in cur.fetchall())
+
+
+def meeting_owners(uid=None):
+    return _book_owners('center_meetings', uid)
+
+
+def daily_owners(uid=None):
+    return _book_owners('center_daily', uid)
 
 
 def add_meeting_access(grants, owners):
@@ -66,10 +74,23 @@ def add_meeting_access(grants, owners):
         grant['roleNames'] = [*grant.get('roleNames', []), '会议责任人（自动）']
 
 
+def add_daily_access(grants, owners):
+    for uid in owners:
+        grant = grants.setdefault(uid, {'id': uid})
+        if grant.get('autoDaily'):
+            continue
+        grant['autoDaily'] = True
+        if 'daily' not in grant.get('pages', []):
+            grant['pages'] = [*grant.get('pages', []), 'daily']
+        grant['roleNames'] = [*grant.get('roleNames', []), '日常事项责任人（自动）']
+
+
 def active_grants(uid=None):
     grants = effective_grants(rows('access'), rows('roles'))
     if uid is None or 'meetings' not in pages(grants.get(uid, {})):
         add_meeting_access(grants, meeting_owners(uid))
+    if uid is None or 'daily' not in pages(grants.get(uid, {})):
+        add_daily_access(grants, daily_owners(uid))
     for entry in rows('spaces'):
         if not entry.get('center', True):
             grants.pop(entry['id'], None)
@@ -83,7 +104,7 @@ def rights(uid):
 def pages(grant):
     if grant.get('manager'):
         return list(PAGES)
-    return [key for key in PAGES if key in grant.get('pages', []) and key != 'daily']
+    return [key for key in PAGES if key in grant.get('pages', []) and (key != 'daily' or grant.get('autoDaily'))]
 
 
 def visible(book, row, uid, grant):
@@ -91,7 +112,11 @@ def visible(book, row, uid, grant):
         return True
     if book not in pages(grant):
         return False
-    return book != 'meetings' or grant.get('readAll') or grant.get('editMeetings') or uid in row.get('owners', [])
+    if book == 'meetings':
+        return bool(grant.get('readAll') or grant.get('editMeetings') or uid in row.get('owners', []))
+    if book == 'daily':
+        return uid in row.get('owners', [])
+    return True
 
 
 def risk(item, today):
@@ -134,12 +159,13 @@ def change(book, before, patch, uid, grant):
     if not grant.get('manager'):
         if before.get('removed'):
             raise HTTPException(403, '事项已移除')
-        owner = book == 'meetings' and before and book in pages(grant) and uid in before.get('owners', [])
+        owner = book in ('meetings', 'daily') and before and book in pages(grant) and uid in before.get('owners', [])
         meetings_editor = book == 'meetings' and before and book in pages(grant) and grant.get('editMeetings')
         if owner or meetings_editor:
             if patch.keys() - FEEDBACK - {'feedbackStyles'}:
                 raise HTTPException(403, '仅可更新会议事项进度' if meetings_editor else '仅可反馈本人事项')
-            patch = dict(patch, review='待复核')
+            if book == 'meetings':
+                patch = dict(patch, review='待复核')
         elif not (book in pages(grant) and ((book == 'zeyu' and grant.get('editZeyu')) or
                                           (book == 'construction' and grant.get('editConstruction')))):
             raise HTTPException(403, '没有编辑权限')

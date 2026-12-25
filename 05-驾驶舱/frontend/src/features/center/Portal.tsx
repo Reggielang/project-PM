@@ -141,7 +141,17 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
   const fields = engineering ? ['source','area','title','names','start','due','finishedAt','status','progress','feedback','bottleneck','note'] : book === 'minutes' ? ['source','title','meetingDate','text','minutes'] : book === 'zeyu'
     ? ['area','project','title','names','start','status','progress','due','feedback','bottleneck','note']
     : ['title','source','department','names','priority','category',...feedback,'finishedAt','basis','assessment','note'];
-  const canEditMeeting = (row:Row)=>book==='meetings'&&(!!ctx.editMeetings||!!row.owners?.includes(ctx.uid));
+  const canEditItem = (row:Row)=>book==='meetings'
+    ? (!!ctx.editMeetings||!!row.owners?.includes(ctx.uid))
+    : book==='daily'&&!!row.owners?.includes(ctx.uid);
+  const canEditCell = (row:Row, field:string) => {
+    if (ctx.previewName || !task) return false;
+    const own = !!row.owners?.includes(ctx.uid);
+    if (book === 'daily') return manager || (own && ['due','status','progress','feedback'].includes(field));
+    if (manager) return field !== 'source';
+    return book === 'meetings' && (!!ctx.editMeetings || own) &&
+      ['due','status','progress','feedback'].includes(field);
+  };
   const open = (row: Row) => {
     if(!task){form.resetFields(); form.setFieldsValue(row);}
     setActive(row); if(book==='minutes')document.getElementById('cc-minutes')?.scrollIntoView(); };
@@ -229,7 +239,7 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
         {book === 'access' ? <>
           <Form.Item name="userId" label="钉钉账号" rules={[{required:true}]}><Select disabled={!!active?.id} showSearch optionFilterProp="label" options={directory}/></Form.Item>
           <Form.Item name="pages" label="可见模块（清空并关闭管理权限可撤权）"><Select mode="multiple" options={centerMenu(ctx.pages).filter(i => i.key !== 'daily').map(i => ({value:i.key,label:i.label}))}/></Form.Item>
-          {Object.entries({manager:'项目管理部管理权限', readAll:'查看全部会议事项', editMeetings:'编辑全部会议事项', editZeyu:'编辑泽宇进度', editConstruction:'编辑工程建设项目', limited:'仅查看指定研发项目'}).map(([k,l]) => <Form.Item key={k} name={k} label={l} valuePropName="checked"><Switch/></Form.Item>)}
+          {Object.entries({manager:'项目管理部管理权限', readAll:'查看全部会议事项', editMeetings:'编辑全部会议事项（预计完成时间、进度和最新反馈）', editZeyu:'编辑泽宇进度', editConstruction:'编辑工程建设项目', limited:'仅查看指定研发项目'}).map(([k,l]) => <Form.Item key={k} name={k} label={l} valuePropName="checked"><Switch/></Form.Item>)}
           <Form.Item noStyle shouldUpdate={(prev, cur) => prev.limited !== cur.limited}>
             {({getFieldValue}) => getFieldValue('limited') && <Form.Item name="codes" label="指定研发项目" rules={[{required:true, message:'请选择至少一个研发项目'}]}>
               <Select mode="multiple" showSearch optionFilterProp="label" placeholder="搜索并选择项目" options={catalog.map(r => ({value:r.code, label:r.code+' · '+r.name}))}/>
@@ -264,8 +274,8 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
         <MeetingHome manage={manager} rows={rows} minutes={minutesCount} asOf={asOf} refresh={()=>setRevision(r=>r+1)}
           go={minutes=>{if(minutes)location.hash='meetings/minutes';else location.hash='meetings/tasks';}}/></> :
       task ? <Tasks daily={book==='daily'} rows={rows} actions={actions} asOf={asOf} setAsOf={setAsOf} open={open}
-        busy={busy} canFeedback={r=>!ctx.previewName&&(manager||canEditMeeting(r))}
-        saveFeedback={(r,patch,done)=>save([{book,id:r.id,version:r.version,patch}],done)}
+        busy={busy} canEdit={canEditCell} people={people}
+        saveRow={(r,patch,done)=>save([{book,id:r.id,version:r.version,patch}],done)}
         remove={manager&&!ctx.previewName?r=>save([{book,id:r.id,version:r.version,patch:{removed:true}}]):undefined}/> :
       <>{!engineering&&<Heading title={books[book as keyof typeof books]} book={book} asOf={asOf} setAsOf={setAsOf}>{!engineering&&!empty&&book!=='zeyu'&&actions}</Heading>}
       {engineering ? <Suspense fallback={<Spin/>}><TrialEngineering asOf={asOf} changeDate={setAsOf} manager={manager&&!ctx.previewName} editable={editable&&!ctx.previewName}>
@@ -328,7 +338,7 @@ function Workbench({ ctx, page, changed }: { changed:()=>void; ctx: Context; pag
       </Modal>
     </>}
     {task&&active&&<TaskDetail daily={book==='daily'} projectPage={projectPage} key={active.id} row={active} asOf={asOf} busy={busy}
-      manager={manager&&!ctx.previewName} owner={!ctx.previewName&&canEditMeeting(active)}
+      manager={manager&&!ctx.previewName} owner={!ctx.previewName&&canEditItem(active)}
       catalog={catalog} directory={directory} close={()=>setActive(undefined)} submit={patch=>save([entry(patch)])}/>}
     {!project && book!=='minutes' && !task && <Modal forceRender width={840} title={active?.name || books[book as keyof typeof books]} open={!!active} onCancel={() => setActive(undefined)}
       footer={!editable ? null :

@@ -31,6 +31,13 @@
 button.cc-current-feedback{cursor:text}
 button.cc-current-feedback:hover{background:#f0f9ff;outline:1px dashed #abcada}
 .cc-action-source{font-size:10px;color:#526773;margin:15px 0;line-height:1.7}
+.cc-inline-cell{display:block;min-height:20px;border-radius:4px;line-height:1.5}
+.cc-inline-cell.editable{cursor:text}
+.cc-inline-cell.editable:hover{background:#f0f9ff;outline:1px dashed #abcada}
+.cc-inline-editor{min-width:96px}
+.cc-inline-editor .ant-input,.cc-inline-editor .ant-select{width:100%}
+.cc-inline-actions{display:flex;gap:4px;margin-top:4px}
+.cc-inline-empty{color:#8a9aa3}
 .cc-meeting-drawer .cc-action-form{border:1px solid #d3e7f3;border-radius:9px;padding:18px;margin-top:18px;background:#f6fbff}
 .cc-action-form h3{margin:0 0 18px;font-size:13px}
 .cc-action-form .ant-form-item{margin:0 0 14px;min-width:0}

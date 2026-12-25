@@ -21,7 +21,7 @@ export default function TaskDetail({daily,row,asOf,manager,owner,busy,projectPag
   const {message}=App.useApp();
   const {editing,edit,patch:feedbackPatch,editor}=useFeedback(row);
   const [form]=Form.useForm();
-  const canEdit=manager||(!daily&&owner);
+  const canEdit=manager||owner;
   const history:Row[] = row.history||[];
   const lastFeedback = history.filter(h=>h.new.feedback!==undefined&&h.new.feedback!==h.old?.feedback).at(-1);
   const originalDue = row.originalDue??history.find(h=>h.old?.due!=null&&h.old.due!==h.new.due)?.old.due??row.due;
