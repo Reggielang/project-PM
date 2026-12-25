@@ -160,7 +160,7 @@ export function Tasks({daily,rows,asOf,setAsOf,open,actions,remove,canEdit,saveR
             display={r.names||'—'} onSave={(next,done)=>saveRow(r,{names:next},done)} editor={textEditor(false,'责任人')}/>
           :<Inline value={r.owners||[]} hint="责任人" disabled={!canEdit(r,'names')} busy={inline.busy} display={r.names||'—'}
             onSave={(next,done)=>saveRow(r,{owners:next,names:next.map((id:string)=>people.find(p=>p.id===id)?.name||id).join('、')},done)}
-            editor={ctx=><Select mode="multiple" size="small" autoFocus defaultOpen showSearch optionFilterProp="label" style={{width:'100%',minWidth:220}}
+            editor={ctx=><Select mode="multiple" size="small" autoFocus defaultOpen showSearch optionFilterProp="label" style={{width:'100%'}}
               value={ctx.value} options={people.map(p=>({value:p.id,label:[p.name,...(p.departments||[]),p.id].join(' · ')}))} onChange={value=>ctx.setValue(value)}/>}/>,
           ...filterBy('names')},
         {title:'预计完成',width:94,render:(_,r)=><Inline value={r.due||''} hint="预计完成" disabled={!canEdit(r,'due')} busy={inline.busy}
