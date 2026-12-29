@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 
-from auth.page_access import PAGE_ORDER
-from auth.permissions import ALL_PERMISSIONS, ROLE_TO_BOARD_ROLE, grant_from_row
+from auth.page_access import ENGINEERING_ROLES, IT_ROLES, MANAGEMENT_PAGES, PAGE_ORDER, RELATED_PAGES
+from auth.permissions import ALL_PERMISSIONS, ROLE_TO_BOARD_ROLE, capacity_allowed, grant_from_row
 from data.datasets import ENUM_RULES
 from db import engine
 
@@ -206,14 +206,18 @@ def _validate_policy(role: str, permissions: list[str], pages: list[str],
         raise GrantInputError("科室副主任仅可查看本科室项目。")
     if role in {"IT部", "工程部"} and {"budget", "capacity"}.intersection(pages):
         raise GrantInputError("专属角色不能授权预算或承接预测。")
-    # 旧策略可同时保留多个范围，与 BoardGrant.scope 一致，按实际管理范围判断。
-    if "capacity" in pages and ("staff" not in pages or role == "项目负责人" or
-                                not {"查看全部项目", "查看本科室项目"}.intersection(permissions)):
-        raise GrantInputError("承接预测须同时授予人员效率及管理范围。")
-    if "engineering" in pages and role not in {"工程部", "Admin"}:
-        raise GrantInputError("工程部页面仅供工程部或Admin角色使用。")
-    if "it" in pages and role not in {"IT部", "Admin"}:
-        raise GrantInputError("IT工程页面仅供IT部或Admin角色使用。")
+    if role == "PMO" and (set(pages) - RELATED_PAGES or set(permissions) - VIEW_PERMISSIONS):
+        raise GrantInputError("关联业务负责人仅可查看项目总览、项目进度、问题闭环、风险预警。")
+    if role == "项目管理" and (set(pages) - MANAGEMENT_PAGES or set(permissions) - VIEW_PERMISSIONS - {"编辑/导出"}):
+        raise GrantInputError("项目管理仅可授予业务页面及编辑/导出权限。")
+    if "capacity" in pages and not capacity_allowed(role, pages, permissions):
+        raise GrantInputError("承接预测须符合角色项目范围，项目管理以外的角色还需人员效率。")
+    if role == "董事长" and {"engineering", "it"}.intersection(pages) and "查看全部项目" not in permissions:
+        raise GrantInputError("董事长需具备全项目查看范围才能查看工程部和IT工程。")
+    if "engineering" in pages and role not in ENGINEERING_ROLES:
+        raise GrantInputError("工程部页面仅供工程部、董事长和管理员使用。")
+    if "it" in pages and role not in IT_ROLES:
+        raise GrantInputError("IT工程页面仅供IT部、董事长和管理员使用。")
     if issue_categories is not None and (len(issue_categories) != len(set(issue_categories)) or
                                          set(issue_categories) - set(ENUM_RULES["issues.cat"]["values"])):
         raise GrantInputError("问题类别无效。")
@@ -265,6 +269,12 @@ def change_grant(
             current_version = int(before_row["version"]) if before_row else 0
             if current_version != expected_version:
                 raise GrantConflict("授权已由其他管理员修改，请刷新后重试。")
+            if not delete and role == "所长":
+                # 与成员更新共用同一把授权锁，避免两个管理员同时任命。
+                cur.execute("SELECT user_id FROM board_access_grants WHERE role='所长' "
+                            "AND user_id<>%s LIMIT 1 FOR UPDATE", (target_id,))
+                if cur.fetchone():
+                    raise GrantConflict("所长仅限一人。请先将现任所长转至其他角色。")
             if delete:
                 if before_row is None:
                     raise GrantConflict("授权已撤销，请刷新后重试。")

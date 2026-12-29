@@ -72,7 +72,7 @@ def build_bootstrap(principal: Principal, grant: BoardGrant) -> dict:
         "userId": identity.user_id,
         "displayName": identity.display_name,
         "role": identity.board_role,
-        "configuredRole": grant.role,
+        "configuredRole": grant.board_role if grant.role == "PMO" else grant.role,
         "scope": identity.scope,
         "issueAllProjects": grant.issue_all_projects,
         "dept": identity.department,
@@ -93,7 +93,7 @@ def build_bootstrap(principal: Principal, grant: BoardGrant) -> dict:
             "exportMonthly": grant.has(PERM_EXPORT_MONTHLY),
             # 删项目按角色，不按权限位：级联删整条线，不能让 28 个项目负责人都能做。
             "projectAdmin": grant.can_admin_projects,
-            # 系统日志页：里面有全所的登录时间、IP 和改动明细，只给管理员和 PMO。
+            # 系统日志页：里面有全所的登录时间、IP 和改动明细，只给管理员。
             "viewLog": "log" in grant.effective_pages,
         },
     }
@@ -282,7 +282,7 @@ def _ui_payload(principal: Principal, grant: BoardGrant, **selection) -> tuple[d
         # 每张底单允许写哪些字段。网格页据此决定哪几列可改——列表由服务端给，
         # 前端再抄一份的话，两边迟早对不上：用户改了半天才被 422 顶回来。
         #
-        # 按登录人算，不是发一份全局的：项目优先度那几列只有管理员 / PMO 能改
+        # 按登录人算，不是发一份全局的：项目优先度那几列只有管理员 能改
         # （ROLE_LOCKED_FIELDS）。别人拿到的这份里没有它们，网格照着 col.ro 自己就把
         # 格子涂灰了，前端一行不用改。写侧另有 _check_fields 把同一刀再落一遍——
         # 不能只靠不下发，接口是敞开的。
@@ -362,7 +362,7 @@ def _ui_payload(principal: Principal, grant: BoardGrant, **selection) -> tuple[d
         context["annual"] = payload["annual"]
         if "data" in grant.effective_pages and grant.scope=="all" and grant.can_edit and "goals" in allowed_datasets:
             context["importableDatasets"].append("goals")
-            if grant.role in {"Admin","PMO"} and "projects" in allowed_datasets:
+            if grant.role == "Admin" and "projects" in allowed_datasets:
                 context["importableDatasets"].append("projects")
         if "goals" in allowed_datasets:
             context["deletableDatasets"].append("goals")
@@ -471,7 +471,7 @@ def api_permission_summary(request: Request):
     for grant in grants.values():
         bucket = roles.setdefault(
             grant.role,
-            {"role": grant.role, "boardRole": grant.board_role, "userCount": 0,
+            {"role": grant.board_role if grant.role == "PMO" else grant.role, "boardRole": grant.board_role, "userCount": 0,
              "permissionCounts": {}, "pageCounts": {}},
         )
         bucket["userCount"] += 1

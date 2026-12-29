@@ -7,9 +7,11 @@ PAGE_ORDER = (
 )
 BUSINESS_PAGES = frozenset(PAGE_ORDER)
 DIRECTIVE_PAGES = frozenset(("overview", "progress", "cost", "staff", "issues", "risk", "data"))
-LOG_ROLES = frozenset(("Admin", "项目管理员(PMO)"))
-IT_ROLES = frozenset(("IT部", "Admin"))
-ENGINEERING_ROLES = frozenset(("工程部", "Admin"))
+LOG_ROLES = frozenset({"Admin"})
+IT_ROLES = frozenset(("IT部", "Admin", "董事长"))
+ENGINEERING_ROLES = frozenset(("工程部", "Admin", "董事长"))
+RELATED_PAGES = frozenset(("overview", "progress", "issues", "risk"))
+MANAGEMENT_PAGES = RELATED_PAGES | {"data", "capacity", "budget"}
 
 # 原版项目详情弹窗可从多个页面打开，所需底单是这些页面的共享数据。
 PROJECT_DETAIL_DATASETS = frozenset((
@@ -54,6 +56,12 @@ def visible_pages(allowed_pages, board_role: str, scope: str, role: str = "") ->
     if scope == "none":
         return ()
     allowed = frozenset(allowed_pages)
+    if role == "董事长" and scope != "all":
+        allowed -= {"it", "engineering"}
+    if role == "PMO":
+        allowed &= RELATED_PAGES
+    elif role == "项目管理":
+        allowed &= MANAGEMENT_PAGES
     return tuple(
         page for page in PAGE_ORDER
         if page in allowed and (page != "log" or board_role in LOG_ROLES)

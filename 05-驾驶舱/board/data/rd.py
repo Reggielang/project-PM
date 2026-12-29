@@ -14,7 +14,7 @@ SUBJECTS = json.loads(Path(__file__).with_name("rd_subjects.json").read_text("ut
 ITEMS = {row["k"]: row for row in SUBJECTS}
 DAYS = ["化学研究" + d for d in staff.DEPARTMENTS] + [
     "药理室", "一所院办", "临床部", "国内注册部", "国际注册部", "知识产权部", "立项管理部", "质量管理中心-合规", "综合部"]
-MANAGERS = {"Admin", "PMO"}
+MANAGERS = {"Admin"}
 DIRECTORS = {"科室主任", "科室副主任"}
 ROLES = ("高级项目经理", "项目经理", "助理项目经理")
 

@@ -399,3 +399,16 @@ def test_审计失败使角色策略与成员副本一起回滚(access_db, monke
             assert json.loads(cur.fetchone()["allowed_pages"]) == ["overview", "progress"]
     finally:
         conn.close()
+
+
+def test_director_assignment_is_unique(access_db):
+    from db import access
+    with access_db() as conn, conn.cursor() as cur:
+        _seed_policy(cur, "所长", ["查看全部项目"], ["overview"])
+        conn.commit()
+    def assign(uid):
+        return access.change_grant("admin-a", uid, 1, role="所长", board_person_name="同名")
+    assign("same-1")
+    with pytest.raises(access.GrantConflict, match="所长仅限一人"):
+        assign("same-2")
+    assert [r["userId"] for r in access.list_members("所长")] == ["same-1"]

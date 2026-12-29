@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Form, Input, Select, Space, Typography } from 'antd';
 import type { Person, PermissionsMeta } from './types';
+import { roleName } from './types';
 import { request } from '../../api/client';
 
 export function MemberEditor({ person, selectedRole, meta, onSaved, onClose }: {
@@ -30,7 +31,7 @@ export function MemberEditor({ person, selectedRole, meta, onSaved, onClose }: {
     <Form form={form} layout="vertical" disabled={busy || saved} initialValues={{ name: original.grant?.boardPersonName ?? original.displayName, role: original.grant?.role ?? selectedRole }}>
       <Form.Item label="看板匹配姓名" name="name" rules={[{ required: true, whitespace: true, message: '请填写看板匹配姓名' }, { max: 191 }]}><Input /></Form.Item>
       <Typography.Paragraph type="secondary">“本人项目”按此姓名匹配底单；重名后缀请保留。</Typography.Paragraph>
-      <Form.Item label="所属角色" name="role" rules={[{ required: true }]}><Select options={meta.roles.map((role) => ({ value: role, label: role }))} /></Form.Item>
+      <Form.Item label="所属角色" name="role" rules={[{ required: true }]}><Select options={meta.roles.map((role) => ({ value: role, label: roleName(role) }))} /></Form.Item>
     </Form>
     <Space wrap>
     {saved ? <Button onClick={() => void onSaved().then(onClose).catch((failure: Error) => setError(failure.message))}>重新读取</Button> : <>

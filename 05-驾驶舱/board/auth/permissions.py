@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import Callable
 
-from auth.page_access import PAGE_ORDER, datasets_for_role, visible_pages
+from auth.page_access import LOG_ROLES, PAGE_ORDER, datasets_for_role, visible_pages
 from db import engine
 
 
@@ -29,42 +29,26 @@ ALL_PERMISSIONS = (
     PERM_EXPORT_MONTHLY,
 )
 
-# 宜搭角色 → V6 看板角色。除 PMO 外同名；Admin 是本次新增的看板角色。
+# 保留授权表和历史记录的 PMO 键，用户界面使用新的业务名称。
 ROLE_TO_BOARD_ROLE = {
     "Admin": "Admin",
     "董事长": "董事长",
     "所长": "所长",
-    "PMO": "项目管理员(PMO)",
+    "PMO": "关联业务负责人",
+    "项目管理": "项目管理",
     "科室主任": "科室主任",
     "科室副主任": "科室副主任",
     "项目负责人": "项目负责人",
     "工程部": "项目负责人",
-    "IT部": "项目负责人",  # V6 原版看板按此角色计算本人项目
+    "IT部": "项目负责人",
 }
 
-# 一人出现在多行时的取舍顺序，靠前者胜出。
-ROLE_PRIORITY = ("Admin", "董事长", "所长", "PMO", "科室主任", "科室副主任", "项目负责人")
+ROLE_PRIORITY = ("Admin", "董事长", "所长", "项目管理", "PMO", "科室主任", "科室副主任", "项目负责人")
 
-# 能看系统日志的角色。存的是**看板角色名**（ROLE_TO_BOARD_ROLE 的值），不是宜搭原值：
-# 宜搭里叫 PMO，看板里叫「项目管理员(PMO)」，这里必须用后者。
-# 日志里有全所每个人的登录时间、IP 和改过什么，不是业务数据，只给管理员和 PMO。
-LOG_VIEWER_ROLES = frozenset({"Admin", "项目管理员(PMO)"})
-
-# 能删项目的角色。删项目是级联软删——连带这个项目的进度计划、年度目标、关键节点、
-# 问题、风险和 14 张关键指标台账一起消失，是本系统影响面最大的单个动作。
-# 它不跟「编辑/导出」这个权限位走：项目负责人也可能持有该位，
-# 谁手一滑都能把自己名下整条线删掉。锁到角色上，跟系统日志同一个口径。
-# 存的是**看板角色名**（ROLE_TO_BOARD_ROLE 的值），宜搭里叫 PMO、看板里叫「项目管理员(PMO)」。
-PROJECT_ADMIN_ROLES = frozenset({"Admin", "项目管理员(PMO)"})
-
-# 能改项目优先度的角色。优先度是**立项管理部按季度正式发布**的排序，不是研发填报项。
-# 开给所有有「编辑/导出」的人，等于任何一个项目负责人都能把自己的项目改成第 1 名；
-# 而且下一次发布跑一遍导入脚本，手改的会被静默覆盖——「改了看着生效、过几天自己变回去」
-# 是最难查的一类。所以锁到角色上，跟删项目、看系统日志同一个口径。
-#
-# 成员跟 PROJECT_ADMIN_ROLES 眼下一样，但**不复用**它：那一个管的是「能不能删项目」，
-# 合成一个之后，改「谁能删项目」会顺手改掉「谁能改优先度」，两件毫不相干的事。
-PRIORITY_ADMIN_ROLES = frozenset({"Admin", "项目管理员(PMO)"})
+# 编辑/导出不授予日志、级联删除、优先度维护权限。
+LOG_VIEWER_ROLES = LOG_ROLES
+PROJECT_ADMIN_ROLES = frozenset({"Admin"})
+PRIORITY_ADMIN_ROLES = frozenset({"Admin"})
 
 SCOPE_ALL = "all"
 SCOPE_DEPT = "dept"
@@ -73,6 +57,16 @@ SCOPE_NONE = "none"
 
 class PermissionSourceError(RuntimeError):
     """授权库暂时读不到；调用方必须拒绝放行。"""
+
+
+def capacity_allowed(role, pages, permissions):
+    if role == "项目管理":
+        return PERM_VIEW_ALL in permissions
+    if "staff" not in pages:
+        return False
+    if role == "项目负责人":
+        return set(permissions).intersection({PERM_VIEW_ALL, PERM_VIEW_DEPT, PERM_VIEW_OWN}) == {PERM_VIEW_OWN}
+    return bool({PERM_VIEW_ALL, PERM_VIEW_DEPT}.intersection(permissions))
 
 
 @dataclass(frozen=True)
@@ -90,7 +84,7 @@ class BoardGrant:
     @property
     def effective_pages(self) -> tuple[str, ...]:
         pages = self.allowed_pages
-        if "staff" not in pages or self.scope == "own" or self.role == "项目负责人":
+        if "capacity" in pages and not capacity_allowed(self.role, pages, self.permissions):
             pages = pages - {"capacity"}
         return visible_pages(pages, self.board_role, self.scope, self.role)
 
@@ -145,13 +139,6 @@ class BoardGrant:
 
     @property
     def can_view_log(self) -> bool:
-        """能不能看系统日志（谁登录过、谁改了什么、从哪个 IP）。
-
-        按**角色**判，不另开一个宜搭权限位：需求就是「只有管理员和 PMO 能看」，
-        而这两个是角色不是权限；另开权限位得让管理员逐人去宜搭里勾一遍，多一道手续。
-        要改成可逐人授权的话，把这里换成 ``self.has("查看系统日志")`` 并把它加进
-        ALL_PERMISSIONS，前后端其余地方都不用动。
-        """
         return self.board_role in LOG_VIEWER_ROLES
 
     @property

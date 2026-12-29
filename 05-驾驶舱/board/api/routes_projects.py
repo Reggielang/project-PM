@@ -166,7 +166,7 @@ def delete_project(request: Request, code: str = Query(default="")):
         raise HTTPException(
             status_code=403,
             detail="删除项目会连同它的进度计划、年度目标、关键节点、问题与风险一起移除，"
-                   "只有管理员和 PMO 能做。要去掉这个项目，请找他们。",
+                   "只有管理员能删除项目。",
         )
     row = _find_visible(code, rows, identity)
     codes = project_rules.related_codes(code, [r.get("code") for r in rows])

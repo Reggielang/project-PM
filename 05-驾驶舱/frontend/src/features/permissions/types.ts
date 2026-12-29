@@ -10,3 +10,15 @@ export function rolePermissions(role: Role, scope: string, operations: string[])
   const selected = scope === scopeOf(role) ? role.permissions.filter((code) => Object.values(views).includes(code)) : views[scope] ? [views[scope]] : [];
   return [...selected, ...operations];
 }
+
+export const roleName = (role: string) => role === 'PMO' ? '关联业务负责人' : role;
+
+const related = ['overview', 'progress', 'issues', 'risk'];
+export function rolePageAllowed(role: string, page: string) {
+  if (role === 'PMO') return related.includes(page);
+  if (role === '项目管理') return [...related, 'data', 'budget', 'capacity'].includes(page);
+  if (page === 'log') return role === 'Admin';
+  if (page === 'it') return ['IT部', 'Admin', '董事长'].includes(role);
+  if (page === 'engineering') return ['工程部', 'Admin', '董事长'].includes(role);
+  return !(['budget', 'capacity'].includes(page) && ['工程部', 'IT部'].includes(role));
+}

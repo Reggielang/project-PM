@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""系统日志：登录留痕、来源 IP、以及「只有管理员和 PMO 能看」。
+"""系统日志：登录留痕、来源 IP、以及「只有管理员能看」。
 
 日志里有全所每个人的登录时间、来源 IP 和改动明细，不是业务数据。所以这一层盯三件事：
 
@@ -33,21 +33,21 @@ def _grant(role: str, board_role: str) -> BoardGrant:
 
 @pytest.mark.parametrize("board_role, allowed", [
     ("Admin", True),
-    ("项目管理员(PMO)", True),
+    ("关联业务负责人", False),
+    ("项目管理", False),
     ("董事长", False),          # 看得到全部项目，但日志不是业务数据
     ("所长", False),
     ("科室主任", False),
     ("项目负责人", False),
 ])
-def test_only_admin_and_pmo_can_view_the_log(board_role, allowed):
+def test_only_admin_can_view_the_log(board_role, allowed):
     assert _grant("x", board_role).can_view_log is allowed
 
 
-def test_the_role_list_holds_board_role_names_not_yida_ones():
-    """宜搭里那个角色叫 PMO，看板里叫「项目管理员(PMO)」。写错一边就是谁都看不到。"""
-    assert LOG_VIEWER_ROLES == {"Admin", "项目管理员(PMO)"}
-    assert _grant("PMO", "项目管理员(PMO)").can_view_log is True
-    assert _grant("PMO", "PMO").can_view_log is False, "看板角色名没映射过就不该放行"
+def test_old_pmo_has_no_log_rights():
+    assert LOG_VIEWER_ROLES == {"Admin"}
+    assert not _grant("PMO", "关联业务负责人").can_view_log
+    assert not _grant("PMO", "项目管理员(PMO)").can_view_log
 
 
 def test_viewing_the_log_is_not_implied_by_seeing_every_project():

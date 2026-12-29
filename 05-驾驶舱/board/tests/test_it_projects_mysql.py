@@ -37,7 +37,8 @@ def seed():
             for role, permissions, pages in [
                 ("IT部", ["查看本人项目", "编辑/导出"], ["issues", "it", "data"]),
                 ("Admin", ["查看全部项目", "编辑/导出", "导出月度报告"], ["overview", "it", "data", "log"]),
-                ("PMO", ["查看全部项目", "编辑/导出"], ["overview", "data", "log"]),
+                ("PMO", ["查看全部项目"], ["overview", "issues"]),
+                ("项目管理", ["查看全部项目", "编辑/导出"], ["overview", "data"]),
                 ("项目负责人", ["查看本人项目", "编辑/导出"], ["issues", "data"]),
             ]:
                 cur.execute("INSERT INTO `board_role_policies` "
@@ -130,7 +131,7 @@ def test_two_editors_history_and_import_versions(it_db):
     assert any(i["after"]["reportYm"] == "2026-09" for i in history["items"])
 
 
-@pytest.mark.parametrize("role", ["PMO", "项目负责人"])
+@pytest.mark.parametrize("role", ["项目管理", "项目负责人"])
 def test_non_it_payload_writes_files_and_history_never_contain_private_value(it_db, role):
     engine.initialize_it_projects(it_db)
     it, other = client(), client(role)
@@ -152,12 +153,8 @@ def test_non_it_payload_writes_files_and_history_never_contain_private_value(it_
     assert all(item["id"] != file_id for item in other.get("/api/files").json()["files"])
     assert client(suffix="2").get(f"/api/files/{file_id}").status_code == 200
     assert it.post("/api/log", json={"entries": [{"pg": "it", "act": "编辑", "det": private}]}).status_code == 200
-    if role == "PMO":
-        assert private in other.get("/api/action-log").text
-        assert private in other.get("/api/ui-context").text
-    else:
-        assert other.get("/api/action-log").status_code == 403
-        assert private not in _ui_text(other)
+    assert other.get("/api/action-log").status_code == 403
+    assert private not in _ui_text(other)
 
 
 def test_history_pagination_and_role_change_are_immediate(it_db):
@@ -211,7 +208,7 @@ def test_file_filter_precedes_limit_and_it_page_can_download_without_data_page(i
         content_xlsx=None, row_count=1, created_by="Admin1", created_by_name="管理员")
     it_id = engine.save_file("export", "IT专属.csv", dataset="it_projects", content_text="a\nb",
         content_xlsx=None, row_count=1, created_by="IT部2", created_by_name="IT成员")
-    result = client("PMO").get('/api/files?limit=1').json()
+    result = client("项目管理").get('/api/files?limit=1').json()
     assert [row['id'] for row in result['files']] == [ordinary_id]
     own_id = engine.save_file("export", "旧问题.csv", dataset="issues", content_text="a\nb",
         content_xlsx=None, row_count=1, created_by="IT部1", created_by_name="IT成员")
@@ -242,8 +239,8 @@ def test_admin_can_maintain_it_and_loses_access_when_page_revoked(it_db):
     assert any(row["id"] == file_id for row in admin.get("/api/files").json()["files"])
     private = "ADMIN_IT_PRIVATE_SENTINEL"
     admin.post("/api/log", json={"entries": [{"pg": "data", "act": "编辑", "det": "IT工程底单 · " + private}]})
-    assert private in client("PMO").get("/api/action-log").text
-    assert private in client("PMO").get("/api/ui-context").text
+    assert client("PMO").get("/api/action-log").status_code == 403
+    assert private not in client("PMO").get("/api/ui-context").text
     body = {"site": "内江", "projectName": "Admin新增项目", "reportYm": "2026-10"}
     created = admin.post("/api/rows", json={"dataset": "it_projects", "payload": body})
     assert created.status_code == 200, created.text
@@ -312,13 +309,12 @@ def test_it_log_details_persist_without_changing_old_logs_or_log_access(it_db, w
             stored = cur.fetchall()
         assert [(row["action"], row["detail"], row["page"], row["user_id"]) for row in stored[2:]] == [
             (entry["act"], entry["det"], entry["pg"], writer_role + "1") for entry in entries]
-        for role in ("Admin", "PMO"):
-            viewer = client(role)
-            result = viewer.get("/api/action-log").json()
-            assert result["total"] == 5
-            assert [row["det"] for row in result["items"][:3]] == [entry["det"] for entry in entries]
-            assert entries[0]["det"] in viewer.get("/api/ui-context").text
-        for role in ("IT部", "项目负责人"):
+        viewer = client("Admin")
+        result = viewer.get("/api/action-log").json()
+        assert result["total"] == 5
+        assert [row["det"] for row in result["items"][:3]] == [entry["det"] for entry in entries]
+        assert entries[0]["det"] in viewer.get("/api/ui-context").text
+        for role in ("IT部", "项目负责人", "PMO", "项目管理"):
             viewer = client(role)
             assert viewer.get("/api/action-log").status_code == 403
             assert entries[0]["det"] not in _ui_text(viewer)

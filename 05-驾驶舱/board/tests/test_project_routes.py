@@ -88,9 +88,7 @@ def engine(monkeypatch):
     return fake
 
 
-def _login(client, monkeypatch, permissions, *, dept=None, name="管静", role="PMO"):
-    # board_role 必须走映射：宜搭里叫 PMO，看板里叫「项目管理员(PMO)」，
-    # 而删项目的角色判定认的是后者。直接把宜搭名当 board_role 会让用例测不到真实行为。
+def _login(client, monkeypatch, permissions, *, dept=None, name="管静", role="Admin"):
     grant = BoardGrant(user_id="uid-1", display_name=name, role=role,
                        board_role=ROLE_TO_BOARD_ROLE.get(role, role),
                        permissions=frozenset(permissions))
@@ -128,11 +126,12 @@ def test_deleting_a_project_needs_the_edit_permission(client, monkeypatch, engin
 
 @pytest.mark.parametrize("role,allowed", [
     ("Admin", True),
-    ("PMO", True),
+    ("PMO", False),
+    ("项目管理", False),
     ("科室主任", False),
     ("项目负责人", False),
 ])
-def test_deleting_a_project_is_locked_to_admin_and_pmo(client, monkeypatch, engine, role, allowed):
+def test_deleting_a_project_is_locked_to_admin(client, monkeypatch, engine, role, allowed):
     """删项目是级联软删，连带这个项目的进度、目标、节点、问题、风险一起没。
 
     它不跟「编辑/导出」走：那一位 41 个人都有，其中 28 个是项目负责人，
@@ -145,7 +144,7 @@ def test_deleting_a_project_is_locked_to_admin_and_pmo(client, monkeypatch, engi
         assert engine.deleted, "该删的没删"
     else:
         assert response.status_code == 403, response.text
-        assert "只有管理员和 PMO" in response.json()["detail"]
+        assert "只有管理员能删除项目" in response.json()["detail"]
         assert engine.deleted == [], "被拒了就一行都不能动"
 
 
@@ -253,9 +252,9 @@ def test_deleting_mt002_pair_does_not_claim_the_standalone_project(client, monke
 
 def test_you_cannot_delete_a_project_you_cannot_see(client, monkeypatch, engine):
     """不存在与看不见回同一个 404，否则这个接口成了探测全所项目清单的工具。"""
-    # 角色取 PMO（删项目要它），可见范围仍是本科室——两者是独立的两个维度。
+    # 角色取 Admin（删项目要它），可见范围仍是本科室——两者是独立的两个维度。
     _login(client, monkeypatch, [PERM_VIEW_DEPT, PERM_EDIT_EXPORT],
-           dept="化学研究一室", role="PMO")
+           dept="化学研究一室", role="Admin")
     assert client.request("DELETE", "/api/projects",
                           params={"code": "AB300"}).status_code == 404
     assert client.request("DELETE", "/api/projects",
@@ -294,7 +293,7 @@ def test_the_visible_scope_is_computed_from_all_projects_not_just_visible_ones(
         {"code": "CA288", "name": "另一个科室在管", "dept": "化学研究二室", "owner": "韩超"},
     ]
     _login(client, monkeypatch, [PERM_VIEW_DEPT, PERM_EDIT_EXPORT],
-           dept="化学研究一室", role="PMO")
+           dept="化学研究一室", role="Admin")
     client.request("DELETE", "/api/projects", params={"code": "CR287/CA288"})
     _code, codes, _actor, _name = engine.deleted[0]
     assert "CA288" not in codes, "CA288 是别人科室的在管项目，看不见也不能删"

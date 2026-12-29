@@ -28,8 +28,8 @@ def client():
     return TestClient(app)
 
 
-def _login(client, monkeypatch, permissions, role="PMO", board_role="项目管理员(PMO)"):
-    """默认以 PMO 登录。要测按角色的列权限就把 board_role 换掉（见 PRIORITY_ADMIN_ROLES）。"""
+def _login(client, monkeypatch, permissions, role="Admin", board_role="Admin"):
+    """默认以 Admin 登录。要测按角色的列权限就把 board_role 换掉（见 PRIORITY_ADMIN_ROLES）。"""
     grant = BoardGrant(
         user_id="uid-1",
         display_name="管静",
@@ -1008,15 +1008,14 @@ def test_importing_another_ledger_is_not_touched_by_the_team_rule(client, monkey
 PRIO_PATCH = {"prio": 1, "prioCat": "在研"}
 
 
-@pytest.mark.parametrize("board_role", ["Admin", "项目管理员(PMO)"])
-def test_admins_and_pmo_can_write_the_priority_columns(client, monkeypatch, fake_engine, board_role):
-    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role=board_role)
+def test_admin_can_write_the_priority_columns(client, monkeypatch, fake_engine):
+    _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT], board_role="Admin")
     response = client.post("/api/edits", json={"changes": [
         {"dataset": "projects", "rowKey": "P1", "patch": PRIO_PATCH}]})
     assert response.status_code == 200, response.text
 
 
-@pytest.mark.parametrize("board_role", ["项目负责人", "科室主任", "所长", "董事长"])
+@pytest.mark.parametrize("board_role", ["项目负责人", "科室主任", "所长", "董事长", "项目管理", "关联业务负责人"])
 def test_everyone_else_is_refused_with_a_reason_they_can_act_on(
         client, monkeypatch, fake_engine, board_role):
     """报的必须是「这几列不归你改」，不能是「底单 projects 不接受 prio」——
@@ -1122,7 +1121,7 @@ def test_bulk_import_is_refused_to_anyone_who_cannot_see_the_whole_table(
 
 
 def test_bulk_import_still_works_for_someone_who_sees_everything(client, monkeypatch, fake_engine):
-    """PMO 导月度支出、导月例会决议，是这条路存在的理由，不能一并堵死。"""
+    """管理员导月度支出、导月例会决议，是这条路存在的理由，不能一并堵死。"""
     _login(client, monkeypatch, [PERM_VIEW_ALL, PERM_EDIT_EXPORT])
     assert client.put("/api/datasets/issues",
                       json={"rows": [{"desc": "月例会决议一条"}]}).status_code == 200
