@@ -206,7 +206,9 @@ def _validate_policy(role: str, permissions: list[str], pages: list[str],
         raise GrantInputError("科室副主任仅可查看本科室项目。")
     if role in {"IT部", "工程部"} and {"budget", "capacity"}.intersection(pages):
         raise GrantInputError("专属角色不能授权预算或承接预测。")
-    if "capacity" in pages and ("staff" not in pages or role == "项目负责人" or "查看本人项目" in permissions):
+    # 旧策略可同时保留多个范围，与 BoardGrant.scope 一致，按实际管理范围判断。
+    if "capacity" in pages and ("staff" not in pages or role == "项目负责人" or
+                                not {"查看全部项目", "查看本科室项目"}.intersection(permissions)):
         raise GrantInputError("承接预测须同时授予人员效率及管理范围。")
     if "engineering" in pages and role not in {"工程部", "Admin"}:
         raise GrantInputError("工程部页面仅供工程部或Admin角色使用。")
