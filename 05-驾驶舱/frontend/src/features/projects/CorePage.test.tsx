@@ -18,6 +18,19 @@ vi.mock('../../app/BoardProvider', () => ({ useBoard: () => ({
 }) }));
 vi.mock('../ai/AnalysisPanel', () => ({ AnalysisPanel: () => null }));
 
+it('问题台账按指定顺序显示十二列，仍绑定原问题字段', async () => {
+  const router = createMemoryRouter([{ path: '/', element: <CorePage view="issues" /> }]);
+  const { container } = render(<BoardTheme><RouterProvider router={router} /></BoardTheme>);
+  await screen.findByText('共同负责');
+  const headers = Array.from(container.querySelectorAll('.ant-table-thead .ant-table-column-title'), (el) => el.textContent);
+  expect(headers).toEqual(['提出月', '重要级别', '类别', '项目', '事项具体内容', '责任部门', '责任人', '预计完成时间',
+    '当前任务状态', '完成进度', '进度详情', '是否纳入绩效考核']);
+  const cells = screen.getByText('共同负责').closest('tr')!.cells;
+  expect(cells[4]).toHaveTextContent('共同负责');
+  expect(cells[5]).toHaveTextContent('国际注册');
+  expect(cells[8]).toHaveTextContent('进行中');
+});
+
 it('部门筛选恢复旧简称，多选按问题去重，与状态取交集，清除后恢复原表', { timeout: 20000 }, async () => {
   const router = createMemoryRouter([{ path: '/', element: <CorePage view="issues" /> }]);
   const { container } = render(<BoardTheme><RouterProvider router={router} /></BoardTheme>);

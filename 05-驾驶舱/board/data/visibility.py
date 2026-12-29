@@ -142,7 +142,7 @@ def _sum(rows: list[Row], field: str) -> float:
         value = row.get(field)
         if isinstance(value, (int, float)):
             total += float(value)
-    return round(total, 2)
+    return round(total, 6 if field=="yrB" and any("financeVersion" in row for row in rows) else 2)
 
 
 def recount_achieve(data: dict[str, Any]) -> None:
@@ -188,7 +188,7 @@ def derive_totals(data: dict[str, Any]) -> None:
     fresh = dict(meta, namedBudget=named)
     year = meta.get("yearBudget")
     if isinstance(year, (int, float)):
-        fresh["otherBudget"] = round(year - named, 2)
+        fresh["otherBudget"] = round(year - named, 6 if any("financeVersion" in row for row in data.get("projects",[])) else 2)
     data["meta"] = fresh
 
 

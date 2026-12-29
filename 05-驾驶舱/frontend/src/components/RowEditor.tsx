@@ -82,7 +82,7 @@ export function RowEditor({ dataset, snapshot, row: suppliedRow, refresh, onClos
       const page = window.location.hash.slice(2).split('/')[0] || 'data';
       if (creating) {
         const result = await request<{ code?: string; rowKey?: string }>(dataset === 'projects' ? '/api/projects' : '/api/rows', {
-          method: 'POST', body: dataset === 'projects' ? { payload } : { dataset, payload },
+          method: 'POST', body: dataset === 'projects' ? { payload, year: source.context.annual?.year } : { dataset, payload, year: source.context.annual?.year },
         });
         entries = [auditEntry(source.context.bootstrap, page, dataset === 'projects' ? '新增项目' : '底单新增行',
           `${definition.title} · ${result.code ?? result.rowKey ?? payload.code ?? ''}`)];
@@ -92,8 +92,8 @@ export function RowEditor({ dataset, snapshot, row: suppliedRow, refresh, onClos
         const patch = Object.fromEntries(Object.entries(payload).filter(([field, value]) =>
           JSON.stringify(value) !== JSON.stringify(initial[field])));
         if (!Object.keys(patch).length) { onClose(); return; }
-        const changes = [{ dataset, rowKey: row.rowKey, version: row.version, patch }];
-        await request('/api/edits', { method: 'POST', body: { changes } });
+        const changes = [{ dataset, rowKey: row.rowKey, version: row.version, patch, financeVersion: row.value.financeVersion }];
+        await request('/api/edits', { method: 'POST', body: { changes, year: source.context.annual?.year } });
         entries = changesAudit(source.context.bootstrap, page, changes, { [dataset]: { [row.rowKey]: initial } });
       }
       acknowledged = true;

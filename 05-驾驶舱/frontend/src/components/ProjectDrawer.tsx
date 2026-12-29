@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { AnnualDetail } from '../features/annual/common';
 import { App, Button, Descriptions, Empty, Modal, Table, Typography } from 'antd';
 import type { BusinessRow, UiSnapshot } from '../api/types';
 import { rowsOf } from '../domain/fields';
@@ -88,6 +89,7 @@ export function ProjectDrawer({ code, source, refresh, onClose, onDirtyChange }:
     {visible('risks') && !!risks.length && <><h4 className="detail-heading">相关风险（{risks.length}）</h4><Table sortDirections={['descend','ascend','descend']} size="small" rowKey={(_row,i) => String(i)} dataSource={risks} columns={plainColumns([['type','风险类型'],['desc','描述'],['level','等级']])} pagination={false} /></>}
     {!!project.todo && <Typography.Paragraph>待确认：{String(project.todo)}</Typography.Paragraph>}
     <div className="project-detail-footer">{canEdit('projects') && <Button type="primary" disabled={!projects.editable} onClick={() => setEditing({ dataset: 'projects', row: bound })}>✎ 编辑项目信息</Button>}</div>
+    {source.context.annual && <AnnualDetail project={project}/>}
   </Modal>
     {editing && <RowEditor business dataset={editing.dataset} snapshot={source} row={editing.row} refresh={refresh} onClose={() => setEditing(null)}
       defaults={{ code, ...(editing.dataset === 'nodes' ? { seq: Math.max(0,...nodes.map((row) => number(row.seq) ?? 0)) + 1 } : {}) }} lockedFields={['code']} />}

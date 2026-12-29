@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Button, Card, Result, Spin, Typography } from 'antd';
 import { createHashRouter, Navigate, RouterProvider, useLocation } from 'react-router';
+import { BudgetPage } from '../features/annual/BudgetPage';
+import { StaffAnnual } from '../features/annual/StaffAnnual';
 import { BoardTheme } from './BoardTheme';
 import { BoardProvider, useBoard } from './BoardProvider';
 import { BoardShell } from './BoardShell';
@@ -42,6 +44,8 @@ function CurrentPage() {
   return <BoardShell kmRevision={kmRevision}>{pathname === '/data' || pathname.startsWith('/data/') ? <DataCenterPage />
     : pathname === '/it' || pathname.startsWith('/it/') ? <ItPage />
     : pathname === '/engineering' ? <EngineeringPage />
+    : pathname === '/budget' ? <BudgetPage />
+    : pathname === '/capacity' ? <StaffAnnual capacity />
     : pathname === '/staff' ? <StaffPage />
     : pathname === '/permissions' ? <PermissionsPage />
     : pathname === '/log' ? <LogPage />

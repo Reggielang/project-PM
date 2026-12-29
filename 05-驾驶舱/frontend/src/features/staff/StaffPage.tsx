@@ -12,9 +12,11 @@ import { rowsOf, sortedOptions } from '../../domain/fields';
 import { bindRows, type BoundRow } from '../../domain/records';
 import { done, names, number } from '../../domain/business';
 import { staffDatasets } from '../../domain/datasets';
-import { staffCounts, staffEfficiency, staffRatio, staffStages, type StaffFilter } from '../../domain/staff';
+import { outputLeaders, staffCounts, staffEfficiency, staffRatio, staffStages, type StaffFilter } from '../../domain/staff';
 import { UnsavedChangesGuard } from '../../components/UnsavedChangesGuard';
 import { multipleState, savedFilters } from '../../app/navigation';
+import { WorkloadTables } from '../annual/WorkloadTables';
+import { StaffAnnual } from '../annual/StaffAnnual';
 import { AnalysisPanel } from '../ai/AnalysisPanel';
 
 const display = (value: unknown, digits?: number) => value === null || value === undefined || value === '' ? '—'
@@ -24,8 +26,11 @@ export function StaffPage() {
   const { snapshot, refresh, userState, saveUserState } = useBoard();
   const [departments, setDepartments] = useState(() => multipleState(savedFilters(userState).sdept));
   const [stages, setStages] = useState(() => multipleState(savedFilters(userState).sstage));
+  const [fixed,setFixed]=useState(false);
+  const [staffDirty,setStaffDirty]=useState(false);
   const [filter, setFilter] = useState<StaffFilter>({ owner: '', dept: '', stage: '' });
   const [editing, setEditing] = useState<{ dataset: string; row: BoundRow } | null>(null);
+  const [ranking,setRanking] = useState<'people'|'dept'>();
   const [person, setPerson] = useState<BusinessRow | null>(null);
   const [code,setCode] = useState<string | null>(null), [detailDirty,setDetailDirty] = useState(false);
   const clickTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -36,9 +41,9 @@ export function StaffPage() {
     const guard = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', guard); return () => window.removeEventListener('beforeunload', guard);
   }, [editing]);
+  useEffect(()=>{setRanking(undefined);setPerson(null);},[snapshot?.context.annual?.year,departments,stages]);
   if (!snapshot) return null;
   const context = snapshot.context, model = staffEfficiency(snapshot, departments, stages), ratio = staffRatio(snapshot, filter);
-  const deptRows = bindRows(rowsOf(snapshot, 'staff_efficiency_depts'), context.rowKeys.staff_efficiency_depts, context.rowVersions.staff_efficiency_depts);
   const ownerViews = (snapshot.data.staff_efficiency_owner_views ?? []) as { owner: string; rowKeys: string[] }[];
   const canEdit = (dataset: string) => context.writableDatasets.includes(dataset) && (context.editableFields[dataset]?.length ?? 0) > 0;
   function locate(dept: string, stage = '') {
@@ -60,15 +65,7 @@ export function StaffPage() {
     { title: '综合项目数（各室项目工作量系数之和）', dataIndex: 'weightedProjects', width: 130, render: (value) => display(value, 1) },
     { title: '人效比（人数/综合项目数）', dataIndex: 'ratio', width: 100,
       render: (value, row) => row.dept === '__all__' ? display(value, 2) : <Button type="link" onClick={() => locate(String(row.dept))}>{display(value, 2)}</Button> },
-    { title: '目前可承接新项目情况', dataIndex: 'capacityNote', width: 240,
-      render: (value, row) => row.dept === '__all__' ? null : <div className="text-original">{display(value)}</div> },
   ];
-  if (canEdit('staff_efficiency_depts')) summaryColumns.push({ title: '操作', width: 112, render: (_value, row) => {
-    if (row.dept === '__all__') return null;
-    const source = deptRows.rows.find((item) => item.value.dept === row.dept);
-    return source?.rowKey && source.version && deptRows.editable ? <Button size="small"
-      onClick={() => setEditing({ dataset: 'staff_efficiency_depts', row: source })}>编辑承接情况</Button> : '—';
-  } });
   const detailColumns: ColumnsType<BoundRow> = [
     ...[{ field: 'dept', title: '科室' }, { field: 'sourceCode', title: '项目代码' },
       { field: 'projectName', title: '项目名称' }, ...staffDatasets.staff_efficiency_projects.columns].map((column) => ({
@@ -80,10 +77,11 @@ export function StaffPage() {
     render: (_value, row) => <Button size="small" disabled={!ratio.bound.editable || !row.rowKey || !row.version}
       onClick={() => setEditing({ dataset: 'staff_efficiency_projects', row })}>编辑</Button> });
   const ratios = ratio.summary.filter((row) => row.dept !== '__all__');
-  const best = [...model.departments].sort((a, b) => (b.gEff ?? -Infinity) - (a.gEff ?? -Infinity))[0];
-  const topPerson = [...model.people].sort((a, b) => b.done - a.done)[0];
+  const offices = outputLeaders(model.departments,row=>row.gEff);
+  const people = outputLeaders(model.people,row=>row.done);
+  const best = offices[0], topPerson = people[0];
   return <section className="business-page">
-    <UnsavedChangesGuard dirty={!!editing || detailDirty} />
+    <UnsavedChangesGuard dirty={!!editing || detailDirty || staffDirty} />
     <Typography.Title level={3}>人员效率</Typography.Title>
     <div className="filter-bar">
       <label className="filter-field"><span>科室</span><Select mode="multiple" allowClear aria-label="科室筛选" placeholder="全部科室" value={departments} onChange={(value) => { setDepartments(value); saveUserState({ f: { sdept: value } }); }} style={{ minWidth:108 }} maxTagCount={1}
@@ -96,13 +94,25 @@ export function StaffPage() {
       <Card size="small"><Statistic title="研发人员" value={model.effN} suffix="人" /><Typography.Text type="secondary">{model.departments.length} 个科室（所级 3 人不计入分母）</Typography.Text></Card>
       <Card size="small"><Statistic title="人均在研项目" value={model.effN ? (model.projects.length / model.effN).toFixed(2) : '—'} suffix="项/人" /><Typography.Text type="secondary">{model.projects.length} 个项目 ÷ {model.effN} 人</Typography.Text></Card>
       <Card size="small"><Statistic title="人均完成目标" value={model.effN ? (rowsOf(snapshot, 'goals').filter(done).length / model.effN).toFixed(2) : '—'} suffix="项/人" /></Card>
-      <Card size="small" className="metric-ok"><Statistic title="人均目标最高科室" value={best ? String(best.dept).replace('化学研究','') : '—'} /><Typography.Text type="secondary">每人完成 {display(best?.gEff, 2)} 项目标</Typography.Text></Card>
-      <Card size="small" className="metric-ok" hoverable onClick={() => topPerson && setPerson(topPerson)}><Statistic title="个人产出第一 🔍" value={topPerson?.name ?? '—'} /><Typography.Text type="secondary">完成 {topPerson?.done ?? 0} 项 ｜ 参与 {topPerson?.n ?? 0} 个项目</Typography.Text></Card>
+      <Card size="small" className="metric-ok" hoverable={!!best} onClick={()=>best&&setRanking('dept')}>
+        <Statistic title="人均目标最高科室" value={!best?'暂无产出':offices.length>1?offices.length+' 个科室并列第一':String(best.dept).replace('化学研究','')}/>
+        <Typography.Text type="secondary">{best?'每人完成 '+display(best.gEff,2)+' 项目标':'当前范围暂无可排名的已完成目标'}</Typography.Text>
+      </Card>
+      <Card size="small" className="metric-ok" hoverable={!!topPerson} onClick={()=>people.length===1?setPerson(topPerson):topPerson&&setRanking('people')}>
+        <Statistic title="个人产出第一 🔍" value={!topPerson?'暂无产出':people.length>1?people.length+' 人并列第一':topPerson.name}/>
+        <Typography.Text type="secondary">{!topPerson?'本年度暂无已完成目标':people.length>1?'每人完成 '+topPerson.done+' 项 ｜ 点击查看名单':'完成 '+topPerson.done+' 项 ｜ 参与 '+topPerson.n+' 个项目'}</Typography.Text>
+      </Card>
+      <Modal title={ranking==='dept'?'人均目标最高科室':'个人产出第一'} open={!!ranking} onCancel={()=>setRanking(undefined)} footer={null}>
+        {ranking==='dept'?offices.map(d=><p key={String(d.dept)}>{String(d.dept)}　完成 {String(d.done)} 项 ÷ {String(d.n)} 人 ＝ 人均 {display(d.gEff,2)} 项</p>):
+          people.map(row=><p key={row.name}><Button type="link" onClick={()=>{setRanking(undefined);setPerson(row);}}>{row.name}</Button>完成 {row.done} 项　参与 {row.n} 个项目</p>)}
+      </Modal>
     </div>
     <section className="staff-ratio business-page" aria-label="人效比双表">
       <Flex className="filter-bar" gap="small" wrap align="center"><span>项目负责人</span><Select aria-label="项目负责人" value={filter.owner} style={{ width: 108 }}
         onChange={(owner) => setFilter({ owner, dept: '', stage: '' })} options={['', ...ownerViews.map((view) => view.owner)].map((value) => ({ value, label: value || '全部负责人' }))} />
-        <Typography.Text className="filter-summary">筛选出 {staffRatio(snapshot, { ...filter, dept: '', stage: '' }).rows.length} 个项目</Typography.Text></Flex>
+        {context.annual&&canEdit('staff_efficiency_projects')&&<Button onClick={()=>setFixed(!fixed)}>{fixed?'返回年度工作量':'维护固定底稿'}</Button>}
+        {(!context.annual||fixed)&&<Typography.Text className="filter-summary">筛选出 {staffRatio(snapshot, { ...filter, dept: '', stage: '' }).rows.length} 个项目</Typography.Text>}</Flex>
+      {context.annual&&!fixed?<WorkloadTables filter={filter} locate={locate} onDirty={setStaffDirty} summaryRef={summaryRef} detailRef={detailRef}/>:<>
       <div className="staff-ratio-toolbar table-hint">{context.bootstrap.scope === 'own' ? '本人项目范围：科室人数取自9月底稿，分母只含本人可见项目，计算值不代表完整科室人效比。' : context.bootstrap.scope === 'dept' ? '本科室范围，按9月底稿统计。' : '全部科室，按9月底稿统计。'}{filter.owner && ' 当前按负责人筛选：科室人数仍取底稿，项目数与工作量仅统计所选负责人的可见项目，计算值不代表完整科室人效比。'} 双表及下方两幅图使用此负责人筛选，不受上方主项目筛选影响。</div>
       <div ref={summaryRef}><Card title="各室项目综合工作量人效比" size="small" extra="人效比＝现有总人数÷综合项目数；综合项目数仅累加工作量系数。">
         <Table<BusinessRow> size="small" bordered rowKey={(row) => String(row.dept)} columns={summaryColumns} dataSource={ratio.summary}
@@ -116,15 +126,16 @@ export function StaffPage() {
           rowKey={(row) => row.rowKey ?? `readonly-${ratio.bound.rows.indexOf(row)}`} dataSource={ratio.rows} columns={detailColumns}
           scroll={{ x: 1660 }} pagination={{ pageSize: 50, showSizeChanger: false, hideOnSinglePage: true }} />
         </Card></div>
+      </>}
     </section>
-    <div className="business-charts">
+    {(!context.annual||fixed)&&<div className="business-charts">
       <Card title="各科室人数与在研项目数" size="small" extra="人效比总表：现有总人数 / 在研项目数，点击看分表"><ColumnChart height={205} label="科室在研项目数" items={ratios.map((row) => ({
         label: `${row.dept}\n${row.actualHeadcount}人`, value: number(row.researchN), onClick: () => locate(String(row.dept), '在研'),
       }))} /></Card>
       <Card title="科室人效比（人数/综合项目数）" size="small"><BarChart labelWidth={130} rowHeight={25} decimals={2} label="科室人效比" items={ratios.filter((row) => row.ratio !== null).map((row) => ({
         label: String(row.dept), value: number(row.ratio), color: '#2f73b6', onClick: () => locate(String(row.dept)),
       }))} />{ratios.filter((row) => row.ratio === null).map((row) => <div key={String(row.dept)}>{String(row.dept)}：—（工作量缺失或综合项目数为0）</div>)}</Card>
-    </div>
+    </div>}
     <Card title="科室效率明细" size="small" extra="人均完成目标数 = 已完成年度目标数 ÷ 科室人数 ｜ 双击行可改主任 / 编制人数"><Table<BusinessRow> sortDirections={['descend','ascend','descend']} size="small" rowKey={(row) => String(row.dept)} dataSource={model.departments}
       scroll={{ x: 1000 }} pagination={false} columns={([
         { title: '科室', dataIndex: 'dept' }, { title: '主任', dataIndex: 'director', render: (value) => display(value) }, { title: '总人数', dataIndex: 'n' },
@@ -151,6 +162,7 @@ export function StaffPage() {
         defaultSortOrder: i === 4 ? 'descend' as const : undefined,
         render: (value: unknown) => i === 7 ? value == null ? '—' : <RateCell value={value} /> : i === 8 ? <span className="cell-muted">{Array.isArray(value) ? value.join('、') : display(value)}</span> : i === 3 ? String(value ?? '') : display(value),
       }))]} /><div className="table-hint">单击行看详情 ｜ 双击行可编辑</div></Card>
+    {context.annual && <StaffAnnual owner={filter.owner}/>}
     <AnalysisPanel source={snapshot} page="staff" staffDepartments={departments} staffStages={stages} />
     {editing && <RowEditor business dataset={editing.dataset} snapshot={snapshot} row={editing.row} refresh={refresh} onClose={() => setEditing(null)} />}
     {person && <Modal open centered width="min(1240px,96vw)" title={`人员详情 · ${person.name}`} footer={null} onCancel={() => setPerson(null)}>

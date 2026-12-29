@@ -319,3 +319,12 @@ def test_source_stage_edit_uses_existing_scope_and_versions(staff_api):
     for denied in [grant(edit=False), grant(pages=("data",))]:
         directory.grants["staff-user"] = denied
         assert client.post("/api/edits", json={"changes": [change]}).status_code == 403
+
+
+def test_year_edits_do_not_expand_the_fixed_workbook_fields():
+    assert EDITABLE_FIELDS[staff.PROJECTS] == frozenset({
+        "sourceStage", "stageFactor", "difficultyFactor", "workloadFactor",
+        "formulationPeople", "qualityPeople", "projectTotal", "remark"})
+    assert EDITABLE_FIELDS[staff.DEPTS] == frozenset({"capacityNote"})
+    for field in ("managerN", "otherN", "manager", "position", "removed", "sourceId"):
+        assert field not in EDITABLE_FIELDS[staff.PROJECTS]

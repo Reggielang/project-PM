@@ -18,10 +18,12 @@ export function normalizeSnapshot(source: UiSnapshot): UiSnapshot {
   const projects: BusinessRow[] = rowsOf(source, 'projects').map((project) => ({ ...project, owner: names(project.owner).join('、') }));
   if (Array.isArray(data.projects)) data.projects = projects;
   const byCode = new Map(projects.map((project) => [project.code, project]));
+  const annualTargets=!!source.context.annual && rowsOf(source,'achieve').some(r=>r.byGroup);
   for (const [dataset, fields] of Object.entries(source.context.derivedFromProject)) {
     if (!Array.isArray(data[dataset])) continue;
     data[dataset] = rowsOf(source, dataset).map((row) => {
       const project = byCode.get(row.code);
+      if (dataset === 'goals' && (row.sourceId || annualTargets)) return row;
       const derived = project as BusinessRow | undefined;
       return !derived ? row : { ...row, ...Object.fromEntries(fields.filter((field) => derived[field] !== null
         && derived[field] !== undefined && derived[field] !== '').map((field) => [field, derived[field]])) };
@@ -63,7 +65,7 @@ export interface Achievement {
 }
 export function achievements(source: UiSnapshot, goals = rowsOf(source, 'goals')): Achievement[] {
   return rowsOf(source, 'achieve').map((type) => {
-    const rows = goals.filter((goal) => !cancelled(goal) && goal.inKpi === '是' && goal.goal === type.goal && goal.big === type.big);
+    const rows = goals.filter((goal) => !cancelled(goal) && goal.inKpi === '是' && (type.byGroup ? goal.group === type.group : goal.goal === type.goal && goal.big === type.big));
     const finN = rows.filter(done).length, lateN = rows.filter((goal) => done(goal) && goal.ontime === '逾期').length;
     const planN = number(type.planN), onN = finN - lateN;
     return { goal: type.goal, big: type.big, group: type.group, planN, rows, dataN: rows.length, finN, lateN, onN,
@@ -76,7 +78,7 @@ export function portfolio(source: UiSnapshot, today = exportDate()) {
   const fin = goals.filter(done), on = fin.filter((goal) => goal.ontime !== '逾期');
   const performanceProjects = projects.filter((project) => {
     const related = rowsOf(source, 'goals').filter((goal) => goal.code === project.code);
-    return !related.length || related.some((goal) => !cancelled(goal));
+    return (!source.context.annual && !related.length) || related.some((goal) => !cancelled(goal));
   });
   return { projects, performanceProjects, goals, fin, on, finN: fin.length, onN: on.length,
     overdue: goals.filter((goal) => goalOverdue(goal, today)),
@@ -91,7 +93,7 @@ export function addMonth(month: string, delta: number): string {
 
 export function monthlyData(source: UiSnapshot, month: string) {
   const prev = addMonth(month, -1), next = addMonth(month, 1);
-  const goals = rowsOf(source, 'goals').filter((goal) => !cancelled(goal) && goal.inKpi === '是');
+  const goals = (source.context.annual?.reportGoals ?? rowsOf(source,'goals')).filter((goal) => !cancelled(goal) && goal.inKpi === '是');
   const inMonth = (date: unknown, target: string) => !!date && String(date).slice(0, 7) === target;
   const codes = new Set(rowsOf(source, 'projects').map((project) => project.code));
   return { mo: month, prev, next,

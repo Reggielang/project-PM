@@ -46,16 +46,17 @@ def test_54人迁移为七角色且只有四名IT成员发生预期变化(monkey
             cur.execute("DELETE FROM `board_action_log`")
             cur.execute("DELETE FROM `board_access_grants`")
             cur.execute("DELETE FROM `board_role_policies`")
-            all_pages = list(PAGE_ORDER[:-1])
+            old_pages = [page for page in PAGE_ORDER if page not in {"budget","capacity"}]
+            all_pages = old_pages[:-1]
             _seed(cur, "Admin", 2,
                   ["查看全部项目", "查看本科室项目", "查看本人项目", "编辑/导出", "下达批示", "导出月度报告"],
-                  list(PAGE_ORDER), "admin")
+                  old_pages, "admin")
             leadership = ["查看全部项目", "查看本科室项目", "查看本人项目", "下达批示", "导出月度报告"]
             _seed(cur, "董事长", 1, leadership, all_pages, "chair")
             _seed(cur, "所长", 7, leadership, all_pages, "director")
             _seed(cur, "PMO", 3,
                   ["查看全部项目", "查看本科室项目", "查看本人项目", "编辑/导出", "导出月度报告"],
-                  list(PAGE_ORDER), "pmo")
+                  old_pages, "pmo")
             _seed(cur, "科室主任", 8,
                   ["查看本科室项目", "查看本人项目", "编辑/导出", "导出月度报告"],
                   all_pages, "dept")
@@ -96,7 +97,8 @@ def test_54人迁移为七角色且只有四名IT成员发生预期变化(monkey
     assert Path(result["backup"]).exists()
     directory = PermissionDirectory(conn_factory=_connect)
     assert directory.grant_for("owner-00").role == "项目负责人"
-    assert directory.grant_for("owner-00").effective_pages == tuple(page for page in PAGE_ORDER[:-1] if page != "it")
+    assert directory.grant_for("owner-00").effective_pages == tuple(page for page in all_pages if page not in {"it","engineering"})
+    assert not {"budget","capacity"}.intersection(directory.grant_for("admin-00").effective_pages)
     for user_id in ("it-edit-00", "it-edit-01", "it-edit-02", "it-read-00"):
         grant = directory.grant_for(user_id)
         assert grant.role == "IT部"

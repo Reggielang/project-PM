@@ -35,7 +35,7 @@ export function aiFacts(source: UiSnapshot) {
   const issues = rowsOf(source, 'issues'), risks = rowsOf(source, 'risks');
   const ranked = projects.filter((row) => number(row.prio) !== null);
   return [
-    `【口径】财务截止月 ${source.context.defaultMonth}；角色 ${source.context.bootstrap.configuredRole}；可见项目 ${projects.length} 个。年度目标按当前记录实际完成，逾期按北京时间 ${exportDate()} 判断，与财务截止月无关，非历史快照。`,
+    `【口径】${source.context.annual ? source.context.annual.year + " 年度，" : ""}财务截止月 ${source.context.defaultMonth}；角色 ${source.context.bootstrap.configuredRole}；可见项目 ${projects.length} 个。年度目标按当前记录实际完成，逾期按北京时间 ${exportDate()} 判断，与财务截止月无关，非历史快照。`,
     `【优先度】已排序 ${ranked.length} 个，未排序 ${projects.length - ranked.length} 个；${topGroups(ranked, 'prioCat')}；名次1最高。`,
     `【纠偏措施】${dev.length} 个项目，措施已完成 ${dev.filter((row) => (number(row.actPct) ?? 0) >= 100).length} 个；原因：${topGroups(dev, 'cause')}。`,
     `【关键节点】${nodes.length} 个，覆盖 ${new Set(nodes.map((row) => row.code)).size} 个项目。`,
@@ -75,7 +75,9 @@ export function aiRule(source: UiSnapshot, page: AnalysisPage, staffDepartments:
     const deep = progress.lag.filter((row) => (goalLateDays(row) ?? 0) > 60);
     if (deep.length) out.push(`【升级】${deep.length} 项滞后超 60 天（${codes(deep, 3)}），已非进度问题而是资源/技术卡点，建议升级为月例会决议并纳入问题闭环。`);
     if (onRate < 80) out.push('【治本】滞后完成占比偏高，说明原始计划偏乐观。建议冻结「原计划完成」为基线，变更需 PMO 发起、所长批准。');
-    const high = progress.lag.filter((row) => { const p = f.projects.find((project) => project.code === row.code); return number(p?.prio) !== null && Number(p?.prio) <= 10; });
+    const lagCodes = new Set(progress.lag.map(row => row.code));
+    const high = f.projects.filter(p => lagCodes.has(p.code) && Number(p.prio) > 0 && Number(p.prio) <= 10)
+      .sort((a,b)=>Number(a.prio)-Number(b.prio));
     if (high.length) out.push(`【排序】滞后项目里有 ${high.length} 个属立项管理部优先度前十：${high.slice(0,5).map((row) => `${row.code}(#${f.projects.find((project) => project.code === row.code)?.prio})`).join('、')}，资源冲突时优先保这几个。`);
     const dev = rowsOf(source, 'deviation'), slow = dev.filter((row) => (number(row.actPct) ?? 0) < 50);
     if (dev.length) out.push(`【纠偏】${dev.length} 个项目已做偏离分析，其中 ${slow.length} 个的纠偏措施落实不足一半：${slow.slice(0,5).map((row) => `${row.code}(${row.cause || '未归类'})`).join('、')}，按原因大类归堆比逐项催更省力。`);

@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react';
 import { Alert, App, Button, Input, Modal, Typography } from 'antd';
-import { downloadFile, exportDate } from '../api/files';
+import { archiveDataset, downloadFile, exportDate } from '../api/files';
 import { request } from '../api/client';
 import type { UiSnapshot } from '../api/types';
 import { auditEntry, writeAudit } from '../domain/audit';
 import { datasets } from '../domain/datasets';
 import { rowsOf } from '../domain/fields';
-import { csvForDataset, importable, inspectImport, mergeImported, normalizeIssue, type ImportPreview } from '../domain/imports';
+import { csvForDataset, canImport, updateSheets, inspectImport, mergeImported, normalizeIssue, type ImportPreview } from '../domain/imports';
 
 export function ImportDataset({ dataset, snapshot, refresh, onClose }: {
   dataset: string; snapshot: UiSnapshot; refresh: () => Promise<void>; onClose: () => void;
@@ -19,8 +19,7 @@ export function ImportDataset({ dataset, snapshot, refresh, onClose }: {
   const [saving, setSaving] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
   const busy = useRef(false);
-  const allowed = importable.has(dataset) && source.context.importableDatasets.includes(dataset)
-    && !!source.context.datasetTokens[dataset];
+  const allowed = canImport(dataset,source);
   function changeText(value: string) { setText(value); setError(''); }
   async function readFile(file: File) {
     if (busy.current || needsReload) return;
@@ -52,10 +51,17 @@ export function ImportDataset({ dataset, snapshot, refresh, onClose }: {
       } else void submit(preview);
     } catch (failure) { setError((failure as Error).message); }
   }
-  async function downloadCurrent() {
+  async function downloadCurrent(excel=false) {
+    if(excel){
+      try{
+        const file=await archiveDataset(dataset,rowsOf(source,dataset),undefined,source);
+        await downloadFile(file.url,file.filename);
+      }catch(failure){setError((failure as Error).message);}
+      return;
+    }
     try {
       const filename = `底单全量_${datasets[dataset].title}_${exportDate()}.csv`;
-      const result = await request<{ fileId: number }>('/api/files', { method: 'POST', body: { category: 'dataset', dataset, filename, content: csvForDataset(dataset, rowsOf(source, dataset)) } });
+      const result = await request<{ fileId: number }>('/api/files', { method: 'POST', body: { category: 'dataset', dataset, filename, content: csvForDataset(dataset, rowsOf(source, dataset),source) } });
       await downloadFile(`/api/files/${result.fileId}?fmt=csv`, filename);
     } catch (failure) { setError((failure as Error).message); }
   }
@@ -66,11 +72,18 @@ export function ImportDataset({ dataset, snapshot, refresh, onClose }: {
     let acknowledged = false;
     try {
       if (needsReload) { await refresh(); onClose(); return; }
+      if(preview?.changes){
+        await request('/api/edits',{method:'POST',body:{changes:preview.changes,year:source.context.annual?.year}});
+        acknowledged=true;
+        const warning=await writeAudit([auditEntry(source.context.bootstrap,'data','导入底单(更新)',datasets[dataset].title+'，更新 '+preview.changes.length+' 行')]);
+        if(warning)void message.warning(warning);
+        await refresh();onClose();return;
+      }
       // 工程部由既有服务端事务合并；保留文件原行，避免吞掉重复/未知标识错误。
       let rows = dataset === 'engineering_worklist' ? preview!.incoming : merged!.rows;
       if (dataset === 'issues') rows = rows.map(normalizeIssue);
       await request(`/api/datasets/${dataset}`, { method: 'PUT', body: {
-        rows, baseToken: source.context.datasetTokens[dataset], sourceText: text, filename,
+        rows, year: source.context.annual?.year, baseToken: source.context.datasetTokens[dataset], sourceText: text, filename,
       } });
       acknowledged = true;
       const warning = await writeAudit([auditEntry(source.context.bootstrap, 'data', '导入底单(合并)',
@@ -86,11 +99,12 @@ export function ImportDataset({ dataset, snapshot, refresh, onClose }: {
     closable={!saving} mask={{ closable: !saving }} keyboard={!saving} footer={<>
       <Button type="primary" loading={saving} disabled={!allowed} onClick={inspect}>{needsReload ? '重新读取' : '合并导入'}</Button>
       <Button disabled={saving} onClick={onClose}>取消</Button></>}>
-    <div className="drill-summary">导入「{datasets[dataset].title}」<br /><small>按主键合并，文件未提到的行保留；空值不会覆盖已有内容。覆盖前系统自动留一份快照，可回退。</small></div>
+    <div className="drill-summary">导入「{datasets[dataset].title}」<br /><small>{updateSheets.has(dataset)?'请用导出的文件更新已有记录，保留行标识和行版本。只修改有权限的列，空值保留原内容。':
+      '按主键合并，文件未提到的行和空值保留原内容。'+(import.meta.env.MODE==='offline'?'本机验收，修改只保存在当前浏览器。':'覆盖前系统自动保留快照。')}</small></div>
     <div className="import-concurrency-note">别的人这会儿可能正在这张表上改。你打开页面之后如果有人动过它，这次导入会被拒绝，刷新看过最新内容再导一次。</div>
     {!allowed && <Alert type="error" title="当前没有导入该底单的权限，或缺少底单指纹，请重新读取。" />}
     {error && <Alert type="error" showIcon title={error} />}
-    <div style={{ margin: '10px 0' }}><Button disabled={saving} onClick={() => void downloadCurrent()}>⬇ 先下载当前全量 CSV</Button> <Typography.Text type="secondary">用 Excel 改好再选回来</Typography.Text></div>
+    <div style={{ margin: '10px 0' }}><Button disabled={saving} onClick={() => void downloadCurrent(true)}>下载当前 Excel</Button> <Button disabled={saving} onClick={() => void downloadCurrent()}>⬇ 先下载当前全量 CSV</Button> <Typography.Text type="secondary">用 Excel 改好再选回来</Typography.Text></div>
     <input type="file" aria-label="读取 CSV / Excel" accept=".csv,.xlsx,text/csv" disabled={!allowed || saving || needsReload} style={{ fontSize: 12, marginBottom: 8 }} onChange={(event) => { const file = event.target.files?.[0]; if (file) void readFile(file); }} />
     <Input.TextArea aria-label="CSV内容" rows={4} placeholder="或直接粘贴 CSV 内容（首行为表头）" value={text} disabled={saving || needsReload} onChange={(event) => changeText(event.target.value)} />
   </Modal>;

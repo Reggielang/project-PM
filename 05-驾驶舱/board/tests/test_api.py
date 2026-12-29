@@ -204,7 +204,9 @@ def test_bootstrap_returns_role_and_permission_flags(client, monkeypatch):
     assert payload["flags"]["direct"] is False
     assert "configAi" not in payload["flags"], "AI 配置已改由后端 env 下发"
     assert len(payload["allPermissions"]) == 6, "填报与导入导出两位已合并成「编辑/导出」"
-    assert len(payload["allPages"]) == 11
+    assert len(payload["allPages"]) == 13
+    assert {"budget","capacity"} <= set(payload["allPages"])
+    assert not {"budget","capacity"}.intersection(payload["allowedPages"])
     assert "it" not in payload["allowedPages"]
     assert "log" in payload["allowedPages"]
 

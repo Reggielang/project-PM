@@ -22,7 +22,11 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     source = fixture()
     source["context"]["bootstrap"]["flags"]["exportMonthly"] = True
-    source["data"]["goals"][0]["goal"] = '申报 <script>不执行</script>'
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    # 让待校验的特殊字符始终出现在当前报告月，避免日期变化后样例落到报告窗口外。
+    source["data"]["goals"][0].update(goal='申报 <script>不执行</script>',
+                                       fin=datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-01"))
     source["context"]["defaultMonth"] = "2026-09"
     calls, archives, logs, errors, unexpected = [], [], [], [], []
     with sync_playwright() as playwright:

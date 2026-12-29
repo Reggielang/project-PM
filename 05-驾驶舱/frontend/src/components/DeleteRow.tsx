@@ -37,7 +37,7 @@ export function DeleteRow({ dataset, snapshot, row, refresh, onClose }: {
     try {
       if (needsReload) { await refresh(); onClose(); return; }
       const key = encodeURIComponent(row.rowKey!);
-      await request(project ? `/api/projects?code=${key}` : `/api/rows/${dataset}/${key}?version=${row.version}`, { method: 'DELETE' });
+      await request(project ? `/api/projects?code=${key}` : `/api/rows/${dataset}/${key}?version=${row.version}${source.context.annual ? `&year=${source.context.annual.year}` : ''}`, { method: 'DELETE' });
       acknowledged = true;
       const warning = await writeAudit([auditEntry(source.context.bootstrap,
         window.location.hash.slice(2).split('/')[0] || 'data', project ? '删除项目' : '底单删除行',

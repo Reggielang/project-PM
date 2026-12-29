@@ -2,7 +2,7 @@ import type { Bootstrap } from '../api/types';
 import { datasets } from '../domain/datasets';
 
 export const pageLabels: Record<string, string> = {
-  overview: '项目总览', progress: '项目进度', cost: '成本分析', staff: '人员效率',
+  overview: '项目总览', progress: '项目进度', budget: '项目预算', cost: '成本分析', staff: '人员效率', capacity: '承接预测',
   issues: '问题闭环', risk: '风险预警', it: 'IT项目', engineering: '工程部', km: '关键指标', data: '数据中心', log: '系统日志', permissions: '权限管理',
 };
 export interface NavigationItem { key: string; label: string; children?: NavigationItem[] }

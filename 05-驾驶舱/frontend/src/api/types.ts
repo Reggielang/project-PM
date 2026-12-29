@@ -31,7 +31,18 @@ export interface IssueDepartments {
   paths: string[][];
   aliases: Record<string, string>;
 }
+export interface AnnualContext {
+  year: number;
+  years: number[];
+  previous: BusinessRow[];
+  reportGoals?: BusinessRow[];
+  neighbours: { year: number; asOf: string; goals: BusinessRow[]; finance: Record<string,{yrB: number | null; yrS: number | null}> }[];
+  poolVersion: number;
+  annualAsOf: string;
+  cumulativeAsOf: string;
+}
 export interface UiContext {
+  annual?: AnnualContext;
   issueDepartments?: IssueDepartments;
   bootstrap: Bootstrap;
   rowKeys: Record<string, string[]>;

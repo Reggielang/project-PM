@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultReportMonth, reportCsv, reportDoc, reportModel } from './monthlyReport';
+import { detailLines } from './ai';
 import { snapshot } from '../test/fixtures';
 
 function fixture() {
@@ -97,4 +98,33 @@ it('历史月报的次月计划不随今天推移变为逾期', () => {
     expect(reportCsv(model).content).not.toContain('进行中 · 已逾期');
     expect(reportDoc(model).content).toContain('情况：进行中（计划 2026-11-01）');
   }
+});
+
+it('报告月使用服务端正式金额，跨年实际与下月计划标注归属年度',()=>{
+  const data=fixture();
+  const reportGoals=[
+    {code:'P1',goal:'上年遗留',year:2025,inKpi:'是',planLast:'2025-12-01',fin:'2026-12-02'},
+    {code:'P1',goal:'下年计划',year:2027,inKpi:'是',planLast:'2027-01-02',fin:''},
+  ];
+  data.context.annual={year:2026,years:[2025,2026,2027],poolVersion:1,annualAsOf:'2026-09',
+    cumulativeAsOf:'2026-09',neighbours:[],previous:[],reportGoals};
+  const print=(yrB:number)=>{
+    data.data.projects=[{code:'P1',name:'甲',yrB,yrS:54,totS:84,totB:184}];
+    data.data.meta={yearBudget:350,namedBudget:yrB,otherBudget:350-yrB,spendAll:54};
+    const model=reportModel(data,'2026-12',new Date('2027-01-02T00:00:00Z'));
+    expect(model.data.finThis.map(g=>g.goal)).toEqual(['上年遗留']);
+    expect(model.data.dueNext.map(g=>g.goal)).toEqual(['下年计划']);
+    expect(model.financeMonth).toBe('2026-09');
+    expect(reportDoc(model).content).toContain('归属 2025 年');
+    expect(reportDoc(model).content).toContain('归属 2027 年');
+    expect(detailLines(data,'projects')[1].split('|').slice(-3,-1)).toEqual([String(yrB),'54']);
+    const file=reportCsv(model).content;
+    expect(file).toContain('归属年度');
+    expect(file).toContain(','+yrB+',54,');
+    return file;
+  };
+  const archived=print(100);
+  const approved=print(120);
+  expect(approved).toContain('其他预算(机动),230');
+  expect(archived).toContain('其他预算(机动),250');
 });

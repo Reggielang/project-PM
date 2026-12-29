@@ -48,7 +48,8 @@ export function useDatasetDrafts(dataset: string, snapshot: UiSnapshot, refresh:
     busy.current = true; setSaving(true); setError(''); setWarning(''); setFailedRows([]);
     let acknowledged = false;
     try {
-      await request('/api/edits', { method: 'POST', body: { changes } });
+      await request('/api/edits', { method: 'POST', body: { changes: changes.map(change => ({ ...change,
+        financeVersion: bound.rows.find(row => row.rowKey === change.rowKey)?.value.financeVersion })), year: baseline.context.annual?.year } });
       acknowledged = true;
       setWarning(await writeAudit(changesAudit(baseline.context.bootstrap, window.location.hash.slice(2).split('/')[0] || 'data', changes,
         { [dataset]: Object.fromEntries(bound.rows.map((row) => [row.rowKey!, row.value])) })));

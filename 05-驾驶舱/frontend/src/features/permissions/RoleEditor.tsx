@@ -34,12 +34,14 @@ export function RoleEditor({ role, meta, onSaved, onDirty }: {
   }} onValuesChange={() => onDirty(true)}>
     {error && <Alert type="error" showIcon title={error} />}
     {saved && <Alert type="success" title="角色权限已保存。" action={<Button onClick={() => void onSaved().catch((failure: Error) => setError(failure.message))}>重新读取</Button>} />}
-    <Form.Item label="项目范围" name="scope"><Select options={[{ value: 'none', label: '无项目权限' }, { value: 'own', label: '本人项目' }, { value: 'dept', label: '本科室项目' }, { value: 'all', label: '全部项目' }]} /></Form.Item>
+    <Form.Item label="项目范围" name="scope"><Select options={[{ value: 'none', label: '无项目权限' }, { value: 'own', label: '本人项目' }, { value: 'dept', label: '本科室项目' }, { value: 'all', label: '全部项目' }].filter(item=>original.role!=='科室副主任'||['none','dept'].includes(item.value))} /></Form.Item>
+    {original.role === '科室副主任' && <Typography.Paragraph type="secondary">仅限已确认的本科室。预算审定和年度人效填报需同时授予对应页面及编辑权限。</Typography.Paragraph>}
     {original.role === 'IT部' && <Typography.Paragraph type="secondary">IT 部获准访问问题闭环时，可查看全部项目的所选类别；上方项目范围仅用于其他页面和底单。</Typography.Paragraph>}
     <Form.Item label="操作权限" name="operations"><Checkbox.Group options={operationCodes} /></Form.Item>
     <Form.Item label="可见业务页面（系统日志仅 Admin/PMO 生效）" name="pages"><Checkbox.Group options={meta.pages.map((page) => ({ value: page,
       label: page === 'it' ? 'IT项目（总览、工程）' : pageLabels[page] ?? page,
-      disabled: page === 'it' && !['IT部', 'Admin'].includes(original.role) || page === 'engineering' && !['工程部', 'Admin'].includes(original.role),
+      disabled: (['budget','capacity'].includes(page) && ['工程部','IT部'].includes(original.role)) ||
+        (page === 'capacity' && original.role === '项目负责人') || page === 'it' && !['IT部', 'Admin'].includes(original.role) || page === 'engineering' && !['工程部', 'Admin'].includes(original.role),
     }))} /></Form.Item>
     <Form.Item label="问题闭环类别数据权限" name="allCategories" valuePropName="checked"><Checkbox>不限类别</Checkbox></Form.Item>
     <Form.Item name="categories"><Checkbox.Group disabled={allCategories || saving || saved} options={meta.issueCategories} /></Form.Item>

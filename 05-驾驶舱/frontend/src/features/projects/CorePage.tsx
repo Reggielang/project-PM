@@ -6,6 +6,8 @@ import type { BusinessRow } from '../../api/types';
 import { BusinessTable, RateCell, StatusTag } from '../../components/BusinessTable';
 import { BubbleChart, ColumnChart, DonutChart, GaugeChart, chartNumber } from '../../components/SvgCharts';
 import { BarChart } from '../../components/BarChart';
+import { Planned } from '../annual/Plans';
+import { CostAnnual } from '../annual/CostAnnual';
 import { GanttChart } from '../../components/GanttChart';
 import { ProjectDrawer } from '../../components/ProjectDrawer';
 import { ProjectFilters } from '../../components/ProjectFilters';
@@ -66,7 +68,9 @@ export function CorePage({ view }: { view: CoreView }) {
   const [issueDetail, setIssueDetail] = useState<BusinessRow | null>(null);
   const [drill, setDrill] = useState<Drill | null>(null);
   const [granularity, setGranularity] = useState<'month' | 'quarter' | 'year'>(() => stored.gran === 'quarter' || stored.gran === 'year' ? stored.gran : 'month');
-  const [ganttSort, setGanttSort] = useState(() => stored.gsort === 'prio' ? 'prio' : 'date');
+  const [ganttSort, setGanttSort] = useState(() => stored.gsort === 'dept' ? 'dept' : stored.gsort === 'prio' ? 'prio' : 'date');
+  const [showAll,setShowAll]=useState(false), [includeOther,setIncludeOther]=useState(false);
+  const [kpiGroup,setKpiGroup]=useState<string>();
   const dirty = !!editing || detailDirty;
   useEffect(() => {
     if (!dirty) return;
@@ -83,7 +87,7 @@ export function CorePage({ view }: { view: CoreView }) {
   };
   const edit = (dataset: string, row: BusinessRow) => { if (!canEdit(dataset)) return; const bound = boundRow(dataset, row); if (bound) setEditing({ dataset, row: bound }); };
   const openProject = (projectCode: string) => { if (!identity.issueAllProjects && projectCode) { setDrill(null); setCode(projectCode); } };
-  const table = (dataset: string, rows: BusinessRow[], fields?: string[], extraColumns?: ColumnsType<BusinessRow>) => <BusinessTable dataset={dataset} source={source} rows={rows}
+  const table = (dataset: string, rows: BusinessRow[], fields?: string[] | Record<string, string>, extraColumns?: ColumnsType<BusinessRow>) => <BusinessTable dataset={dataset} source={source} rows={rows}
     fields={fields ?? (dataset === 'issues' ? ['prio','cat','code','desc','respDept','resp','raiseYm','targetYm','prog','status','detail','inPerf']
       : dataset === 'risks' ? ['level','type','code','goal','dept','desc','owner','prob','impact','cv','status']
       : dataset === 'goals' ? ['code','name','dept','owner','goal','planLast','fin','status']
@@ -112,6 +116,7 @@ export function CorePage({ view }: { view: CoreView }) {
     projects.forEach((project) => { const name = String(project[field] || missing); if (!groups.has(name)) groups.set(name, []); groups.get(name)!.push(project); });
     return [...groups].map(([name, rows]) => ({ label: name, value: rows.length, onClick: () => projectDrill(name, rows) }));
   };
+  const yearRateUnavailable = !!context.annual && (!number(meta.yearBudget) || number(meta.spendAll) == null);
   const yUse = number(meta.yearBudget) ? (number(meta.spendAll) ?? 0) / Number(meta.yearBudget) * 100 : 0;
   let content;
   if (view === 'overview') content = <>
@@ -120,7 +125,7 @@ export function CorePage({ view }: { view: CoreView }) {
       <Metric title="年度KPI完成" value={`${f.finN}/${f.planN}`} tone={f.finN / (f.planN || 1) >= .7 ? 'ok' : f.finN / (f.planN || 1) >= .45 ? 'warn' : 'bad'} help={`完成率 ${pct(f.planN ? f.finN / f.planN * 100 : 0)} ｜ 按期${f.onN}项`} onClick={() => goalDrill('已完成的年度目标', f.fin)} />
       <Metric title="按期完成率" value={pct(f.finN ? f.onN / f.finN * 100 : 0)} tone={f.onN / (f.finN || 1) >= .8 ? 'ok' : f.onN / (f.finN || 1) >= .6 ? 'warn' : 'bad'} help={`滞后完成${f.finN - f.onN}项`} onClick={() => goalDrill('滞后完成的年度目标', f.fin.filter((goal) => goal.ontime === '逾期'))} />
       <Metric title="年度绩效得分" value={f.sc.toFixed(1)} unit="分" tone={f.pw && f.sc / f.pw >= .7 ? 'ok' : 'warn'} help={`满分基准 ${f.pw.toFixed(1)} 分`} onClick={() => projectDrill('项目绩效得分明细', f.performanceProjects.filter((project) => project.pw !== null && project.pw !== undefined))} />
-      {identity.scope === 'all' && <Metric title="年度预算使用率" value={pct(yUse)} tone={yUse >= 90 ? 'bad' : yUse >= 70 ? 'warn' : 'ok'} help={`${amount(meta.spendAll)} / ${amount(meta.yearBudget)}万元（全口径）`}
+      {identity.scope === 'all' && <Metric title="年度预算使用率" value={yearRateUnavailable ? '—' : pct(yUse)} tone={yUse >= 90 ? 'bad' : yUse >= 70 ? 'warn' : 'ok'} help={`${amount(meta.spendAll)} / ${amount(meta.yearBudget)}万元（全口径）`}
         onClick={identity.allowedPages.includes('cost') ? () => void navigate('/cost') : undefined} />}
       <Metric title="立项预算使用" value={pct(sum(projects, 'totB') ? sum(projects, 'totS') / sum(projects, 'totB') * 100 : null)} help={`${amount(sum(projects, 'totS'))} / ${amount(sum(projects, 'totB'))}万元`} onClick={() => projectDrill('立项预算使用情况', costModel(source, {}).rows)} />
       {identity.scope === 'all' && <Metric title="研发人员" value={sum(rowsOf(source, 'depts').filter((dept) => dept.inEff), 'n')} unit="人" help={`${rowsOf(source, 'depts').filter((dept) => dept.inEff).length} 个科室 ｜ 人效比 ${sum(rowsOf(source, 'depts').filter((dept) => dept.inEff), 'n') ? (projects.length / sum(rowsOf(source, 'depts').filter((dept) => dept.inEff), 'n')).toFixed(2) : '—'} 项目/人`}
@@ -129,14 +134,14 @@ export function CorePage({ view }: { view: CoreView }) {
     </div>
     <div className="business-charts">
       <Card title="年度目标达成（实际 / 计划）" size="small" extra="点柱子看是哪几个项目"><ColumnChart height={225} label="年度目标达成" items={achievements(source).map((item) => ({
-        label: `${String(item.goal).replace(/\(.*\)/, '')}\n${item.finN}/${item.planN ?? '—'}`, value: item.finN, color: (item.rate ?? 0) >= 70 ? '#2e9e6b' : (item.rate ?? 0) >= 45 ? '#e8a33d' : '#d9534f',
+        label: `${String(item.goal).replace(/\(.*\)/, '').replace('临床与非临床样品','临床与\n非临床样品')}\n${item.finN}/${item.planN ?? '—'}`, value: item.finN, color: (item.rate ?? 0) >= 70 ? '#2e9e6b' : (item.rate ?? 0) >= 45 ? '#e8a33d' : '#d9534f',
         onClick: () => goalDrill(String(item.goal), item.rows),
       }))} /></Card>
       <Card title="项目类型构成" size="small" extra="点扇区看项目清单"><div className="donut-pair"><DonutChart label="大类构成" size={165} sub="项目" items={groupProjects('big', '未定')} /><DonutChart label="子类构成" size={165} sub="子类" items={groupProjects('sub', '未定')} /></div></Card>
       {identity.scope === 'all' && <><Card title="年度预算结构（万元）" size="small" extra={`总预算 ${amount(meta.yearBudget)} 万元`}><DonutChart size={185} center={chartNumber(number(meta.yearBudget), 0)} sub="年度总预算" label="年度预算结构" items={[
         { label: '已明确到项目', color: '#2e75b6', value: number(meta.namedBudget), onClick: () => projectDrill('有年度预算的项目', projects.filter((project) => project.yrB !== null && project.yrB !== undefined)) },
         { label: '其他预算(机动)', color: '#a5cbe9', value: number(meta.otherBudget), onClick: () => projectDrill('机动预算项目', projects.filter((project) => project.yrB === null || project.yrB === undefined)) },
-      ]} /></Card><Card title="年度预算使用率（全口径）" size="small"><GaugeChart value={yUse} label={`已用 ${chartNumber(number(meta.spendAll))} / ${chartNumber(number(meta.yearBudget))} 万元`} />
+      ]} /></Card><Card title="年度预算使用率（全口径）" size="small"><GaugeChart value={yearRateUnavailable ? null : yUse} label={`已用 ${chartNumber(number(meta.spendAll))} / ${chartNumber(number(meta.yearBudget))} 万元`} />
         <Typography.Paragraph className="chart-note" style={{ textAlign: 'center' }}>含非项目归集科目 {amount(meta.nonProj)} 万元；仅项目口径 {pct(number(meta.yearBudget) ? Number(meta.spendProj) / Number(meta.yearBudget) * 100 : 0)}</Typography.Paragraph></Card></>}
     </div>
     <Card title="里程碑分布（年度目标所处阶段）" size="small" extra="点柱子看是哪几个项目"><ColumnChart label="里程碑分布" items={[1, 2, 3, 4, 5, 6].map((milestone) => {
@@ -148,7 +153,7 @@ export function CorePage({ view }: { view: CoreView }) {
   else if (view === 'cost') content = <>
     <ProjectFilters source={source} value={filters} onChange={changeFilters} count={cost.rows.length} />
     <div className="business-kpis">
-      {identity.scope === 'all' && <><Metric title="年度总预算" value={amount(meta.yearBudget)} unit="万元" help={`其中机动${amount(meta.otherBudget)}万元`} /><Metric title="年度已使用" value={amount(meta.spendAll)} unit="万元" tone={yUse >= 90 ? 'bad' : yUse >= 70 ? 'warn' : 'ok'} help={`使用率${pct(yUse)}（全口径）`} /></>}
+      {identity.scope === 'all' && <><Metric title="年度总预算" value={context.annual && meta.yearBudget==null?'待维护':amount(meta.yearBudget)} unit="万元" help={`其中机动${amount(meta.otherBudget)}万元`} /><Metric title="年度已使用" value={amount(meta.spendAll)} unit="万元" tone={yUse >= 90 ? 'bad' : yUse >= 70 ? 'warn' : 'ok'} help={`使用率${yearRateUnavailable?'—':pct(yUse)}（全口径）`} /></>}
       <Metric title="立项总预算" value={amount(cost.totB)} unit="万元" help={`${cost.rows.length}个项目，单位万元`} />
       <Metric title="立项累计支出" value={amount(cost.totS)} unit="万元" help={`使用率${pct(cost.totB ? cost.totS / cost.totB * 100 : null)}`} />
       <Metric title="立项超支项目" value={cost.over.length} unit="个" tone={cost.over.length ? 'bad' : 'ok'} help={`另有${cost.high.length}个≥80%`} onClick={() => projectDrill('立项预算超支项目', cost.over)} />
@@ -167,9 +172,11 @@ export function CorePage({ view }: { view: CoreView }) {
       ]} /></Card>
   </>;
   else if (view === 'progress') {
-    const priority = (goal: BusinessRow) => number(projects.find((project) => project.code === goal.code)?.prio) ?? 9999;
-    const gantt = [...progress.visibleGoals].sort((a, b) => (ganttSort === 'prio' ? priority(a) - priority(b) : 0)
-      || String(a.planLast || '9').localeCompare(String(b.planLast || '9'))).slice(0, 80);
+    const priority = (goal: BusinessRow) => number(projects.find((project) => project.code === goal.code)?.prio) ?? Infinity;
+    const ordered = (includeOther?progress.matching:progress.visibleGoals).filter(g=>!kpiGroup || g.group===kpiGroup)
+      .sort((a,b)=>(ganttSort==='prio'?priority(a)-priority(b):ganttSort==='dept'?String(a.dept).localeCompare(String(b.dept),'zh-CN'):0)
+        || String(a.planLast || '9').localeCompare(String(b.planLast || '9')));
+    const gantt=showAll?ordered:ordered.slice(0,80);
     content = <>
       <ProjectFilters source={source} value={filters} onChange={changeFilters} withGoals count={progress.goals.length} />
       <div className="business-kpis"><Metric title="年度计划目标" value={progress.planN} unit="项" help={(filters.dept ?? []).join('、') || '全所'} /><Metric title="已完成" value={progress.fin.length} unit="项" tone={progress.fin.length / (progress.planN || 1) >= .7 ? 'ok' : progress.fin.length / (progress.planN || 1) >= .45 ? 'warn' : 'bad'}
@@ -186,12 +193,18 @@ export function CorePage({ view }: { view: CoreView }) {
           })),
         ]} /><div className="table-hint">单击行看详情</div></Card>
       <Card title="项目进度甘特" size="small" extra={<Flex wrap gap="small"><Segmented value={ganttSort} onChange={(value) => { setGanttSort(String(value)); saveUserState({ f: { gsort: value } }); }}
-        options={[{ value: 'date', label: '按计划完成日' }, { value: 'prio', label: '按优先度' }]} />
+        options={[{ value: 'date', label: '按计划完成日' }, { value: 'prio', label: '按优先度' }, {value:'dept',label:'按科室'}]} />
         <Segmented value={granularity} onChange={(value) => { setGranularity(value as typeof granularity); saveUserState({ f: { gran: value } }); }} options={[{ value: 'month', label: '月度' }, { value: 'quarter', label: '季度' }, { value: 'year', label: '年度' }]} /></Flex>}>
-        <GanttChart cutoff={context.defaultMonth} granularity={granularity} rows={gantt.map((goal, i) => ({ key: String(i),
-          label: `${ganttSort === 'prio' && priority(goal) < 9999 ? `#${priority(goal)} ` : ''}${goal.code} ${goal.goal}`, end: goal.planLast, fin: done(goal) ? goal.fin : null,
+        <GanttChart year={context.annual?.year} cutoff={context.defaultMonth} granularity={granularity} rows={gantt.map((goal, i) => ({ key: String(i),
+          label: `${ganttSort === 'prio' && Number.isFinite(priority(goal)) ? `#${priority(goal)} ` : ''}${goal.inKpi==='是'?'':'非KPI · '}${goal.code} ${goal.goal}`, end: goal.planLast, fin: done(goal) ? goal.fin : null,
           ontime: goal.ontime, color: cancelled(goal) ? '#9bb0c4' : undefined, status: goalStatus(source, goal), overdue: goalOverdue(goal), onClick: () => openProject(String(goal.code)) }))} />
-        <div className="chart-note">跟随上方筛选，按{ganttSort === 'prio' ? '优先度' : '计划完成日'}排序，最多 80 项</div>
+        <Flex wrap gap="small" align="center" className="chart-note">
+          <Segmented options={['纳入 KPI','全部目标']} value={includeOther?'全部目标':'纳入 KPI'} onChange={v=>setIncludeOther(v==='全部目标')}/>
+          <Select aria-label="甘特 KPI 分组" placeholder="全部 KPI 分组" allowClear style={{minWidth:140}} onChange={setKpiGroup}
+            options={sortedOptions(progress.matching.map(g=>g.group)).map(value=>({value,label:value}))}/>
+          <Button onClick={()=>setShowAll(!showAll)}>{showAll?'恢复前 80 项':'展开全部'}</Button>
+          已展示 {gantt.length} / {ordered.length} 项 · {ganttSort==='prio'?'立项管理部数字排名，未排名置后':ganttSort==='dept'?'按科室及计划完成日':'按计划完成日'}
+        </Flex>
       </Card>
       <Card title={`滞后清单（${progress.lag.length}项）`} size="small">{table('goals', progress.lag, ['code','name','goal','dept','owner','planLast','fin','status','days','cause','actPct'], [
         { title:'滞后天数', key:'days', render: (_value,row) => { const days = goalLateDays(row); return days === null ? '—' : <b style={{color:days > 60 ? '#d9534f' : days > 30 ? '#e8a33d' : '#6b7c8f'}}>{days}</b>; } },
@@ -230,7 +243,10 @@ export function CorePage({ view }: { view: CoreView }) {
         { label: '滞后', value: overdue.length, color: '#d9534f', onClick: () => showDrill('滞后问题', 'issues', overdue) },
       ]} /></Card></div>
       <Card title={`问题台账（${filtered.length}条）`} size="small" extra="默认按优先级 高→低 ｜ 单击看详情，双击可编辑反馈进度">
-        {table('issues', filtered)}
+        {table('issues', filtered, {
+          raiseYm: '提出月', prio: '重要级别', cat: '类别', code: '项目', desc: '事项具体内容', respDept: '责任部门',
+          resp: '责任人', targetYm: '预计完成时间', status: '当前任务状态', prog: '完成进度', detail: '进度详情', inPerf: '是否纳入绩效考核',
+        })}
       </Card>
     </>;
   } else {
@@ -253,6 +269,9 @@ export function CorePage({ view }: { view: CoreView }) {
   return <section className="business-page"><UnsavedChangesGuard dirty={dirty} />
     <Typography.Title level={3}>{({ overview: '项目总览', progress: '项目进度', cost: '成本分析', issues: '问题闭环', risk: '风险预警' })[view]}</Typography.Title>
     {content}
+    {context.annual && (view==='progress'||view==='overview') && <Planned source={source} overview={view==='overview'} open={openProject}
+      goals={view==='progress'?progress.matching:rowsOf(source,'goals')}/>}
+    {context.annual && view==='cost' && <CostAnnual projects={cost.rows} open={openProject}/>}
     <AnalysisPanel source={aiSource} page={view} />
     {code && <ProjectDrawer key={code} code={code} source={source} refresh={refresh} onClose={() => setCode(null)} onDirtyChange={setDetailDirty} />}
     {editing && <RowEditor business dataset={editing.dataset} snapshot={source} row={editing.row} refresh={refresh} onClose={() => setEditing(null)} />}

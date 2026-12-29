@@ -10,6 +10,7 @@ import { FieldEditor } from './FieldEditor';
 import { useDatasetDrafts } from './useDatasetDrafts';
 import { RowEditor } from './RowEditor';
 import { DeleteRow } from './DeleteRow';
+import { canImport } from '../domain/imports';
 import { ImportDataset } from './ImportDataset';
 import { archiveDataset, downloadFile } from '../api/files';
 import { auditEntry, writeAudit } from '../domain/audit';
@@ -72,7 +73,7 @@ function LoadedGrid({ dataset, toolbarFilters, onDirtyChange, rowFilter, filterK
   const canCreate = writable && snapshot.context.bootstrap.flags.edit && (snapshot.context.createFields[dataset]?.length ?? 0) > 0;
   const canDelete = writable && (dataset === 'projects' ? snapshot.context.bootstrap.flags.projectAdmin
     && snapshot.context.cascadeDeleteDatasets.includes(dataset) : snapshot.context.deletableDatasets.includes(dataset));
-  const canExport = snapshot.context.bootstrap.flags.edit && (snapshot.context.bootstrap.allowedPages.includes('data')
+  const canExport = (snapshot.context.bootstrap.flags.edit || import.meta.env.MODE==='offline') && (snapshot.context.bootstrap.allowedPages.includes('data')
     || snapshot.context.bootstrap.configuredRole === 'IT部' && ['issues', 'it_projects'].includes(dataset)
     || snapshot.context.bootstrap.configuredRole === '工程部' && dataset === 'engineering_worklist');
   const afterDraftCheck = useCallback((action: () => void) => {
@@ -85,7 +86,7 @@ function LoadedGrid({ dataset, toolbarFilters, onDirtyChange, rowFilter, filterK
     exportBusy.current = true; setExporting(true);
     if (grid.cells) void message.warning(`有${grid.cells}处改动尚未保存，导出的是已保存的数据。`);
     try {
-      const file = await archiveDataset(dataset, filtered.map((row) => row.value));
+      const file = await archiveDataset(dataset, filtered.map((row) => row.value), undefined, snapshot);
       await downloadFile(file.url, file.filename);
       const warning = await writeAudit([auditEntry(snapshot.context.bootstrap,
         window.location.hash.slice(2).split('/')[0] || 'data', '导出底单', `${definition.title}（${filtered.length}行）`)]);
@@ -125,14 +126,19 @@ function LoadedGrid({ dataset, toolbarFilters, onDirtyChange, rowFilter, filterK
     ...definition.columns.filter((column) => !stable || !['id', 'sourceNo'].includes(column.field)).map((column, index) => {
       const editableKind = writable && snapshot.context.editableFields[dataset]?.includes(column.field)
         ? fieldRule(snapshot.context.fieldRules, dataset, column.field).kind : undefined;
+      // 多选标签按可用空间折叠，不能反过来撑开底单的 max-content 列。
+      const issueMultiWidth = dataset === 'issues' && editableKind
+        ? column.field === 'respDept' ? 360 : column.field === 'resp' ? 116 : undefined
+        : undefined;
       return {
+      className: issueMultiWidth ? 'issue-grid-multi' : undefined,
       title: column.title, key: column.field, dataIndex: ['value', column.field], sorter: true,
       sortOrder: sort.field === column.field ? sort.order : null,
       fixed: index === 0 ? 'left' as const : undefined,
-      width: dataset === 'tasks' && column.field === 'work' ? 180
+      width: issueMultiWidth ?? (dataset === 'tasks' && column.field === 'work' ? 180
         : editableKind === 'date' ? 180 : editableKind === 'month' ? 160
         : ['desc', 'detail', 'work', 'progressNote', 'currentDone', 'nextPlan', 'completionCriteria'].includes(column.field) ? 260
-        : /预算|支出|月份/.test(column.title) ? 130 : 100,
+        : /预算|支出|月份/.test(column.title) ? 130 : 100),
       render: (_value: unknown, row: BoundRow) => {
         const key = row.rowKey ?? '';
         const patch = grid.drafts[key] ?? EMPTY_PATCH;
@@ -182,18 +188,18 @@ function LoadedGrid({ dataset, toolbarFilters, onDirtyChange, rowFilter, filterK
       {toolbarFilters}
       <Typography.Text type="secondary" className="grid-row-count">共 {filtered.length} 行{query ? `（筛选自 ${grid.bound.rows.length} 行）` : ''}　可改 {snapshot.context.editableFields[dataset]?.length ?? 0} 列</Typography.Text>
       {canCreate && <Button disabled={grid.saving} onClick={() => afterDraftCheck(() => setEditor({}))}>{dataset === 'projects' ? '+ 新增项目' : '+ 新增一行'}</Button>}
-      {snapshot.context.importableDatasets.includes(dataset) && <Button disabled={grid.saving || grid.needsReload}
-        onClick={() => afterDraftCheck(() => setImporting(true))}>⬆ 导入 CSV</Button>}
+      {canImport(dataset,snapshot) && <Button disabled={grid.saving || grid.needsReload}
+        onClick={() => afterDraftCheck(() => setImporting(true))}>⬆ 导入 Excel / CSV</Button>}
       {canExport && <Button loading={exporting} onClick={() => void exportSheet()}>⬇ 导出 Excel</Button>}
     </Flex>
     <Flex className="grid-savebar" wrap gap="small" align="center">
-      <Typography.Text>{grid.cells ? `${grid.cells} 处改动未保存（${Object.keys(grid.drafts).length} 行）` : '改动会先攒着，点保存才写入数据库'}</Typography.Text>
+      <Typography.Text>{grid.cells ? `${grid.cells} 处改动未保存（${Object.keys(grid.drafts).length} 行）` : import.meta.env.MODE==='offline'?'点击保存后仅写入本机浏览器。':'改动会先攒着，点保存才写入数据库'}</Typography.Text>
       <Button disabled={!grid.cells || grid.saving || grid.needsReload} onClick={grid.discard}>放弃修改</Button>
       <Button type="primary" loading={grid.saving} disabled={!writable || !grid.cells || Object.keys(grid.errors).length > 0}
         onClick={() => void grid.save()}>保存{grid.cells ? `（${grid.cells}处）` : ''}</Button>
     </Flex>
     {table}
-    <div className="grid-readonly-note">灰底列不可改：主键、系统算出来的（使用率、团队人数、完成度），以及由别的底单顶掉的（项目支出来自月度投入）。保存会写入数据库，并把四周业务页的数据实时一起刷新。</div>
+    <div className="grid-readonly-note">灰底列不可改：主键、系统算出来的（使用率、团队人数、完成度），以及由别的底单顶掉的（项目支出来自月度投入）。{import.meta.env.MODE==='offline'?'本机验收，保存不写回线上。':'保存会写入数据库，并把四周业务页的数据实时一起刷新。'}</div>
     {editor && <RowEditor dataset={dataset} snapshot={snapshot} row={editor.row} refresh={refresh} onClose={() => setEditor(null)}
       defaults={createDefaults} lockedFields={lockedFields} />}
     {deleting && <DeleteRow dataset={dataset} snapshot={snapshot} row={deleting} refresh={refresh} onClose={() => setDeleting(null)} />}

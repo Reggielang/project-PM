@@ -50,3 +50,12 @@ describe('服务端授权导航', () => {
     expect(initialPath(bootstrap(['issues']), {}, '#/issues/unknown')).toBe('/issues');
   });
 });
+
+it('预算及承接预测需要分别授权，保留原页面相对顺序',()=>{
+  const pages=['overview','progress','cost','staff','issues','risk'];
+  const keys=(grants:string[])=>menuItems(bootstrap(grants)).map(i=>i.key);
+  expect(keys(pages)).toEqual(pages);
+  expect(keys([...pages,'budget','capacity'])).toEqual(['overview','progress','budget','cost','staff','capacity','issues','risk']);
+  expect(pageForPath('/budget')).toBe('budget');
+  expect(pageForPath('/capacity')).toBe('capacity');
+});

@@ -1,5 +1,5 @@
 import { ApiError, request } from './client';
-import type { BusinessRow } from './types';
+import type { BusinessRow, UiSnapshot } from './types';
 import { datasets } from '../domain/datasets';
 import { csvForDataset } from '../domain/imports';
 
@@ -9,10 +9,15 @@ export function exportDate(now = new Date()): string {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-export async function archiveDataset(dataset: string, rows: BusinessRow[], now?: Date) {
-  const name = `底单_${datasets[dataset].title}_${exportDate(now)}`;
+export async function archiveDataset(dataset: string, rows: BusinessRow[], now?: Date, snapshot?:UiSnapshot) {
+  const year=dataset==='goals'&&rows[0]?.year?rows[0].year+'_':'';
+  const name = `底单_${datasets[dataset].title}_${year}${exportDate(now)}`;
+  return archiveCsv(dataset,name,csvForDataset(dataset,rows,snapshot));
+}
+
+export async function archiveCsv(dataset:string,name:string,content:string){
   const result = await request<{ fileId: number }>('/api/files', { method: 'POST', body: {
-    category: 'dataset', dataset, filename: `${name}.csv`, content: csvForDataset(dataset, rows),
+    category: 'dataset', dataset, filename: `${name}.csv`, content,
   } });
   if (!Number.isInteger(result.fileId) || result.fileId < 1) throw new Error('留档未返回有效文件编号，无法下载。');
   return { url: `/api/files/${result.fileId}?fmt=xlsx`, filename: `${name}.xlsx` };

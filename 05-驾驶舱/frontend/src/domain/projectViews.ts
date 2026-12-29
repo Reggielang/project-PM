@@ -25,12 +25,16 @@ export function costModel(source: UiSnapshot, filters: ProjectFilters) {
 export function progressModel(source: UiSnapshot, filters: ProjectFilters) {
   const projects = new Map(rowsOf(source, 'projects').map((project) => [project.code, project]));
   const all = rowsOf(source, 'goals');
-  const visibleGoals = all.filter((goal) => goal.inKpi === '是' && contains(filters.dept, goal.dept) && equal(filters.goal, goal.goal)
+  const matching = all.filter((goal) => contains(filters.dept, goal.dept) && equal(filters.goal, goal.goal)
     && projectMatches(projects.get(goal.code) ?? {}, { ...filters, dept: [] }));
+  const visibleGoals = matching.filter(goal=>goal.inKpi==='是');
   const goals = visibleGoals.filter((goal) => !cancelled(goal));
-  const ach = achievements(source, filters.dept?.length ? all.filter((goal) => contains(filters.dept, goal.dept)) : all)
-    .filter((type) => equal(filters.goal, type.goal));
+  const grouped = rowsOf(source, 'achieve').some(type=>type.byGroup);
+  const ach = grouped ? achievements(source, goals).filter(type=>type.dataN>0).map(type=>({...type,planN:type.dataN,
+    unfinN:type.dataN-type.finN,rate:type.finN/type.dataN*100})) :
+    achievements(source, filters.dept?.length ? all.filter((goal) => contains(filters.dept, goal.dept)) : all)
+      .filter((type) => equal(filters.goal, type.goal));
   const fin = goals.filter(done), on = fin.filter((goal) => goal.ontime !== '逾期');
-  return { goals, visibleGoals, achievements: ach, fin, on, planN: ach.reduce((total, type) => total + (type.planN ?? 0), 0),
+  return { goals, matching, visibleGoals, achievements: ach, fin, on, planN: ach.reduce((total, type) => total + (type.planN ?? 0), 0),
     lag: goals.filter((goal) => goalOverdue(goal) || done(goal) && goal.ontime === '逾期') };
 }

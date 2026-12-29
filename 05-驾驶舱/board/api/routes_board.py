@@ -223,7 +223,7 @@ def search_action_log(
     return result
 
 
-def _ui_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict]:
+def _ui_payload(principal: Principal, grant: BoardGrant, **selection) -> tuple[dict, dict]:
     """组装同一授权上下文中的业务数据和编辑元数据。"""
     identity = board_identity(principal, grant)
     try:
@@ -232,11 +232,17 @@ def _ui_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict]:
         required_datasets = allowed_datasets | ({"people"} if needs_log_names else set())
         if grant.issue_categories is None and not grant.issue_all_projects:
             payload = build_board_payload(identity.scope, identity.department, identity.person,
-                                          required_datasets)
+                                          required_datasets, **selection)
         else:
             payload = build_board_payload(identity.scope, identity.department, identity.person,
                                           required_datasets, grant.issue_categories,
-                                          grant.issue_all_projects)
+                                          grant.issue_all_projects, **selection)
+        if ("budget" in grant.effective_pages and not payload.get("annual")
+                and payload["data"].get("meta",{}).get("rdFirstYear")):
+            from data import rd
+            year=selection.get("year",rd.now().year)
+            payload["annual"]=dict(year=year,years=[year-1,year,year+1],previous=[],neighbours=[],
+                                   annualAsOf="",cumulativeAsOf="",poolVersion=0)
         meta = meta_for_pages(payload["data"].get("meta") or {}, grant.effective_pages)
         # 仅有项目总览等页面时也可能通过批示生成问题。
         can_link_issue = grant.can_direct and grant.can_edit and "批示事项" in (meta.get("issueCats") or [])
@@ -289,6 +295,7 @@ def _ui_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict]:
         "allowedDatasets": sorted(allowed_datasets),
         "writableDatasets": sorted(name for name in EDITABLE_FIELDS if name in allowed_datasets
                                    and grant.can_edit and
+                                   (grant.role!="科室副主任" or name not in staff_efficiency.DATASETS | {"projects"}) and
                                     (name != staff_efficiency.DEPTS or staff_efficiency.can_edit_capacity(grant.role, grant.scope)) and
                                    (grant.role != "IT部" or name in {"issues", "it_projects"})
                                    and (grant.role != "工程部" or name == "engineering_worklist")),
@@ -351,6 +358,14 @@ def _ui_payload(principal: Principal, grant: BoardGrant) -> tuple[dict, dict]:
         "directives": _visible_directives(directives, data.get("projects", [])),
         "defaultMonth": _latest_month(data),
     }
+    if payload.get("annual"):
+        context["annual"] = payload["annual"]
+        if "data" in grant.effective_pages and grant.scope=="all" and grant.can_edit and "goals" in allowed_datasets:
+            context["importableDatasets"].append("goals")
+            if grant.role in {"Admin","PMO"} and "projects" in allowed_datasets:
+                context["importableDatasets"].append("projects")
+        if "goals" in allowed_datasets:
+            context["deletableDatasets"].append("goals")
     if with_departments:
         context["issueDepartments"] = issue_departments.directory(
             paths, None if "issues" in context["writableDatasets"] else data.get("issues", []))
@@ -410,22 +425,35 @@ def api_bootstrap(request: Request):
 
 
 @router.get("/api/ui-context")
-def api_ui_context(request: Request, response: Response) -> dict:
+def api_ui_context(request: Request, response: Response, year: int | None = None, reportMonth: str | None = None) -> dict:
     """新前端读取同一次装配的数据、行身份及授权元数据。"""
     principal, grant = require_grant(request)
     if not grant.effective_pages:
         raise HTTPException(status_code=403, detail="没有可访问的业务页面。")
-    data, context = _ui_payload(principal, grant)
+    selection = {}
+    if reportMonth:
+        import re
+        if not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])",reportMonth) or "goals" not in grant.allowed_datasets:
+            raise HTTPException(422,"报告月或授权范围无效")
+        year = int(reportMonth[:4])
+        selection["report_month"] = reportMonth
+    if year is not None:
+        from data.rd import check_year
+        selection["year"] = check_year(year)
+    data, context = _ui_payload(principal, grant, **selection)
     response.headers["Cache-Control"] = "no-store"
     return {"data": data, "context": context}
 
 
 @router.get("/api/datasets")
-def api_datasets(request: Request):
+def api_datasets(request: Request, year: int | None = None):
     """底单数据，已按可见范围过滤；行数随登录人不同而不同。"""
     principal, grant = require_grant(request)
     if not grant.effective_pages:
         raise HTTPException(status_code=403, detail="没有可访问的业务页面。")
+    if year is not None:
+        from data.rd import check_year
+        return _ui_payload(principal,grant,year=check_year(year))[0]
     return _board_data(grant, principal)
 
 

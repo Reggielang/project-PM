@@ -6,6 +6,7 @@ body { background: #f4f8fc; color: #222a33; font: 13px/1.55 "Microsoft YaHei", "
 .grid-toolbar { padding: 8px 0; }
 .grid-search { max-width: 320px; }
 .grid-cell { min-width: 0; }
+.issue-grid-multi .grid-cell { contain: inline-size; }
 .grid-cell-dirty { border-left: 3px solid #1677ff; padding-left: 4px; }
 .grid-readonly { display: block; white-space: pre-wrap; overflow-wrap: anywhere; color: #65748b; }
 .grid-row-failed td { background: #fff2f0; }

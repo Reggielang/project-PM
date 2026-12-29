@@ -1,0 +1,50 @@
+.rd-work, .rd-work > div, .rd-work .ant-card, .rd-work .ant-table-wrapper { min-width:0; max-width:100%; }
+.board-main :is(.rd-work,.rd-ledger) .ant-table-cell {
+  white-space:normal; overflow-wrap:anywhere; word-break:break-word; padding:6px 5px;
+}
+.board-main .rd-work :is(.ant-input-number,.ant-select,.ant-input) { width:100%; min-width:0; }
+.board-main .rd-work .ant-select { height:auto; min-height:30px; padding-inline:5px; }
+.board-main .rd-work .ant-select .ant-select-content { white-space:normal; overflow-wrap:anywhere; line-height:1.4; }
+.board-main .rd-work .ant-input-number-input { padding-inline:4px; }
+.board-main .rd-work .ant-btn-link { padding-inline:0; white-space:normal; height:auto; }
+.board-main .rd-summary .ant-input + .ant-input { margin-top:4px; }
+.board-main .rd-work .ant-card-head-wrapper { flex-wrap:wrap; padding-block:6px; gap:4px; }
+@media(max-width:1050px) {
+  .board-main .rd-work .ant-table-cell { padding:4px 2px; }
+  .board-main .rd-work .ant-table-cell :is(.ant-input,.ant-input-number) { padding-inline:2px; }
+}
+@media(max-width:760px) {
+  .ant-layout.board-layout:has(.rd-work) { display:block; }
+  .ant-layout.board-workspace:has(.rd-work) { width:100%;margin-left:0; }
+  .board-main .rd-work .ant-table-thead,.board-main .rd-work colgroup { display:none; }
+  .board-main .rd-work :is(table,tbody) { display:block; }
+  .board-main .rd-work .ant-table-row { display:grid;grid-template-columns:repeat(3,minmax(0,1fr)); border-bottom:2px solid #c9def1; }
+  .board-main .rd-work td.ant-table-cell { display:block; min-width:0; padding:6px; }
+  .board-main .rd-work td::before { display:block; color:#175695; }
+  .rd-detail td:nth-child(1)::before { content:'科室 / 阶段'; }
+  .rd-detail td:nth-child(2)::before { content:'项目'; }
+  .rd-detail td:nth-child(3)::before { content:'状态 / 系数'; }
+  .rd-detail td:nth-child(4)::before { content:'工作量'; }
+  .rd-detail td:nth-child(5)::before { content:'经理数'; }
+  .rd-detail td:nth-child(6)::before { content:'其他人数'; }
+  .rd-detail td:nth-child(7)::before { content:'合计人数'; }
+  .rd-detail td:nth-child(8)::before { content:'项目团队'; }
+  .rd-detail td:nth-child(9)::before { content:'操作'; }
+  .rd-summary td:nth-child(1)::before { content:'科室'; }
+  .rd-summary td:nth-child(2)::before { content:'主任 / 副主任'; }
+  .rd-summary td:nth-child(3)::before { content:'编制'; }
+  .rd-summary td:nth-child(4)::before { content:'现有'; }
+  .rd-summary td:nth-child(5)::before { content:'在研'; }
+  .rd-summary td:nth-child(6)::before { content:'申报'; }
+  .rd-summary td:nth-child(7)::before { content:'发补'; }
+  .rd-summary td:nth-child(8)::before { content:'变更等'; }
+  .rd-summary td:nth-child(9)::before { content:'评估调研'; }
+  .rd-summary td:nth-child(10)::before { content:'跟进'; }
+  .rd-summary td:nth-child(11)::before { content:'综合项目'; }
+  .rd-summary td:nth-child(12)::before { content:'人效比'; }
+}
+
+.rd-work .rd-people { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.rd-work .rd-team { color:inherit; background:none; padding:0; border:0; cursor:pointer; text-align:left; font:inherit; width:100%; }
+.rd-work .rd-team:hover { color:#175695; text-decoration:underline; }
+.rd-work > div { scroll-margin-top:100px; }
