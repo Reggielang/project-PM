@@ -126,7 +126,7 @@ def test_新增页面须显式授权并与管理范围取交集():
     assert actor("科室副主任",pages,"查看全部项目").effective_pages == ()
     assert set(actor("科室副主任",pages,"查看本科室项目").effective_pages) == pages
     assert not actor("科室副主任",pages,"查看本科室项目").can_edit_priority
-    assert "capacity" not in actor("项目负责人",pages,"查看本人项目").effective_pages
+    assert "capacity" in actor("项目负责人",pages,"查看本人项目").effective_pages
     assert "capacity" not in actor("所长",{"capacity"},"查看全部项目").effective_pages
     assert "budget" not in actor("IT部",pages,"查看全部项目").effective_pages
     assert "budget" not in actor("Admin",{"data","staff"},"查看全部项目").effective_pages
@@ -139,6 +139,8 @@ def test_新增页面须显式授权并与管理范围取交集():
     ("Admin", [], ["staff", "capacity"], False),
     ("Admin", ["查看全部项目"], ["capacity"], False),
     ("项目负责人", ["查看全部项目"], ["staff", "capacity"], False),
+    ("项目负责人", ["查看本人项目"], ["staff", "capacity"], True),
+    ("项目管理", ["查看全部项目"], ["capacity"], True),
 ])
 def test_capacity_policy_matches_effective_scope(role, views, pages, allowed):
     from db.access import GrantInputError, _validate_policy
@@ -149,3 +151,54 @@ def test_capacity_policy_matches_effective_scope(role, views, pages, allowed):
     else:
         with pytest.raises(GrantInputError):
             _validate_policy(role, views, pages, None)
+
+
+def test_management_and_read_only_roles_use_separate_grants():
+    from auth.permissions import grant_from_row
+    from data.rd import rights
+    from db.access import GrantInputError, _validate_policy
+
+    common = {"overview", "progress", "issues", "risk"}
+    base = dict(user_id="u", board_person_name="甲", permissions=["查看全部项目"], allowed_pages=list(PAGE_ORDER))
+    related = grant_from_row(dict(base, role="PMO"))
+    assert related.board_role == "关联业务负责人"
+    assert set(related.effective_pages) == common
+    assert not related.can_admin_projects and not related.can_view_log and not related.can_edit
+    with pytest.raises(GrantInputError):
+        _validate_policy("PMO", ["查看全部项目", "编辑/导出"], ["overview"], None)
+    manager = grant_from_row(dict(base, role="项目管理", permissions=["查看全部项目", "编辑/导出"]))
+    assert set(manager.effective_pages) == common | {"budget", "capacity", "data"}
+    assert manager.can_edit and not manager.can_admin_projects and not manager.can_edit_priority
+    assert not any(rights(manager, None, "budget").values())
+    for role in ("董事长", "所长"):
+        grant = grant_from_row(dict(base, role=role))
+        assert grant.can_edit is False
+        assert {"engineering_worklist", "it_projects"} & grant.allowed_datasets == (
+            {"engineering_worklist", "it_projects"} if role == "董事长" else set())
+
+
+def test_owner_annual_pages_exclude_only_participated_projects(monkeypatch):
+    from api import routes_rd as routes
+    from data import staff_efficiency as staff
+    from fastapi import Response
+
+    grant = BoardGrant("a", "甲", "项目负责人", "项目负责人", frozenset({"查看本人项目"}),
+                       frozenset({"staff", "budget", "capacity"}))
+    monkeypatch.setattr(routes, "require_grant", lambda _: (None, grant))
+    monkeypatch.setattr(routes, "board_identity", lambda *_: SimpleNamespace(scope="own", department=None, person="甲"))
+    data = dict(projects=[dict(code="A", owner="甲"), dict(code="B", owner="乙", team=["甲"])],
+                goals=[dict(code="A"), dict(code="B")], people=[dict(name="甲"),dict(name="乙")])
+    data.update({staff.DEPTS: [], staff.PROJECTS: []})
+    monkeypatch.setattr(routes, "build_board_payload", lambda *a, **kw: dict(
+        data=data, annual={"year":2027}, rowKeys={staff.PROJECTS: []}))
+    base = [dict(key=k, dept="一室", codes=[k], sourceCode=k) for k in ("A", "B")]
+    records = {"rd_budget": {"A": {}, "B": {}}, "rd_staff_base": {
+        "一室": {"office": {"dept":"一室","headcount":10},"base":base}}}
+    monkeypatch.setattr(routes.rd, "records", lambda dataset, _: records.get(dataset, {}))
+    budget = routes.read_annual(None, Response(), "budget", 2027)
+    prediction = routes.read_annual(None, Response(), "capacity", 2027)
+    assert set(budget["applications"]) == {"A"}
+    assert prediction["goals"] == [{"code":"A"}]
+    assert prediction["people"] == [{"name":"甲"}]
+    assert [row["codes"] for row in prediction["base"]] == [["A"]]
+    assert prediction["offices"] == [{"dept":"一室"}]

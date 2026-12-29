@@ -3,6 +3,7 @@ from fastapi import APIRouter, Request, Response
 from api.deps import require_grant, board_identity
 from data import staff_efficiency as staff
 from data.payload import build_board_payload
+from data.projects import people_of
 from data.rd import (SUBJECTS, DAYS, check, check_year, rights)
 from db import engine, rd
 
@@ -27,8 +28,13 @@ def read_annual(request: Request, response: Response, page: str, year: int):
     check(payload.get("annual"),"尚未初始化年度管理",409)
     data=payload["data"]
     projects=data["projects"]
+    own_annual = grant.role == "项目负责人" and page in ("budget", "capacity")
+    if own_annual:
+        # 总览还含仅参与的项目。新增两页仅可读取本人负责的项目。
+        projects = [p for p in projects if grant.display_name in people_of(p.get("owner"))]
     known={p["code"] for p in projects}
-    info=dict(year=year,projects=projects,goals=data["goals"],access=access)
+    goals = [g for g in data["goals"] if g.get("code") in known] if own_annual else data["goals"]
+    info=dict(year=year,projects=projects,goals=goals,access=access)
     if page=="budget":
         if grant.scope=="all" and access["allocate"]:
             info["ledger"]=rd.records("rd_ledger",year).get("workbook",{}).get("ledger")
@@ -61,6 +67,14 @@ def read_annual(request: Request, response: Response, page: str, year: int):
                 allowed={r["dept"] for _,r in pairs}
             offices=[annual[k]["office"] for k in staff.DEPARTMENTS if k in allowed and k in annual]
             visible={r["dept"] for r in offices}
+        if own_annual:
+            pairs = [(key, row) for key, row in pairs
+                     if (codes := row.get("codes", staff.resolve_codes(row.get("sourceCode"), known)))
+                     and set(codes) <= known]
+            rooms = {r["dept"] for _, r in pairs} | {
+                staff.DEPARTMENT_NAMES.get(p.get("dept")) for p in projects}
+            offices = [{"dept": o["dept"]} for o in offices if o["dept"] in rooms]
+            visible = {o["dept"] for o in offices}
         stored=rd.records("rd_staff",year)
         edits={}
         members=[]
@@ -78,7 +92,11 @@ def read_annual(request: Request, response: Response, page: str, year: int):
                     members.append(dict(key=k,dept=office,sourceCode=code,codes=[code],extra=True,sourceStage="手工新增"))
         for k,r in pairs:
             members.append(dict(r,key=k,codes=r.get("codes",sorted(staff.resolve_codes(r.get("sourceCode"),known)))))
-        info.update(offices=offices,base=members,edits=edits,people=data["people"])
+        people = data["people"]
+        if own_annual:
+            managers = {name for p in projects for name in people_of(p.get("owner"))}
+            people = [p for p in people if p.get("name") in managers]
+        info.update(offices=offices,base=members,edits=edits,people=people)
     return info
 
 

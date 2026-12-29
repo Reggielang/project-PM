@@ -34,3 +34,23 @@ describe('角色策略表单', { timeout: 15000 }, () => {
     expect(rolePermissions(multi, 'none', [])).toEqual([]);
   });
 });
+
+it.each([
+  ['董事长', true, true, true, true],
+  ['所长', false, false, true, true],
+  ['PMO', false, false, false, false],
+  ['项目管理', false, false, true, true],
+  ['项目负责人', false, false, true, true],
+] as const)('校验 %s 可授予的业务菜单', (name, itPage, engineering, budget, capacity) => {
+  const metadata = { ...meta, pages: [...meta.pages, 'budget', 'capacity', 'staff', 'data'] };
+  render(<BoardTheme><RoleEditor role={{ ...role, role: name }} meta={metadata}
+    onDirty={vi.fn()} onSaved={vi.fn()} /></BoardTheme>);
+  for (const [label, enabled] of Object.entries({ 'IT项目（总览、工程）': itPage, 工程部: engineering, 项目预算: budget, 承接预测: capacity })) {
+    expect(screen.getByRole('checkbox', { name: label })).toHaveProperty('disabled', !enabled);
+  }
+  if (name === '项目管理') {
+    expect(screen.getByRole('checkbox', { name: '人员效率' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: '编辑/导出' })).toBeEnabled();
+  }
+  if (name === 'PMO') expect(screen.getByRole('checkbox', { name: '编辑/导出' })).toBeDisabled();
+});

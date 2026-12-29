@@ -383,8 +383,8 @@ def test_http_rejects_forged_spend_and_covered_month(finance_db):
     from tests.conftest import TEST_SECRET
     finance_db()
     c = TestClient(app)
-    grant = BoardGrant(user_id="finance-test", display_name="财务测试", role="PMO",
-                       board_role="项目管理员(PMO)", permissions=frozenset([PERM_EDIT_EXPORT, PERM_VIEW_ALL]))
+    grant = BoardGrant(user_id="finance-test", display_name="财务测试", role="Admin",
+                       board_role="Admin", permissions=frozenset([PERM_EDIT_EXPORT, PERM_VIEW_ALL]))
     from unittest.mock import patch
     with patch.object(deps, "PERMISSIONS", FakeDirectory({"finance-test": grant})):
         c.cookies.set(SESSION_COOKIE_NAME, encode_session(Principal("finance-test", "财务测试"),

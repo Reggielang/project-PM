@@ -60,7 +60,7 @@ def test_other_roles_cannot_gain_engineering_by_forged_page(role):
     assert "engineering" not in g.effective_pages
     assert "engineering_worklist" not in g.allowed_datasets
     with pytest.raises(GrantInputError):
-        _validate_policy(role, ["查看全部项目"], ["engineering", "data"], None)
+        _validate_policy(role, ["查看本人项目"], ["engineering", "data"], None)
 
 
 def test_engineering_data_page_has_only_engineering_dataset():

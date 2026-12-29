@@ -41,7 +41,7 @@ def seed():
                 ("工程部", ["查看本人项目", "编辑/导出"], ["engineering", "data"]),
                 ("IT部", ["查看本人项目", "编辑/导出"], ["it", "data"]),
                 ("Admin", ["查看全部项目", "编辑/导出"], ["overview", "it", "engineering", "data", "log"]),
-                ("PMO", ["查看全部项目", "编辑/导出"], ["overview", "data", "log"]),
+                ("项目管理", ["查看全部项目", "编辑/导出"], ["overview", "data"]),
                 ("董事长", ["查看全部项目", "编辑/导出"], ["overview", "data"]),
                 ("项目负责人", ["查看本人项目", "编辑/导出"], ["overview", "data"]),
             ]:
@@ -153,7 +153,7 @@ def test_any_row_change_invalidates_token_even_below_max_version(engineering_db)
     assert engine.dataset_tokens((DATASET,))[DATASET]!=before
 
 
-@pytest.mark.parametrize("role",["IT部","PMO","董事长","项目负责人"])
+@pytest.mark.parametrize("role",["IT部","项目管理","董事长","项目负责人"])
 def test_all_exits_deny_unauthorized_and_old_sessions(engineering_db,role):
     engine.initialize_engineering_worklist(engineering_db)
     key=engineering_db[0]["id"]

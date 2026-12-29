@@ -46,7 +46,7 @@ export function LogPage() {
   }
   if (!allowed) return <Alert type="error" title="当前账号没有系统日志权限。" />;
   return <section className="business-page"><Typography.Title level={3}>系统日志</Typography.Title>
-    <Card size="small" title={`系统日志${result ? `（${result.total} 条）` : ''}`} extra="按日期和操作人查询全部可见历史，仅管理员与 PMO 可见">
+    <Card size="small" title={`系统日志${result ? `（${result.total} 条）` : ''}`} extra="按日期和操作人查询全部可见历史，仅管理员可见">
       <form className="filter-bar log-filters" aria-label="系统日志搜索" onSubmit={(event) => { event.preventDefault(); query(); }}><Flex gap="small" wrap>
         <label>开始日期<DatePicker aria-label="开始日期" placeholder="" value={draft.start_date ? dayjs(draft.start_date) : null} onChange={(date) => setDraft({ ...draft, start_date: date?.format('YYYY-MM-DD') ?? '' })} /></label>
         <label>结束日期<DatePicker aria-label="结束日期" placeholder="" value={draft.end_date ? dayjs(draft.end_date) : null} onChange={(date) => setDraft({ ...draft, end_date: date?.format('YYYY-MM-DD') ?? '' })} /></label>

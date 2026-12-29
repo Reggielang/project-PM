@@ -41,7 +41,7 @@ class FakeDirectory:
         return self.grants.get(user_id)
 
 
-def _grant(role="PMO", board_role="项目管理员(PMO)", permissions=(PERM_VIEW_ALL, PERM_EDIT_EXPORT)):
+def _grant(role="Admin", board_role="Admin", permissions=(PERM_VIEW_ALL, PERM_EDIT_EXPORT)):
     return BoardGrant(
         user_id="uid-1",
         display_name="管静",
@@ -134,8 +134,8 @@ def test_log_data_requires_the_log_page_even_for_admin(client, monkeypatch):
 
 
 def test_dept_log_uses_people_for_scope_without_shipping_people(client, monkeypatch):
-    grant = BoardGrant(user_id="uid-1", display_name="管静", role="PMO",
-                       board_role="项目管理员(PMO)",
+    grant = BoardGrant(user_id="uid-1", display_name="管静", role="Admin",
+                       board_role="Admin",
                        permissions=frozenset((PERM_VIEW_DEPT,)),
                        allowed_pages=frozenset(("log",)))
     _use_directory(monkeypatch, FakeDirectory({"uid-1": grant}))
@@ -195,8 +195,8 @@ def test_bootstrap_returns_role_and_permission_flags(client, monkeypatch):
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
     payload = client.get("/api/bootstrap").json()
-    assert payload["role"] == "项目管理员(PMO)"
-    assert payload["configuredRole"] == "PMO"
+    assert payload["role"] == "Admin"
+    assert payload["configuredRole"] == "Admin"
     assert payload["scope"] == "all"
     assert payload["displayName"] == "管静"
     assert payload["flags"]["viewAll"] is True
@@ -207,7 +207,7 @@ def test_bootstrap_returns_role_and_permission_flags(client, monkeypatch):
     assert len(payload["allPages"]) == 13
     assert {"budget","capacity"} <= set(payload["allPages"])
     assert not {"budget","capacity"}.intersection(payload["allowedPages"])
-    assert "it" not in payload["allowedPages"]
+    assert "it" in payload["allowedPages"]
     assert "log" in payload["allowedPages"]
 
 
@@ -275,7 +275,7 @@ def test_whoami_with_grant_renders_the_self_check_page(client, monkeypatch):
     response = client.get("/whoami")
     assert response.status_code == 200
     assert _entry_of(response.text)["kind"] == "whoami"
-    assert "项目管理员(PMO)" in response.text
+    assert "Admin" in response.text
 
 
 def _use_board_payload(monkeypatch, payload=None, explode=False):
@@ -323,13 +323,13 @@ def test_board_page_uses_built_app_and_no_legacy_globals(client, monkeypatch):
     assert 'window.__DATA__' not in html and 'window.__BRIDGE__' not in html
     assert '/static/bridge-' not in html
     context = _context_of(client)
-    assert context["bootstrap"]["role"] == "项目管理员(PMO)"
+    assert context["bootstrap"]["role"] == "Admin"
     assert context["rowKeys"]["projects"] == ["ONLY-ONE"]
     assert "edits" in context
 
 
 def test_the_log_page_flag_follows_the_role(client, monkeypatch):
-    """页签靠这个标志位显示。PMO 有、董事长没有。"""
+    """页签靠这个标志位显示。Admin 有、董事长没有。"""
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
     _use_board_payload(monkeypatch)
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
@@ -351,7 +351,7 @@ def test_the_log_itself_is_withheld_server_side_not_just_hidden(client, monkeypa
     assert _context_of(client)["log"] == [], "董事长不该拿到任何一条日志"
 
     _use_directory(monkeypatch, FakeDirectory({"uid-1": _grant()}))
-    assert _context_of(client)["log"], "PMO 该拿得到"
+    assert _context_of(client)["log"], "Admin 该拿得到"
 
 
 def test_board_page_ships_row_versions_next_to_row_keys(client, monkeypatch):
@@ -383,7 +383,7 @@ def _entry_of(html):
 
 
 @pytest.mark.parametrize("board_role, listed", [
-    ("项目管理员(PMO)", True), ("Admin", True),
+    ("关联业务负责人", False), ("项目管理", False), ("Admin", True),
     ("项目负责人", False), ("科室主任", False), ("所长", False), ("董事长", False),
 ])
 def test_priority_columns_are_only_shipped_to_those_who_may_change_them(
@@ -521,8 +521,8 @@ def test_permission_summary_groups_by_role(client, monkeypatch):
     client.cookies.set(SESSION_COOKIE_NAME, _login_cookie())
     payload = client.get("/api/permissions/summary").json()
     assert payload["totalUsers"] == 2
-    assert {row["role"] for row in payload["roles"]} == {"PMO", "项目负责人"}
-    assert next(row for row in payload["roles"] if row["role"] == "PMO")["pageCounts"]["log"] == 1
+    assert {row["role"] for row in payload["roles"]} == {"Admin", "项目负责人"}
+    assert next(row for row in payload["roles"] if row["role"] == "Admin")["pageCounts"]["log"] == 1
 
 
 def test_self_check_uses_current_role_scope_permissions_and_pages(client, monkeypatch):
@@ -658,7 +658,7 @@ def test_log_scope_all_sees_everyone(monkeypatch):
     """误导入这类事故要靠日志倒查是谁动了哪张底单，只看自己等于查不了。"""
     from auth.identity import BoardIdentity
 
-    identity = BoardIdentity("uid-1", "管静", "项目管理员(PMO)", "all", None, None, "ok")
+    identity = BoardIdentity("uid-1", "管静", "Admin", "all", None, None, "ok")
     assert routes_board._log_scope(identity, _log_payload()) == {"everyone": True}
 
 

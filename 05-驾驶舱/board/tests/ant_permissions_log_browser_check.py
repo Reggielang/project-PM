@@ -23,7 +23,7 @@ def main():
     source["context"]["log"] = [{"t": "2026-10-01", "who": "原加载操作人", "pg": "项目总览", "act": "读取", "det": "合成原始日志"}]
     roles = [{"role": name, "memberCount": 2, "version": 7, "permissions": ["查看全部项目", "编辑/导出"],
               "allowedPages": ["it", "issues"] if name == "IT部" else ["overview", "log"], "issueCategories": None}
-             for name in ["Admin", "IT部", "项目管理员(PMO)"]]
+             for name in ["Admin", "IT部", "PMO", "项目管理", "董事长", "所长", "项目负责人"]]
     person = {"userId": "synth-user", "displayName": "合成成员", "inRoster": True, "departments": ["合成科室"],
               "grant": {"role": "Admin", "version": 8, "boardPersonName": "合成成员(2)"}}
     calls, writes, errors, unexpected = [], [], [], []
@@ -40,7 +40,7 @@ def main():
             status = 200; result = {}
             if path == "/api/bootstrap": result = source["context"]["bootstrap"]
             elif path == "/api/ui-context": result = source
-            elif path == "/api/admin/permissions/meta": result = {"roles": [role["role"] for role in roles], "permissions": [], "pages": ["overview", "issues", "it", "engineering", "log"], "issueCategories": ["IT", "AI相关"]}
+            elif path == "/api/admin/permissions/meta": result = {"roles": [role["role"] for role in roles], "permissions": [], "pages": ["overview", "issues", "risk", "staff", "budget", "capacity", "it", "engineering", "data", "log"], "issueCategories": ["IT", "AI相关"]}
             elif path == "/api/admin/roles": result = {"roles": roles}
             elif path.endswith("/members"): result = {"members": [person]}
             elif path.startswith("/api/admin/roles/") and request.method == "PUT":
@@ -68,6 +68,21 @@ def main():
             expect(page.get_by_role("heading", name="角色权限管理")).to_be_visible()
             expect(page.get_by_role("button", name="保存角色权限")).to_be_visible()
             assert not any(path == "/api/ui-context" for _, path, _ in calls), "无业务页面Admin不应读取业务快照"
+            assert not writes
+            for label, exclusive, annual in [
+                ("关联业务负责人", False, False), ("项目管理", False, True),
+                ("董事长", True, True), ("所长", False, True), ("项目负责人", False, True),
+            ]:
+                page.get_by_role("button", name=re.compile(label + r"\s*2\s*人")).click()
+                for text, enabled in (("IT项目（总览、工程）", exclusive), ("工程部", exclusive),
+                                      ("项目预算", annual), ("承接预测", annual)):
+                    box = expect(page.get_by_role("checkbox", name=text, exact=True))
+                    box.to_be_enabled() if enabled else box.to_be_disabled()
+                if label == "关联业务负责人":
+                    expect(page.get_by_role("checkbox", name="编辑/导出")).to_be_disabled()
+                if label == "项目管理":
+                    expect(page.get_by_role("checkbox", name="人员效率")).to_be_disabled()
+                    expect(page.get_by_role("checkbox", name="编辑/导出")).to_be_enabled()
             assert not writes
             page.get_by_role("button", name=re.compile(r"IT部\s*2\s*人")).click()
             expect(page.get_by_role("checkbox", name="IT项目（总览、工程）", exact=True)).to_be_enabled()

@@ -53,7 +53,7 @@ def test_reads_the_permission_form_and_splits_each_row_into_people():
     assert set(grants) == {"u1", "u2"}
     assert grants["u1"].display_name == "管静"
     assert grants["u1"].role == "PMO"
-    assert grants["u1"].board_role == "项目管理员(PMO)"
+    assert grants["u1"].board_role == "关联业务负责人"
     assert grants["u1"].permissions == frozenset({PERM_VIEW_ALL, PERM_EDIT_EXPORT})
 
 
