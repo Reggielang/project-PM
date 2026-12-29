@@ -43,6 +43,11 @@ def csv_to_xlsx(text: str, title: str = "Sheet1") -> bytes:
     sheet.title = sheet_title(title)
     for row in rows:
         sheet.append([ILLEGAL_CHARACTERS_RE.sub("", value) if isinstance(value, str) else value for value in row])
+    # 保留以等号开头的事项和错误码原文，避免 Excel 将它们解释为公式或错误值。
+    for cells in sheet.iter_rows():
+        for cell in cells:
+            if cell.data_type in {"f", "e"}:
+                cell.data_type = "s"
     header_font = Font(bold=True)
     for cell in sheet[1] if sheet.max_row else []:
         cell.font = header_font

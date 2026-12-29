@@ -24,6 +24,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("PM_ACCESS_TEST_PORT"), reaso
 def test_two_browsers_keep_conflicting_draft_and_database_transactions(monkeypatch):
     assert config.MYSQL["host"] == "127.0.0.1" and config.MYSQL["db"] == "pm_km_test"
     monkeypatch.setattr(config, "MYSQL", dict(config.MYSQL, db="pm_ui_test"))
+    monkeypatch.setattr(engine, "MYSQL", config.MYSQL)
     engine.ensure_schema()
     monkeypatch.setattr(deps, "PERMISSIONS", PermissionDirectory(conn_factory=engine.get_conn))
     with engine.get_conn() as conn, conn.cursor() as cur:
@@ -70,7 +71,7 @@ def test_two_browsers_keep_conflicting_draft_and_database_transactions(monkeypat
         first.get_by_role("textbox", name="项目名称 P1", exact=True).fill("甲保存")
         second.get_by_role("textbox", name="项目名称 P1", exact=True).fill("乙冲突草稿")
         first.get_by_role("button", name="保存（1处）", exact=True).click()
-        expect(first.get_by_text("改动先暂存，点击保存才写入数据库", exact=True)).to_be_visible()
+        expect(first.locator(".grid-savebar .ant-btn-primary")).to_be_disabled()
         second.get_by_role("button", name="保存（1处）", exact=True).click()
         expect(second.get_by_text("保存失败，填写内容已保留：", exact=False)).to_be_visible()
         expect(second.get_by_role("textbox", name="项目名称 P1", exact=True)).to_have_value("乙冲突草稿")

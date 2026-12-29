@@ -20,13 +20,13 @@ export function reportModel(source: UiSnapshot, month: string, now = new Date())
   const csvScope = identity.role + (person ? `/${person}` : '');
   const generatedAt = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: 'numeric', day: 'numeric',
     hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(now);
-  const financeMonth = source.context.defaultMonth || source.context.financeAsOf || '未知';
+  const financeMonth = source.context.annual ? source.context.annual.annualAsOf || '暂无支出' : source.context.defaultMonth || source.context.financeAsOf || '未知';
   const goalItems = (rows: BusinessRow[]) => rows.map((goal) => {
     // 报告包含月末当天，以次月首日作为排他的日期边界。
     const state = goalStatus(source, goal, `${addMonth(month, 1)}-01`);
     const status = done(goal) ? `${state === '按期' ? '按期完成' : state}（${goal.fin}）`
       : `${state}（计划 ${goal.planLast || '—'}${state === '滞后' ? '，已过期' : ''}）`;
-    return [`${text(goal.code)} ${text(goal.name, '')} — ${text(goal.goal)}`,
+    return [`${text(goal.code)} ${text(goal.name, '')} — ${text(goal.goal)}${goal.year ? `（归属 ${goal.year} 年）` : ''}`,
       `责任人：${text(goal.owner)}　科室：${text(goal.dept)}　情况：${status}`];
   });
   const sections: ReportSection[] = [
@@ -80,7 +80,7 @@ export function reportCsv(model: MonthlyReportModel) {
   lines.push(table(achievements(source).map((type) => ({ 年度目标: type.goal, 项目大类: type.big, 年度计划数: type.planN, 实际完成: type.finN,
     其中按期: type.onN, 其中滞后完成: type.lateN, 未完成: type.unfinN, '完成率%': type.rate?.toFixed(1) ?? '', '按期完成率%': type.onRate?.toFixed(1) ?? '' }))));
   const goals = (rows: BusinessRow[]) => rows.map((goal) => ({ 项目代码: goal.code, 项目名称: goal.name, 牵头科室: goal.dept, 责任人: goal.owner,
-    年度目标: goal.goal, 计划完成: goal.planLast || '', 实际完成: done(goal) ? goal.fin : '',
+    ...(source.context.annual ? {归属年度: goal.year} : {}), 年度目标: goal.goal, 计划完成: goal.planLast || '', 实际完成: done(goal) ? goal.fin : '',
     情况: goalStatus(source, goal, `${addMonth(model.month, 1)}-01`) }));
   section(`二、上月(${data.prev})应完成 ${data.duePrev.length} 项`); lines.push(table(goals(data.duePrev)));
   section(`三、本月(${model.month})实际完成 ${data.finThis.length} 项`); lines.push(table(goals(data.finThis)));
@@ -100,7 +100,7 @@ export function reportCsv(model: MonthlyReportModel) {
   const yearRate = budgetRate(meta.yearBudget, meta.spendAll);
   lines.push(row(['年度累计支出-全口径(万元)', meta.spendAll, '年度预算使用率', yearRate === null ? '' : percent(yearRate, 2)]));
   lines.push(table(f.projects.map((project) => ({ 项目代码: project.code, 项目名称: project.name, 立项总预算: project.totB, 累计支出: project.totS,
-    '立项使用率%': budgetRate(project.totB, project.totS)?.toFixed(1) ?? '', 年度预算: project.yrB === null || project.yrB === undefined ? '(机动)' : project.yrB,
+    '立项使用率%': budgetRate(project.totB, project.totS)?.toFixed(1) ?? '', 年度预算: project.yrB === null || project.yrB === undefined ? (source.context.annual ? '待维护' : '(机动)') : project.yrB,
     年度支出: project.yrS, '年度使用率%': budgetRate(project.yrB, project.yrS)?.toFixed(1) ?? '' }))));
   return { filename: `月度报告数据明细_${model.month}.csv`, mime: 'text/csv', content: lines.join('\n') };
 }

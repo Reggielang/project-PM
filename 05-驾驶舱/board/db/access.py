@@ -202,6 +202,12 @@ def _validate_policy(role: str, permissions: list[str], pages: list[str],
         raise GrantInputError("权限代码无效。")
     if len(pages) != len(set(pages)) or set(pages) - set(PAGE_ORDER):
         raise GrantInputError("页面代码无效。")
+    if role == "科室副主任" and set(permissions).intersection(VIEW_PERMISSIONS) - {"查看本科室项目"}:
+        raise GrantInputError("科室副主任仅可查看本科室项目。")
+    if role in {"IT部", "工程部"} and {"budget", "capacity"}.intersection(pages):
+        raise GrantInputError("专属角色不能授权预算或承接预测。")
+    if "capacity" in pages and ("staff" not in pages or role == "项目负责人" or "查看本人项目" in permissions):
+        raise GrantInputError("承接预测须同时授予人员效率及管理范围。")
     if "engineering" in pages and role not in {"工程部", "Admin"}:
         raise GrantInputError("工程部页面仅供工程部或Admin角色使用。")
     if "it" in pages and role not in {"IT部", "Admin"}:

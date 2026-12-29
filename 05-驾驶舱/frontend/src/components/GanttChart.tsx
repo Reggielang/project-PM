@@ -1,9 +1,9 @@
 import { chartAction } from './SvgCharts';
 
 interface GanttItem { key: string; label: string; start?: unknown; end?: unknown; fin?: unknown; color?: string; status?: string; ontime?: unknown; overdue?: boolean; onClick?: () => void }
-export function GanttChart({ rows, granularity = 'month' }: { rows: GanttItem[]; cutoff: string; granularity?: 'month' | 'quarter' | 'year' }) {
+export function GanttChart({ rows, year=2026, granularity = 'month' }: { year?: number; rows: GanttItem[]; cutoff: string; granularity?: 'month' | 'quarter' | 'year' }) {
   if (!rows.length) return <div className="chart-empty">无符合筛选条件的目标</div>;
-  const year = 2026, labels = granularity === 'year' ? ['2026年'] : granularity === 'quarter' ? ['Q1', 'Q2', 'Q3', 'Q4'] : Array.from({ length: 12 }, (_, i) => `${i + 1}月`);
+  const labels = granularity === 'year' ? [year+'年'] : granularity === 'quarter' ? ['Q1', 'Q2', 'Q3', 'Q4'] : Array.from({ length: 12 }, (_, i) => `${i + 1}月`);
   const cols = labels.length, lw = 200, cw = granularity === 'month' ? 62 : granularity === 'quarter' ? 168 : 660, rh = 25;
   const width = lw + cw * cols + 14, height = rows.length * rh + 8;
   const position = (value: unknown) => {

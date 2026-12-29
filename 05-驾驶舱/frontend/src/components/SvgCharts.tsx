@@ -56,13 +56,13 @@ export function DonutChart({ items, label, size = 190, center, sub = '合计' }:
     <i style={{ background: item.color ?? chartPalette[i % chartPalette.length] }} />{item.label} {chartNumber(item.value)}</span>)}</div></div>;
 }
 
-export function GaugeChart({ value, label }: { value: number; label: string }) {
-  const v = Math.max(0, Math.min(100, value)), c = v >= 90 ? '#d9534f' : v >= 70 ? '#e8a33d' : '#2e9e6b';
+export function GaugeChart({ value, label }: { value: number | null; label: string }) {
+  const v = Math.max(0, Math.min(100, value ?? 0)), c = v >= 90 ? '#d9534f' : v >= 70 ? '#e8a33d' : '#2e9e6b';
   const angle = Math.PI * (1 - v / 100), x = 100 + 74 * Math.cos(angle), y = 96 - 74 * Math.sin(angle);
   return <svg className="board-svg" width="100%" height={124} viewBox="0 0 200 124" role="img" aria-label="年度预算使用率仪表" data-chart="gauge">
     <path d="M26 96 A74 74 0 0 1 174 96" fill="none" stroke="#e8eff7" strokeWidth={13} strokeLinecap="round" />
     {v > 0 && <path d={`M26 96 A74 74 0 0 1 ${x} ${y}`} fill="none" stroke={c} strokeWidth={13} strokeLinecap="round" />}
-    <ChartText x={100} y={84} size={22} color={c} weight={700}>{v.toFixed(1)}%</ChartText>
+    <ChartText x={100} y={84} size={22} color={c} weight={700}>{value===null ? '—' : v.toFixed(1)+'%'}</ChartText>
     <ChartText x={100} y={116} size={11}>{label}</ChartText>
   </svg>;
 }

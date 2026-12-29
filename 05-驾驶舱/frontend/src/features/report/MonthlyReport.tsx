@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, DatePicker, Modal, Space, Typography } from 'antd';
 import dayjs from 'dayjs';
 import type { UiSnapshot } from '../../api/types';
@@ -8,15 +8,28 @@ import { auditEntry, writeAudit } from '../../domain/audit';
 import { defaultReportMonth, reportCsv, reportDoc, reportModel } from '../../domain/monthlyReport';
 
 export function MonthlyReport({ snapshot, onClose }: { snapshot: UiSnapshot; onClose: () => void }) {
-  const [source] = useState(snapshot);
+  const [source,setSource] = useState(snapshot);
   const [now] = useState(() => new Date());
   const [month, setMonth] = useState(() => defaultReportMonth(now));
   const [exporting, setExporting] = useState('');
   const [error, setError] = useState('');
+  const [loaded,setLoaded] = useState('');
+  const ready = !snapshot.context.annual || loaded === month;
+  useEffect(() => {
+    if (!snapshot.context.annual) return;
+    const controller = new AbortController();
+    setError(''); setLoaded('');
+    void request<UiSnapshot>('/api/ui-context?reportMonth=' + month, { signal:controller.signal }).then(data => {
+      if (controller.signal.aborted) return;
+      if (!data.context.annual?.reportGoals || data.context.annual.year !== Number(month.slice(0,4))) throw Error('报告月数据不匹配');
+      setSource(data); setLoaded(month);
+    }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
+    return () => controller.abort();
+  },[month,snapshot]);
   const busy = useRef(false);
   const { message } = App.useApp();
   const model = reportModel(source, month, now);
-  const allowed = source.context.bootstrap.flags.exportMonthly;
+  const allowed = ready && source.context.bootstrap.flags.exportMonthly;
   async function exportReport(format: 'doc' | 'csv') {
     if (busy.current || !allowed) return;
     busy.current = true; setExporting(format); setError('');
@@ -39,7 +52,7 @@ export function MonthlyReport({ snapshot, onClose }: { snapshot: UiSnapshot; onC
       disabledDate={(date) => date.format('YYYY-MM') > defaultReportMonth(now)}
       onChange={(date) => { if (date) setMonth(date.format('YYYY-MM')); }} /><span>范围：{model.scope} ｜ 生成时间 {model.generatedAt}</span></Space>
     {error && <Alert type="error" showIcon title={error} />}
-    <Typography className="monthly-report-preview">
+    {!ready ? (!error && <Typography.Text>正在读取报告年度数据…</Typography.Text>) : <Typography className="monthly-report-preview">
       <Typography.Paragraph type="secondary">按当前记录生成，非历史快照</Typography.Paragraph>
       {model.sections.map((section, index) => <section key={section.title}>
         <Typography.Title level={5}>{section.title}</Typography.Title>
@@ -47,6 +60,6 @@ export function MonthlyReport({ snapshot, onClose }: { snapshot: UiSnapshot; onC
         {section.items.length ? <ol>{section.items.map((item, index) => <li key={index}>{item.map((line, i) => <div key={i}>{line}</div>)}</li>)}</ol>
           : index < model.sections.length - 1 && <Typography.Paragraph type="secondary">无</Typography.Paragraph>}
       </section>)}
-    </Typography>
+    </Typography>}
   </Modal>;
 }

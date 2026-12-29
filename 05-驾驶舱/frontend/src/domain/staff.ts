@@ -50,3 +50,8 @@ export function staffEfficiency(source: UiSnapshot, deptFilter: string[], stageF
   });
   return { projects, people, departments: stats, effN: sum(departments, 'n') };
 }
+
+export function outputLeaders<T>(rows:T[], value:(row:T)=>number|null) {
+  const maximum = rows.reduce((best,row)=>Math.max(best,value(row)??0),0);
+  return maximum>0 ? rows.filter(row=>value(row)===maximum) : [];
+}

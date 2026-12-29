@@ -448,7 +448,7 @@ def refresh_finance(actor: str) -> dict:
 
 
 def soft_delete_row(dataset: str, row_key: str, actor: str, actor_name: str = "",
-                    version: int | None = None) -> None:
+                    version: int | None = None, year: int | None = None) -> None:
     """标记删除一行，不真删。
 
     留着行本身，是因为 ``board_row_history`` 的留痕、导出的历史文件都还指向它；
@@ -457,7 +457,7 @@ def soft_delete_row(dataset: str, row_key: str, actor: str, actor_name: str = ""
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            if dataset in ("projects", "monthly"):
+            if dataset in ("projects", "monthly", "goals"):
                 _lock_finance(cur)
             if dataset == "it_projects":
                 _lock_it_projects(cur)
@@ -476,6 +476,8 @@ def soft_delete_row(dataset: str, row_key: str, actor: str, actor_name: str = ""
             before = found["payload"]
             if isinstance(before, (str, bytes, bytearray)):
                 before = json.loads(before)
+            if dataset=="goals" and (not year or not version or before.get("year")!=year):
+                raise RowVersionConflict(dataset,row_key)
             cur.execute(
                 "UPDATE `board_dataset_rows` SET `deleted_at` = NOW(), `updated_by` = %s, "
                 "`version` = `version` + 1 WHERE `dataset` = %s AND `row_key` = %s",
@@ -550,6 +552,7 @@ def replace_dataset(
     rows: Iterable[tuple[str, dict]],
     updated_by: str | None = None,
     expect_token: str | None = None,
+    year: int | None = None,
 ) -> int:
     """整表替换一个底单：先清空该 dataset 再按序写入，单事务提交。
 
@@ -576,8 +579,21 @@ def replace_dataset(
     locked = False
     try:
         with conn.cursor() as cur:
+            if dataset=="goals":
+                from db import years
+                _lock_finance(cur)
+                if years.active(cur):
+                    raise FinanceInputError("请使用指定年度的目标导入或恢复。")
             if dataset in ("projects", "monthly", "meta"):
                 _lock_finance(cur)
+                if dataset in ("projects","meta"):
+                    from db import years
+                    if years.active(cur):
+                        if dataset=="meta" or not year or not expect_token:
+                            raise FinanceInputError("年度管理已启用，请用年度财务入口或带年份及指纹的项目底单。")
+                        rows=years.project_rows(cur,rows,year,updated_by)
+                        payload_rows=[(dataset,k,i,json.dumps(r,ensure_ascii=False),updated_by)
+                                      for i,(k,r) in enumerate(rows)]
                 _check_finance_rows(cur, dataset, rows, replacing=True)
             if expect_token is not None or dataset == "it_projects":
                 cur.execute("SELECT GET_LOCK(%s, %s) AS `ok`", (lock_name, 10))
@@ -595,7 +611,7 @@ def replace_dataset(
             previous_versions = {}
             if dataset in projects_data.UPDATE_TRACKED_DATASETS or dataset == "it_projects":
                 cur.execute(
-                    "SELECT `row_key`, `payload`" + (", `version`" if dataset == "it_projects" else "") +
+                    "SELECT `row_key`, `payload`" + (", `version`" if dataset in ("it_projects","projects") else "") +
                     " FROM `board_dataset_rows` "
                     "WHERE `dataset` = %s AND `deleted_at` IS NULL", (dataset,))
                 previous_rows = cur.fetchall()
@@ -603,7 +619,7 @@ def replace_dataset(
                 previous_versions = {row["row_key"]: row.get("version", 0) for row in previous_rows}
             cur.execute("DELETE FROM `board_dataset_rows` WHERE `dataset` = %s", (dataset,))
             cur.execute("DELETE FROM `board_row_edits` WHERE `dataset` = %s", (dataset,))
-            if payload_rows and dataset == "it_projects":
+            if payload_rows and dataset in ("it_projects","projects"):
                 cur.executemany(
                     "INSERT INTO `board_dataset_rows` "
                     "(`dataset`, `row_key`, `row_index`, `payload`, `updated_by`, `version`) "
@@ -1264,7 +1280,7 @@ def apply_row_edits(changes: list[dict[str, Any]], actor: str, actor_name: str =
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            if financial:
+            if financial or any(c["dataset"]=="goals" for c in changes):
                 _lock_finance(cur)
             if any(item["dataset"] == "it_projects" for item in changes):
                 _lock_it_projects(cur)
@@ -1305,6 +1321,19 @@ def apply_row_edits(changes: list[dict[str, Any]], actor: str, actor_name: str =
                         stale = json.loads(stale)
                     if isinstance(stale, dict):
                         before = {**before, **stale}
+                if dataset=="goals" and "year" in before and (
+                        not expected or change.get("year")!=before["year"] or "year" in patch):
+                    raise RowVersionConflict(dataset,row_key)
+                if dataset=="projects" and {"yrB","yrBelong","yrS"}.intersection(patch):
+                    from db import years,rd
+                    if years.active(cur):
+                        if not expected or not change.get("year"):
+                            raise RowVersionConflict(dataset,row_key)
+                        _check_finance_rows(cur,dataset,[(row_key,patch)])
+                        rd.financial_patch(cur,change["year"],row_key,patch,change.get("financeVersion"),actor)
+                        patch={k:v for k,v in patch.items() if k not in {"yrB","yrBelong","yrS"}}
+                        if not patch:
+                            continue
                 after = {**before, **patch}
                 if {"status", "fin"}.intersection(patch):
                     require_goal_completion(dataset, after)
@@ -1429,7 +1458,7 @@ def append_dataset_row(dataset: str, row_key: str, payload: dict[str, Any], acto
 
 
 def create_dataset_row(dataset: str, row_key: str, payload: dict[str, Any],
-                       actor: str, actor_name: str = "") -> str:
+                       actor: str, actor_name: str = "", year: int | None = None) -> str:
     """新建一行底单。主键已被占用就抛 :class:`DuplicateRowKey`，曾被软删过就复活。
 
     复活这条路径不是锦上添花：唯一键是 ``(dataset, row_key)``，**不看 deleted_at**。
@@ -1443,10 +1472,22 @@ def create_dataset_row(dataset: str, row_key: str, payload: dict[str, Any],
             if dataset in ("projects", "monthly"):
                 _lock_finance(cur)
                 _check_finance_rows(cur, dataset, [(row_key, payload)])
+                if dataset=="projects" and {"yrB","yrBelong","yrS"}.intersection(payload):
+                    from db import years,rd
+                    if years.active(cur):
+                        rd.financial_patch(cur,year,row_key,payload,0,actor)
+                        payload={k:v for k,v in payload.items() if k not in {"yrB","yrBelong","yrS"}}
+                        body=json.dumps(payload,ensure_ascii=False)
             if dataset == "it_projects":
                 _lock_it_projects(cur)
             if dataset == "engineering_worklist":
                 _lock_engineering_worklist(cur)
+            if dataset=="goals":
+                from db import years
+                _lock_finance(cur)
+                if years.active(cur):
+                    years.check_year(payload.get("year"))
+                    row_key=years.goal_key(cur,payload)
             # 唯一索引上的 FOR UPDATE：命中就锁住那一行，没命中则锁住间隙，
             # 并发建同一个代码的第二个请求会等在这里，而不是双双通过检查。
             cur.execute(
@@ -2167,6 +2208,8 @@ def refresh_annual_finance(source: dict, *, source_bytes: bytes | None = None,
                     return {"state": "already_applied", "snapshotId": existing.get("snapshotId"),
                             "batchId": existing.get("batchId")}
                 raise FinanceInputError("已存在其他已确认财务基数，不能再次清空月度数据。")
+            if meta.get("rdFirstYear"):
+                raise FinanceInputError("已启用年度管理，禁止旧财务整批覆盖。")
             fingerprint = _finance_fingerprint(before)
             if expected_fingerprint is not None and expected_fingerprint != fingerprint:
                 raise FinanceInputError("预检后数据已发生变化，请重新预检。")
@@ -2255,6 +2298,9 @@ def restore_annual_finance(snapshot_id: int, *, expected_fingerprint: str | None
             bundle = _decode(archive["content_text"])
             if bundle.get("kind") != "annual-finance-v1":
                 raise FinanceInputError("这不是年度财务整体快照，不能用于本次恢复。")
+            from db import years
+            if years.active(cur):
+                raise FinanceInputError("已启用年度管理，禁止旧财务整批恢复。")
             current = _finance_snapshot(cur)
             fingerprint = _finance_fingerprint(current)
             if (fingerprint != bundle["afterFingerprint"] or

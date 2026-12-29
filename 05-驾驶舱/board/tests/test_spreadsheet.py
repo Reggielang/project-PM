@@ -66,3 +66,8 @@ def test_oversized_content_is_refused():
 def test_only_csv_is_converted():
     assert looks_like_csv("底单全量_项目主数据底单_2026-08.csv")
     assert not looks_like_csv("月度工作报告_2026-08.doc")
+
+def test_export_keeps_formulas_and_error_codes_as_text():
+    from openpyxl import load_workbook
+    sheet = load_workbook(io.BytesIO(csv_to_xlsx("备注,代码\n=1+2,#N/A"))).active
+    assert [(cell.value, cell.data_type) for cell in sheet[2]] == [("=1+2", "s"), ("#N/A", "s")]

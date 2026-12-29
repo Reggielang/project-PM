@@ -36,13 +36,14 @@ ROLE_TO_BOARD_ROLE = {
     "所长": "所长",
     "PMO": "项目管理员(PMO)",
     "科室主任": "科室主任",
+    "科室副主任": "科室副主任",
     "项目负责人": "项目负责人",
     "工程部": "项目负责人",
     "IT部": "项目负责人",  # V6 原版看板按此角色计算本人项目
 }
 
 # 一人出现在多行时的取舍顺序，靠前者胜出。
-ROLE_PRIORITY = ("Admin", "董事长", "所长", "PMO", "科室主任", "项目负责人")
+ROLE_PRIORITY = ("Admin", "董事长", "所长", "PMO", "科室主任", "科室副主任", "项目负责人")
 
 # 能看系统日志的角色。存的是**看板角色名**（ROLE_TO_BOARD_ROLE 的值），不是宜搭原值：
 # 宜搭里叫 PMO，看板里叫「项目管理员(PMO)」，这里必须用后者。
@@ -83,12 +84,15 @@ class BoardGrant:
     role: str                      # 迁移前的角色原值
     board_role: str                # V6 看板使用的角色名
     permissions: frozenset[str]
-    allowed_pages: frozenset[str] = frozenset(PAGE_ORDER)
+    allowed_pages: frozenset[str] = frozenset(PAGE_ORDER) - {"budget", "capacity"}
     issue_categories: frozenset[str] | None = None
 
     @property
     def effective_pages(self) -> tuple[str, ...]:
-        return visible_pages(self.allowed_pages, self.board_role, self.scope, self.role)
+        pages = self.allowed_pages
+        if "staff" not in pages or self.scope == "own" or self.role == "项目负责人":
+            pages = pages - {"capacity"}
+        return visible_pages(pages, self.board_role, self.scope, self.role)
 
     @property
     def allowed_datasets(self) -> frozenset[str]:
@@ -153,6 +157,8 @@ class BoardGrant:
     @property
     def scope(self) -> str:
         """可见范围，决定服务端下发哪些行。"""
+        if self.role == "科室副主任":
+            return SCOPE_DEPT if self.can_view_dept else SCOPE_NONE
         if self.can_view_all:
             return SCOPE_ALL
         if self.can_view_dept:

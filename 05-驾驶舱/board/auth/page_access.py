@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 PAGE_ORDER = (
-    "overview", "progress", "cost", "staff", "issues", "risk", "km", "it", "engineering", "data", "log",
+    "overview", "progress", "budget", "cost", "staff", "capacity", "issues", "risk", "km", "it", "engineering", "data", "log",
 )
 BUSINESS_PAGES = frozenset(PAGE_ORDER)
-DIRECTIVE_PAGES = frozenset(PAGE_ORDER[:6] + ("data",))
+DIRECTIVE_PAGES = frozenset(("overview", "progress", "cost", "staff", "issues", "risk", "data"))
 LOG_ROLES = frozenset(("Admin", "项目管理员(PMO)"))
 IT_ROLES = frozenset(("IT部", "Admin"))
 ENGINEERING_ROLES = frozenset(("工程部", "Admin"))
@@ -16,6 +16,7 @@ PROJECT_DETAIL_DATASETS = frozenset((
     "projects", "goals", "tasks", "nodes", "deviation", "issues", "risks",
 ))
 PAGE_DATASETS = {
+    "budget": frozenset(), "capacity": frozenset(),
     "overview": PROJECT_DETAIL_DATASETS | {"achieve", "depts"},
     "progress": PROJECT_DETAIL_DATASETS | {"achieve", "depts"},
     "cost": PROJECT_DETAIL_DATASETS | {"depts"},
@@ -34,6 +35,7 @@ META_BUDGET_FIELDS = frozenset((
     "spendProj", "nonProj", "pwGroup", "pwNamed", "pwNonProj",
 ))
 META_FIELDS_BY_PAGE = {
+    "budget": frozenset(), "capacity": frozenset(),
     "overview": META_BUDGET_FIELDS | {"msName", "subtypes", "issueCats", "directors"},
     "progress": frozenset(("msName", "subtypes")),
     "cost": META_BUDGET_FIELDS | {"subtypes"},
@@ -55,6 +57,7 @@ def visible_pages(allowed_pages, board_role: str, scope: str, role: str = "") ->
     return tuple(
         page for page in PAGE_ORDER
         if page in allowed and (page != "log" or board_role in LOG_ROLES)
+        and (page not in {"budget", "capacity"} or role not in {"工程部", "IT部"})
         and (page != "it" or role in IT_ROLES)
         and (page != "engineering" or role in ENGINEERING_ROLES)
     )

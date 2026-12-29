@@ -12,7 +12,8 @@ from data.visibility import (
     restrict_org_wide,
     restrict_org_wide_pairs,
 )
-from db import engine
+from db import engine, years
+from data import rd
 
 
 # 前四张是 V6 的行编辑（EDITS 的四个分组）；后六张是底单详情页的网格编辑。
@@ -27,7 +28,7 @@ EDITABLE_DATASETS = ("projects", "goals", "issues", "risks",
 def build_board_payload(scope: str, department: str | None, person: str | None,
                         allowed_datasets: frozenset[str] | None = None,
                         issue_categories: frozenset[str] | None = None,
-                        issue_all_projects: bool = False) -> dict[str, Any]:
+                        issue_all_projects: bool = False, *, year=None, report_month=None) -> dict[str, Any]:
     """返回看板启动所需的三件套：数据、下标↔主键映射、编辑覆盖层。
 
     ``data`` 里已经是**当前值**——一条记录一个值，不再由前端合并。
@@ -81,11 +82,33 @@ def build_board_payload(scope: str, department: str | None, person: str | None,
 
     # 汇总类字段（已明确到项目的预算、年度目标计划数）一律按底单行现算，不读 meta
     # 里存着的快照——那份是首次装载写死的，项目与目标天天在改，早就漂了。
+    annual = None
+    if raw_meta.get("rdFirstYear") and "goals" in allowed_datasets and not issue_all_projects:
+        year = rd.check_year(year if year is not None else rd.now().year)
+        included = [(key,p) for key,p in zip(row_keys["projects"],data["projects"])
+                    if p.get("rdStartYear",2000)<=year]
+        row_keys["projects"]=[k for k,_ in included]
+        data["projects"]=[p for _,p in included]
+        data["meta"]["financeBaseline"] = baseline
+        finance = engine.fetch_dataset_rows_with_versions(["rd_finance"]).get("rd_finance", [])
+        records = {(r["year"], r["code"]):dict(r,version=v) for _,r,v in finance}
+        rows, annual = rd.projection(data, records, year, scope, report_month)
+        row_keys["goals"] = [row_keys["goals"][i] for i in rows]
+        data["meta"].pop("rdFirstYear", None)
     derive_totals(data)
 
     # depts / people / achieve / meta 上没有项目号，按可见项目裁剪够不着它们。
     # 不收口就等于把全所名册、各科室编制、全所预算盘子发给只该看本科室的人。
     restrict_org_wide(data, scope, department)
+    if annual and year>raw_meta["rdFirstYear"]:
+        from collections import Counter
+        counts=Counter(g.get("group") or "未分组" for g in data["goals"]
+                       if g.get("inKpi")=="是" and g.get("status")!="已取消")
+        data["achieve"]=[dict(goal=k,group=k,big="全部",byGroup=True,planN=n) for k,n in counts.items()]
+        row_keys["achieve"]=[]
+    if "issues" in allowed_datasets and data["issues"]:
+        data["meta"]["issueCats"]=list(dict.fromkeys([*data["meta"].get("issueCats",[]),
+            *(r["cat"] for r in data["issues"] if r.get("cat"))]))
     if issue_all_projects and issue_categories != frozenset():
         # 问题页新建/改挂项目需要代码清单；项目的其它字段及关联底单仍按原范围收口。
         data["projects"] = [{"code": row["code"]} for _key, row in pairs["projects"]
@@ -117,7 +140,10 @@ def build_board_payload(scope: str, department: str | None, person: str | None,
     dataset_tokens = engine.dataset_tokens(
         DATASET_NAMES if allowed_datasets is None else
         tuple(name for name in DATASET_NAMES if name in allowed_datasets))
+    if annual:
+        dataset_tokens["goals"] = years.token_for(year,versioned.get("goals",[]))
     return {
+        **({"annual":annual} if annual else {}),
         "data": data,
         "rowKeys": row_keys,
         "rowVersions": row_versions,

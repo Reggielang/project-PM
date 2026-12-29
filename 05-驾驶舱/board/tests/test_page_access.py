@@ -116,3 +116,17 @@ def test_问题分析缓存按类别权限隔离且旧键失效():
     assert _cache_key(None, None, "同一提问", identity, frozenset({"IT"})) != \
            _cache_key(None, None, "同一提问", identity)
     assert _cache_key("issues", "2026-08", "", identity, frozenset({"IT"}), True) != other
+
+def test_新增页面须显式授权并与管理范围取交集():
+    from auth.page_access import DIRECTIVE_PAGES
+    assert DIRECTIVE_PAGES == {"overview","progress","cost","staff","issues","risk","data"}
+    def actor(role, pages, view):
+        return BoardGrant("u","甲",role,role,frozenset({view}),frozenset(pages))
+    pages = {"staff","budget","capacity"}
+    assert actor("科室副主任",pages,"查看全部项目").effective_pages == ()
+    assert set(actor("科室副主任",pages,"查看本科室项目").effective_pages) == pages
+    assert not actor("科室副主任",pages,"查看本科室项目").can_edit_priority
+    assert "capacity" not in actor("项目负责人",pages,"查看本人项目").effective_pages
+    assert "capacity" not in actor("所长",{"capacity"},"查看全部项目").effective_pages
+    assert "budget" not in actor("IT部",pages,"查看全部项目").effective_pages
+    assert "budget" not in actor("Admin",{"data","staff"},"查看全部项目").effective_pages

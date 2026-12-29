@@ -54,6 +54,7 @@ SHARED_DIRECTIVES = "directives"
 
 
 class RowEdit(BaseModel):
+    financeVersion: int | None = Field(default=None,ge=0)
     model_config = ConfigDict(populate_by_name=True)
 
     dataset: str = Field(min_length=1, max_length=32)
@@ -64,6 +65,7 @@ class RowEdit(BaseModel):
 
 
 class RowEditBatch(BaseModel):
+    year: int | None = Field(default=None, ge=2000, le=2100)
     model_config = ConfigDict(populate_by_name=True)
 
     changes: list[RowEdit] = Field(default_factory=list, max_length=500)
@@ -74,6 +76,7 @@ class RowEditBatch(BaseModel):
 
 
 class NewRow(BaseModel):
+    year: int | None = Field(default=None, ge=2000, le=2100)
     dataset: str = Field(min_length=1, max_length=32)
     payload: dict
 
@@ -91,6 +94,7 @@ class SharedPayload(BaseModel):
 
 
 class DatasetRows(BaseModel):
+    year: int | None = Field(default=None, ge=2000, le=2100)
     model_config = ConfigDict(populate_by_name=True)
 
     rows: list[dict] = Field(default_factory=list, max_length=20000)
@@ -134,7 +138,7 @@ def _check_dataset(name: str, editable_only: bool = False) -> None:
         raise HTTPException(status_code=422, detail=f"底单 {name} 不支持行编辑。")
 
 
-def _writable(principal, grant) -> dict:
+def _writable(principal, grant, year=None) -> dict:
     """当前登录人可以写哪些行。
 
     直接复用 ``build_board_payload()``——它算的就是页面下发的那份可见集合，
@@ -144,12 +148,12 @@ def _writable(principal, grant) -> dict:
     try:
         if grant.issue_categories is None and not grant.issue_all_projects:
             payload = build_board_payload(identity.scope, identity.department, identity.person,
-                                          grant.allowed_datasets)
+                                          grant.allowed_datasets, **({"year":year} if year else {}))
         else:
             payload = build_board_payload(identity.scope, identity.department, identity.person,
                                           grant.allowed_datasets,
                                           issue_categories=grant.issue_categories,
-                                          issue_all_projects=grant.issue_all_projects)
+                                          issue_all_projects=grant.issue_all_projects, **({"year":year} if year else {}))
     except Exception as exc:  # noqa: BLE001 - 读不到可见集合时必须拒绝，不能放行
         LOGGER.error("board_scope_unavailable error_type=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="暂时无法确认你的可见范围，请稍后重试。") from exc
@@ -278,7 +282,7 @@ def _check_code_visible(dataset: str, code, scope: dict) -> None:
 def save_edits(request: Request, body: RowEditBatch):
     """提交行编辑；patch 为空表示撤销该行的修改。"""
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
-    scope = _writable(principal, grant)
+    scope = _writable(principal, grant, body.year) if body.year else _writable(principal, grant)
     for change in body.changes:
         _check_dataset(change.dataset, editable_only=True)
         check_dataset_write(grant, change.dataset)
@@ -323,11 +327,14 @@ def save_edits(request: Request, body: RowEditBatch):
             _check_code_visible(change.dataset, change.patch["code"], scope)
     _check_issue_departments([item.patch for item in body.changes if item.dataset == "issues" and item.patch])
     changes = [
-        {"dataset": item.dataset, "rowKey": item.row_key, "patch": item.patch, "version": item.version}
+        {"dataset": item.dataset, "rowKey": item.row_key, "patch": item.patch, "version": item.version,
+         **({"year":body.year,"financeVersion":item.financeVersion} if body.year else {})}
         for item in body.changes
     ]
     try:
         engine.apply_row_edits(changes, actor=principal.user_id, actor_name=grant.display_name)
+    except HTTPException:
+        raise
     except GoalCompletionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except engine.RowVersionConflict as exc:
@@ -352,11 +359,11 @@ def save_edits(request: Request, body: RowEditBatch):
         allowed_datasets = grant.allowed_datasets
         if grant.issue_categories is None and not grant.issue_all_projects:
             result["payload"] = build_board_payload(
-                identity.scope, identity.department, identity.person, allowed_datasets)
+                identity.scope, identity.department, identity.person, allowed_datasets, **({"year":body.year} if body.year else {}))
         else:
             result["payload"] = build_board_payload(
                 identity.scope, identity.department, identity.person,
-                allowed_datasets, grant.issue_categories, grant.issue_all_projects)
+                allowed_datasets, grant.issue_categories, grant.issue_all_projects, **({"year":body.year} if body.year else {}))
     return result
 
 
@@ -409,6 +416,8 @@ def create_row(request: Request, body: NewRow):
         _check_issue_departments([body.payload])
     dataset = DATASETS_BY_NAME[body.dataset]
     # 自然主键（如 projects.code）若存在就沿用，否则给一个不会与序号冲突的新键。
+    if body.year and body.dataset=="goals":
+        body.payload["year"]=body.year
     row_key = row_key_for(dataset, body.payload, -1)
     if row_key.startswith("#"):
         row_key = f"new-{uuid.uuid4().hex[:16]}"
@@ -419,8 +428,11 @@ def create_row(request: Request, body: NewRow):
         # 重号是常事，必须报成「已经有这一行了」。
         # 它还顺带解决另一件事：唯一键不看 deleted_at，删掉 IF145|3 之后再建同一个，
         # 裸 INSERT 会永久撞键——这个序号就此不可用。create_dataset_row 会把它复活。
-        engine.create_dataset_row(body.dataset, row_key, body.payload,
-                                  actor=principal.user_id, actor_name=grant.display_name)
+        created = engine.create_dataset_row(body.dataset, row_key, body.payload,
+                                  actor=principal.user_id, actor_name=grant.display_name,
+                                  **({"year":body.year} if body.dataset=="projects" and body.year else {}))
+    except HTTPException:
+        raise
     except engine.DuplicateRowKey as exc:
         raise HTTPException(
             status_code=409,
@@ -432,7 +444,7 @@ def create_row(request: Request, body: NewRow):
         LOGGER.error("board_row_create_failed error_type=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="新增失败，请稍后重试。") from exc
     spend_result = _refresh_spend_if_needed({body.dataset}, principal.user_id)
-    return {"rowKey": row_key, "spend": spend_result}
+    return {"rowKey": created if body.year and body.dataset=="goals" and created else row_key, "spend": spend_result}
 
 
 # 只有「能新增的」才谈得上删除：问题与风险是人在页面上建出来的，
@@ -447,7 +459,7 @@ DELETABLE_DATASETS = ("issues", "risks", "nodes", "achieve", "it_projects", "eng
 
 
 @router.delete("/api/rows/{dataset}/{row_key}")
-def delete_row(request: Request, dataset: str, row_key: str, version: int | None = None):
+def delete_row(request: Request, dataset: str, row_key: str, version: int | None = None, year: int | None = None):
     """标记删除一行。误增的一条问题原本永远去不掉，只能靠改描述遮盖。"""
     principal, grant = require_permission(request, PERM_EDIT_EXPORT)
     _check_dataset(dataset, editable_only=True)
@@ -456,15 +468,15 @@ def delete_row(request: Request, dataset: str, row_key: str, version: int | None
         raise HTTPException(status_code=422, detail="工程部删除需携带行版本，请刷新后重试。")
     if dataset == "it_projects" and version is None:
         raise HTTPException(status_code=422, detail="IT工程删除需携带行版本，请刷新后重试。")
-    if dataset not in DELETABLE_DATASETS:
+    if dataset not in DELETABLE_DATASETS and not (dataset=="goals" and year and version):
         raise HTTPException(
             status_code=422,
             detail=f"底单 {dataset} 的行来自整表导入，要去掉请重新导入底单。",
         )
-    _check_row_visible(dataset, row_key, _writable(principal, grant))
+    _check_row_visible(dataset, row_key, _writable(principal, grant, year) if year else _writable(principal, grant))
     try:
         engine.soft_delete_row(dataset, row_key, actor=principal.user_id,
-                               actor_name=grant.display_name, version=version)
+                               actor_name=grant.display_name, version=version, **({"year": year} if year else {}))
     except engine.RowVersionConflict as exc:
         raise HTTPException(
             status_code=409,
@@ -736,6 +748,22 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
         prepared.append((key, row))
     if not grant.can_edit_priority:
         _check_locked_fields_unchanged(name, prepared)
+    if name=="goals" and body.year:
+        from db.years import import_goals
+        from data.rd import check
+        for _, row in prepared:
+            check(set(row)<=set(creatable_fields_for("goals",with_locked=True)) | {"year","sourceId","ms","stage"}, "目标列无效")
+        result=import_goals(body.year,body.rows,body.base_token,principal.user_id)
+        file_id=None
+        if body.source_text:
+            try:
+                file_id=_archive(kind="import",category="dataset",dataset=name,
+                                 filename=f"{body.year}_"+(body.filename or "年度目标.csv"),
+                                 content=body.source_text,row_count=result["written"],principal=principal,grant=grant)
+            except Exception as exc:
+                LOGGER.error("board_import_archive_failed dataset=goals error_type=%s",type(exc).__name__)
+        return dict(dataset=name,rows=result["written"],snapshotVersion=result["snapshotVersion"],
+                    fileId=file_id,token=result["token"],spend=None)
     # 整表导入不可逆：先把覆盖前的全量行留一份快照，否则误导入就没有回退路径。
     try:
         previous = [row for _key, row in engine.fetch_dataset_rows_with_keys().get(name, [])]
@@ -763,7 +791,10 @@ def replace_dataset(request: Request, name: str, body: DatasetRows):
 
     try:
         written = engine.replace_dataset(
-            name, prepared, updated_by=principal.user_id, expect_token=body.base_token)
+            name, prepared, updated_by=principal.user_id, expect_token=body.base_token,
+            **({"year":body.year} if name=="projects" and body.year else {}))
+    except HTTPException:
+        raise
     except engine.DatasetChanged as exc:
         # 冲突不是故障：整表导入会把别人刚写的整张表抹掉，宁可让他重来一次。
         # actor 那列存的是钉钉 userId，不是姓名，摆给用户看既看不懂又是多余的信息，

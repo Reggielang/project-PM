@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Alert, Badge, Button, Layout, Menu, Typography } from 'antd';
+import { Alert, App, Select, Badge, Button, Layout, Menu, Typography } from 'antd';
 import { useLocation, useNavigate } from 'react-router';
 import { request } from '../api/client';
 import { useBoard } from './BoardProvider';
@@ -9,10 +9,19 @@ import { ChatDrawer } from '../features/ai/ChatDrawer';
 import { Directives } from '../features/directives/Directives';
 import { AlertBell } from '../features/km/AlertBell';
 
-const glyphs: Record<string, string> = { overview: '◧', progress: '▤', cost: '¥', staff: '☗', issues: '◍', risk: '⚠', it: '▦', engineering: '▦', km: '◈', data: '⛁', log: '☷', permissions: '☷' };
+const glyphs: Record<string, string> = { overview: '◧', progress: '▤', budget: '▥', cost: '¥', staff: '☗', capacity: '◷', issues: '◍', risk: '⚠', it: '▦', engineering: '▦', km: '◈', data: '⛁', log: '☷', permissions: '☷' };
 
 export function BoardShell({ children, kmRevision = 0 }: { children: ReactNode; kmRevision?: number }) {
   const { bootstrap, snapshot, stateSaveError, refresh } = useBoard();
+  const { message } = App.useApp();
+  const [switching, setSwitching] = useState(false);
+  const annual = snapshot?.context.annual;
+  async function selectYear(year: number) {
+    if (switching || !window.dispatchEvent(new CustomEvent('board-year', { cancelable: true, detail: year }))) return;
+    setSwitching(true);
+    try { await refresh(year); } catch (e) { void message.error((e as Error).message); }
+    finally { setSwitching(false); }
+  }
   const [loggingOut, setLoggingOut] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
@@ -51,12 +60,15 @@ export function BoardShell({ children, kmRevision = 0 }: { children: ReactNode; 
           : { key: item.key, label: item.label, 'aria-label': item.label, icon: <span aria-hidden="true">{glyphs[item.key]}</span> })} onClick={({ key }) => void navigateTo(`/${key}`)} />
       <div className="board-side-bottom">
         {bootstrap.canManagePermissions && <Menu theme="dark" mode="inline" selectedKeys={[selected]} items={[{ key: 'permissions', label: '权限管理', icon: <span aria-hidden="true">☷</span> }]} onClick={() => void navigateTo('/permissions')} />}
-        {snapshot && <div className="finance-cutoff">财务数据截止 <b>{snapshot.context.defaultMonth || snapshot.context.financeAsOf || '暂无数据'}</b></div>}
+        {snapshot && <div className="finance-cutoff">财务数据截止 <b>{annual && ['overview','progress','budget','staff','capacity','cost','data'].includes(page) ? annual.annualAsOf || '暂无数据' : snapshot.context.defaultMonth || snapshot.context.financeAsOf || '暂无数据'}</b></div>}
       </div>
     </Layout.Sider>
     <Layout className="board-workspace">
       <Layout.Header className="board-header">
         <Typography.Title level={4}>{title}</Typography.Title>
+        {annual && ['overview','progress','budget','staff','capacity','cost','data'].includes(page) &&
+          <Select aria-label="业务年度" value={annual.year} disabled={switching} loading={switching} style={{width:110}}
+            options={annual.years.map(year=>({value:year,label:year+' 年'}))} onChange={selectYear} />}
         <div className="board-identity"><span>{bootstrap.displayName || '未授权'}</span><span className="role-static">{bootstrap.configuredRole}</span><span className="scope-static">{scope}</span></div>
         <Button type="text" href="/portal?choose=1">返回门户</Button>
         <Button type="text" loading={loggingOut} onClick={() => void logout()}>退出登录</Button>
@@ -66,7 +78,7 @@ export function BoardShell({ children, kmRevision = 0 }: { children: ReactNode; 
         {snapshot && <Button aria-label="AI 助手" onClick={() => setChatOpen(true)}>🤖 AI 助手</Button>}
         {snapshot && bootstrap.flags.exportMonthly && <Button type="primary" aria-label="月度报告" onClick={() => setReportOpen(true)}>📄 月度工作报告</Button>}
       </Layout.Header>
-      <Layout.Content className="board-content"><div className="board-main">{stateSaveError && <Alert type="warning" showIcon title={stateSaveError} />}{children}</div></Layout.Content>
+      <Layout.Content className="board-content"><div className="board-main" key={annual?.year}>{stateSaveError && <Alert type="warning" showIcon title={stateSaveError} />}{children}</div></Layout.Content>
       {snapshot && reportOpen && <MonthlyReport snapshot={snapshot} onClose={() => setReportOpen(false)} />}
       {snapshot && <ChatDrawer source={snapshot} page={page} open={chatOpen} onClose={() => setChatOpen(false)} />}
       {snapshot && directivesOpen && <Directives snapshot={snapshot} refresh={refresh} onClose={() => setDirectivesOpen(false)} />}

@@ -112,7 +112,7 @@ def load_snapshot(path: Path) -> dict:
 
 
 def _expected_grant(user_id: str, item: dict) -> dict:
-    pages = [page for page in PAGE_ORDER if page != "log" or item["canViewLog"]]
+    pages = [page for page in PAGE_ORDER if page not in {"budget","capacity"} and (page != "log" or item["canViewLog"])]
     return {
         "user_id": user_id,
         "board_person_name": item["boardPersonName"],

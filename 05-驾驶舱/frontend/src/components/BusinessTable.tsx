@@ -16,19 +16,25 @@ export function RateCell({ value, decimals = 1 }: { value: unknown; decimals?: n
   return <span className="rate-cell"><span className="cell-bar" title={amount === null ? '—' : `${amount.toFixed(1)}%`}><i style={{ width:`${width}%`, background:width >= 100 ? '#d9534f' : width >= 80 ? '#e8a33d' : '#4f91c9' }} /></span> {amount === null ? '—' : `${amount.toFixed(decimals)}%`}</span>;
 }
 
-export function BusinessTable({ dataset, source, rows, fields, extraColumns = [], onProject, onEdit, onDelete, onRowClick, rowActions = true }: {
-  dataset: string; source: UiSnapshot; rows: BusinessRow[]; fields?: string[]; extraColumns?: ColumnsType<BusinessRow>;
+const issueWidths:Record<string,number>={raiseYm:96,prio:100,cat:95,code:106,desc:515,respDept:145,resp:116,
+  targetYm:124,status:125,prog:125,detail:330,inPerf:154};
+
+export function BusinessTable({ dataset, source, rows, fields: layout, extraColumns = [], onProject, onEdit, onDelete, onRowClick, rowActions = true }: {
+  dataset: string; source: UiSnapshot; rows: BusinessRow[]; fields?: string[] | Record<string, string>; extraColumns?: ColumnsType<BusinessRow>;
   onRowClick?: (row: BusinessRow) => void; rowActions?: boolean;
   onProject?: (code: string) => void; onEdit?: (row: BusinessRow) => void; onDelete?: (row: BusinessRow) => void;
 }) {
   const clickTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(clickTimer.current), []);
   const definition = datasets[dataset];
+  const titles = layout && !Array.isArray(layout) ? layout : undefined;
+  const ledger = dataset==='issues' && titles?.desc==='事项具体内容';
+  const fields = Array.isArray(layout) ? layout : titles && Object.keys(titles);
   const selected = fields ? fields.map((field) => definition.columns.find((column) => column.field === field)).filter((column) => column !== undefined)
     : definition.columns;
   const columns: ColumnsType<BusinessRow> = selected.map((column) => ({
-    title: ((dataset === 'projects' ? {prio:'优先度',big:'大类',sub:'子类',totB:'立项总预算',totS:'累计支出',yrB:'年度预算',yrS:'年度支出'} : dataset === 'goals' ? {planLast:'计划完成',fin:'实际完成',dept:'牵头科室',owner:'负责人',status:'达成情况'} : dataset === 'issues' ? {code:'项目',targetYm:'目标闭环',prog:'进度'} : dataset === 'risks' ? {code:'项目',goal:'关联年度目标',dept:'科室',desc:'风险描述',owner:'责任人',prob:'概率%',impact:'影响'} : {}) as Record<string,string>)[column.field] ?? column.title,
-    dataIndex: column.field, key: column.field, align: (['prio','code','big','sub','goal','dept','owner','fin','planLast','status','targetYm','inPerf','level','prob','impact'].includes(column.field) ? 'center' : undefined), width: ['desc', 'detail', 'work', 'reason'].includes(column.field) ? 240 : undefined,
+    title: titles?.[column.field] ?? ((dataset === 'projects' ? {prio:'优先度',big:'大类',sub:'子类',totB:'立项总预算',totS:'累计支出',yrB:'年度预算',yrS:'年度支出'} : dataset === 'goals' ? {planLast:'计划完成',fin:'实际完成',dept:'牵头科室',owner:'负责人',status:'达成情况'} : dataset === 'issues' ? {code:'项目',targetYm:'目标闭环',prog:'进度'} : dataset === 'risks' ? {code:'项目',goal:'关联年度目标',dept:'科室',desc:'风险描述',owner:'责任人',prob:'概率%',impact:'影响'} : {}) as Record<string,string>)[column.field] ?? column.title,
+    dataIndex: column.field, key: column.field, align: (['prio','code','big','sub','goal','dept','owner','fin','planLast','status','targetYm','inPerf','level','prob','impact'].includes(column.field) ? 'center' : undefined), width: ledger ? issueWidths[column.field] : ['desc', 'detail', 'work', 'reason'].includes(column.field) ? 240 : undefined,
     sorter: (a, b) => {
       if (dataset === 'goals' && column.field === 'status') return goalStatus(source, a).localeCompare(goalStatus(source, b), 'zh-CN');
       const left = a[column.field], right = b[column.field];
@@ -51,7 +57,11 @@ export function BusinessTable({ dataset, source, rows, fields, extraColumns = []
       if (column.field === 'prog' || column.field === 'actPct') return value == null ? <span className="cell-muted">—</span> : <RateCell value={value} decimals={0} />;
       if (dataset === 'issues' && column.field === 'detail' && !value) return <span className="cell-muted">暂无反馈</span>;
       if (dataset === 'issues' && column.field === 'targetYm' && row.status !== '已闭环' && value && String(value) < source.context.defaultMonth) return <b style={{color:'#d9534f'}}>{String(value)}</b>;
-      return <div className="text-original">{Array.isArray(value) ? value.join('、') : value === null || value === undefined || value === '' ? '—' : String(value)}</div>;
+      if (ledger && column.field==='respDept') {
+        const names=Array.isArray(value)?value:String(value??'').split(/[、,，;；\n]/);
+        return <div style={{overflowWrap:'anywhere'}}>{names.map(name=>String(name).trim().split(/\s*(?:-|>|\/|→)\s*/).at(-1)).filter(Boolean).join('、')||'—'}</div>;
+      }
+      return <div style={ledger?{maxWidth:'none',minWidth:0,overflowWrap:'anywhere',whiteSpace:'pre-wrap'}:undefined} className="text-original">{Array.isArray(value) ? value.join('、') : value === null || value === undefined || value === '' ? '—' : String(value)}</div>;
     },
   }));
   if (dataset === 'goals') {
@@ -68,7 +78,7 @@ export function BusinessTable({ dataset, source, rows, fields, extraColumns = []
   if (rowActions && (onEdit || onDelete)) columns.push({ title: '操作', key: 'actions', width: onEdit && onDelete ? 140 : 85, fixed: 'right',
     render: (_value, row) => <Flex gap="small">{onEdit && <Button size="small" onClick={() => onEdit(row)}>编辑</Button>}
       {onDelete && <Button size="small" danger onClick={() => onDelete(row)}>删除</Button>}</Flex> });
-  return <><Table<BusinessRow> sortDirections={['descend','ascend','descend']} size="small" columns={columns} dataSource={rows} scroll={{ x: 'max-content', y: 520 }}
+  return <><Table<BusinessRow> sortDirections={['descend','ascend','descend']} size="small" columns={columns} dataSource={rows} tableLayout={ledger?'fixed':undefined} scroll={{ x: ledger ? Object.values(issueWidths).reduce((a,b)=>a+b,0) : 'max-content', y: 520 }}
     onRow={(row) => ({ onClick: () => { if (!onRowClick) return; clearTimeout(clickTimer.current); clickTimer.current = setTimeout(() => onRowClick(row), 200); },
       onDoubleClick: () => { clearTimeout(clickTimer.current); onEdit?.(row); }, style: onRowClick ? { cursor: 'pointer' } : undefined })}
     rowKey={(row) => dataset === 'projects' ? String(row.code) : `${dataset}-${rows.indexOf(row)}`}

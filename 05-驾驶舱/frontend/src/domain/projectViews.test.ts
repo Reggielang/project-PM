@@ -72,3 +72,11 @@ it('当前日期决定滞后集合，未来财务月不能使今天和未来目�
     expect(progressModel(source, {}).lag).toEqual([goals[0]]);
   }
 });
+
+it('127 个年度目标、125 个纳入考核，取消项只退出有效分母',()=>{
+  const source=structuredClone(snapshot);
+  source.data.goals=Array.from({length:127},(_,i)=>({code:'P1',goal:'年度目标'+i,inKpi:i<125?'是':'否',
+    planLast:i===0?'':i===1?'2027-01-02':'2026-01-02',status:i===3?'已取消':'进行中'}));
+  const result=progressModel(source,{});
+  expect([result.matching.length,result.visibleGoals.length,result.goals.length]).toEqual([127,125,124]);
+});

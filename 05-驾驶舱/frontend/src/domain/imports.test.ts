@@ -64,3 +64,35 @@ it('年度目标导入检查拒绝缺少完成日期的完成状态', () => {
   const cancelled = csvForDataset('goals', [{ code: 'P1', goal: '申报', status: '已取消', fin: '' }]);
   expect(inspectImport('goals', cancelled, snapshot).incoming[0].status).toBe('已取消');
 });
+
+describe('带行版本的底单批量修改',()=>{
+  function exportPeople(){
+    const source=structuredClone(snapshot);
+    source.context.bootstrap.allowedPages=['data'];
+    source.context.allowedDatasets=['people'];
+    source.context.writableDatasets=['people'];
+    source.context.editableFields.people=['name'];
+    source.context.rowKeys.people=['#0','#1'];
+    source.context.rowVersions.people=[3,4];
+    const rows=[{no:'001',name:'张一',dept:'一室'},{no:'002',name:'张二',dept:'二室'}];
+    source.data.people=rows;
+    const csv=csvForDataset('people',rows.slice(1),source).replace('张二','新姓名');
+    return {source,csv};
+  }
+  it('筛选导出后依然只更新匹配行，保留空白',()=>{
+    const {csv,source}=exportPeople();
+    expect(inspectImport('people',csv.replace('二室',''),source).changes)
+      .toEqual([{dataset:'people',rowKey:'#1',version:4,patch:{name:'新姓名'}}]);
+  });
+  it('拒绝重复、陈旧、未知行和受限字段，撤权后不再受理',()=>{
+    const {csv,source}=exportPeople();
+    const inspect=(text:string)=>()=>inspectImport('people',text,source);
+    expect(inspect(csv+'\n'+csv.split('\n')[1])).toThrow('行标识重复');
+    expect(inspect(csv.replace('people|#1','people|#2'))).toThrow('可见记录');
+    expect(inspect(csv.replace('二室','其他'))).toThrow('不可修改');
+    source.context.rowVersions.people[1]++;
+    expect(inspect(csv)).toThrow('版本已变化');
+    source.context.writableDatasets=[];
+    expect(inspect(csv)).toThrow('不允许批量更新');
+  });
+});

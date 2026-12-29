@@ -37,6 +37,7 @@ DATASET = "projects"
 
 
 class NewProject(BaseModel):
+    year: int | None = Field(default=None, ge=2000, le=2100)
     payload: dict = Field(default_factory=dict)
 
 
@@ -109,7 +110,8 @@ def create_project(request: Request, body: NewProject):
 
     try:
         engine.create_dataset_row(DATASET, row["code"], row,
-                                  actor=principal.user_id, actor_name=grant.display_name)
+                                  actor=principal.user_id, actor_name=grant.display_name,
+                                  **({"year":body.year} if body.year else {}))
     except engine.DuplicateRowKey as exc:
         raise HTTPException(
             status_code=409,

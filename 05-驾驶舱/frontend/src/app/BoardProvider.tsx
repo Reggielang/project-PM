@@ -9,7 +9,7 @@ interface BoardState {
   snapshot: UiSnapshot | null;
   loading: boolean;
   error: ApiError | null;
-  refresh: () => Promise<void>;
+  refresh: (year?: number) => Promise<void>;
   userState: Record<string, unknown>;
   stateSaveError: string;
   saveUserState: (patch: Record<string, unknown>) => void;
@@ -38,11 +38,13 @@ export function BoardProvider({ children, entry = 'board' }: {
     });
   }, []);
   const generation = useRef(0);
-  const refresh = useCallback(async () => {
+  const selectedYear = useRef<number | undefined>(undefined);
+  const refresh = useCallback(async (year = selectedYear.current) => {
     const current = ++generation.current;
     try {
-      const latest = await request<UiSnapshot>('/api/ui-context');
+      const latest = await request<UiSnapshot>('/api/ui-context' + (year ? '?year=' + year : ''));
       if (current !== generation.current) return;
+      selectedYear.current = latest.context.annual?.year;
       setSnapshot(normalizeSnapshot(latest));
       setBootstrap(latest.context.bootstrap);
       setError(null);
@@ -66,6 +68,7 @@ export function BoardProvider({ children, entry = 'board' }: {
         if (entry === 'board' && identity.allowedPages.length) {
           const latest = await request<UiSnapshot>('/api/ui-context');
           if (!active) return;
+          selectedYear.current = latest.context.annual?.year;
           setSnapshot(normalizeSnapshot(latest));
           setBootstrap(latest.context.bootstrap);
           stateRef.current = latest.context.state; setUserState(latest.context.state);
