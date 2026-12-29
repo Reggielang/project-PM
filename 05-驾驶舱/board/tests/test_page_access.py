@@ -130,3 +130,22 @@ def test_新增页面须显式授权并与管理范围取交集():
     assert "capacity" not in actor("所长",{"capacity"},"查看全部项目").effective_pages
     assert "budget" not in actor("IT部",pages,"查看全部项目").effective_pages
     assert "budget" not in actor("Admin",{"data","staff"},"查看全部项目").effective_pages
+
+
+@pytest.mark.parametrize("role, views, pages, allowed", [
+    ("Admin", ["查看全部项目", "查看本科室项目", "查看本人项目"], ["staff", "capacity"], True),
+    ("科室主任", ["查看本科室项目", "查看本人项目"], ["staff", "capacity"], True),
+    ("所长", ["查看本人项目"], ["staff", "capacity"], False),
+    ("Admin", [], ["staff", "capacity"], False),
+    ("Admin", ["查看全部项目"], ["capacity"], False),
+    ("项目负责人", ["查看全部项目"], ["staff", "capacity"], False),
+])
+def test_capacity_policy_matches_effective_scope(role, views, pages, allowed):
+    from db.access import GrantInputError, _validate_policy
+    grant = BoardGrant("u", "甲", role, role, frozenset(views), frozenset(pages))
+    assert ("capacity" in grant.effective_pages) == allowed
+    if allowed:
+        _validate_policy(role, views, pages, None)
+    else:
+        with pytest.raises(GrantInputError):
+            _validate_policy(role, views, pages, None)
