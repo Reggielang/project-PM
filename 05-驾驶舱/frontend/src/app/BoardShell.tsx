@@ -68,7 +68,7 @@ export function BoardShell({ children, kmRevision = 0 }: { children: ReactNode; 
         <Typography.Title level={4}>{title}</Typography.Title>
         {annual && ['overview','progress','budget','staff','capacity','cost','data'].includes(page) &&
           <Select aria-label="业务年度" value={annual.year} disabled={switching} loading={switching} style={{width:110}}
-            options={annual.years.map(year=>({value:year,label:year+' 年'}))} onChange={selectYear} />}
+            options={annual.years.filter(year=>year!==2025).map(year=>({value:year,label:year+' 年'}))} onChange={selectYear} />}
         <div className="board-identity"><span>{bootstrap.displayName || '未授权'}</span><span className="role-static">{bootstrap.configuredRole}</span><span className="scope-static">{scope}</span></div>
         <Button type="text" href="/portal?choose=1">返回门户</Button>
         <Button type="text" loading={loggingOut} onClick={() => void logout()}>退出登录</Button>
